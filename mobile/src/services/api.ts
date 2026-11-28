@@ -2,6 +2,25 @@
 
 const API_BASE = process.env.EXPO_PUBLIC_API_BASE_URL || 'http://localhost:4000/api';
 
+/**
+ * An API failure with the server's HTTP status and machine-readable code.
+ *
+ * The device registry uses those fields to distinguish a stale cached device
+ * id (`409 DEVICE_CONFLICT`) from a device the user revoked
+ * (`403 DEVICE_REVOKED`), and the Signal layer uses `404 DEVICE_404` to
+ * recognise a peer installation that has since been removed.
+ */
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    public readonly status?: number,
+    public readonly code?: string,
+  ) {
+    super(message);
+    this.name = 'ApiError';
+  }
+}
+
 class ApiService {
   private token: string | null = null;
 
@@ -27,12 +46,31 @@ class ApiService {
       body: body ? JSON.stringify(body) : undefined,
     });
 
-    if (!res.ok) {
-      const err = await res.text();
-      throw new Error('API error: ' + err);
+    const raw = await res.text();
+    let payload: any = undefined;
+    if (raw) {
+      try {
+        payload = JSON.parse(raw);
+      } catch {
+        payload = raw;
+      }
     }
 
-    return res.json();
+    if (!res.ok) {
+      const message =
+        payload && typeof payload === 'object' && typeof payload.error === 'string'
+          ? payload.error
+          : typeof payload === 'string' && payload
+            ? payload
+            : `HTTP ${res.status}`;
+      const code =
+        payload && typeof payload === 'object' && typeof payload.code === 'string'
+          ? payload.code
+          : undefined;
+      throw new ApiError(message, res.status, code);
+    }
+
+    return payload as T;
   }
 
   // ── Auth ──────────────────────────────────────────────────────────
@@ -90,8 +128,34 @@ class ApiService {
 
 
   // ── Chats ─────────────────────────────────────────────────────────
+  /**
+   * Load every chat of the signed-in user.
+   *
+   * The server bounds the chat list (`limit`/`offset`) so that a long-lived
+   * account cannot force an unbounded payload onto every client, so the pages
+   * are fetched and concatenated here. The returned shape is unchanged for
+   * callers.
+   */
   async getChats() {
-    return this.request<{ chats: Chat[] }>('GET', '/chats');
+    const chats: Chat[] = [];
+    const pageSize = 100;
+    let offset = 0;
+
+    for (;;) {
+      const page = await this.request<{
+        chats: Chat[];
+        total?: number;
+        has_more?: boolean;
+      }>('GET', `/chats?limit=${pageSize}&offset=${offset}`);
+
+      const pageChats = page.chats ?? [];
+      chats.push(...pageChats);
+
+      if (!page.has_more || pageChats.length === 0) break;
+      offset += pageChats.length;
+    }
+
+    return { chats };
   }
 
   async createDirectChat(userId: string) {
@@ -181,9 +245,10 @@ class ApiService {
   }
 
   async getPreKeyBundle(userId: string, deviceId?: number) {
+    const encodedUserId = encodeURIComponent(userId);
     const path = deviceId
-      ? '/keys/bundle/' + userId + '/' + deviceId
-      : '/keys/bundle/' + userId;
+      ? '/keys/bundle/' + encodedUserId + '/' + deviceId
+      : '/keys/bundle/' + encodedUserId;
     return this.request<{
       bundle: {
         registrationId: number;
@@ -206,18 +271,46 @@ class ApiService {
         deviceName: string | null;
         publicKey: string;
         isRevoked: boolean;
+        installId: string | null;
+        createdAt: string;
+        lastSeenAt: string | null;
       }>;
     }>('GET', '/devices');
   }
 
-  async registerDevice(deviceId: number, deviceName: string | null, publicKey: string) {
-    return this.request<{ device: { deviceId: number } }>('POST', '/devices', {
-      deviceId,
-      deviceName,
-      publicKey,
-    });
+  /**
+   * Register this installation's Signal device.
+   *
+   * The server owns allocation. Omitting `deviceId` asks it for the next free
+   * id; `installId` lets the server return the same id to a returning
+   * installation. The public key is optional because the id is needed before
+   * the Signal identity key exists; publishing the pre-key bundle fills it in.
+   */
+  async registerDevice(
+    deviceId: number | undefined,
+    deviceName: string | null,
+    publicKey?: string,
+    installId?: string,
+  ) {
+    const body: Record<string, unknown> = { deviceName, installId };
+    if (deviceId !== undefined) body.deviceId = deviceId;
+    if (publicKey !== undefined) body.publicKey = publicKey;
+
+    return this.request<{
+      device: {
+        userId: string;
+        deviceId: number;
+        deviceName: string | null;
+        publicKey: string;
+        installId: string | null;
+        isRevoked: boolean;
+        createdAt: string;
+        lastSeenAt: string | null;
+      };
+    }>('POST', '/devices', body);
   }
 
+  /** The devices a peer has linked, including live identity and presence data. */
   async listPeerDevices(userId: string) {
     return this.request<{
       devices: Array<{
@@ -225,8 +318,29 @@ class ApiService {
         deviceName: string | null;
         publicKey: string;
         isRevoked: boolean;
+        identityKey: string | null;
+        registrationId: number | null;
+        connected: boolean;
+        lastSeenAt: string | null;
       }>;
-    }>('GET', '/keys/devices/' + userId);
+    }>('GET', '/keys/devices/' + encodeURIComponent(userId));
+  }
+
+  /**
+   * The published identity of one device.
+   *
+   * This endpoint is non-consuming: unlike the bundle endpoint, it never
+   * spends one of the device's one-time pre-keys.
+   */
+  async getDeviceIdentity(userId: string, deviceId: number) {
+    return this.request<{
+      identity: {
+        userId: string;
+        deviceId: number;
+        registrationId: number;
+        identityKey: string;
+      };
+    }>('GET', '/keys/identity/' + encodeURIComponent(userId) + '/' + deviceId);
   }
 
   // ── Group sender keys ─────────────────────────────────────────────

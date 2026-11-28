@@ -120,7 +120,7 @@ export default function ChatScreen({ chat, onBack }: Props) {
       <MessageInput
         onSend={handleSend}
         onSendMedia={(kind) => sendMediaMessage(chat.id, kind)}
-        onTyping={() => sendTyping(chat.id)}
+        onTyping={(isTyping) => sendTyping(chat.id, isTyping)}
       />
     </KeyboardAvoidingView>
   );

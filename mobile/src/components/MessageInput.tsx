@@ -16,7 +16,7 @@ interface Props {
   onSend: (text: string) => void;
   onSendImage?: () => Promise<void>;
   onSendMedia?: (kind: MediaKind) => Promise<void>;
-  onTyping?: () => void;
+  onTyping?: (isTyping: boolean) => void;
   placeholder?: string;
 }
 
@@ -35,6 +35,7 @@ export default function MessageInput({
     if (!trimmed) return;
     onSend(trimmed);
     setText('');
+    onTyping?.(false);
   };
 
   const pickMedia = async (kind: MediaKind) => {
@@ -102,7 +103,10 @@ export default function MessageInput({
         value={text}
         onChangeText={(val) => {
           setText(val);
-          onTyping?.();
+          // An emptied composer means "I stopped typing". Announcing typing
+          // here would keep the peer's indicator alive for its full expiry
+          // after the text is already gone.
+          onTyping?.(val.trim().length > 0);
         }}
         placeholder={placeholder}
         placeholderTextColor="#5E7A8E"

@@ -9,6 +9,7 @@ class WebSocketService {
   private url: string;
   private token: string | null = null;
   private deviceId: string | null = null;
+  private e2eeDeviceId: number | null = null;
   private handlers: Map<string, Set<MessageHandler>> = new Map();
   private seq: number = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -21,9 +22,13 @@ class WebSocketService {
     this.url = url;
   }
 
-  connect(token: string, deviceId: string) {
+  connect(token: string, deviceId: string, e2eeDeviceId: number) {
     this.token = token;
     this.deviceId = deviceId;
+    // A device id of 0 means "not resolved yet" (the registration failed).
+    // The server rejects a non-positive id, so it is left out of the
+    // handshake instead of being sent as 0.
+    this.e2eeDeviceId = e2eeDeviceId > 0 ? e2eeDeviceId : null;
     this.reconnectAttempts = 0;
     this.ws = new WebSocket(this.url);
 
@@ -35,6 +40,9 @@ class WebSocketService {
         token,
         device_id: this.deviceId ?? undefined,
         device_type: 'mobile',
+        // The Signal device id of this installation. Presence uses it to mark
+        // the exact device as live, so a peer can choose a reachable target.
+        e2ee_device_id: this.e2eeDeviceId ?? undefined,
       });
       this.onConnectCallbacks.forEach((cb) => cb());
     };
@@ -130,7 +138,15 @@ class WebSocketService {
       this.reconnectTimer = null;
       this.reconnectAttempts++;
       if (this.token) {
-        this.connect(this.token, this.deviceId ?? 'mobile');
+        this.connect(
+          this.token,
+          this.deviceId ?? 'mobile',
+          // 0 means "not resolved yet". The reconnect must not fall back to a
+          // made-up id: the server registers presence for the id it is given,
+          // so guessing would mark a *different* installation of this account
+          // as the live one. `connect` turns 0 into "omit the field".
+          this.e2eeDeviceId ?? 0,
+        );
       } else {
         this.scheduleReconnect();
       }

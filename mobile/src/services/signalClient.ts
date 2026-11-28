@@ -1,7 +1,22 @@
-import api from './api';
-import { base64ToArrayBuffer, base64ToBytes, bytesToBase64, loadLibsignal, utf8Decode, utf8Encode } from './crypto';
-import { randomBytes } from './cryptoPolyfill';
-import { SignalProtocolStore, SignalStore } from './signalStore';
+import api, { ApiError } from './api';
+import {
+  base64ToArrayBuffer,
+  base64ToBytes,
+  bytesToBase64,
+  loadLibsignal,
+  utf8Decode,
+  utf8Encode,
+} from './crypto';
+import { DeviceService } from './device';
+import {
+  LEGACY_PREKEY_ID_FLOOR,
+  MAX_PREKEY_ID,
+  SignalProtocolStore,
+  SignalStore,
+  StoredPreKey,
+} from './signalStore';
+import { SessionRecord } from 'libsignal-protocol-typescript/lib/session-record.js';
+import { SessionLock } from 'libsignal-protocol-typescript/lib/session-lock.js';
 
 /**
  * Signal Protocol operations for the mobile client.
@@ -28,12 +43,59 @@ export interface PeerDevice {
   deviceName: string | null;
   publicKey: string;
   isRevoked: boolean;
+  /** The Signal identity key this device publishes. */
+  identityKey: string | null;
+  registrationId: number | null;
+  /** Whether this device currently holds a live WebSocket. */
+  connected: boolean;
+  /** When the device was last seen, so the newest one can be picked. */
+  lastSeenAt: string | null;
 }
 
-const DEVICE_NAME = 'Mobile';
+/** A peer installation that was removed while a message was being sealed. */
+export class PeerDeviceGoneError extends Error {
+  constructor(
+    public readonly peerUserId: string,
+    public readonly peerDeviceId: number,
+  ) {
+    super(`Peer device ${peerUserId}:${peerDeviceId} is no longer registered`);
+    this.name = 'PeerDeviceGoneError';
+  }
+}
 
 export class SignalClientService {
   private static stores = new Map<string, SignalProtocolStore>();
+
+  /** In-flight bundle construction, keyed by local user and device. */
+  private static pendingBundles = new Map<string, Promise<PreKeyBundlePayload>>();
+
+  /** In-flight X3DH handshakes, keyed by local and remote device addresses. */
+  private static pendingSessions = new Map<string, Promise<boolean>>();
+
+  /**
+   * Per-peer-device queue for everything that touches one Signal session.
+   *
+   * The ratchet record of a peer holds *both* chains — the one we send on and
+   * the one we receive on — so an encrypt and a decrypt of the same peer must
+   * never overlap: each of them loads the record, advances one chain and
+   * writes the whole record back, and the second writer would drop the first
+   * writer's advance.
+   */
+  private static pendingSessionOps = new Map<string, Promise<void>>();
+
+  /** Cached peer device lists for a short period. */
+  private static peerDeviceCache = new Map<
+    string,
+    { devices: PeerDevice[]; expiresAt: number }
+  >();
+  private static readonly PEER_DEVICE_CACHE_TTL_MS = 5_000;
+
+  /** Cached peer identity keys for the single-device fallback. */
+  private static peerIdentityCache = new Map<
+    string,
+    { key: ArrayBuffer; expiresAt: number }
+  >();
+  private static readonly PEER_IDENTITY_CACHE_TTL_MS = 10_000;
 
   static getStore(userId: string, deviceId: number): SignalProtocolStore {
     const key = `${userId}:${deviceId}`;
@@ -45,20 +107,68 @@ export class SignalClientService {
     return store;
   }
 
+  /**
+   * The store view libsignal talks to for one peer device.
+   *
+   * libsignal hands the trust callback only the peer's *name*
+   * (`isTrustedIdentity(remoteAddress.name, ...)`), so the device id has to
+   * come from here. Trust is per device link — two installations of one
+   * account hold different identity keys — so an unscoped view would make one
+   * device's pin refuse the other's key.
+   */
+  static scopedStore(userId: string, deviceId: number, peerDeviceId: number): SignalProtocolStore {
+    return this.getStore(userId, deviceId).withPeerDevice(peerDeviceId);
+  }
+
   static reset(): void {
     this.stores.clear();
+    this.pendingBundles.clear();
+    this.pendingSessions.clear();
+    this.pendingSessionOps.clear();
+    this.peerDeviceCache.clear();
+    this.peerIdentityCache.clear();
   }
 
   /**
-   * Mint this device's pre-key bundle.
+   * ========================================================================
+   * TRUST MODEL & SAFETY NUMBER VERIFICATION
+   * ========================================================================
    *
-   * The identity key and the signed pre-key are reused when they already exist,
-   * so the bundle stays stable across restarts; only the one-time pre-keys are
-   * refreshed.
+   * This service implements Signal Protocol's trust model:
+   *
+   * 1. **Trust-On-First-Use (TOFU)**: On first contact, the client accepts
+   *    whatever identity key the server provides and stores it locally.
+   *
+   * 2. **Key Continuity**: On subsequent contacts, if the identity key differs
+   *    from the stored one, the client REJECTS the new key (fail-closed) and
+   *    refuses to encrypt/decrypt until the user explicitly verifies the change.
+   *
+   * 3. **Safety Number Verification**: Users can compare a 60-digit safety number
+   *    (derived from both parties' Ed25519 identity keys) via QR code or manual
+   *    comparison. When both users mark the peer as "Verified", the client
+   *    records this explicit trust decision.
+   *
+   * 4. **Explicit Verification Required for Active MITM Protection**:
+   *    - Without verification: Protected against passive eavesdropping only
+   *    - With verification: Protected against active MITM (server substitution)
+   *
+   * The methods `computeSafetyNumber`, `isPeerVerified`, and `setPeerVerified`
+   * (on SignalProtocolStore) implement this flow. See SignalProtocolStore for
+   * the storage logic.
    */
-  static async generatePreKeyBundle(
+
+  /**
+   * Build the bundle this device publishes from existing key material.
+   *
+   * The identity key, signed pre-key, base pre-key and one-time pre-keys are
+   * created once and then reused. The base pre-key is deliberately excluded
+   * from the published one-time list: it is not single-use, and a recipient
+   * deletes the pre-key id it sees in the first pre-key message.
+   */
+  private static async ensureKeyMaterial(
     userId: string,
     deviceId: number,
+    targetCount: number,
   ): Promise<PreKeyBundlePayload> {
     const libsignal = await loadLibsignal();
     const store = SignalClientService.getStore(userId, deviceId);
@@ -66,14 +176,11 @@ export class SignalClientService {
     const registrationId =
       (await store.getLocalRegistrationId()) || libsignal.KeyHelper.generateRegistrationId() || 1;
 
+    const existingIdentity = await store.getIdentityKeyPair();
     const identityKeyPair =
-      (await store.getIdentityKeyPair()) || (await libsignal.KeyHelper.generateIdentityKeyPair());
+      existingIdentity ?? (await libsignal.KeyHelper.generateIdentityKeyPair());
     await store.putIdentityKeyPair(identityKeyPair);
     await store.putLocalRegistrationId(registrationId);
-
-    const preKeyId = SignalClientService.randomKeyId();
-    const preKeyPair = await libsignal.KeyHelper.generatePreKey(preKeyId);
-    await store.storePreKey(preKeyPair.keyId, preKeyPair.keyPair);
 
     const existingSigned = await store.loadSignedPreKey(1);
     const existingSignature = await SignalClientService.getSignedPreKeySignature(
@@ -93,51 +200,156 @@ export class SignalClientService {
       signedPreKeyPair.signature,
     );
 
-    const oneTimePreKeys: Array<{ id: number; publicKey: string }> = [];
-    for (let i = 0; i < 10; i++) {
-      const oneTime = await libsignal.KeyHelper.generatePreKey(preKeyId + i + 1);
-      await store.storePreKey(oneTime.keyId, oneTime.keyPair);
-      oneTimePreKeys.push({
-        id: oneTime.keyId,
-        publicKey: bytesToBase64(new Uint8Array(oneTime.keyPair.pubKey)),
-      });
+    const preKeys = await store.listPreKeys();
+    let base = preKeys.find((preKey) => preKey.kind === 'base');
+    let oneTimePreKeys = preKeys.filter((preKey) => preKey.kind === 'otk');
+
+    if (!base) {
+      const [baseId] = await SignalClientService.allocatePreKeyIds(
+        store,
+        1,
+        new Set(preKeys.map((preKey) => preKey.preKeyId)),
+      );
+      const basePair = await libsignal.KeyHelper.generatePreKey(baseId);
+      await store.storePreKey(basePair.keyId, basePair.keyPair, 'base');
+      base = {
+        preKeyId: basePair.keyId,
+        kind: 'base',
+        pubKey: basePair.keyPair.pubKey,
+        privKey: basePair.keyPair.privKey,
+      };
+    }
+
+    if (oneTimePreKeys.length < targetCount) {
+      const taken = new Set(preKeys.map((preKey) => preKey.preKeyId));
+      taken.add(base.preKeyId);
+      const ids = await SignalClientService.allocatePreKeyIds(
+        store,
+        targetCount - oneTimePreKeys.length,
+        taken,
+      );
+      const generated: StoredPreKey[] = [];
+      for (const id of ids) {
+        const otpk = await libsignal.KeyHelper.generatePreKey(id);
+        await store.storePreKey(otpk.keyId, otpk.keyPair, 'otk');
+        generated.push({
+          preKeyId: otpk.keyId,
+          kind: 'otk',
+          pubKey: otpk.keyPair.pubKey,
+          privKey: otpk.keyPair.privKey,
+        });
+      }
+      oneTimePreKeys = oneTimePreKeys.concat(generated);
     }
 
     return {
       registrationId,
       deviceId,
-      preKeyId: preKeyPair.keyId,
-      preKeyPublic: bytesToBase64(new Uint8Array(preKeyPair.keyPair.pubKey)),
+      preKeyId: base.preKeyId,
+      preKeyPublic: bytesToBase64(new Uint8Array(base.pubKey)),
       signedPreKeyId: signedPreKeyPair.keyId,
-      signedPreKeyPublic: bytesToBase64(
-        new Uint8Array(signedPreKeyPair.keyPair.pubKey),
-      ),
+      signedPreKeyPublic: bytesToBase64(new Uint8Array(signedPreKeyPair.keyPair.pubKey)),
       signedPreKeySignature: bytesToBase64(new Uint8Array(signedPreKeyPair.signature)),
       identityKey: bytesToBase64(new Uint8Array(identityKeyPair.pubKey)),
-      oneTimePreKeys,
+      oneTimePreKeys: oneTimePreKeys.map((preKey) => ({
+        id: preKey.preKeyId,
+        publicKey: bytesToBase64(new Uint8Array(preKey.pubKey)),
+      })),
     };
   }
 
-  /** Publish this device's bundle so peers can start a session with it. */
-  static async publishPreKeyBundle(userId: string, deviceId: number): Promise<boolean> {
-    const bundle = await SignalClientService.generatePreKeyBundle(userId, deviceId);
+  /**
+   * Hand out ids that are not in use.
+   *
+   * The counter is persisted and only moves forward. Deriving the next id
+   * from the keys currently in storage would be wrong: a consumed key is
+   * removed locally, so the highest surviving id can go down and a fresh key
+   * could reuse the id of a key a peer already used.
+   *
+   * The counter also starts above the id range used by installations that
+   * predate the manifest, because SecureStore cannot enumerate its keys and
+   * those legacy ids therefore cannot be discovered after an upgrade.
+   */
+  private static async allocatePreKeyIds(
+    store: SignalProtocolStore,
+    count: number,
+    taken: Set<number>,
+  ): Promise<number[]> {
+    let next = await store.getNextPreKeyId();
+    if (!next || next < LEGACY_PREKEY_ID_FLOOR) next = LEGACY_PREKEY_ID_FLOOR;
 
-    const devices = await api.listDevices();
-    const registered = (devices?.devices ?? []).some(
-      (device: { deviceId: number }) => device.deviceId === deviceId,
-    );
-    if (!registered) {
-      const ok = await api.registerDevice(deviceId, DEVICE_NAME, bundle.identityKey);
-      if (!ok) return false;
+    const ids: number[] = [];
+    while (ids.length < count) {
+      if (next <= 0 || next > MAX_PREKEY_ID) next = LEGACY_PREKEY_ID_FLOOR;
+      if (!taken.has(next)) {
+        taken.add(next);
+        ids.push(next);
+      }
+      next++;
     }
 
-    return api.publishPreKeyBundle(bundle);
+    await store.setNextPreKeyId(next);
+    return ids;
+  }
+
+  /** Build (or refresh) the pre-key bundle this device publishes. */
+  static async generatePreKeyBundle(
+    userId: string,
+    deviceId: number,
+    options: { preKeyCount?: number } = {},
+  ): Promise<PreKeyBundlePayload> {
+    const key = `${userId}:${deviceId}`;
+    const pending = this.pendingBundles.get(key);
+    if (pending) return pending;
+
+    const run = this.ensureKeyMaterial(
+      userId,
+      deviceId,
+      options.preKeyCount ?? 100,
+    ).finally(() => this.pendingBundles.delete(key));
+    this.pendingBundles.set(key, run);
+    return run;
+  }
+
+  /** Publish this device's bundle so peers can start a session with it. */
+  static async publishPreKeyBundle(
+    userId: string,
+    deviceId: number,
+    options: { preKeyCount?: number } = {},
+  ): Promise<boolean> {
+    const resolved = await DeviceService.ensureE2eeDeviceId(userId);
+    const targetDeviceId = resolved > 0 ? resolved : deviceId;
+    const bundle = await SignalClientService.generatePreKeyBundle(
+      userId,
+      targetDeviceId,
+      options,
+    );
+
+    try {
+      return await api.publishPreKeyBundle(bundle);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404 && err.code === 'DEVICE_404') {
+        // The account linked more installations than it may hold and this one
+        // was evicted. Register again and publish the same device-scoped key
+        // material under the id the server now owns.
+        DeviceService.reset();
+        const fresh = await DeviceService.ensureE2eeDeviceId(userId);
+        const retry = await SignalClientService.generatePreKeyBundle(
+          userId,
+          fresh,
+          options,
+        );
+        return api.publishPreKeyBundle(retry);
+      }
+      throw err;
+    }
   }
 
   /**
    * Make sure a session exists for the peer device.
    *
-   * Returns `true` when a session was created, `false` when one already existed.
+   * Returns `true` when a session was created, `false` when one already
+   * existed. Concurrent callers share one handshake.
    */
   static async ensureSession(
     userId: string,
@@ -146,36 +358,104 @@ export class SignalClientService {
     remoteDeviceId: number,
   ): Promise<boolean> {
     const libsignal = await loadLibsignal();
-    const store = SignalClientService.getStore(userId, deviceId);
     const remoteAddress = new libsignal.SignalProtocolAddress(remoteUserId, remoteDeviceId);
+    const flightKey = `${userId}:${deviceId}->${remoteAddress.toString()}`;
+
+    const pending = this.pendingSessions.get(flightKey);
+    if (pending) return pending;
+
+    const run = this.ensureSessionOnce(
+      userId,
+      deviceId,
+      remoteUserId,
+      remoteDeviceId,
+      remoteAddress,
+    ).finally(() => this.pendingSessions.delete(flightKey));
+    this.pendingSessions.set(flightKey, run);
+    return run;
+  }
+
+  private static async ensureSessionOnce(
+    userId: string,
+    deviceId: number,
+    remoteUserId: string,
+    remoteDeviceId: number,
+    remoteAddress: any,
+  ): Promise<boolean> {
+    const libsignal = await loadLibsignal();
+    const store = SignalClientService.getStore(userId, deviceId);
 
     const existing = await store.loadSession(remoteAddress.toString());
     if (existing) return false;
 
-    await SignalClientService.publishPreKeyBundle(userId, deviceId);
+    // This deliberately does not republish our own bundle. Publication happens
+    // once when the installation comes online; X3DH only needs the peer's
+    // bundle, and republishing here generated hundreds of key pairs per send.
+    let response;
+    try {
+      response = await api.getPreKeyBundle(remoteUserId, remoteDeviceId);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404 && err.code === 'DEVICE_404') {
+        throw new PeerDeviceGoneError(remoteUserId, remoteDeviceId);
+      }
+      throw err;
+    }
 
-    const response = await api.getPreKeyBundle(remoteUserId, remoteDeviceId);
     const bundle = response?.bundle;
     if (!bundle?.identityKey) {
       throw new Error(`No pre-key bundle available for ${remoteUserId}`);
     }
 
-    const sessionBuilder = new libsignal.SessionBuilder(store, remoteAddress);
-    await sessionBuilder.processPreKey({
+    // The server hands out at most one genuine OTK. The bundle's base pre-key
+    // is long-lived and must never be used as the X3DH OPK: the recipient
+    // deletes that id after the first handshake, so every later handshake
+    // would derive a different root key. If the OTK pool is empty, X3DH
+    // simply omits the optional OPK.
+    const oneTimePreKey = bundle.oneTimePreKeys?.[0];
+    const device: any = {
       identityKey: base64ToArrayBuffer(bundle.identityKey),
       signedPreKey: {
         keyId: bundle.signedPreKeyId,
         publicKey: base64ToArrayBuffer(bundle.signedPreKeyPublic),
         signature: base64ToArrayBuffer(bundle.signedPreKeySignature),
       },
-      preKey: {
-        keyId: bundle.preKeyId,
-        publicKey: base64ToArrayBuffer(bundle.preKeyPublic),
-      },
       registrationId: bundle.registrationId,
-    });
+    };
+    if (oneTimePreKey) {
+      device.preKey = {
+        keyId: oneTimePreKey.id,
+        publicKey: base64ToArrayBuffer(oneTimePreKey.publicKey),
+      };
+    }
 
+    const sessionBuilder = new libsignal.SessionBuilder(
+      SignalClientService.scopedStore(userId, deviceId, remoteAddress.getDeviceId()),
+      remoteAddress,
+    );
+    await sessionBuilder.processPreKey(device);
     return true;
+  }
+
+  /**
+   * Run one session operation after the previous one for the same peer.
+   *
+   * The queue is per peer *device* and covers both directions, because the
+   * ratchet record of a peer holds the sending and the receiving chain.
+   */
+  private static queueSessionOp<T>(key: string, op: () => Promise<T>): Promise<T> {
+    const previous = this.pendingSessionOps.get(key) ?? Promise.resolve();
+    const run = previous.then(op, op);
+    const tail = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.pendingSessionOps.set(key, tail);
+    tail.finally(() => {
+      if (this.pendingSessionOps.get(key) === tail) {
+        this.pendingSessionOps.delete(key);
+      }
+    });
+    return run;
   }
 
   /** Encrypt one message for one peer device. */
@@ -185,10 +465,34 @@ export class SignalClientService {
     remoteAddress: any,
     plaintext: string,
   ): Promise<string> {
+    const key = `${userId}:${deviceId}->${remoteAddress.toString()}`;
+    return this.queueSessionOp(key, () =>
+      this.encryptOnce(userId, deviceId, remoteAddress, plaintext),
+    );
+  }
+
+  private static async encryptOnce(
+    userId: string,
+    deviceId: number,
+    remoteAddress: any,
+    plaintext: string,
+  ): Promise<string> {
     const libsignal = await loadLibsignal();
-    const store = SignalClientService.getStore(userId, deviceId);
+    const store = SignalClientService.scopedStore(
+      userId,
+      deviceId,
+      remoteAddress.getDeviceId(),
+    );
     const cipher = new libsignal.SessionCipher(store, remoteAddress);
     const ciphertext = await cipher.encrypt(utf8Encode(plaintext).buffer as ArrayBuffer);
+
+    // libsignal leaves `pendingPreKey` set after the handshake. Without this,
+    // every later send is another pre-key message and reuses an OTK the peer
+    // already consumed.
+    if (ciphertext.type === 3) {
+      await this.clearPendingPreKey(userId, deviceId, remoteAddress);
+    }
+
     const bodyArray =
       typeof ciphertext.body === 'string'
         ? Array.from(ciphertext.body as string, (c: string) => c.charCodeAt(0))
@@ -201,55 +505,241 @@ export class SignalClientService {
     return bytesToBase64(utf8Encode(payload));
   }
 
-  /** Decrypt one message from one peer device. */
+  /** Clear libsignal's pending pre-key marker after the first message. */
+  private static async clearPendingPreKey(
+    userId: string,
+    deviceId: number,
+    remoteAddress: any,
+  ): Promise<void> {
+    const lockKey = remoteAddress.toString();
+    const encodedAddress = remoteAddress.toString();
+    await SessionLock.queueJobForNumber(lockKey, async () => {
+      const store = SignalClientService.getStore(userId, deviceId);
+      const serialized = await store.loadSession(encodedAddress);
+      if (!serialized) return;
+
+      const record = SessionRecord.deserialize(serialized);
+      let modified = false;
+      for (const session of Object.values(record.sessions)) {
+        if (session.pendingPreKey !== undefined) {
+          delete session.pendingPreKey;
+          modified = true;
+        }
+      }
+      if (modified) {
+        await store.storeSession(encodedAddress, record.serialize());
+      }
+    });
+  }
+
+  /**
+   * Open a sealed message.
+   *
+   * `persistPlaintext` receives the body *before* the ratchet that spends the
+   * message key becomes durable, and it has to take the body first. A Signal
+   * message key is single-use, so a ratchet that moved past a message whose
+   * body was never taken is a body that can never be read again — and a
+   * ratchet that did not move past it would leave every later message
+   * undecryptable.
+   *
+   * If the body cannot be taken, the ratchet is *not* advanced: the key stays
+   * unspent and the message can be opened again later.
+   */
   static async decrypt(
     userId: string,
     deviceId: number,
     remoteAddress: any,
     ciphertextBase64: string,
+    persistPlaintext?: (plaintext: string) => Promise<void>,
+  ): Promise<string> {
+    const key = `${userId}:${deviceId}->${remoteAddress.toString()}`;
+    return this.queueSessionOp(key, () =>
+      this.decryptOnce(
+        userId,
+        deviceId,
+        remoteAddress,
+        ciphertextBase64,
+        persistPlaintext,
+      ),
+    );
+  }
+
+  private static async decryptOnce(
+    userId: string,
+    deviceId: number,
+    remoteAddress: any,
+    ciphertextBase64: string,
+    persistPlaintext?: (plaintext: string) => Promise<void>,
   ): Promise<string> {
     const libsignal = await loadLibsignal();
-    const store = SignalClientService.getStore(userId, deviceId);
+    const store = SignalClientService.scopedStore(
+      userId,
+      deviceId,
+      remoteAddress.getDeviceId(),
+    );
     const cipher = new libsignal.SessionCipher(store, remoteAddress);
     const parsed = JSON.parse(utf8Decode(base64ToBytes(ciphertextBase64)));
     const bodyBytes = new Uint8Array(parsed.body).buffer;
-    const plaintext =
-      parsed.type === 3
-        ? await cipher.decryptPreKeyWhisperMessage(bodyBytes)
-        : await cipher.decryptWhisperMessage(bodyBytes);
-    return utf8Decode(new Uint8Array(plaintext));
+
+    // Hold back the write of the advanced ratchet (and of the pre-key the
+    // handshake spent) until the body has been taken.
+    store.deferDurableWrites();
+
+    let plaintext: string;
+    try {
+      const bytes =
+        parsed.type === 3
+          ? await cipher.decryptPreKeyWhisperMessage(bodyBytes)
+          : await cipher.decryptWhisperMessage(bodyBytes);
+      plaintext = utf8Decode(new Uint8Array(bytes));
+    } catch (err) {
+      // The open failed, so nothing was spent: drop the held-back writes.
+      store.discardDeferredWrites();
+      throw err;
+    }
+
+    try {
+      if (persistPlaintext) await persistPlaintext(plaintext);
+      // The body has been taken — now the key may be spent.
+      await store.commitDeferredWrites();
+    } catch (err) {
+      // The body did not make it, so the key stays unspent: the message can
+      // still be opened later, and the body is returned to the caller either
+      // way.
+      store.discardDeferredWrites();
+      console.warn(
+        '[E2EE] could not keep the decrypted body; keeping the message key unspent:',
+        (err as Error)?.message ?? String(err),
+      );
+    }
+
+    return plaintext;
   }
 
-  /** The peer's published identity key for one of their devices. */
+  /**
+   * The peer's published identity key for one of their devices.
+   *
+   * This must never spend a one-time pre-key. The device list already carries
+   * the identity in the common case; the single-device identity endpoint is
+   * the non-consuming fallback.
+   */
   static async getRemoteIdentityKey(
     peerUserId: string,
     peerDeviceId: number,
   ): Promise<ArrayBuffer | null> {
+    const cacheKey = `${peerUserId}:${peerDeviceId}`;
+
     try {
-      const response = await api.getPreKeyBundle(peerUserId, peerDeviceId);
-      const identityKey = response?.bundle?.identityKey;
-      if (!identityKey) return null;
-      return base64ToArrayBuffer(identityKey);
+      const devices = await this.listDevices(peerUserId);
+      const device = devices.find((candidate) => candidate.deviceId === peerDeviceId);
+      const identity = device?.identityKey;
+      if (!identity) {
+        const cached = this.peerIdentityCache.get(cacheKey);
+        if (cached && cached.expiresAt > Date.now()) return cached.key;
+
+        const response = await api.getDeviceIdentity(peerUserId, peerDeviceId);
+        const key = base64ToArrayBuffer(response.identity.identityKey);
+        this.peerIdentityCache.set(cacheKey, {
+          key,
+          expiresAt: Date.now() + this.PEER_IDENTITY_CACHE_TTL_MS,
+        });
+        return key;
+      }
+
+      const key = base64ToArrayBuffer(identity);
+      this.peerIdentityCache.set(cacheKey, {
+        key,
+        expiresAt: Date.now() + this.PEER_IDENTITY_CACHE_TTL_MS,
+      });
+      return key;
     } catch {
+      const cached = this.peerIdentityCache.get(cacheKey);
+      if (cached && cached.expiresAt > Date.now()) return cached.key;
       return null;
     }
   }
 
-  /** Every non-revoked device a user has registered. */
-  static async listDevices(userId: string): Promise<PeerDevice[]> {
-    try {
-      const response = await api.listPeerDevices(userId);
-      return (response?.devices ?? []).filter((device: PeerDevice) => !device.isRevoked);
-    } catch {
-      return [];
+  /**
+   * Every non-revoked device a user has registered.
+   *
+   * The list is read on every outbound message (the seal targets one device
+   * per recipient) and on every inbound decrypt (the identity key comes with
+   * it), so it is cached for a short while. A device that appears or goes
+   * away is picked up on the next read after the TTL.
+   *
+   * A failed read is *not* turned into an empty list: an empty list would
+   * look like "this user has no devices" and hide the real problem behind a
+   * misleading error.
+   *
+   * `forceRefresh` skips the cache. The *seal* path uses it: the list
+   * carries live presence, and a snapshot that is a few seconds old can name
+   * a device that has already gone away while the device the recipient is
+   * actually using is missing from it. Sealing to that snapshot produces a
+   * message the recipient cannot open ("[No envelope for this device]"), and
+   * a message that cannot be opened cannot be recovered — Signal message
+   * keys are single-use.
+   */
+  static async listDevices(
+    userId: string,
+    options?: { forceRefresh?: boolean },
+  ): Promise<PeerDevice[]> {
+    const now = Date.now();
+    const cached = this.peerDeviceCache.get(userId);
+    if (!options?.forceRefresh && cached && cached.expiresAt > now) {
+      return cached.devices;
     }
+
+    const response = await api.listPeerDevices(userId);
+    const devices = (response?.devices ?? []).filter(
+      (device: PeerDevice) => !device.isRevoked,
+    );
+    this.peerDeviceCache.set(userId, {
+      devices,
+      expiresAt: Date.now() + this.PEER_DEVICE_CACHE_TTL_MS,
+    });
+    return devices;
   }
 
-  private static randomKeyId(): number {
-    const bytes = randomBytes(4);
-    const value =
-      ((bytes[0] << 24) | (bytes[1] << 16) | (bytes[2] << 8) | bytes[3]) >>> 0;
-    return (value % 0xffff00) + 1;
+  /** Forget the cached device list of a peer (or of everyone). */
+  static invalidatePeerDevices(userId?: string): void {
+    if (userId) {
+      this.peerDeviceCache.delete(userId);
+      return;
+    }
+    this.peerDeviceCache.clear();
+  }
+
+  /**
+   * The devices a message should be sealed for.
+   *
+   * The devices that are live right now are the ones that can open the
+   * message. The most recently seen device is sealed for as well: it is the
+   * one an installation that is about to come online will use, and a message
+   * that was not sealed for it cannot be recovered afterwards (Signal
+   * message keys are single-use).
+   */
+  static selectSealTargets(devices: PeerDevice[]): PeerDevice[] {
+    const active = devices.filter((device) => !device.isRevoked);
+    if (active.length === 0) return [];
+
+    const newest = active.reduce((best, device) => {
+      const bestAt = best.lastSeenAt ? Date.parse(best.lastSeenAt) : 0;
+      const deviceAt = device.lastSeenAt ? Date.parse(device.lastSeenAt) : 0;
+      return deviceAt > bestAt ? device : best;
+    }, active[0]);
+
+    const connected = active.filter((device) => device.connected);
+    if (connected.length === 0) return [newest];
+    if (connected.some((device) => device.deviceId === newest.deviceId)) {
+      return connected;
+    }
+
+    return [...connected, newest];
+  }
+
+  /** Decode a base64 identity key into raw bytes. */
+  static decodeIdentityKey(value: string): ArrayBuffer {
+    return base64ToArrayBuffer(value);
   }
 
   private static async getSignedPreKeySignature(

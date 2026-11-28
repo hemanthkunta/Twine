@@ -161,7 +161,7 @@ interface AppContextType {
     bio?: string;
     avatarUrl?: string;
   }) => Promise<User>;
-  sendTyping: (chatId: string) => void;
+  sendTyping: (chatId: string, isTyping?: boolean) => void;
   markRead: (chatId: string) => Promise<void>;
   createDirectChat: (userId: string) => Promise<Chat>;
   createGroup: (title: string, memberIds: string[]) => Promise<Chat>;
@@ -218,7 +218,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const initWs = React.useCallback(
-    (token: string, deviceId: string) => {
+    (token: string, wsDeviceId: string, e2eeDeviceId: number) => {
       if (wsRef.current) wsRef.current.disconnect();
 
       const ws = new WebSocketService(WS_URL);
@@ -315,7 +315,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         void publishKeys();
       });
 
-      ws.connect(token, deviceId);
+      ws.connect(token, wsDeviceId, e2eeDeviceId);
     },
     [decryptMessages, publishKeys],
   );
@@ -326,7 +326,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       api.setToken(token);
       dispatch({ type: 'SET_USER', user, token });
       const device = await DeviceService.getDeviceRecord(user.id);
-      initWs(token, device.wsDeviceId);
+      const e2eeDeviceId = await DeviceService.ensureE2eeDeviceId(user.id);
+      dispatch({ type: 'SET_E2EE_DEVICE', deviceId: e2eeDeviceId });
+      initWs(token, device.wsDeviceId, e2eeDeviceId);
     },
     [initWs],
   );
@@ -454,9 +456,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [chatFor],
   );
 
-  const sendTyping = useCallback((chatId: string) => {
+  const sendTyping = useCallback((chatId: string, isTyping = true) => {
     // Backend expects chat:typing with { chat_id, is_typing }
-    wsRef.current?.send('chat:typing', { chat_id: chatId, is_typing: true });
+    wsRef.current?.send('chat:typing', { chat_id: chatId, is_typing: isTyping });
   }, []);
 
   const sendMediaMessage = useCallback(
