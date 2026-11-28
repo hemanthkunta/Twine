@@ -220,7 +220,16 @@ export class ApiService {
                 }
 
                 const errorMsg = isJson ? data.error || `HTTP ${res.status}` : data || `HTTP ${res.status}`;
-                throw new Error(errorMsg);
+                // Carry the status and the server's error code on the error, so
+                // callers can react to a specific failure (e.g. "this device
+                // id belongs to another installation") instead of matching on
+                // the message text.
+                const error = new Error(errorMsg) as Error & { status?: number; code?: string };
+                error.status = res.status;
+                if (isJson && typeof data.code === 'string') {
+                    error.code = data.code;
+                }
+                throw error;
             }
 
             return data as T;
@@ -460,8 +469,34 @@ export class ApiService {
         }
     }
 
+    /**
+     * Load every chat of the signed-in user.
+     *
+     * The server bounds the chat list (`limit`/`offset`) so that a long-lived
+     * account cannot force an unbounded payload onto every client, so the
+     * pages are fetched and concatenated here. The returned shape is
+     * unchanged for callers.
+     */
     static async getChats(): Promise<{ chats: Chat[] }> {
-        return this.request('/chats');
+        const chats: Chat[] = [];
+        const pageSize = 100;
+        let offset = 0;
+
+        for (;;) {
+            const page = await this.request<{
+                chats: Chat[];
+                total?: number;
+                has_more?: boolean;
+            }>(`/chats?limit=${pageSize}&offset=${offset}`);
+
+            const pageChats = page.chats ?? [];
+            chats.push(...pageChats);
+
+            if (!page.has_more || pageChats.length === 0) break;
+            offset += pageChats.length;
+        }
+
+        return { chats };
     }
 
     static async createDirectChat(targetUserId: string): Promise<{ chat: Chat }> {
@@ -625,7 +660,22 @@ export class ApiService {
     }
 
     // --- Device Management ---
-    static async listPeerDevices(userId: string): Promise<{ devices: Array<{ deviceId: number; deviceName: string | null; publicKey: string; isRevoked: boolean }> }> {
+    static async listPeerDevices(userId: string): Promise<{
+        devices: Array<{
+            deviceId: number;
+            deviceName: string | null;
+            publicKey: string;
+            isRevoked: boolean;
+            /** The Signal identity key this device publishes. */
+            identityKey: string | null;
+            /** The Signal registration id this device publishes. */
+            registrationId: number | null;
+            /** Whether the device currently holds a live WebSocket. */
+            connected: boolean;
+            /** When the device was last seen. */
+            lastSeenAt: string | null;
+        }>;
+    }> {
         return this.request(`/keys/devices/${encodeURIComponent(userId)}`);
     }
     static async listDevices(): Promise<{
@@ -634,6 +684,7 @@ export class ApiService {
             deviceName: string | null;
             publicKey: string;
             isRevoked: boolean;
+            installId: string | null;
             createdAt: string;
             lastSeenAt: string | null;
         }>;
@@ -641,21 +692,55 @@ export class ApiService {
         return this.request('/devices');
     }
 
-    static async registerDevice(deviceId: number, deviceName: string | null, publicKey: string): Promise<{
+    /**
+     * Register this installation's device.
+     *
+     * `deviceId` may be omitted: the server then allocates the next free id
+     * for the account. `installId` identifies the installation, so a reload
+     * gets the same device id back and two profiles of one account never
+     * share one.
+     */
+    static async registerDevice(
+        deviceId: number | undefined,
+        deviceName: string | null,
+        publicKey: string | undefined,
+        installId?: string | null
+    ): Promise<{
         device: {
             userId: string;
             deviceId: number;
             deviceName: string | null;
             publicKey: string;
+            installId: string | null;
             isRevoked: boolean;
             createdAt: string;
             lastSeenAt: string | null;
         };
     }> {
+        const body: Record<string, unknown> = { deviceName, installId };
+        if (deviceId !== undefined) body.deviceId = deviceId;
+        if (publicKey !== undefined) body.publicKey = publicKey;
         return this.request('/devices', {
             method: 'POST',
-            body: JSON.stringify({ deviceId, deviceName, publicKey }),
+            body: JSON.stringify(body),
         });
+    }
+
+    /**
+     * The published identity of one device.
+     *
+     * Non-consuming: unlike the bundle endpoint, this never spends one of the
+     * device's one-time prekeys.
+     */
+    static async getDeviceIdentity(userId: string, deviceId: number): Promise<{
+        identity: {
+            userId: string;
+            deviceId: number;
+            registrationId: number;
+            identityKey: string;
+        };
+    }> {
+        return this.request(`/keys/identity/${encodeURIComponent(userId)}/${deviceId}`);
     }
 
     static async getDevice(deviceId: number): Promise<{

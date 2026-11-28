@@ -33,7 +33,7 @@ test.describe('WebRTC Calling Tests', () => {
       await expect(callModal).not.toBeVisible({ timeout: 5000 });
     } finally {
       for (const agent of agents) {
-        await agent['context'].close();
+        await agent.close();
       }
     }
   });
@@ -69,7 +69,7 @@ test.describe('WebRTC Calling Tests', () => {
       await expect(callModal).not.toBeVisible({ timeout: 5000 });
     } finally {
       for (const agent of agents) {
-        await agent['context'].close();
+        await agent.close();
       }
     }
   });
@@ -104,7 +104,7 @@ test.describe('WebRTC Calling Tests', () => {
       await expect(callModal).not.toBeVisible({ timeout: 5000 });
     } finally {
       for (const agent of agents) {
-        await agent['context'].close();
+        await agent.close();
       }
     }
   });
@@ -137,7 +137,7 @@ test.describe('WebRTC Calling Tests', () => {
       await expect(aliceCallModal.locator('text=Declined')).toBeVisible({ timeout: 5000 });
     } finally {
       for (const agent of agents) {
-        await agent['context'].close();
+        await agent.close();
       }
     }
   });
@@ -176,7 +176,7 @@ test.describe('WebRTC Calling Tests', () => {
       await aliceCallModal.locator('button:has-text("End Call")').click();
     } finally {
       for (const agent of agents) {
-        await agent['context'].close();
+        await agent.close();
       }
     }
   });
@@ -218,7 +218,7 @@ test.describe('WebRTC Calling Tests', () => {
       await aliceCallModal.locator('button:has-text("End Call")').click();
     } finally {
       for (const agent of agents) {
-        await agent['context'].close();
+        await agent.close();
       }
     }
   });

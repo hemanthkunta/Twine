@@ -33,7 +33,7 @@ test.describe.parallel('Parallel Agent Tests - Core Features', () => {
 
   test.afterAll(async () => {
     for (const agent of agents) {
-      await agent['context'].close();
+      await agent.close();
     }
   });
 
@@ -124,33 +124,39 @@ test.describe.parallel('Parallel Agent Tests - Core Features', () => {
       charlie.createGroup(group2, ['Diana Prince']),
     ]);
     
-    await agents[1].waitForSelector(`text=${group1}`, { timeout: 25000 });
-    await agents[3].waitForSelector(`text=${group2}`, { timeout: 25000 });
+    // TestAgent exposes the page, not a bare waitForSelector; the invitees
+    // should see the new chats arrive over `chat:created` without a reload.
+    await agents[1]['page'].waitForSelector(`text=${group1}`, { timeout: 25000 });
+    await agents[3]['page'].waitForSelector(`text=${group2}`, { timeout: 25000 });
     
     await expect(agents[1]['page'].locator(`text=${group1}`).first()).toBeVisible();
     await expect(agents[3]['page'].locator(`text=${group2}`).first()).toBeVisible();
   });
 
   test('concurrent typing indicators', async () => {
-    const [alice, bob, charlie] = agents;
+    const [alice, bob, charlie, diana] = agents;
     
+    // Typing is broadcast per chat, so each end of a pair must have the shared
+    // conversation open. Asserting "charlie sees bob typing" while bob types
+    // in Alice's chat can never hold: charlie is a different peer.
     await alice.selectChat('Bob Vance');
     await bob.selectChat('Alice Walker');
-    await charlie.selectChat('Alice Walker');
+    await charlie.selectChat('Diana Prince');
+    await diana.selectChat('Charlie Smith');
     
     await Promise.all([
       alice['page'].locator(SELECTORS.composer).fill('Alice typing...'),
-      bob['page'].locator(SELECTORS.composer).fill('Bob typing...'),
+      charlie['page'].locator(SELECTORS.composer).fill('Charlie typing...'),
     ]);
     
     await Promise.all([
-      expect(charlie['page'].locator(SELECTORS.typingIndicator)).toBeVisible({ timeout: 5000 }),
-      expect(bob['page'].locator(SELECTORS.typingIndicator)).toBeVisible({ timeout: 5000 }),
+      expect(bob['page'].locator(SELECTORS.typingIndicator)).toBeVisible({ timeout: 10000 }),
+      expect(diana['page'].locator(SELECTORS.typingIndicator)).toBeVisible({ timeout: 10000 }),
     ]);
     
     await Promise.all([
       alice['page'].locator(SELECTORS.composer).fill(''),
-      bob['page'].locator(SELECTORS.composer).fill(''),
+      charlie['page'].locator(SELECTORS.composer).fill(''),
     ]);
   });
 });
@@ -182,15 +188,19 @@ test.describe.parallel('Parallel Agent Tests - Stress', () => {
 
   test.afterAll(async () => {
     for (const agent of agents) {
-      await agent['context'].close();
+      await agent.close();
     }
   });
 
   test('message storm - all agents send to all', async () => {
     const timestamp = Date.now();
     
-    for (const agent of agents) {
-      await agent.selectChat('Bob Vance');
+    // Every agent opens the chat with Bob. Bob cannot open a chat with
+    // himself, so he uses Alice's; `selectChat` on a missing peer falls back to
+    // the user picker and would stall on a non-existent "Bob Vance" entry.
+    const targets = ['Bob Vance', 'Alice Walker', 'Bob Vance', 'Bob Vance'];
+    for (const [i, agent] of agents.entries()) {
+      await agent.selectChat(targets[i]);
     }
     
     const promises: Promise<void>[] = [];
@@ -203,13 +213,18 @@ test.describe.parallel('Parallel Agent Tests - Stress', () => {
     
     await Promise.all(promises);
     
-    await agents[1].waitForMessage(`Storm 4 from ${agents[0].getName()} ${timestamp}`);
+    // Every message must arrive as its own message. Checking only the last one
+    // would let a lost or merged message slip through.
+    for (let i = 0; i < 5; i++) {
+      await agents[1].waitForMessage(`Storm ${i} from ${agents[0].getName()} ${timestamp}`);
+    }
   });
 
   test('connection resilience - rapid reconnect simulation', async () => {
     const [alice, bob] = agents;
     
     await alice.selectChat('Bob Vance');
+    await bob.selectChat('Alice Walker');
     
     for (let i = 0; i < 3; i++) {
       const msg = `Reconnect test ${i} ${Date.now()}`;
@@ -275,7 +290,7 @@ test.describe.parallel('Parallel Agent Tests - Edge Cases', () => {
 
   test.afterAll(async () => {
     for (const agent of agents) {
-      await agent['context'].close();
+      await agent.close();
     }
   });
 

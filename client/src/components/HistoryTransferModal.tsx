@@ -352,7 +352,13 @@ export const HistoryTransferModal: React.FC<HistoryTransferModalProps> = ({ onCl
       try {
         // Get identity keys
         const sourceIdentityKey = await SignalClientService.getLocalIdentityKey(currentUser!.id, currentDeviceId);
-        const destIdentityKey = await SignalClientService.getPeerIdentityKey(currentUser!.id, currentDeviceId, destUser?.id || '', 1);
+        // The destination may have several installations linked; the transfer
+        // key has to be derived with the identity key of the installation that
+        // is actually taking the transfer.
+        const destDeviceId = await SignalClientService.resolvePeerDeviceForLink(destUser?.id || '');
+        const destIdentityKey = destDeviceId
+          ? await SignalClientService.getPeerIdentityKey(currentUser!.id, currentDeviceId, destUser?.id || '', destDeviceId)
+          : null;
         
         if (!sourceEphemeralPubKey || !destEphemeralPubKey || !sourceIdentityKey || !destIdentityKey) {
           throw new Error('Missing keys for key derivation');

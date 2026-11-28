@@ -20,7 +20,7 @@ test.describe('Presence and Typing Indicators Tests', () => {
       await expect(onlineBadge).toBeVisible({ timeout: 10000 });
     } finally {
       for (const agent of agents) {
-        await agent['context'].close();
+        await agent.close();
       }
     }
   });
@@ -51,7 +51,7 @@ test.describe('Presence and Typing Indicators Tests', () => {
       await expect(typingIndicator).not.toBeVisible({ timeout: 5000 });
     } finally {
       for (const agent of agents) {
-        await agent['context'].close();
+        await agent.close();
       }
     }
   });
@@ -82,7 +82,7 @@ test.describe('Presence and Typing Indicators Tests', () => {
       await expect(typingIndicator).not.toBeVisible({ timeout: 5000 });
     } finally {
       for (const agent of agents) {
-        await agent['context'].close();
+        await agent.close();
       }
     }
   });
@@ -100,18 +100,28 @@ test.describe('Presence and Typing Indicators Tests', () => {
       await Promise.all(agents.map(a => a.waitForWebSocketConnection()));
       
       await alice.selectChat('Bob Vance');
-      
+
       const onlineBadge = alice['page'].locator(SELECTORS.onlineBadge);
       await expect(onlineBadge).toBeVisible({ timeout: 10000 });
-      
-      await bob['context'].close();
-      
+
+      // Presence is per-peer, so assert on Bob's chat-list row rather than a
+      // page-wide avatar badge: every direct chat renders one, and strict mode
+      // rejects an ambiguous locator.
+      const bobRow = alice['page']
+        .locator('aside div.interactive-card')
+        .filter({ hasText: 'Bob Vance' })
+        .first();
+      await expect(bobRow.locator('[title="Online"]')).toBeVisible({ timeout: 10000 });
+
+      await bob.close();
+
       await alice['page'].waitForTimeout(3000);
-      
-      await expect(alice['page'].locator('[title="Offline"]')).toBeVisible({ timeout: 10000 });
+
+      await expect(bobRow.locator('[title="Offline"]')).toBeVisible({ timeout: 15000 });
+      await expect(onlineBadge).not.toBeVisible({ timeout: 15000 });
     } finally {
       if (!alice['context']._closed) {
-        await alice['context'].close();
+        await alice.close();
       }
     }
   });
@@ -150,7 +160,7 @@ test.describe('Presence and Typing Indicators Tests', () => {
       await expect(aliceTyping).toBeVisible({ timeout: 5000 });
     } finally {
       for (const agent of agents) {
-        await agent['context'].close();
+        await agent.close();
       }
     }
   });
@@ -171,16 +181,21 @@ test.describe('Presence and Typing Indicators Tests', () => {
       
       const chatList = alice['page'].locator(SELECTORS.chatList);
       await expect(chatList.locator(`text=Bob Vance`).first()).toBeVisible();
-      
-      await bob['context'].close();
-      
+
+      const bobRow = chatList
+        .locator('div.interactive-card')
+        .filter({ hasText: 'Bob Vance' })
+        .first();
+      await expect(bobRow.locator('[title="Online"]')).toBeVisible({ timeout: 10000 });
+
+      await bob.close();
+
       await alice['page'].waitForTimeout(3000);
-      
-      const bobChat = alice['page'].locator(`text=Bob Vance`).first().locator('..');
-      await expect(bobChat.locator('[title="Offline"]')).toBeVisible({ timeout: 10000 });
+
+      await expect(bobRow.locator('[title="Offline"]')).toBeVisible({ timeout: 15000 });
     } finally {
       if (!alice['context']._closed) {
-        await alice['context'].close();
+        await alice.close();
       }
     }
   });

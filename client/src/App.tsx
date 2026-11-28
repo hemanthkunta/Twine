@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
     Heart,
     Shield,
@@ -22,12 +22,14 @@ import {
 } from './types/index';
 import { enablePush } from './services/push';
 import { ApiService } from './services/api';
+import { DeviceService } from './services/device';
 import { wsClient } from './services/ws';
 import { sounds } from './services/sound';
 import { NotificationPrefs } from './services/notificationPrefs';
 import { offlineStorage } from './services/storage';
 import { CryptoService } from './services/crypto';
 import { E2EEService } from './services/e2ee';
+import { SignalClientService } from './services/signalClient';
 import { meshService } from './services/mesh';
 import { GroupE2EEService } from './services/e2eeGroup.service';
 import { disappearingService, DisappearingTimer } from './services/disappearing.service';
@@ -124,6 +126,39 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
 
     const activeChatRef = useRef<string | null>(null);
     activeChatRef.current = activeChatId;
+
+    /**
+     * Resolve the Signal device id of this installation.
+     *
+     * Every browser profile of an account is a separate Signal device: the
+     * device id is part of the address that key material, sessions and
+     * prekeys live under. Two profiles sharing one id would overwrite each
+     * other's signed prekey and one-time prekey pool in the directory, and
+     * every peer that had already handshaked with the first installation
+     * would fail to decrypt with an opaque `OperationError`.
+     *
+     * The server allocates the id; this installation recognises itself with a
+     * stable install id so a reload keeps its id — and therefore the
+     * sessions its peers hold.
+     */
+    const resolveDeviceId = useCallback(async (userId: string): Promise<number | null> => {
+        try {
+            const deviceId = await DeviceService.ensureDevice(userId);
+            DeviceService.setCurrentDeviceId(deviceId);
+            setCurrentDeviceId(deviceId);
+            return deviceId;
+        } catch (err) {
+            // No fallback id: a fabricated id (the historic default of 1) makes
+            // this installation look for an envelope that was never addressed
+            // to it, and the message that carries it cannot be recovered —
+            // Signal message keys are single-use. The WebSocket layer
+            // resolves the id itself and retries, so the session still comes
+            // up; it is the sealed history that has to wait for the real id.
+            console.warn('Could not resolve the E2EE device id', err);
+            return null;
+        }
+    }, []);
+
     // The other participant in the open chat. E2EE derives its conversation key
     // from this user's public key, so the history loader needs it too — and it
     // must not become an effect dependency (that would refetch on every chat
@@ -177,19 +212,19 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
                 const token = ApiService.getToken();
                 if (token) {
                     ApiService.getMe()
-                        .then((meRes) => {
+                        .then(async (meRes) => {
+                            const deviceId = await resolveDeviceId(meRes.user.id);
                             setCurrentUser(meRes.user);
-                            E2EEService.ensureIdentityPublished(meRes.user.id, currentDeviceId);
-                            wsClient.connect();
+                            wsClient.connect(meRes.user.id, deviceId);
                         })
 .catch(async () => {
                         const refreshed = await ApiService.refreshSession();
                         if (refreshed) {
                             try {
                                 const meRes = await ApiService.getMe();
+                                const deviceId = await resolveDeviceId(meRes.user.id);
                                 setCurrentUser(meRes.user);
-                                E2EEService.ensureIdentityPublished(meRes.user.id, currentDeviceId);
-                                wsClient.connect();
+                                wsClient.connect(meRes.user.id, deviceId);
                                 return;
                             } catch {}
                         }
@@ -208,9 +243,9 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
                 if (refreshed) {
                     try {
                         const meRes = await ApiService.getMe();
+                        const deviceId = await resolveDeviceId(meRes.user.id);
                         setCurrentUser(meRes.user);
-                        E2EEService.ensureIdentityPublished(meRes.user.id, currentDeviceId);
-                        wsClient.connect();
+                        wsClient.connect(meRes.user.id, deviceId);
                         return;
                     } catch {}
                 }
@@ -294,13 +329,15 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
         // modal tore down and re-ran this whole body — re-fetching the demo user
         // directory and re-issuing /auth/me on every toggle, and re-subscribing
         // to mesh packets.
-    }, []);
+    }, [resolveDeviceId]);
 
     // Escape closes modals in priority order; PrintScreen raises the warning.
     // Ref-backed, so the window listener is registered exactly once.
     useGlobalKeydown((e) => {
         if (e.key === 'Escape') {
-            if (showLoRaBridgeModal) {
+            if (forwardingMessage) {
+                setForwardingMessage(null);
+            } else if (showLoRaBridgeModal) {
                 setShowLoRaBridgeModal(false);
                 setShowMeshRadarModal(true);
             } else if (showMultiDeviceModal) {
@@ -364,6 +401,13 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
             // otherwise show a blank preview. Open each direct chat's last
             // message; anything still sealed falls back to a placeholder rather
             // than an empty line.
+            //
+            // Group keys are deliberately NOT provisioned here. This loop runs on
+            // every login and every `chat:created`/message refresh, once per chat;
+            // for a user in 100 groups it would fire hundreds of member/sender-key
+            // requests each time, drain the API rate-limit bucket, and make
+            // unrelated actions fail with 429. The conversation pane provisions
+            // keys for the chat actually being read.
             if (currentUser) {
                 await Promise.all(
                     res.chats.map(async (chat) => {
@@ -374,7 +418,8 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
                             currentUser.id,
                             currentDeviceId,
                             chat.peer_user?.id ?? null,
-                            chat
+                            chat,
+                            { provisionGroupKeys: false }
                         );
                         if (!last.content_text) {
                             last.content_text = 'Encrypted message';
@@ -413,6 +458,14 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
 
         const openChat = activeChatObjRef.current;
 
+        // The Signal device id of *this* installation.
+        //
+        // The id the server confirmed is authoritative: the envelope of every
+        // sealed message is addressed to it, so a wrong id makes the whole
+        // history unreadable. The React state is only a fallback for the
+        // (unlikely) case where the id has not been resolved yet.
+        const deviceId = DeviceService.getResolvedDeviceId(currentUser.id) ?? currentDeviceId;
+
         // Group E2EE: publish this device's sender key and ingest every peer's
         // chain *before* history is opened. A group message whose sender chain has
         // not arrived yet cannot be decrypted, so without this the pane would fill
@@ -442,7 +495,7 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
                 await E2EEService.decryptAll(
                     localMsgs,
                     currentUser.id,
-                    currentDeviceId,
+                    deviceId,
                     activeChatPeerRef.current,
                     openChat
                 );
@@ -467,7 +520,7 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
                 await E2EEService.decryptAll(
                     loadedMessages,
                     currentUser.id,
-                    currentDeviceId,
+                    deviceId,
                     activeChatPeerRef.current,
                     openChat
                 );
@@ -501,14 +554,48 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
                     console.warn('Failed to mark chat as read:', readErr);
                 }
 
-                // Preserve local QUEUED or pending optimistic messages that haven't landed yet
+                // Merge the snapshot with state instead of replacing it.
+                //
+                // The fetch is a snapshot from a moment ago: anything that arrived
+                // over the WebSocket while it was in flight is missing from it, and
+                // blindly replacing the list silently deleted those messages (and
+                // the optimistic ones) from the pane.
                 setMessages((prev) => {
-                    const pending = prev.filter(
-                        (m) => m.id.startsWith('temp_') || m.status === 'QUEUED'
-                    );
+                    // A response that lands after the user switched chats must not
+                    // overwrite the newly-opened chat.
+                    if (activeChatRef.current !== activeChatId) return prev;
+
                     const loadedIds = new Set(loadedMessages.map((m) => m.id));
-                    const pendingNotLoaded = pending.filter((m) => !loadedIds.has(m.id));
-                    return [...loadedMessages, ...pendingNotLoaded];
+                    const newestLoaded = loadedMessages.reduce(
+                        (max, m) => (m.created_at > max ? m.created_at : max),
+                        ''
+                    );
+                    // A page fetched from the server is always sealed: never let it
+                    // overwrite plaintext this session already recovered for the
+                    // same message.
+                    const isPlaceholder = (text?: string) =>
+                        !text || /^\[(Encrypted|Unable|Untrusted|No envelope)/.test(text);
+                    const knownIds = new Set(prev.map((m) => m.id));
+                    const merged = loadedMessages.map((m) => {
+                        if (!knownIds.has(m.id)) return m;
+                        const existing = prev.find((p) => p.id === m.id)!;
+                        return isPlaceholder(m.content_text) && !isPlaceholder(existing.content_text)
+                            ? { ...m, content_text: existing.content_text }
+                            : m;
+                    });
+                    const keep = prev.filter((m) => {
+                        if (loadedIds.has(m.id)) return false;
+                        if (m.chat_id && m.chat_id !== activeChatId) return false;
+                        // Optimistic / queued sends still awaiting an ACK.
+                        if (m.id.startsWith('temp_') || m.status === 'QUEUED') return true;
+                        // Received after the snapshot was taken, so it cannot be in it.
+                        return m.created_at > newestLoaded;
+                    });
+                    return [...merged, ...keep].sort((a, b) =>
+                        a.created_at === b.created_at
+                            ? a.id.localeCompare(b.id)
+                            : a.created_at.localeCompare(b.created_at)
+                    );
                 });
 
                 // Persist the final state locally.
@@ -523,7 +610,7 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
                 console.warn('Network offline or fetch error, using local messages:', err);
                 setTransportMode('MESH');
             });
-    }, [activeChatId, currentUser]);
+    }, [activeChatId, currentUser, currentDeviceId]);
 
     // 4. Setup WebSocket Event Subscriptions
     // Extracted to hooks/useRealtimeSubscriptions so the realtime layer stands on
@@ -748,13 +835,13 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
             console.error('Failed to clear offline storage on switch', e);
         }
         const res = await ApiService.demoLogin(userId);
-        setCurrentUser(res.user);
-        setCurrentDeviceId(1); // Reset to default device on switch
         // New identity: drop cached peer keys and in-memory key material first.
+        SignalClientService.invalidatePeerDevices();
         E2EEService.reset();
         CryptoService.reset();
-        E2EEService.ensureIdentityPublished(res.user.id, 1);
-        wsClient.connect();
+        const deviceId = await resolveDeviceId(res.user.id);
+        setCurrentUser(res.user);
+        wsClient.connect(res.user.id, deviceId);
     };
 
     const handleLogout = async () => {
@@ -1206,12 +1293,11 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
             {/* Modals */}
             {showAuthModal && (
                 <AuthModal
-                    onSuccess={(user) => {
-                        setCurrentUser(user);
-                        setCurrentDeviceId(1);
+                    onSuccess={async (user) => {
                         setShowAuthModal(false);
-                        E2EEService.ensureIdentityPublished(user.id, 1);
-                        wsClient.connect();
+                        const deviceId = await resolveDeviceId(user.id);
+                        setCurrentUser(user);
+                        wsClient.connect(user.id, deviceId);
 
                         if ('Notification' in window && Notification.permission === 'granted') {
                             enablePush(false).catch(console.warn);
@@ -1335,7 +1421,6 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
                 <ForwardMessageModal
                     message={forwardingMessage}
                     userId={currentUser!.id}
-                    deviceId={currentDeviceId}
                     chats={chats}
                     currentChatId={activeChat?.id}
                     onClose={() => setForwardingMessage(null)}

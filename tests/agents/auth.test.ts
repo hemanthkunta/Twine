@@ -37,7 +37,7 @@ test.describe('Authentication Flow Tests', () => {
         await agent.login(user.username);
         await expect(page.locator(SELECTORS.chatList)).toBeVisible();
       } finally {
-        await context.close();
+        await agent.close();
       }
     }
   });

@@ -28,7 +28,7 @@ test.describe('Direct Messaging Tests', () => {
       await expect(bob['page'].locator(`text=${message}`).first()).toBeVisible();
     } finally {
       for (const agent of agents) {
-        await agent['context'].close();
+        await agent.close();
       }
     }
   });
@@ -46,6 +46,10 @@ test.describe('Direct Messaging Tests', () => {
       await alice.waitForWebSocketConnection();
       await bob.waitForWebSocketConnection();
       
+      // Both sides must open the conversation: a delivered message updates the
+      // chat-list preview, but only renders as a bubble in the open chat. Alice
+      // otherwise stays on the default Saved Notes view and no .msg-bubble exists.
+      await alice.selectChat('Bob Vance');
       await bob.selectChat('Alice Walker');
       
       const message = `Reply from Bob ${Date.now()}`;
@@ -58,7 +62,7 @@ test.describe('Direct Messaging Tests', () => {
       await expect(alice['page'].locator(`text=${message}`).first()).toBeVisible();
     } finally {
       for (const agent of agents) {
-        await agent['context'].close();
+        await agent.close();
       }
     }
   });
@@ -98,7 +102,7 @@ test.describe('Direct Messaging Tests', () => {
       expect(bobMessages).toBeGreaterThanOrEqual(5);
     } finally {
       for (const agent of agents) {
-        await agent['context'].close();
+        await agent.close();
       }
     }
   });
@@ -128,7 +132,7 @@ test.describe('Direct Messaging Tests', () => {
       await expect(alice['page'].locator(SELECTORS.statusTicks).first()).toBeVisible();
     } finally {
       for (const agent of agents) {
-        await agent['context'].close();
+        await agent.close();
       }
     }
   });
@@ -170,7 +174,7 @@ test.describe('Direct Messaging Tests', () => {
       await expect(diana['page'].locator(`text=${msg2}`).first()).toBeVisible();
     } finally {
       for (const agent of agents) {
-        await agent['context'].close();
+        await agent.close();
       }
     }
   });

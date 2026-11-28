@@ -24,6 +24,29 @@ interface HistoryTransferRecord {
   updatedAt: string;
 }
 
+/**
+ * A body that could not be opened is rendered as a bracketed placeholder.
+ *
+ * The E2EE layer uses the same pattern; it is repeated here because the local
+ * cache is the last line of defence for a decrypted body.
+ */
+const PLACEHOLDER_BODY = /^\[(Encrypted|Unable|Untrusted|No envelope)/;
+
+function isPlaceholderBody(text: unknown): boolean {
+  return typeof text !== 'string' || text.length === 0 || PLACEHOLDER_BODY.test(text);
+}
+
+/**
+ * A write that joins an existing transaction.
+ *
+ * The decrypted body and the ratchet that spends its key have to become
+ * durable *together*: a page that dies between the two writes would leave a
+ * ratchet that moved past a message whose body was never stored — and a
+ * Signal message key is single-use, so that body could never be read again.
+ * One IndexedDB transaction gives the pair all-or-nothing semantics.
+ */
+export type DurableWrite = (txn: IDBTransaction) => void;
+
 class OfflineStorageService {
   private dbPromise: Promise<IDBDatabase> | null = null;
 
@@ -138,14 +161,110 @@ class OfflineStorageService {
   }
 
   // --- Message Persistence ---
+  /**
+   * Write one message into the local cache without losing a decrypted body.
+   *
+   * A message that could not be opened carries a placeholder ("[Unable to
+   * decrypt this message]", "[No envelope for this device]", ...). Writing
+   * such a placeholder over a record that already holds the real body
+   * destroys the only durable copy of it: Signal message keys are single-use,
+   * so the body cannot be recovered by trying again — the record has to keep
+   * what it already knows.
+   *
+   * The read is done in the request callback rather than with `await`, so the
+   * transaction stays alive across the two operations.
+   */
+  private writeMessage(store: IDBObjectStore, message: Message): void {
+    if (!isPlaceholderBody(message.content_text)) {
+      // A real body always wins: it is newer than whatever is stored.
+      store.put(message);
+      return;
+    }
+
+    const keepExisting = (existing: Message | undefined) => {
+      if (existing && !isPlaceholderBody(existing.content_text)) {
+        store.put({ ...message, content_text: existing.content_text });
+        return true;
+      }
+      return false;
+    };
+
+    // Same id: the usual case.
+    const req = store.get(message.id);
+    req.onsuccess = () => {
+      if (keepExisting(req.result as Message | undefined)) return;
+
+      // Different id, same ciphertext: a message can reach the cache under
+      // two ids (the server's and the temporary one of a queued send). The
+      // body recovered for one of them belongs to the other as well.
+      if (!message.ciphertext_payload || !message.chat_id) {
+        store.put(message);
+        return;
+      }
+      const index = store.index('chat_id');
+      const byChat = index.getAll(message.chat_id);
+      byChat.onsuccess = () => {
+        const rows = (byChat.result || []) as Message[];
+        const twin = rows.find(
+          (row) =>
+            row.id !== message.id &&
+            row.sender_id === message.sender_id &&
+            row.ciphertext_payload === message.ciphertext_payload
+        );
+        if (!keepExisting(twin)) store.put(message);
+      };
+      byChat.onerror = () => store.put(message);
+    };
+    req.onerror = () => store.put(message);
+  }
+
   async saveMessageLocally(message: Message): Promise<void> {
     const db = await this.getDB();
     return new Promise((resolve, reject) => {
       const tx = db.transaction('messages', 'readwrite');
       const store = tx.objectStore('messages');
-      store.put(message);
+      this.writeMessage(store, message);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
+    });
+  }
+
+  /**
+   * Write one message into a transaction that is already open.
+   *
+   * Used by the E2EE layer to store a decrypted body in the *same* transaction
+   * that advances the ratchet, so the body and the key that unlocked it become
+   * durable together.
+   */
+  writeMessageInTransaction(txn: IDBTransaction, message: Message): void {
+    this.writeMessage(txn.objectStore('messages'), message);
+  }
+
+  /**
+   * Run several writes in one transaction.
+   *
+   * Either every write lands or none does — a torn write would leave the
+   * client in a state it cannot recover from (see `DurableWrite`).
+   */
+  async commitTogether(storeNames: string[], work: DurableWrite): Promise<void> {
+    const db = await this.getDB();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(storeNames, 'readwrite');
+      try {
+        work(tx);
+      } catch (err) {
+        try {
+          tx.abort();
+        } catch {
+          // The transaction may already be finished; the rejection below is
+          // what matters.
+        }
+        reject(err);
+        return;
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error ?? new Error('Transaction aborted'));
     });
   }
 
@@ -171,7 +290,7 @@ class OfflineStorageService {
     return new Promise((resolve, reject) => {
       const tx = db.transaction('messages', 'readwrite');
       const store = tx.objectStore('messages');
-      messages.forEach((m) => store.put(m));
+      messages.forEach((m) => this.writeMessage(store, m));
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });

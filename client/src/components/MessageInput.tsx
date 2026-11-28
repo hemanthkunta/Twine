@@ -75,7 +75,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     const [isUploading, setIsUploading] = useState(false);
 
     const typingTimeoutRef = useRef<any>(null);
-    const inputRef = useRef<HTMLInputElement | null>(null);
+    const inputRef = useRef<HTMLTextAreaElement | null>(null);
     const fileInputRef = useRef<HTMLInputElement | null>(null);
 
     useEffect(() => {
@@ -85,8 +85,33 @@ export const MessageInput: React.FC<MessageInputProps> = ({
         inputRef.current?.focus();
     }, [chatId, replyToMessage, editingMessage]);
 
-    const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-        setText(e.target.value);
+    // Grow the composer with its content, up to a cap, and shrink back again.
+    // A textarea is required for this: a single-line <input> silently drops
+    // line breaks, so a multi-line message could never be composed at all.
+    useEffect(() => {
+        const el = inputRef.current;
+        if (!el) return;
+        el.style.height = 'auto';
+        el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+    }, [text]);
+
+    const handleInputChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+        const value = e.target.value;
+        setText(value);
+
+        // An emptied composer means "I stopped typing" — and it has to be
+        // announced immediately. Announcing typing here and stopping only when
+        // the idle timer expires re-arms the peer's indicator for another two
+        // seconds (and for its full six-second expiry if the stop frame is
+        // lost), so the peer keeps showing "typing" after the text is gone.
+        if (!value.trim()) {
+            if (typingTimeoutRef.current) {
+                clearTimeout(typingTimeoutRef.current);
+                typingTimeoutRef.current = null;
+            }
+            onTyping(false);
+            return;
+        }
 
         onTyping(true);
         if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
@@ -111,7 +136,8 @@ export const MessageInput: React.FC<MessageInputProps> = ({
         setShowAttachMenu(false);
     };
 
-    const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+        // Enter sends; Shift+Enter inserts a line break.
         if (e.key === 'Enter' && !e.shiftKey) {
             e.preventDefault();
             handleSend();
@@ -401,9 +427,9 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                         </button>
 
                         {/* Input box */}
-                        <input
+                        <textarea
                             ref={inputRef}
-                            type="text"
+                            rows={1}
                             value={text}
                             onChange={handleInputChange}
                             onKeyDown={handleKeyDown}
@@ -414,7 +440,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                                       ? 'Uploading media...'
                                       : 'Write a message... (type @ai to query bot)'
                             }
-                            className="flex-1 px-3 py-2 bg-transparent text-white text-sm placeholder-[#5e6d7d] focus:outline-none"
+                            className="flex-1 px-3 py-2 bg-transparent text-white text-sm placeholder-[#5e6d7d] focus:outline-none resize-none max-h-40 overflow-y-auto"
                         />
 
                         {/* Action button */}

@@ -68,10 +68,14 @@ test.describe('E2EE Incognito Browser Context Tests', () => {
     await alice.startDirectChat('Bob Vance');
     await alicePage.waitForSelector(SELECTORS.composer, { timeout: 15000 });
 
-    // Wait for Bob's chat list to update
+    // Wait for Bob's chat list to update. Scope to a single row: repeated test
+    // runs can leave several Alice chats in the list, and a bare `text=`
+    // locator matches all of them (strict mode violation).
     await bobPage.waitForTimeout(3000);
     const bobChatList = bobPage.locator(SELECTORS.chatList);
-    await expect(bobChatList.locator('text=Alice Walker')).toBeVisible({ timeout: 15000 });
+    await expect(
+      bobChatList.locator('div.cursor-pointer').getByText('Alice Walker', { exact: true }).first()
+    ).toBeVisible({ timeout: 15000 });
 
     // Bob selects the chat with Alice
     await bob.selectChat('Alice Walker');
@@ -183,29 +187,38 @@ test.describe('E2EE Incognito Browser Context Tests', () => {
       await charlie.login('charlie');
       await expect(charliePage.locator(SELECTORS.chatList)).toBeVisible({ timeout: 45000 });
 
-      // Alice forwards a message to Charlie
+      // Alice sends the message we will forward, in the current (Bob) conversation.
       const forwardMessage = `Forward test ${Date.now()}`;
       await alice.sendMessage(forwardMessage);
       await alice.waitForMessage(forwardMessage);
 
-      // Alice forwards the message to Charlie
-      // Find the message and click forward
+      // The forward picker only lists chats that already exist, so make sure Alice
+      // has a direct chat with Charlie before opening it. Creating it switches the
+      // active chat, so come back to Bob's conversation afterwards.
+      await alice.selectChat('Charlie Smith');
+      await alice.selectChat('Bob Vance');
+      await alice.waitForMessage(forwardMessage, 30000);
+
+      // Find the message and open its hover toolbar
       const messageBubble = alicePage.locator(`${SELECTORS.messageBubble}:has-text("${forwardMessage}")`).first();
       await messageBubble.hover();
-      
-      // Click the forward button (usually appears on hover or via context menu)
-      await alicePage.locator('button[title*="Forward"], button:has-text("Forward")').first().click({ timeout: 10000 });
-      
-      // Select Charlie from the forward dialog - try multiple possible selectors
-      await expect(alicePage.locator('text=Forward Message')).toBeVisible({ timeout: 10000 });
-      
-      // Try to find and click Charlie in the forward dialog
-      const charlieOption = alicePage.locator('text=Charlie Smith, text=charlie, [role="option"]:has-text("Charlie"), .contact-item:has-text("Charlie")').first();
+      await alicePage.locator(`${SELECTORS.messageBubble}:has-text("${forwardMessage}")`)
+        .locator('xpath=ancestor::div[contains(@class,"group")][1]')
+        .locator('button[title="Forward"]').first()
+        .click({ timeout: 10000 });
+
+      // Wait for the forward modal (scoped so the message toolbar cannot match)
+      const forwardModal = alicePage
+        .locator('div.fixed.inset-0.z-50')
+        .filter({ has: alicePage.getByRole('heading', { name: 'Forward message' }) })
+        .first();
+      await expect(forwardModal).toBeVisible({ timeout: 10000 });
+
+      // Select Charlie from the picker, then confirm the forward
+      const charlieOption = forwardModal.locator('button').filter({ hasText: 'Charlie Smith' }).first();
       await charlieOption.waitFor({ state: 'visible', timeout: 10000 });
       await charlieOption.click({ timeout: 10000 });
-      
-      // Click forward/send button
-      await alicePage.locator('button:has-text("Forward"), button:has-text("Send"), button[type="submit"]').first().click({ timeout: 10000 });
+      await forwardModal.getByRole('button', { name: /^Forward/ }).click({ timeout: 10000 });
 
       // Wait for Charlie to receive the forwarded message
       await charliePage.waitForTimeout(5000);
@@ -279,6 +292,10 @@ test.describe('E2EE Incognito Browser Context Tests', () => {
   });
 
   test('Handle modal dialogs properly during E2EE flow', async () => {
+    // Safety numbers are a per-direct-chat feature; the previous test left the
+    // group conversation active, whose header has no verify button.
+    await alice.selectChat('Bob Vance');
+
     // Test safety number modal can be opened/closed multiple times
     for (let i = 0; i < 3; i++) {
       await alicePage.click('header >> button[title="Verify Safety Number & QR Code"]');
@@ -299,14 +316,22 @@ test.describe('E2EE Incognito Browser Context Tests', () => {
 
     const messageBubble = alicePage.locator(`${SELECTORS.messageBubble}:has-text("${forwardTestMsg}")`).first();
     await messageBubble.hover();
-    await alicePage.locator('button[title*="Forward"], button:has-text("Forward")').first().click({ timeout: 10000 });
-    
+    await alicePage
+      .locator(`${SELECTORS.messageBubble}:has-text("${forwardTestMsg}")`)
+      .locator('xpath=ancestor::div[contains(@class,"group")][1]')
+      .locator('button[title="Forward"]').first()
+      .click({ timeout: 10000 });
+
     // Forward modal should appear
-    await expect(alicePage.locator('text=Forward Message')).toBeVisible({ timeout: 10000 });
-    
+    const forwardModal = alicePage
+      .locator('div.fixed.inset-0.z-50')
+      .filter({ has: alicePage.getByRole('heading', { name: 'Forward message' }) })
+      .first();
+    await expect(forwardModal).toBeVisible({ timeout: 10000 });
+
     // Close forward modal with Escape
     await alicePage.keyboard.press('Escape');
-    await expect(alicePage.locator('text=Forward Message')).not.toBeVisible({ timeout: 5000 });
+    await expect(forwardModal).not.toBeVisible({ timeout: 5000 });
   });
 
   test('E2EE persists after page reload', async () => {

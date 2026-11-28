@@ -7,6 +7,7 @@ import { meshService } from '../services/mesh';
 import { disappearingService } from '../services/disappearing.service';
 import { ApiService } from '../services/api';
 import { E2EEService } from '../services/e2ee';
+import { DeviceService } from '../services/device';
 
 export interface ActiveCallState {
     peer: UserSummary;
@@ -86,13 +87,24 @@ export function useRealtimeSubscriptions({
                 // sender's chain if the distribution arrived after this
                 // message did.
                 const chat = chatsRef.current.find((c) => c.id === chat_id) ?? null;
-                await E2EEService.decryptIncoming(
-                    message,
-                    currentUserIdRef.current ?? '',
-                    1, // default deviceId
-                    null,
-                    chat
-                );
+                try {
+                    await E2EEService.decryptIncoming(
+                        message,
+                        currentUserIdRef.current ?? '',
+                        DeviceService.getCurrentDeviceId(),
+                        null,
+                        chat
+                    );
+                } catch (err) {
+                    // A body that cannot be opened must not stop the message from
+                    // being cached, rendered and acknowledged; the bubble carries a
+                    // placeholder instead.
+                    console.warn(
+                        '[Realtime] failed to open incoming message:',
+                        message.id,
+                        (err as Error)?.message ?? String(err)
+                    );
+                }
 
                 // Per-chat notify mode + global mentions-only toggle decide
                 // whether this message makes a sound; the resolved per-chat /
@@ -423,6 +435,13 @@ export function useRealtimeSubscriptions({
         };
         const unsubAuth = wsClient.on('auth:ack', unsubAuthAck);
 
+        // L. Chat Created (this user was added to a group/channel by someone
+        //    else). The server only persists membership, so without this the
+        //    chat would stay invisible until the next full reload.
+        const unsubChatCreated = wsClient.on('chat:created', () => {
+            refreshChatsRef.current();
+        });
+
         return () => {
             unsubNewMsg();
             unsubMsgAck();
@@ -439,6 +458,7 @@ export function useRealtimeSubscriptions({
             unsubCall();
             unsubCallEnded();
             unsubAuth();
+            unsubChatCreated();
         };
     }, [
         enabled,

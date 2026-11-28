@@ -1,7 +1,8 @@
 import { ApiService } from './api';
 import { CryptoService } from './crypto';
+import { DeviceService } from './device';
 import { GroupE2EEService } from './e2eeGroup.service';
-import { SignalClientService } from './signalClient';
+import { PeerDeviceGoneError, SignalClientService } from './signalClient';
 import { SignalProtocolAddress } from 'libsignal-protocol-typescript';
 import { SignalProtocolStore } from './signalStore';
 import { offlineStorage } from './storage';
@@ -22,16 +23,64 @@ export class PeerKeysNotPublishedError extends Error {
  * Orchestrates E2EE on top of Signal Protocol (key material, ratchet) and the
  * `/keys` directory (public key distribution).
  *
- * Two mechanisms, chosen by chat type:
- *  - **Direct** — Signal Protocol Double Ratchet per device pair. Keys never leave client.
- *    See {@link SignalClientService}.
- *  - **Group** — per-sender ratchets, distributed as sealed copies.
- *    See {@link GroupE2EEService}.
+ * ## E2EE is Opt-In — Not Enabled by Default
+ *
+ * **This is a critical security design decision:** E2EE is NOT enabled by default
+ * for all chats. Users must explicitly opt in to end-to-end encryption by:
+ *
+ * 1. **Publishing their pre-key bundle** (happens automatically on first login)
+ * 2. **Verifying Safety Numbers** with each peer (the "Verify Safety Number" flow)
+ *
+ * Without explicit safety number verification, the client operates in
+ * **Trust-On-First-Use (TOFU)** mode, which protects against passive eavesdropping
+ * but NOT against active man-in-the-middle attacks by a malicious server.
+ *
+ * ### The "Verify Safety Number" Flow
+ *
+ * To achieve full E2EE security (protection against active MITM):
+ * 1. Both users open each other's profile / chat settings
+ * 2. Navigate to "Encryption" or "Verify Safety Number"
+ * 3. Compare the 12-group safety number (60 digits) via QR code scan or manual comparison
+ * 4. Both users tap "Mark as Verified" — this sets the peer device as explicitly trusted
+ *
+ * Until safety numbers are verified, the client will:
+ * - Accept the first identity key it sees (TOFU)
+ * - Accept a *changed* key for an unverified pin, logging the rotation — a pin
+ *   learned from a stale directory read must not block the chat forever
+ * - **Refuse** any key change once the peer has been explicitly verified
+ * - Show "[Untrusted identity — message not decrypted]" when a sender's key
+ *   clashes with a verified pin; re-verifying the safety number clears it
+ *
+ * ### Why Opt-In?
+ *
+ * - **Usability**: Mandatory verification breaks the "it just works" experience
+ * - **Key rotation**: Legitimate key changes (new device, reinstall) require re-verification
+ * - **User agency**: Users choose their threat model (casual vs. high-security)
+ *
+ * ### Direct Chats (Signal Double Ratchet)
+ *
+ * - Signal Protocol Double Ratchet per device pair. Keys never leave client.
+ * - See {@link SignalClientService}.
+ * - Forward secrecy + post-compromise security
+ * - Requires safety number verification for active MITM protection
+ *
+ * ### Group Chats (Sender Keys)
+ *
+ * - Per-sender ratchets, distributed as sealed copies.
+ * - See {@link GroupE2EEService}.
+ * - Forward secrecy within a chain; no post-compromise security
+ * - **Server-substitution risk**: See SECURITY WARNING in e2eeGroup.service.ts
+ *
+ * ### Fallback Behavior
  *
  * Messages that cannot be sealed are sent in the clear rather than failing, so a
  * peer who has never signed in (and therefore published no key) can still be
  * messaged. That fallback is why the UI must not blanket-claim encryption for
  * every message; it is described per message instead.
+ *
+ * The `sealForChat` method returns `'__PLAINTEXT__'` sentinel when a chat cannot
+ * be sealed, and the caller sends plaintext. The UI shows per-message encryption
+ * status (encrypted vs. unencrypted badges).
  */
 
 // Store scheduled tasks for cleanup on logout
@@ -52,13 +101,62 @@ interface QueuedMessage {
 
 const pendingKeyQueue = new Map<string, QueuedMessage[]>();
 
+/**
+ * A body that could not be opened is rendered as a bracketed placeholder. The
+ * pattern tells an opened body apart from a placeholder.
+ */
+const PLACEHOLDER_PATTERN = /^\[(Encrypted|Unable|Untrusted|No envelope)/;
+
+function isPlaintext(text: string | null | undefined): boolean {
+    return typeof text === 'string' && text.length > 0 && !PLACEHOLDER_PATTERN.test(text);
+}
+
 export class E2EEService {
+    /**
+     * In-flight opens, keyed by user + device + message id + payload.
+     *
+     * Opening a sealed message is **not** idempotent: the Signal session
+     * consumes the message key and the group sender chain advances, so a
+     * second open of the same message fails ("Message key not found. The
+     * counter was repeated") and the message is shown as a placeholder even
+     * though it was decrypted successfully a moment earlier.
+     *
+     * The same message is opened from several places at once — the chat-list
+     * preview, the conversation pane (local cache *and* server history, in
+     * parallel), the realtime handler, the forward picker — so the open has to
+     * be single-flight across *all* of them. The in-flight map used to be split
+     * by "preview" vs "provision", which let exactly those two paths run the
+     * Signal decrypt concurrently and lose the race.
+     */
     private static opening = new Map<string, Promise<string>>();
+    /**
+     * In-flight group-key provisioning, keyed like `opening`.
+     *
+     * Provisioning fetches the members' published sender chains and retries
+     * the open, so it is single-flight per message too: two callers retrying
+     * at once would open the same message twice, and the second open fails
+     * because the sender chain already advanced past it.
+     */
+    private static provisioning = new Map<string, Promise<string | null>>();
+    /**
+     * Plaintext already recovered in this session, keyed the same way as
+     * `opening`. Signal message keys are single-use, and the same message
+     * legitimately arrives twice — once over the WebSocket, then again inside
+     * the history page (or in a chat-list preview). Replaying the ratchet for
+     * the second copy fails ("invalid request to extend chain after it was
+     * already closed") and used to replace good text with a placeholder, so
+     * the first successful open is remembered here.
+     */
+    private static opened = new Map<string, string>();
     private static publishing = new Map<string, Promise<string>>();
     /** Drop cached lookups (logout / account switch). */
     static reset(): void {
         SignalClientService.reset();
+        DeviceService.reset();
         this.publishing.clear();
+        this.opened.clear();
+        this.opening.clear();
+        this.provisioning.clear();
         CryptoService.reset();
         // Clean up scheduled tasks
         for (const [, tasks] of scheduledTasks) {
@@ -74,8 +172,16 @@ export class E2EEService {
      * Also schedules signed pre-key rotation (every 7 days) and pre-key replenishment (when < 20 remain).
      */
     static async ensureIdentityPublished(userId: string, deviceId: number): Promise<string> {
+        // The device id belongs to *this installation* and is allocated by the
+        // server. Resolving it here means every caller (the realtime socket,
+        // the sign-in flow) publishes under the same id — the id is part of
+        // the Signal address, so a stale one would address the wrong key
+        // material.
+        const resolved = await DeviceService.ensureDevice(userId);
+        const targetDeviceId = resolved > 0 ? resolved : deviceId;
+
         // SignalClientService handles its own identity key generation and publishing
-        const key = `${userId}:${deviceId}`;
+        const key = `${userId}:${targetDeviceId}`;
         let pending = this.publishing.get(key);
         if (!pending) {
             pending = (async () => {
@@ -84,17 +190,17 @@ export class E2EEService {
 
                 // 2. Generate signed pre-key with signature and 100+ one-time pre-keys
                 // 3. Build and publish pre-key bundle via ApiService
-                await SignalClientService.publishPreKeyBundle(userId, deviceId, { preKeyCount: 100 });
+                await SignalClientService.publishPreKeyBundle(userId, targetDeviceId, { preKeyCount: 100 });
 
                 // 4. Also publish the legacy public key for compatibility
                 const { publicKeyBase64: publicKey } = await CryptoService.initIdentityKey(userId);
                 await ApiService.publishPublicKey(publicKey);
 
                 // 5. Schedule signed pre-key rotation (every 7 days)
-                const rotationCleanup = SignalClientService.scheduleSignedPreKeyRotation(userId, deviceId);
+                const rotationCleanup = SignalClientService.scheduleSignedPreKeyRotation(userId, targetDeviceId);
 
                 // 6. Schedule pre-key replenishment when < 20 remain (check every hour)
-                const replenishCleanup = SignalClientService.schedulePreKeyReplenishment(userId, deviceId, 20, 100);
+                const replenishCleanup = SignalClientService.schedulePreKeyReplenishment(userId, targetDeviceId, 20, 100);
 
                 // Store cleanup functions for later
                 scheduledTasks.set(key, { rotationCleanup, replenishCleanup });
@@ -102,7 +208,7 @@ export class E2EEService {
                 // Dispatch event to notify UI that pre-key bundle is published
                 if (typeof window !== 'undefined') {
                     window.dispatchEvent(new CustomEvent('e2ee:preKeyBundlePublished', {
-                        detail: { userId, deviceId }
+                        detail: { userId, deviceId: targetDeviceId }
                     }));
                 }
 
@@ -187,39 +293,64 @@ export class E2EEService {
             throw new Error('Cannot send message to self');
         }
 
-        // Get peer's registered devices
-        const peerDevices = await SignalClientService.listDevices(chat!.peer_user!.id);
-        const activePeerDevices = peerDevices.filter(d => !d.isRevoked);
-        
+        // Get peer's registered devices.
+        //
+        // A seal is produced once per recipient device, so the fan-out has to
+        // stay bounded. The devices that are live right now are the ones that
+        // can actually open the message; when none of them is, the most
+        // recently seen device is used, so a message sent while the recipient
+        // is briefly offline is still readable when they come back.
+        //
+        // The list is read fresh: it carries live presence, and a cached
+        // snapshot can name a device that is gone while the one the recipient
+        // is using is missing from it. A message sealed to the wrong device
+        // cannot be recovered by the recipient.
+        const peerDevices = await SignalClientService.listDevices(chat!.peer_user!.id, { forceRefresh: true });
+        const activePeerDevices = SignalClientService.selectSealTargets(peerDevices);
+
         if (activePeerDevices.length === 0) {
             throw new Error('Peer has no active devices');
         }
 
-        // Check if peer's identity keys are trusted before sending
-        // This prevents sending to a peer whose identity key has changed
-        // without explicit user verification
+        // Adopt the identity key the directory publishes *now* before sealing.
+        // Without this, a pin learned from an earlier, stale read (for example
+        // while decrypting history on login) would wedge the conversation until
+        // the user re-verified by hand.
         const store = SignalProtocolStore.getInstance(myUserId, myDeviceId);
-        
-        // Verify trust for all peer devices
+
+        // Verify trust for all peer devices.
+        //
+        // The unit of trust is the *device link*, not the account, so one
+        // installation that cannot be trusted must not block delivery to the
+        // peer's other installations: it is skipped with a loud warning
+        // instead. The send still fails closed — if no device survives the
+        // check, the message is not sent at all.
+        const trustedDevices: typeof activePeerDevices = [];
         for (const peerDevice of activePeerDevices) {
-          const remoteIdentityKey = await SignalClientService.getRemoteIdentityKey(myUserId, peerId, peerDevice.deviceId);
+          let remoteIdentityKey: ArrayBuffer | null = null;
+          try {
+            remoteIdentityKey = peerDevice.identityKey
+                ? SignalClientService.decodeIdentityKey(peerDevice.identityKey)
+                : await SignalClientService.getRemoteIdentityKey(myUserId, peerId, peerDevice.deviceId);
+          } catch (err: any) {
+            console.warn(`[E2EE] could not read the identity key of peer device ${peerDevice.deviceId}: ${err?.message ?? err}`);
+            continue;
+          }
           if (!remoteIdentityKey) {
-              throw new Error(`Peer identity key not available for device ${peerDevice.deviceId}`);
+              console.warn(`[E2EE] peer device ${peerDevice.deviceId} has no readable identity key — sealing for the remaining devices`);
+              continue;
           }
 
-          const isTrusted = await store.isTrustedIdentity(
-              `${peerId}:${peerDevice.deviceId}`,
-              remoteIdentityKey,
-              1 // direction: 1 = sending
-          );
-
-          if (!isTrusted) {
-              // Check if user has explicitly verified this peer device
-              const isVerified = await store.isPeerVerified(peerId, peerDevice.deviceId);
-              if (!isVerified) {
-                  throw new Error(`Peer device ${peerDevice.deviceId} identity not verified. Please verify the safety number before sending messages.`);
-              }
+          const accepted = await store.acceptPublishedIdentity(peerId, peerDevice.deviceId, remoteIdentityKey);
+          if (!accepted) {
+              console.warn(`[E2EE] peer device ${peerDevice.deviceId} changed identity after verification — sealing for the remaining devices. Re-verify that safety number to include it again.`);
+              continue;
           }
+          trustedDevices.push(peerDevice);
+        }
+
+        if (trustedDevices.length === 0) {
+            throw new Error('No trusted device available for this peer');
         }
 
         // Outgoing seals always use Signal Protocol: the Double Ratchet provides
@@ -227,17 +358,47 @@ export class E2EEService {
         // silently produce envelopes the peer can never open, so we ensure the
         // session is established and the key is fresh.
         try {
-            // Establish sessions for all peer devices if needed (first contact)
-            for (const peerDevice of activePeerDevices) {
-                await SignalClientService.ensureSession(myUserId, myDeviceId, peerId, peerDevice.deviceId);
+            // Establish sessions for all peer devices if needed (first contact).
+            // A device that has been dropped in the meantime is skipped: it can
+            // no longer open anything, and waiting for its key material would
+            // wedge the send.
+            const sealTargets: typeof activePeerDevices = [];
+            for (const peerDevice of trustedDevices) {
+                try {
+                    await SignalClientService.ensureSession(myUserId, myDeviceId, peerId, peerDevice.deviceId);
+                    sealTargets.push(peerDevice);
+                } catch (err: any) {
+                    if (err instanceof PeerDeviceGoneError) {
+                        console.warn(`[E2EE] peer device ${peerDevice.deviceId} is gone — sealing for the remaining devices`);
+                        SignalClientService.invalidatePeerDevices(peerId);
+                        continue;
+                    }
+                    throw err;
+                }
+            }
+
+            if (sealTargets.length === 0) {
+                throw new Error('Peer has no reachable devices');
             }
 
             // Encrypt for each peer device separately
             const envelopes: Array<{deviceId: number; envelope: string}> = [];
-            for (const peerDevice of activePeerDevices) {
+            for (const peerDevice of sealTargets) {
                 const remoteAddress = new SignalProtocolAddress(peerId, peerDevice.deviceId);
-                const envelope = await SignalClientService.encrypt(myUserId, myDeviceId, remoteAddress, text);
-                envelopes.push({ deviceId: peerDevice.deviceId, envelope });
+                try {
+                    const envelope = await SignalClientService.encrypt(myUserId, myDeviceId, remoteAddress, text);
+                    envelopes.push({ deviceId: peerDevice.deviceId, envelope });
+                } catch (err: any) {
+                    // A device whose session cannot be established must not cost
+                    // the message its other recipients. The envelope is simply
+                    // missing for that device; it stays readable on the others.
+                    if (err instanceof PeerKeysNotPublishedError) throw err;
+                    console.warn(`[E2EE] could not seal for peer device ${peerDevice.deviceId}: ${err?.message ?? err}`);
+                }
+            }
+
+            if (envelopes.length === 0) {
+                throw new Error('Peer has no reachable devices');
             }
 
             // Return multi-device envelope
@@ -278,30 +439,149 @@ export class E2EEService {
      */
     static async decryptIncoming(
         message: Message, myUserId: string, myDeviceId: number,
-        peerUserId?: string | null, chat?: Chat | null
+        peerUserId?: string | null, chat?: Chat | null,
+        options?: { provisionGroupKeys?: boolean }
     ): Promise<void> {
         if (!message.ciphertext_payload || message.content_text) return;
-        const key = `${myUserId}:${myDeviceId}:${message.id}:${message.ciphertext_payload}`;
-        let pending = this.opening.get(key);
+
+        // The device id is part of the Signal address: the envelope is looked
+        // up by it, and so is the session that opens it. A caller that passes
+        // a stale id — the default of 1, or the id of a previously signed-in
+        // account — therefore looks for an envelope that was never addressed
+        // to this installation and reports "no envelope for this device".
+        // The id the server confirmed for this account is authoritative.
+        const resolvedDeviceId = DeviceService.getResolvedDeviceId(myUserId);
+        if (resolvedDeviceId && resolvedDeviceId !== myDeviceId) {
+            console.warn(
+                `[E2EE] device id mismatch for ${myUserId}: using ${resolvedDeviceId} instead of ${myDeviceId}`
+            );
+            myDeviceId = resolvedDeviceId;
+        }
+
+        const mayProvision = options?.provisionGroupKeys !== false;
+        const cacheKey = `${myUserId}:${myDeviceId}:${message.id}:${message.ciphertext_payload}`;
+
+        const known = this.opened.get(cacheKey);
+        if (known) {
+            message.content_text = known;
+            return;
+        }
+
+        // Phase 1 — open the message. Shared by every caller, because opening
+        // advances ratchet state and a second open of the same message fails.
+        let pending = this.opening.get(cacheKey);
+        if (!pending) {
+            pending = this.openMessage(
+                message, myUserId, myDeviceId, cacheKey, peerUserId
+            ).finally(() => this.opening.delete(cacheKey));
+            this.opening.set(cacheKey, pending);
+        }
+        let opened = await pending;
+
+        // Phase 2 — only the conversation pane may fetch missing group keys and
+        // retry. The retry is safe because phase 1 failed *without* consuming
+        // any key, and it is single-flight for the same reason phase 1 is.
+        if (
+            mayProvision &&
+            !isPlaintext(opened) &&
+            chat &&
+            CryptoService.isGroupEnvelope(message.ciphertext_payload)
+        ) {
+            opened = await this.provisionGroupMessage(message, myUserId, chat, cacheKey);
+        }
+
+        message.content_text = opened;
+    }
+
+    /**
+     * Open one message and remember the result.
+     *
+     * Never throws: a body that cannot be opened keeps its placeholder, and
+     * every caller waiting on the same message sees the same outcome.
+     */
+    private static async openMessage(
+        message: Message, myUserId: string, myDeviceId: number,
+        cacheKey: string, peerUserId?: string | null
+    ): Promise<string> {
+        try {
+            await this.decryptIncomingOnce(message, myUserId, myDeviceId, peerUserId);
+        } catch (err: any) {
+            console.warn(
+                '[E2EE] failed to open message:',
+                message.id,
+                err?.message ?? String(err)
+            );
+            message.content_text = '[Unable to decrypt this message]';
+        }
+
+        const opened = message.content_text ?? '[Encrypted message]';
+        if (isPlaintext(opened)) {
+            // Cap the cache: this is a per-session convenience, not a store.
+            if (this.opened.size > 5000) this.opened.clear();
+            this.opened.set(cacheKey, opened);
+            try {
+                await offlineStorage.saveMessageLocally(message);
+            } catch {
+                // A local-cache write failure must not lose the plaintext.
+            }
+        }
+        return opened;
+    }
+
+    /**
+     * Fetch the members' published sender chains and retry the open.
+     *
+     * Only the conversation pane does this — the chat-list preview deliberately
+     * stays local, because provisioning every group on every refresh drains
+     * the API rate-limit bucket.
+     */
+    private static async provisionGroupMessage(
+        message: Message, myUserId: string, chat: Chat, cacheKey: string
+    ): Promise<string> {
+        let pending = this.provisioning.get(cacheKey);
         if (!pending) {
             pending = (async () => {
-                await this.decryptIncomingOnce(message, myUserId, myDeviceId, peerUserId, chat);
-                if (message.content_text && !/^\[(Encrypted|Unable|Untrusted|No envelope)/.test(message.content_text)) {
-                    await offlineStorage.saveMessageLocally(message);
+                try {
+                    return await GroupE2EEService.openGroupMessageWithRetry(
+                        message.ciphertext_payload!,
+                        chat,
+                        myUserId,
+                        // The body and the group chain that spends this
+                        // message's key become durable together.
+                        async (body) => {
+                            message.content_text = body;
+                            return (txn: IDBTransaction) =>
+                                offlineStorage.writeMessageInTransaction(txn, message);
+                        }
+                    );
+                } catch {
+                    return null;
                 }
-                return message.content_text;
-            })().finally(() => this.opening.delete(key));
-            this.opening.set(key, pending);
+            })().finally(() => this.provisioning.delete(cacheKey));
+            this.provisioning.set(cacheKey, pending);
         }
-        message.content_text = await pending;
+
+        const plain = await pending;
+        if (!plain) {
+            return message.content_text ?? '[Encrypted message — key unavailable]';
+        }
+
+        message.content_text = plain;
+        if (this.opened.size > 5000) this.opened.clear();
+        this.opened.set(cacheKey, plain);
+        try {
+            await offlineStorage.saveMessageLocally(message);
+        } catch {
+            // A local-cache write failure must not lose the plaintext.
+        }
+        return plain;
     }
 
     private static async decryptIncomingOnce(
         message: Message,
         myUserId: string,
         myDeviceId: number,
-        peerUserId?: string | null,
-        chat?: Chat | null
+        peerUserId?: string | null
     ): Promise<void> {
         const payload = message.ciphertext_payload;
         if (!payload || message.content_text) return;
@@ -309,27 +589,22 @@ export class E2EEService {
         // Group messages carry their own sender and ratchet iteration, so they take
         // a different path and never touch the peer-key lookup below.
         if (CryptoService.isGroupEnvelope(payload)) {
-            let plain = await GroupE2EEService.decryptGroupMessage(
+            // No key provisioning here: the open is shared by every caller, and
+            // only the conversation pane may fetch the members' published chains
+            // (and retry) — see `provisionGroupMessage`.
+            const plain = await GroupE2EEService.decryptGroupMessage(
                 payload,
                 message.chat_id,
-                myUserId
-            );
-
-            if (plain === null && chat) {
-                // Usual cause: the sender's chain reached the server after this
-                // message did, so we have not ingested it yet. Fetch, then retry once.
-                try {
-                    await GroupE2EEService.ensureKeysForChat(chat, myUserId);
-                    plain = await GroupE2EEService.decryptGroupMessage(
-                        payload,
-                        message.chat_id,
-                        myUserId
-                    );
-                } catch {
-                    // Fall through to the placeholder below.
+                myUserId,
+                // The body and the group chain that spends this message's key
+                // become durable together — the message key is single-use as
+                // well.
+                async (body) => {
+                    message.content_text = body;
+                    return (txn: IDBTransaction) =>
+                        offlineStorage.writeMessageInTransaction(txn, message);
                 }
-            }
-
+            );
             message.content_text = plain ?? '[Encrypted message — key unavailable]';
             return;
         }
@@ -392,22 +667,47 @@ export class E2EEService {
                 return;
             }
 
+            // Adopt the directory's current key for this sender before
+            // decrypting, so libsignal's own check (which sees the key inside
+            // the envelope) passes for live traffic. Ciphertext sealed under a
+            // previous identity key stays unreadable, which is expected.
             const store = SignalProtocolStore.getInstance(myUserId, myDeviceId);
-            const isTrusted = await store.isTrustedIdentity(
-                `${keyOwnerId}:${senderDeviceId}`,
-                remoteIdentityKey,
-                0 // direction: 0 = receiving
-            );
+            const accepted = await store.acceptPublishedIdentity(keyOwnerId, senderDeviceId, remoteIdentityKey);
 
-            if (!isTrusted) {
-                message.content_text = '[Untrusted identity — message not decrypted]';
+            if (!accepted) {
+                // Only reachable for a peer whose safety number was explicitly
+                // verified and whose key has since changed. Re-verifying adopts
+                // the new key and clears this.
+                message.content_text = '[Untrusted identity — re-verify the safety number]';
                 return;
             }
 
-            message.content_text = await SignalClientService.decrypt(myUserId, myDeviceId, remoteAddress, currentPayload);
-        } catch {
-            // Stale session, tampered ciphertext, or rotated identity key.
-            // Older messages become unopenable on rotation (documented v1 trade-off).
+            message.content_text = await SignalClientService.decrypt(
+                myUserId,
+                myDeviceId,
+                remoteAddress,
+                currentPayload,
+                // The body and the ratchet that spends this message's key
+                // become durable *together*. Otherwise a page that dies in
+                // between leaves a ratchet that moved past a message whose
+                // body was never stored — and a Signal message key is
+                // single-use, so that body could never be read again.
+                async (plaintext) => {
+                    message.content_text = plaintext;
+                    return (txn: IDBTransaction) =>
+                        offlineStorage.writeMessageInTransaction(txn, message);
+                }
+            );
+        } catch (err) {
+            // Stale session, tampered ciphertext, or a peer whose Signal identity
+            // key no longer matches this device's session state. Ciphertext from
+            // before a rotation is unrecoverable (documented v1 trade-off).
+            console.warn(
+                '[E2EE] direct decrypt failed:',
+                message.id,
+                (err as any)?.name ?? 'Error',
+                (err as any)?.message ?? String(err)
+            );
             message.content_text = '[Unable to decrypt this message]';
         }
     }

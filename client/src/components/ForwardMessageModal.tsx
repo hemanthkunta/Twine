@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { X, Forward, Search, EyeOff } from 'lucide-react';
 import { Chat, Message } from '../types/index';
 import { E2EEService } from '../services/e2ee';
+import { DeviceService } from '../services/device';
 import { offlineStorage } from '../services/storage';
 import { ApiService } from '../services/api';
 import { UserAvatar } from './UserAvatar';
@@ -9,7 +10,6 @@ import { UserAvatar } from './UserAvatar';
 interface ForwardMessageModalProps {
     message: Message;
     userId: string;
-    deviceId: number;
     chats: Chat[];
     /** Chat the message currently lives in — pre-checked by default. */
     currentChatId?: string;
@@ -20,7 +20,6 @@ interface ForwardMessageModalProps {
 export const ForwardMessageModal: React.FC<ForwardMessageModalProps> = ({
     message,
     userId,
-    deviceId,
     chats,
     currentChatId,
     onClose,
@@ -56,6 +55,7 @@ export const ForwardMessageModal: React.FC<ForwardMessageModalProps> = ({
         setSending(true);
         setError(null);
         try {
+            const deviceId = DeviceService.getCurrentDeviceId();
             const source = { ...message };
             await E2EEService.decryptIncoming(source, userId, deviceId,
                 chats.find(c => c.id === source.chat_id)?.peer_user?.id,

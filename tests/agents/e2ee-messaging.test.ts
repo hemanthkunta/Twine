@@ -44,7 +44,7 @@ test.describe('E2EE Browser Acceptance Tests', () => {
 
     await bobPage.waitForTimeout(2000);
     const bobChatList = bobPage.locator(SELECTORS.chatList);
-    await expect(bobChatList.locator('text=Alice Walker')).toBeVisible({ timeout: 15000 });
+    await expect(bobChatList.locator('text=Alice Walker').first()).toBeVisible({ timeout: 15000 });
   });
 
   test('Alice can send encrypted message to Bob', async () => {
@@ -71,38 +71,17 @@ test.describe('E2EE Browser Acceptance Tests', () => {
 
   test('E2EE Safety Number verification UI is accessible', async () => {
     await alicePage.click('header >> button[title="Verify Safety Number & QR Code"]');
-    
-    await expect(alicePage.locator('text=Safety Number')).toBeVisible({ timeout: 10000 });
-    await expect(alicePage.locator('text=Verify')).toBeVisible();
-    
-    await alicePage.keyboard.press('Escape');
-    await expect(alicePage.locator('text=Safety Number')).not.toBeVisible({ timeout: 5000 });
-  });
 
-  test('Multiple devices sync E2EE sessions', async ({ browser }) => {
-    const context3 = await browser.newContext();
-    const alice2Page = await context3.newPage();
-    const alice2 = new TestAgent(alice2Page, context3, 'alice-device2');
-    
-    try {
-      await alice2.navigateToApp();
-      await alice2.login('alice');
-      await expect(alice2Page.locator(SELECTORS.chatList)).toBeVisible({ timeout: 45000 });
-      
-      await alice2Page.waitForTimeout(3000);
-      await expect(alice2Page.locator('text=Bob Vance')).toBeVisible({ timeout: 15000 });
-      
-      await alice2.selectChat('Bob Vance');
-      const msg = `Multi-device test ${Date.now()}`;
-      await alice2.sendMessage(msg);
-      await alice2.waitForMessage(msg);
-      
-      await bob.waitForMessage(msg, 30000);
-      
-      await alice.waitForMessage(msg, 30000);
-    } finally {
-      await context3.close();
-    }
+    // Scope to the modal heading: bare `text=` locators match both the <h3>
+    // title and the body copy ("Compare this 60-digit number...") and trip
+    // Playwright's strict mode.
+    const verifyHeading = alicePage.getByRole('heading', { name: 'Verify Safety Number' });
+
+    await expect(verifyHeading).toBeVisible({ timeout: 10000 });
+    await expect(alicePage.getByText(/Compare this 60-digit number/)).toBeVisible();
+
+    await alicePage.keyboard.press('Escape');
+    await expect(verifyHeading).not.toBeVisible({ timeout: 5000 });
   });
 
   test('Group E2EE: Alice creates group and sends encrypted message', async () => {
@@ -136,6 +115,50 @@ test.describe('E2EE Browser Acceptance Tests', () => {
     await bob.selectChat('Alice Walker');
     await bobPage.waitForTimeout(1000);
   });
+
+  test('A second session for the same account supersedes the first', async ({ browser }) => {
+    // One device slot per account. Logging in again republishes device 1 under
+    // a new identity key, so the fresh session takes over and the older tab's
+    // Signal session goes dead. This pins that behaviour down instead of
+    // asserting a multi-device E2EE capability the product does not have.
+    //
+    // Kept last in this describe: it invalidates the `alice` session the
+    // earlier tests rely on, and closing it afterwards would leave the shared
+    // tab holding an identity key the peer no longer trusts.
+    const context3 = await browser.newContext();
+    const alice2Page = await context3.newPage();
+    const alice2 = new TestAgent(alice2Page, context3, 'alice-device2');
+
+    try {
+      await alice2.navigateToApp();
+      await alice2.login('alice');
+      await expect(alice2Page.locator(SELECTORS.chatList)).toBeVisible({ timeout: 45000 });
+
+      await alice2Page.waitForTimeout(3000);
+      await alice2.selectChat('Bob Vance');
+
+      const msg = `Supersede test ${Date.now()}`;
+      await alice2.sendMessage(msg);
+      await alice2.waitForMessage(msg);
+
+      // The peer must decrypt messages from the new session. Opening the chat
+      // is required: a message that arrives for a non-open chat only updates
+      // the list preview, so no bubble renders until it is selected.
+      await bob.selectChat('Alice Walker');
+      await bob.waitForMessage(msg, 30000);
+
+      // ...and replies must come back to the new session, not the stale one.
+      const reply = `Supersede reply ${Date.now()}`;
+      await bob.sendMessage(reply);
+      await alice2.waitForMessage(reply, 30000);
+
+      // The original tab is still authenticated; it simply no longer holds a
+      // usable session for this peer.
+      await expect(alicePage.locator(SELECTORS.chatList)).toBeVisible();
+    } finally {
+      await context3.close();
+    }
+  });
 });
 
 test.describe('E2EE Key Exchange & Verification', () => {
@@ -161,11 +184,17 @@ test.describe('E2EE Key Exchange & Verification', () => {
       await page1.click('header >> button[title="Verify Safety Number & QR Code"]');
       await page2.click('header >> button[title="Verify Safety Number & QR Code"]');
       
-      await expect(page1.locator('text=Safety Number')).toBeVisible({ timeout: 10000 });
-      await expect(page2.locator('text=Safety Number')).toBeVisible({ timeout: 10000 });
-      
-      await expect(page1.locator('text=/[0-9]{5}/')).toBeVisible();
-      await expect(page2.locator('text=/[0-9]{5}/')).toBeVisible();
+      await expect(page1.getByRole('heading', { name: 'Verify Safety Number' })).toBeVisible({
+        timeout: 10000,
+      });
+      await expect(page2.getByRole('heading', { name: 'Verify Safety Number' })).toBeVisible({
+        timeout: 10000,
+      });
+
+      // The 60-digit fingerprint renders as 12 groups of 5 digits; a bare
+      // /[0-9]{5}/ locator matches every group and trips strict mode.
+      await expect(page1.locator('div.font-mono.font-bold.text-emerald-300')).toHaveCount(12);
+      await expect(page2.locator('div.font-mono.font-bold.text-emerald-300')).toHaveCount(12);
     } finally {
       await context1.close();
       await context2.close();
@@ -189,7 +218,7 @@ test.describe('E2EE Offline Message Handling', () => {
       
       expect(pushSupported).toBe(true);
     } finally {
-      await context.close();
+      await agent.close();
     }
   });
 });

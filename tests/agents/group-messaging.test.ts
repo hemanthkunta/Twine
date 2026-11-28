@@ -22,14 +22,14 @@ test.describe('Group Messaging Tests', () => {
       
       await expect(alice['page'].locator(SELECTORS.composer)).toBeVisible();
       
-      await bob.waitForSelector(`text=${groupName}`, { timeout: 25000 });
+      await bob['page'].waitForSelector(`text=${groupName}`, { timeout: 25000 });
       await expect(bob['page'].locator(`text=${groupName}`).first()).toBeVisible();
       
-      await charlie.waitForSelector(`text=${groupName}`, { timeout: 25000 });
+      await charlie['page'].waitForSelector(`text=${groupName}`, { timeout: 25000 });
       await expect(charlie['page'].locator(`text=${groupName}`).first()).toBeVisible();
     } finally {
       for (const agent of agents) {
-        await agent['context'].close();
+        await agent.close();
       }
     }
   });
@@ -66,7 +66,7 @@ test.describe('Group Messaging Tests', () => {
       await expect(charlie['page'].locator(`text=${message}`).first()).toBeVisible();
     } finally {
       for (const agent of agents) {
-        await agent['context'].close();
+        await agent.close();
       }
     }
   });
@@ -104,7 +104,7 @@ test.describe('Group Messaging Tests', () => {
       await expect(charlie['page'].locator(`text=${reply}`).first()).toBeVisible();
     } finally {
       for (const agent of agents) {
-        await agent['context'].close();
+        await agent.close();
       }
     }
   });
@@ -135,14 +135,14 @@ test.describe('Group Messaging Tests', () => {
         charlie.sendMessage(`Group 2 message ${Date.now()}`),
       ]);
       
-      await bob.waitForSelector(`text=${group1}`, { timeout: 25000 });
-      await diana.waitForSelector(`text=${group2}`, { timeout: 25000 });
+      await bob['page'].waitForSelector(`text=${group1}`, { timeout: 25000 });
+      await diana['page'].waitForSelector(`text=${group2}`, { timeout: 25000 });
       
       await expect(bob['page'].locator(`text=${group1}`).first()).toBeVisible();
       await expect(diana['page'].locator(`text=${group2}`).first()).toBeVisible();
     } finally {
       for (const agent of agents) {
-        await agent['context'].close();
+        await agent.close();
       }
     }
   });
@@ -177,7 +177,7 @@ test.describe('Group Messaging Tests', () => {
       await expect(alice['page'].locator(SELECTORS.statusTicks).first()).toBeVisible();
     } finally {
       for (const agent of agents) {
-        await agent['context'].close();
+        await agent.close();
       }
     }
   });

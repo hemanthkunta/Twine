@@ -95,7 +95,6 @@ export const MessageArea: React.FC<MessageAreaProps> = ({
     onOpenThread,
 }) => {
     const bottomRef = useRef<HTMLDivElement | null>(null);
-    const [hoveredMessageId, setHoveredMessageId] = useState<string | null>(null);
     const [activeAudioId, setActiveAudioId] = useState<string | null>(null);
     const [playbackSpeed, setPlaybackSpeed] = useState<number>(1);
     const [audioProgress, setAudioProgress] = useState<Record<string, number>>({});
@@ -582,7 +581,6 @@ export const MessageArea: React.FC<MessageAreaProps> = ({
 
                                 {group.items.map((msg) => {
                                     const isOut = msg.sender_id === currentUser.id;
-                                    const isHovered = hoveredMessageId === msg.id;
                                     const isSystem = msg.type === 'SYSTEM';
 
                                     if (isSystem) {
@@ -601,17 +599,14 @@ export const MessageArea: React.FC<MessageAreaProps> = ({
                                     return (
                                         <div
                                             key={msg.id}
-                                            onMouseEnter={() => setHoveredMessageId(msg.id)}
-                                            onMouseLeave={() => setHoveredMessageId(null)}
                                             className={`flex flex-col ${isOut ? 'items-end' : 'items-start'} message-pop group relative my-1`}
                                         >
-                                            {/* Floating Action Toolbar */}
-                                            {isHovered && (
-                                                <div
-                                                    className={`absolute -top-7 ${
-                                                        isOut ? 'right-1' : 'left-1'
-                                                    } z-30 flex items-center space-x-1 p-1 rounded-xl bg-[#1e2a38] border border-[rgba(255,255,255,0.12)] shadow-xl`}
-                                                >
+                                            {/* Floating Action Toolbar. Kept mounted and revealed with CSS so hovering never unmounts it: conditionally rendering it tore the button out from under the pointer (and out from under Playwright) whenever the message list re-rendered. */}
+                                            <div
+                                                className={`absolute -top-7 ${
+                                                    isOut ? 'right-1' : 'left-1'
+                                                } z-30 flex items-center space-x-1 p-1 rounded-xl bg-[#1e2a38] border border-[rgba(255,255,255,0.12)] shadow-xl opacity-0 pointer-events-none transition-opacity group-hover:opacity-100 group-hover:pointer-events-auto focus-within:opacity-100 focus-within:pointer-events-auto`}
+                                            >
                                                     {REACTION_EMOJIS.slice(0, 3).map((emoji) => (
                                                         <button
                                                             key={emoji}
@@ -683,7 +678,6 @@ export const MessageArea: React.FC<MessageAreaProps> = ({
                                                         </button>
                                                     )}
                                                 </div>
-                                            )}
 
                                             {/* Speech Bubble */}
                                             <div
@@ -1037,7 +1031,10 @@ export const MessageArea: React.FC<MessageAreaProps> = ({
 
                                                 {/* Text Body with Clean Formatting */}
                                                 {msg.content_text && msg.type !== 'POLL' && (
-                                                    <div className="text-sm font-normal leading-relaxed break-words pr-14 pb-0.5">
+                                                    <div
+                                                        data-testid="message-text"
+                                                        className="text-sm font-normal leading-relaxed break-words pr-14 pb-0.5"
+                                                    >
                                                         {renderFormattedText(msg.content_text)}
                                                     </div>
                                                 )}
