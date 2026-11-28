@@ -1,5 +1,6 @@
 ﻿import { WsFrame } from '../types';
 import { isSessionGoneError } from './api';
+import { resolveWsUrl } from './endpoints';
 
 type MessageHandler = (frame: WsFrame) => void;
 
@@ -13,7 +14,27 @@ type MessageHandler = (frame: WsFrame) => void;
  */
 type TokenProvider = () => Promise<string>;
 
-const WS_BASE = process.env.EXPO_PUBLIC_WS_URL || 'ws://localhost:4000/ws';
+/**
+ * Describe a socket event for the log.
+ *
+ * A close event carries the code and the reason (`4001 Unauthorized` is
+ * the server's refusal of the handshake); an error event carries a message
+ * on some runtimes and the same code/reason on others. Whatever is there is
+ * printed — the token and the URL are never part of it.
+ */
+function describeSocketEvent(event: unknown): string {
+  if (!event || typeof event !== 'object') return 'unknown error';
+  const { code, reason, message } = event as {
+    code?: number;
+    reason?: string;
+    message?: string;
+  };
+  const parts: string[] = [];
+  if (typeof code === 'number') parts.push(`code=${code}`);
+  if (reason) parts.push(`reason=${reason}`);
+  if (message) parts.push(`message=${message}`);
+  return parts.length > 0 ? parts.join(' ') : 'unknown error';
+}
 
 class WebSocketService {
   private ws: WebSocket | null = null;
@@ -25,13 +46,31 @@ class WebSocketService {
   private seq: number = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectAttempts: number = 0;
+  /**
+   * Counts the "connection epochs" of this service.
+   *
+   * A reconnect has to ask the session for a fresh token first, and that
+   * await takes time. If the user signs out in the meantime, the reconnect
+   * must not wake up later and open a socket nobody owns — a live,
+   * authenticated socket that no one can close.
+   *
+   * `disconnect()` starts a new epoch. A reconnect remembers the epoch it
+   * was started in and gives up when the epoch has moved on.
+   */
+  private generation: number = 0;
   private isConnected: boolean = false;
   private onConnectCallbacks: (() => void)[] = [];
   private onDisconnectCallbacks: ((error?: string) => void)[] = [];
   private onSessionExpiredCallbacks: ((reason: Error) => void)[] = [];
   private tokenProvider: TokenProvider | null = null;
 
-  constructor(url: string) {
+  /**
+   * @param url The socket URL. It defaults to the shared endpoint
+   *   resolution, so the socket and the REST API cannot end up on
+   *   different hosts (on a phone, `localhost` is the phone itself) and an
+   *   explicitly configured `EXPO_PUBLIC_WS_URL` always wins.
+   */
+  constructor(url: string = resolveWsUrl()) {
     this.url = url;
   }
 
@@ -56,7 +95,20 @@ class WebSocketService {
     };
   }
 
+  /**
+   * Open a socket from scratch.
+   *
+   * This is the *manual* way in (a sign-in, a resume): the backoff starts
+   * over and anything the service had scheduled on its own is dropped —
+   * otherwise a pending automatic reconnect would open a second socket
+   * next to this one.
+   */
   connect(token: string, deviceId: string, e2eeDeviceId: number) {
+    this.generation++;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
     this.reconnectAttempts = 0;
     this.open(token, deviceId, e2eeDeviceId);
   }
@@ -72,7 +124,11 @@ class WebSocketService {
 
     this.ws.onopen = () => {
       this.isConnected = true;
-      this.reconnectAttempts = 0;
+      // The backoff is *not* reset here. An open socket only means that the
+      // TCP connection was accepted — the server can still refuse the
+      // handshake right afterwards (`4001 Unauthorized`), and a refused
+      // handshake must keep the delay growing instead of hammering the
+      // server with the shortest delay forever.
       // Send auth handshake (backend expects auth:handshake)
       this.send('auth:handshake', {
         token,
@@ -88,6 +144,14 @@ class WebSocketService {
     this.ws.onmessage = (event) => {
       try {
         const frame: WsFrame = JSON.parse(event.data);
+
+        // `auth:ack` is the server's proof that the handshake succeeded.
+        // Only then is the connection really usable, and only then may the
+        // backoff start over (the browser client does the same).
+        if (frame.type === 'auth:ack') {
+          this.reconnectAttempts = 0;
+        }
+
         const handlers = this.handlers.get(frame.type) || [];
         handlers.forEach((h) => h(frame));
 
@@ -101,17 +165,40 @@ class WebSocketService {
 
     this.ws.onclose = (event) => {
       this.isConnected = false;
-      this.onDisconnectCallbacks.forEach((cb) => cb('closed: ' + event.code));
+      // The close code is the diagnosis: `4001 Unauthorized` means the
+      // server refused the handshake (an expired or revoked token), any
+      // other code is a network problem. Without it a refused handshake is
+      // indistinguishable from a flaky network.
+      const detail = describeSocketEvent(event);
+      console.warn(`[WS] closed: ${detail}`);
+      this.onDisconnectCallbacks.forEach((cb) => cb(`closed: ${detail}`));
       this.scheduleReconnect();
     };
 
-    this.ws.onerror = () => {
-      console.warn('WebSocket error');
+    this.ws.onerror = (event) => {
+      // The error event carries the close code and the reason on some
+      // runtimes and only a message on others — print whatever is there so
+      // a refused handshake (`4001`) is visible in the log.
+      const detail = describeSocketEvent(event);
+      console.warn(`[WS] error${detail ? `: ${detail}` : ''}`);
       this.onDisconnectCallbacks.forEach((cb) => cb('error'));
     };
   }
 
+  /**
+   * Close the socket and stop reconnecting.
+   *
+   * This is also what a sign-out does, so it has to invalidate everything
+   * that is still running:
+   *
+   *  - the pending reconnect timer is cleared,
+   *  - the *generation* is bumped, so a reconnect that is already waiting
+   *    for a token gives up instead of opening a socket after the logout
+   *    (which would be a live, authenticated socket nobody owns),
+   *  - the token is dropped, so no later reconnect can reuse it.
+   */
   disconnect() {
+    this.generation++;
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     if (this.ws) {
       this.ws.onclose = null; // prevent reconnect
@@ -121,6 +208,7 @@ class WebSocketService {
     this.isConnected = false;
     this.reconnectTimer = null;
     this.reconnectAttempts = 0;
+    this.token = null;
   }
 
   send(type: string, payload: any = {}, correlation_id?: string) {
@@ -165,26 +253,31 @@ class WebSocketService {
   /**
    * The delay before the next reconnect attempt, in milliseconds.
    *
-   * The base delays are seconds — the browser client uses the same shape
-   * (`1000 * 1.5^attempts`, capped at 30 s). Returning the raw number would
-   * reconnect every 1–30 *milliseconds*, which hammers the server when the
-   * connection keeps failing.
+   * Browser parity: `1000 * 1.5^attempts`, capped at 30 s, plus a jitter of
+   * up to half a second. The two clients have to behave the same way — a
+   * phone and a laptop on the same flaky network should not hammer the
+   * server on different schedules.
+   *
+   * The delays are **seconds**: returning a raw number would reconnect every
+   * 1–30 *milliseconds*, which hammers the server when the connection keeps
+   * failing.
    */
-  private getJitteredDelay(): number {
-    const baseAttempts = [1, 2, 4, 8];
-    const cappedIndex = Math.min(this.reconnectAttempts, baseAttempts.length - 1);
-    const baseDelay = baseAttempts[cappedIndex] ?? 30;
-    const jitter = Math.random() * 0.5 * baseDelay; // ±50% jitter
-    return Math.min(baseDelay + jitter, 30) * 1000;
+  private getReconnectDelay(): number {
+    const exponent = Math.min(this.reconnectAttempts, 8);
+    return (
+      Math.min(30000, 1000 * Math.pow(1.5, exponent)) + Math.random() * 500
+    );
   }
 
   private scheduleReconnect() {
     if (this.reconnectTimer) return;
+    // The counter is raised **before** the delay is computed, so the first
+    // retry waits 1.5 s — the same sequence the browser client uses.
+    this.reconnectAttempts++;
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
-      this.reconnectAttempts++;
       void this.reconnect();
-    }, this.getJitteredDelay());
+    }, this.getReconnectDelay());
   }
 
   /**
@@ -194,15 +287,27 @@ class WebSocketService {
    * the handshake with `4001 Unauthorized` and every retry repeats it. If the
    * session cannot be renewed at all (it was revoked, or the refresh token
    * is gone), the client stops retrying and tells the app.
+   *
+   * The renewal is asynchronous, and the user can sign out while it is
+   * running. The generation captured here tells this reconnect whether it
+   * is still wanted: if the service was disconnected in the meantime, the
+   * reconnect gives up — it neither opens a socket nor reports an expired
+   * session (a deliberate logout must not look like a broken session).
    */
   private async reconnect() {
+    const generation = this.generation;
     let token = this.token;
 
     if (this.tokenProvider) {
       try {
         const fresh = await this.tokenProvider();
+        // The user may have disconnected while the token was renewed.
+        if (generation !== this.generation) return;
         if (fresh) token = fresh;
       } catch (err) {
+        // Same here: a logout during the renewal must not be reported as
+        // an expired session.
+        if (generation !== this.generation) return;
         const reason = err instanceof Error ? err : new Error(String(err));
         if (isSessionGoneError(reason)) {
           console.warn(
@@ -221,6 +326,7 @@ class WebSocketService {
       }
     }
 
+    if (generation !== this.generation) return;
     if (!token) return;
 
     // `open` (not `connect`): the backoff counter must survive a failed
