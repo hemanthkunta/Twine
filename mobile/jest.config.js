@@ -1,0 +1,43 @@
+/**
+ * Jest configuration for the mobile client.
+ *
+ * `jest-expo` is the preset Expo ships for SDK 57 — see the "Unit testing with
+ * Jest" guide in the versioned Expo docs
+ * (https://docs.expo.dev/versions/v57.0.0/). The suite exercises the
+ * platform-agnostic service layer, so the base preset is enough: no simulator,
+ * no device, no Detox build.
+ *
+ * The native modules are replaced by in-memory stand-ins that keep the real
+ * contracts (see `test/mocks/`), so the Signal store behaves on the test
+ * machine exactly as it does on a phone.
+ */
+const { resolveBabelOptions } = require('jest-expo/src/resolveBabelOptions');
+
+const preset = require('jest-expo/jest-preset');
+
+// Keep the preset's transform (including its asset transformer) and only
+// change how the sources are compiled: the app imports libsignal lazily, and
+// Jest's CommonJS runtime cannot evaluate a native `import()`.
+const babelOptions = resolveBabelOptions(process.cwd());
+babelOptions.plugins = [
+  ...(babelOptions.plugins ?? []),
+  require.resolve('./test/babel/dynamicImportToRequire.js'),
+];
+
+const transform = { ...preset.transform };
+const babelKey = Object.keys(transform).find((key) =>
+  JSON.stringify(transform[key]).includes('babel-jest'),
+);
+transform[babelKey] = ['babel-jest', babelOptions];
+
+module.exports = {
+  preset: 'jest-expo',
+  transform,
+  setupFilesAfterEnv: ['<rootDir>/jest.setup.js'],
+  moduleNameMapper: {
+    '^expo-secure-store$': '<rootDir>/test/mocks/expo-secure-store.ts',
+    '^expo-crypto$': '<rootDir>/test/mocks/expo-crypto.ts',
+  },
+  testMatch: ['<rootDir>/__tests__/**/*.test.ts?(x)'],
+  collectCoverageFrom: ['src/**/*.{ts,tsx}', '!src/**/*.d.ts'],
+};
