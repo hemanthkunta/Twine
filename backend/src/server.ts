@@ -11,6 +11,8 @@ import { fileURLToPath } from 'node:url';
 import { DashboardEventService } from './services/dashboardEventService.js';
 import { ScheduledMessageService } from './services/scheduledMessage.service.js';
 import { PresenceService } from './services/presence.service.js';
+import { ChatService } from './services/chat.service.js';
+import { getLogger } from './services/logger.service.js';
 import { existsSync } from 'node:fs';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -18,6 +20,24 @@ const __dirname = dirname(__filename);
 
 // Initialize database
 initDatabase();
+
+// Repair databases that contain more than one direct chat for the same pair
+// of users. Those duplicates make the two participants open different rows of
+// what is supposed to be one conversation, so a message sent to one is never
+// seen in the other. See ChatService.consolidateDuplicateDirectChats.
+try {
+    const merged = ChatService.consolidateDuplicateDirectChats();
+    if (merged > 0) {
+        getLogger().warn(
+            `[startup] Merged ${merged} duplicate direct chat(s) into the conversation they belonged to.`
+        );
+    }
+} catch (err) {
+    getLogger().error({
+        msg: 'Failed to consolidate duplicate direct chats:',
+        err: err instanceof Error ? err.message : String(err),
+    });
+}
 
 // Create Express app
 const app = express();

@@ -110,18 +110,32 @@ class PooledDatabase {
     /**
      * Execute a function within a database transaction on a single leased connection.
      * @param fn Function to execute within the transaction
+     * @param immediate Take the write lock up front (`BEGIN IMMEDIATE`) instead of
+     *   on the first write (`BEGIN DEFERRED`).
+     *
+     *   A deferred transaction that starts with a read and later writes cannot be
+     *   upgraded once another connection has written in the meantime: SQLite
+     *   refuses the upgrade with SQLITE_BUSY (a stale snapshot) rather than
+     *   waiting, so `busy_timeout` does not help. Read-then-write patterns that
+     *   must be atomic — "does this row exist? if not, insert it" — need the
+     *   write lock from the start. `BEGIN IMMEDIATE` makes the second writer
+     *   wait for the first to commit (and then re-read the committed state).
      * @returns The return value of the function
      */
-    transaction<T>(fn: (conn: DatabaseSync) => T): T {
+    transaction<T>(fn: (conn: DatabaseSync) => T, immediate = false): T {
         const conn = this.acquireConnection();
         try {
-            conn.exec('BEGIN');
+            conn.exec(immediate ? 'BEGIN IMMEDIATE' : 'BEGIN');
             try {
                 const result = fn(conn);
                 conn.exec('COMMIT');
                 return result;
             } catch (error) {
-                conn.exec('ROLLBACK');
+                try {
+                    conn.exec('ROLLBACK');
+                } catch {
+                    // SQLite may already have rolled the transaction back.
+                }
                 throw error;
             }
         } finally {
@@ -253,6 +267,111 @@ function dropLegacyTables(conn: DatabaseSync): void {
     }
 }
 
+/**
+ * Rebuild the prekey tables so their primary key includes `device_id`.
+ *
+ * `CREATE TABLE IF NOT EXISTS` never changes an existing table, and SQLite
+ * cannot add a column to a primary key. The one-time prekey pool and the signed
+ * prekeys therefore kept their old user-scoped shape on every existing
+ * database, which let two installations of the same account overwrite each
+ * other's key material (both publish signed prekey id 1, and prekey ids were
+ * only unique per user).
+ *
+ * The rebuild is idempotent: it checks `PRAGMA table_info` for `device_id` and
+ * for its position in the primary key, and does nothing when the table is
+ * already device-scoped. Legacy rows are kept and attributed to device 1.
+ */
+function ensureDeviceScopedPreKeyTables(conn: DatabaseSync): void {
+    const tables: Array<{ name: string; columns: string[] }> = [
+        {
+            name: 'signed_prekeys',
+            columns: ['user_id', 'device_id', 'pre_key_id', 'public_key', 'signature', 'timestamp'],
+        },
+        {
+            name: 'one_time_prekeys',
+            columns: ['user_id', 'device_id', 'pre_key_id', 'public_key', 'created_at', 'consumed_at'],
+        },
+    ];
+
+    for (const { name, columns } of tables) {
+        const info = conn.prepare(`PRAGMA table_info(${name})`).all() as Array<{
+            name: string;
+            pk: number;
+        }>;
+        if (info.length === 0) continue; // table does not exist yet
+
+        const deviceColumn = info.find((c) => c.name === 'device_id');
+        const deviceInPk = deviceColumn !== undefined && deviceColumn.pk > 0;
+        if (deviceInPk) continue; // already device-scoped
+
+        const hasDeviceColumn = deviceColumn !== undefined;
+        const legacyColumns = info.map((c) => c.name);
+        const copyColumns = columns.filter((c) => legacyColumns.includes(c));
+
+        const newName = `${name}_device_scoped`;
+        conn.exec(`DROP TABLE IF EXISTS ${newName}`);
+        conn.exec(`
+            CREATE TABLE ${newName} (
+              user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+              device_id INTEGER NOT NULL DEFAULT 1,
+              pre_key_id INTEGER NOT NULL,
+              public_key TEXT NOT NULL,
+              ${name === 'signed_prekeys'
+                ? "signature TEXT NOT NULL, timestamp TEXT DEFAULT (datetime('now'))"
+                : "created_at TEXT DEFAULT (datetime('now')), consumed_at TEXT"},
+              PRIMARY KEY (user_id, device_id, pre_key_id)
+            )
+        `);
+
+        const targetList = copyColumns.join(', ');
+        const sourceList = copyColumns
+            .map((c) => (c === 'device_id'
+                // A legacy table that already carried device_id (but not in
+                // its primary key) must keep each row's real device. Only a
+                // table without the column is backfilled to the legacy device
+                // id 1.
+                ? (hasDeviceColumn ? 'COALESCE(device_id, 1)' : '1')
+                : c))
+            .join(', ');
+        conn.exec(
+            `INSERT OR IGNORE INTO ${newName} (${targetList}) SELECT ${sourceList} FROM ${name}`
+        );
+        conn.exec(`DROP TABLE ${name}`);
+        conn.exec(`ALTER TABLE ${newName} RENAME TO ${name}`);
+
+        logger.warn(
+            `[migrateDeviceScopedPreKeyTables] Rebuilt "${name}" with a device-scoped primary key` +
+            (hasDeviceColumn ? ' (device_id column existed but was not part of the key).' : '.')
+        );
+    }
+}
+
+/**
+ * Make sure `devices` carries the `install_id` column.
+ *
+ * The column identifies the *installation* that owns a device. `CREATE TABLE IF
+ * NOT EXISTS` never adds a column to an existing table, so an existing
+ * database would otherwise keep the old shape — and the unique index in
+ * SCHEMA_SQL (which is executed after this call) would fail with "no such
+ * column: install_id".
+ *
+ * Runs before SCHEMA_SQL so a fresh database is unaffected (the table does not
+ * exist yet and the ALTER is skipped) and an existing one is migrated first.
+ */
+function ensureDeviceInstallIdColumn(conn: DatabaseSync): void {
+    const columns = conn.prepare('PRAGMA table_info(devices)').all() as Array<{
+        name: string;
+    }>;
+    if (columns.length === 0) return; // table does not exist yet
+    if (columns.some((c) => c.name === 'install_id')) return;
+
+    conn.exec('ALTER TABLE devices ADD COLUMN install_id TEXT');
+    logger.warn(
+        '[migrateDeviceInstallId] Added devices.install_id so installations of one ' +
+        'account can no longer overwrite each other\'s key material.'
+    );
+}
+
 export function initDatabase(): void {
     // We'll use a direct connection for initialization to avoid pooling complexity
     const initDb = new DatabaseSync(config.dbPath);
@@ -269,10 +388,20 @@ export function initDatabase(): void {
         // Remove tables whose *shape* was redesigned before creating the new one.
         dropLegacyTables(initDb);
 
+        // Add columns that SCHEMA_SQL's indexes depend on. This has to happen
+        // before SCHEMA_SQL runs: the index statements in SCHEMA_SQL reference
+        // the new columns, and `CREATE TABLE IF NOT EXISTS` never adds a
+        // column to an existing table.
+        ensureDeviceInstallIdColumn(initDb);
+
         // Create tables if not exist. SCHEMA_SQL (src/db/schema.ts) is the single
         // source of truth; src/db/schema.sql is a snapshot of it that
         // schema_consistency.test.ts keeps honest.
         initDb.exec(SCHEMA_SQL);
+
+        // Rebuild the prekey tables when they still carry the old user-scoped
+        // primary key (see the function's comment).
+        ensureDeviceScopedPreKeyTables(initDb);
 
         // Run migrations on existing databases safely. Each statement is expected
         // to fail on a database that already has the column.

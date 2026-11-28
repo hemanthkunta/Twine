@@ -238,6 +238,12 @@ export interface WSAuthHandshakePayload {
     token: string;
     device_id?: string;
     device_type?: string;
+    /**
+     * The numeric E2EE device id of this installation — the id its pre-key
+     * bundle is published under. The server uses it to keep the device's
+     * liveness marker fresh and to skip revoked devices when delivering.
+     */
+    e2ee_device_id?: number;
 }
 
 export interface WSWebRtcCallUserPayload {

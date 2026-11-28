@@ -4,6 +4,7 @@ import { BaseService } from './base.service.js';
 import { Chat, ChatType, UserRole, UserSummary, Message } from '../types/protocol.js';
 import { ChatService } from './chat.service.js';
 import { MessageService } from './message.service.js';
+import { PresenceService } from './presence.service.js';
 
 export class GroupService {
     static async createGroup(params: {
@@ -61,6 +62,21 @@ export class GroupService {
             type: 'SYSTEM',
         });
 
+        // `MessageService.createMessage` only persists; broadcasting is the
+        // caller's job (the WS send handler does it for client sends). A group's
+        // system greeting is created here, outside that path, so invited members
+        // would otherwise never hear about the chat and it would not appear in
+        // their chat list until their next full reload. Announce the chat
+        // itself so every member can pull the new entry.
+        const memberIds = [params.creatorId, ...(params.memberIds || [])].filter(
+            (uid, index, all) => all.indexOf(uid) === index
+        );
+        PresenceService.broadcastToUsers(memberIds, {
+            type: 'chat:created',
+            payload: { chat_id: chatId, title: params.title, type: params.type },
+            timestamp: Date.now(),
+        });
+
         return (await ChatService.getChatById(chatId, params.creatorId))!;
     }
 
@@ -95,6 +111,19 @@ export class GroupService {
         }
 
         BaseService.execute(`UPDATE chats SET updated_at = datetime('now') WHERE id = ?`, [chatId]);
+
+        // Same reason as createGroup: a newly added member has no idea this chat
+        // exists until something tells them. `addedByUserId` is included so the
+        // adder's display name refreshes for the new member's view.
+        const title = BaseService.queryOne<{ title: string | null }>(
+            `SELECT title FROM chats WHERE id = ?`,
+            [chatId]
+        )?.title ?? '';
+        PresenceService.broadcastToUsers([addedByUserId, ...userIds], {
+            type: 'chat:created',
+            payload: { chat_id: chatId, title },
+            timestamp: Date.now(),
+        });
     }
 
     static removeMember(chatId: string, userId: string) {

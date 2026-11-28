@@ -605,9 +605,10 @@ async function runTests() {
 
     emitTestSuiteCompleted('comprehensive', passCount, failCount, results.length);
 
-    if (failCount > 0) {
-        process.exit(1);
-    }
+    // Exit explicitly in both directions. Open Redis/SQLite handles keep the
+    // event loop alive, so a fully successful run would otherwise hang forever
+    // instead of returning 0 to the caller.
+    process.exit(failCount > 0 ? 1 : 0);
 }
 
 runTests().catch((err) => {

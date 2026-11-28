@@ -12,10 +12,10 @@ export class BaseService {
   /**
    * Execute a query that returns multiple rows.
    * @param sql SQL query string
-   * @param params Query parameters
+   * @param params Query parameters (omit for queries without placeholders)
    * @returns Array of results
    */
-  static query<U = unknown>(sql: string, params: unknown[]): U[] {
+  static query<U = unknown>(sql: string, params: unknown[] = []): U[] {
     try {
       const stmt = db.prepare(sql);
       return stmt.all(...params) as U[];
@@ -31,12 +31,41 @@ export class BaseService {
   }
 
   /**
+   * Execute a query whose `IN (...)` list may be too long for SQLite's
+   * bound-parameter limit.
+   *
+   * The list is split into chunks, each chunk is executed separately, and the
+   * rows of every chunk are concatenated. `sql` must contain the placeholder
+   * `{{IN}}`, which is replaced with the generated placeholder list. Any
+   * parameters bound before the IN list are given in `prefixParams` and must
+   * appear first in the SQL.
+   */
+  static queryIn<U = unknown>(
+    sql: string,
+    values: unknown[],
+    prefixParams: unknown[] = []
+  ): U[] {
+    const CHUNK_SIZE = 400;
+    if (values.length === 0) return [];
+
+    const result: U[] = [];
+    for (let i = 0; i < values.length; i += CHUNK_SIZE) {
+      const chunk = values.slice(i, i + CHUNK_SIZE);
+      const placeholders = chunk.map(() => '?').join(',');
+      result.push(
+        ...this.query<U>(sql.replace('{{IN}}', placeholders), [...prefixParams, ...chunk])
+      );
+    }
+    return result;
+  }
+
+  /**
    * Execute a query that returns a single row.
    * @param sql SQL query string
-   * @param params Query parameters
+   * @param params Query parameters (omit for queries without placeholders)
    * @returns Single result or null
    */
-  static queryOne<U = unknown>(sql: string, params: unknown[]): U | null {
+  static queryOne<U = unknown>(sql: string, params: unknown[] = []): U | null {
     try {
       const stmt = db.prepare(sql);
       const result = stmt.get(...params);
@@ -99,10 +128,17 @@ export class BaseService {
   /**
    * Execute a function within a database transaction.
    * Uses the pooled database's transaction method.
+   *
+   * Pass `immediate = true` for read-then-write patterns that must be atomic
+   * (see `PooledDatabase.transaction`): the write lock is taken up front, so a
+   * concurrent writer waits instead of hitting SQLite's non-retryable
+   * "stale snapshot" upgrade error.
+   *
    * @param fn Function to execute within the transaction (receives connection)
+   * @param immediate Use `BEGIN IMMEDIATE`
    * @returns The return value of the function
    */
-  static transaction<T>(fn: (conn: DatabaseSync) => T): T {
-    return db.transaction(fn);
+  static transaction<T>(fn: (conn: DatabaseSync) => T, immediate = false): T {
+    return db.transaction(fn, immediate);
   }
 }

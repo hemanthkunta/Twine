@@ -201,9 +201,10 @@ async function runSecurityAudit() {
     );
     emitTestSuiteCompleted('security', secureCount, vulnCount, auditResults.length);
 
-    if (vulnCount > 0) {
-        process.exit(1);
-    }
+    // Exit explicitly in both directions. This suite leaves a Redis connection
+    // open, which keeps the event loop alive; without an explicit exit a fully
+    // successful run hangs forever instead of returning 0 to the caller.
+    process.exit(vulnCount > 0 ? 1 : 0);
 }
 
 runSecurityAudit().catch((err) => {

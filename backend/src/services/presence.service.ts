@@ -10,6 +10,16 @@ export interface ConnectedClient {
     userId: string;
     socket: WebSocket;
     deviceId?: string;
+    /**
+     * The numeric E2EE device id of this installation.
+     *
+     * The WebSocket handshake carries two identifiers: a free-form string that
+     * identifies the transport-level connection, and the numeric id the
+     * pre-key bundle is published under. The numeric one is what the key
+     * directory knows about, so it is what "is this device revoked?" and
+     * "which devices are live?" have to consult.
+     */
+    e2eeDeviceId?: number;
     connectedAt: number;
 }
 
@@ -24,7 +34,8 @@ export class PresenceService extends BaseService {
     static registerConnection(
         userId: string,
         socket: WebSocket,
-        deviceId?: string
+        deviceId?: string,
+        e2eeDeviceId?: number
     ): ConnectedClient {
         let userClients = this.connections.get(userId);
         if (!userClients) {
@@ -45,11 +56,19 @@ export class PresenceService extends BaseService {
             userId,
             socket,
             deviceId,
+            e2eeDeviceId,
             connectedAt: Date.now(),
         };
 
         userClients.add(client);
         AuthService.updateLastSeen(userId);
+
+        // Keep the device directory's liveness marker fresh: a connected
+        // device must never be the one evicted when the account exceeds its
+        // device limit, and "last seen" is what decides that.
+        if (typeof e2eeDeviceId === 'number' && Number.isInteger(e2eeDeviceId)) {
+            KeyDirectoryService.updateDeviceLastSeen(userId, e2eeDeviceId);
+        }
 
         logger.info(
             `[PresenceService] REGISTERED user=${userId} device=${deviceId || 'unknown'} ` +
@@ -73,12 +92,32 @@ export class PresenceService extends BaseService {
      * it is simply unknown, and unknown devices must still receive messages.
      * Only a device that exists and has is_revoked = 1 is skipped.
      */
-    static isDeviceRevoked(userId: string, deviceId?: string): boolean {
-        if (!deviceId) return false;
-        const numericDeviceId = parseInt(deviceId, 10);
+    static isDeviceRevoked(userId: string, deviceId?: string | number): boolean {
+        if (deviceId === undefined || deviceId === null) return false;
+        const numericDeviceId = typeof deviceId === 'number' ? deviceId : parseInt(deviceId, 10);
         if (!Number.isInteger(numericDeviceId)) return false;
         const device = KeyDirectoryService.getDevice(userId, numericDeviceId);
         return device?.isRevoked ?? false;
+    }
+
+    /**
+     * The numeric E2EE device ids of a user's live connections.
+     *
+     * Used by device eviction so a device that is currently connected is never
+     * revoked — otherwise a second login could cut the first one off from the
+     * conversation it is in the middle of.
+     */
+    static getConnectedE2eeDeviceIds(userId: string): Set<number> {
+        const ids = new Set<number>();
+        const clients = this.connections.get(userId);
+        if (!clients) return ids;
+        for (const client of clients) {
+            if (client.socket.readyState !== WebSocket.OPEN) continue;
+            if (typeof client.e2eeDeviceId === 'number' && Number.isInteger(client.e2eeDeviceId)) {
+                ids.add(client.e2eeDeviceId);
+            }
+        }
+        return ids;
     }
 
     static removeConnection(client: ConnectedClient) {
@@ -137,6 +176,13 @@ export class PresenceService extends BaseService {
         const data = JSON.stringify(frame);
         let sentCount = 0;
         for (const client of Array.from(clients)) {
+            // A revoked installation must not receive direct delivery either.
+            // `broadcastToUsers` already enforced this; `sendToUser` is used by
+            // targeted routes such as WebRTC signalling and had no such check.
+            if (client.e2eeDeviceId !== undefined && this.isDeviceRevoked(userId, client.e2eeDeviceId)) {
+                continue;
+            }
+
             if (client.socket.readyState === WebSocket.OPEN) {
                 try {
                     client.socket.send(data);
@@ -179,8 +225,10 @@ export class PresenceService extends BaseService {
                     continue;
                 }
 
-                // Skip revoked devices
-                if (client.deviceId && this.isDeviceRevoked(userId, client.deviceId)) {
+                // Skip revoked devices. The numeric E2EE device id is the one
+                // the key directory knows; the transport-level id is a
+                // free-form string and cannot be looked up there.
+                if (client.e2eeDeviceId !== undefined && this.isDeviceRevoked(userId, client.e2eeDeviceId)) {
                     continue;
                 }
 
@@ -208,6 +256,9 @@ export class PresenceService extends BaseService {
         for (const [userId, clients] of this.connections.entries()) {
             if (excludeUserId && userId === excludeUserId) continue;
             for (const client of clients) {
+                if (client.e2eeDeviceId !== undefined && this.isDeviceRevoked(userId, client.e2eeDeviceId)) {
+                    continue;
+                }
                 if (client.socket.readyState === WebSocket.OPEN) {
                     try {
                         client.socket.send(data);

@@ -46,6 +46,26 @@ interface MessageRowWithSender extends RawMessageRow {
     sender_is_bot: number;
 }
 
+/**
+ * Pre-computed lookups for formatting a batch of message rows.
+ *
+ * `formatMessageRow` normally issues its own lookups per row (receipts,
+ * reactions, thread counts, reply targets, …). Loading the chat list formats
+ * two messages per chat, so those per-row lookups became the dominant cost of
+ * `GET /api/chats`. When a context is supplied, every lookup is performed
+ * once for the whole batch instead of once per row.
+ */
+interface MessageFormatContext {
+    isE2EE: Map<string, boolean>;
+    receipts: Map<string, ReceiptStatus>;
+    reactions: Map<string, Record<string, string[]>>;
+    threadCounts: Map<string, number>;
+    replyTargets: Map<string, MessageSummary>;
+    forwardedSenders: Map<string, { id: string; display_name: string }>;
+    views: Map<string, number>;
+    polls: Map<string, Poll>;
+}
+
 export class MessageService {
     static async createMessage(params: {
         chatId: string;
@@ -228,10 +248,17 @@ export class MessageService {
             params.push(beforeCreatedAt);
         }
 
-        query += ` ORDER BY m.created_at ASC LIMIT ?`;
+        // `limit` selects the most recent page, not the first one ever written:
+        // ASC + LIMIT returns the oldest N rows, so in any chat longer than one
+        // page the newest messages would never be reachable (the client has no
+        // pagination UI). Take the newest rows, then flip them back into
+        // chronological order for rendering.
+        query += ` ORDER BY m.created_at DESC, m.rowid DESC LIMIT ?`;
         params.push(limit);
 
         const rows = BaseService.query<MessageRowWithSender>(query, params);
+        rows.reverse();
+
         const messages: Message[] = [];
         for (const r of rows) {
             messages.push(await this.formatMessageRow(r));
@@ -938,7 +965,181 @@ export class MessageService {
         return Promise.all(rows.map((r) => this.formatMessageRow(r)));
     }
 
-    private static async formatMessageRow(row: MessageRowWithSender): Promise<Message> {
+    /**
+     * Resolve every lookup `formatMessageRow` needs for a whole batch of rows.
+     *
+     * Each lookup is issued once for the batch instead of once per row, which
+     * is what makes loading the chat list cheap.
+     */
+    private static async buildFormatContext(
+        rows: MessageRowWithSender[]
+    ): Promise<MessageFormatContext> {
+        const ctx: MessageFormatContext = {
+            isE2EE: new Map(),
+            receipts: new Map(),
+            reactions: new Map(),
+            threadCounts: new Map(),
+            replyTargets: new Map(),
+            forwardedSenders: new Map(),
+            views: new Map(),
+            polls: new Map(),
+        };
+        if (rows.length === 0) return ctx;
+
+        const ids = rows.map((r) => r.id);
+        const chatIds = [...new Set(rows.map((r) => r.chat_id))];
+
+        // E2EE flag per chat
+        for (const chat of BaseService.queryIn<{ id: string; is_e2ee: number }>(
+            `SELECT id, is_e2ee FROM chats WHERE id IN ({{IN}})`,
+            chatIds
+        )) {
+            ctx.isE2EE.set(chat.id, chat.is_e2ee === 1);
+        }
+
+        // Receipts: the sender's own receipt is ignored, and READ wins over
+        // DELIVERED, which wins over SENT.
+        const receiptRank: Record<string, number> = { SENT: 0, DELIVERED: 1, READ: 2 };
+        for (const receipt of BaseService.queryIn<{
+            message_id: string;
+            status: ReceiptStatus;
+        }>(
+            `SELECT mr.message_id, mr.status
+             FROM message_receipts mr
+             JOIN messages m ON m.id = mr.message_id
+             WHERE mr.message_id IN ({{IN}}) AND mr.user_id != m.sender_id`,
+            ids
+        )) {
+            const current = ctx.receipts.get(receipt.message_id) ?? 'SENT';
+            const currentRank = receiptRank[current] ?? 0;
+            const nextRank = receiptRank[receipt.status] ?? 0;
+            ctx.receipts.set(
+                receipt.message_id,
+                nextRank > currentRank ? receipt.status : current
+            );
+        }
+
+        // Reactions
+        for (const reaction of BaseService.queryIn<{
+            message_id: string;
+            emoji: string;
+            user_id: string;
+        }>(
+            `SELECT message_id, emoji, user_id FROM message_reactions WHERE message_id IN ({{IN}})`,
+            ids
+        )) {
+            let entry = ctx.reactions.get(reaction.message_id);
+            if (!entry) {
+                entry = {};
+                ctx.reactions.set(reaction.message_id, entry);
+            }
+            if (!entry[reaction.emoji]) entry[reaction.emoji] = [];
+            entry[reaction.emoji].push(reaction.user_id);
+        }
+
+        // Thread reply counts
+        for (const thread of BaseService.queryIn<{
+            reply_to_message_id: string;
+            count: number;
+        }>(
+            `SELECT reply_to_message_id, COUNT(*) as count FROM messages
+             WHERE reply_to_message_id IN ({{IN}}) AND is_deleted = 0
+             GROUP BY reply_to_message_id`,
+            ids
+        )) {
+            ctx.threadCounts.set(thread.reply_to_message_id, thread.count);
+        }
+
+        // Reply targets
+        const replyIds = [
+            ...new Set(rows.map((r) => r.reply_to_message_id).filter(Boolean)),
+        ] as string[];
+        if (replyIds.length > 0) {
+            for (const parent of BaseService.queryIn<MessageSummary>(
+                `SELECT m.id, m.sender_id, m.content_text, m.type, u.display_name as sender_name
+                 FROM messages m
+                 JOIN users u ON m.sender_id = u.id
+                 WHERE m.id IN ({{IN}})`,
+                replyIds
+            )) {
+                ctx.replyTargets.set(parent.id, parent);
+            }
+        }
+
+        // Original senders of forwarded messages
+        const forwardedSenderIds = [
+            ...new Set(rows.map((r) => r.forwarded_from_sender_id).filter(Boolean)),
+        ] as string[];
+        if (forwardedSenderIds.length > 0) {
+            for (const sender of BaseService.queryIn<{ id: string; display_name: string }>(
+                `SELECT id, display_name FROM users WHERE id IN ({{IN}})`,
+                forwardedSenderIds
+            )) {
+                ctx.forwardedSenders.set(sender.id, sender);
+            }
+        }
+
+        // View counters (one Redis round trip for the whole batch)
+        ctx.views = await RedisService.getInstance().getViewsBatch(ids);
+
+        // Polls referenced by the messages' media metadata
+        const pollIds = new Set<string>();
+        for (const row of rows) {
+            if (!row.media_metadata) continue;
+            try {
+                const metadata = JSON.parse(row.media_metadata);
+                if (metadata?.pollId) pollIds.add(metadata.pollId);
+            } catch {
+                // Malformed metadata is ignored, exactly as in the single-row path.
+            }
+        }
+        if (pollIds.size > 0) {
+            const pollIdList = [...pollIds];
+            const loaded = await Promise.all(
+                pollIdList.map((pollId) => this.getPoll(pollId))
+            );
+            pollIdList.forEach((pollId, index) => {
+                const poll = loaded[index];
+                if (poll) ctx.polls.set(pollId, poll);
+            });
+        }
+
+        return ctx;
+    }
+
+    /**
+     * Load many messages at once.
+     *
+     * Used by the chat list, which needs the last and the pinned message of
+     * every chat. The rows are fetched in a single query and all of their
+     * lookups are resolved in a single batch, instead of one round trip per
+     * message.
+     */
+    static async getMessagesByIds(ids: string[]): Promise<Map<string, Message>> {
+        const messages = new Map<string, Message>();
+        const unique = [...new Set(ids.filter((id): id is string => Boolean(id)))];
+        if (unique.length === 0) return messages;
+
+        const rows = BaseService.queryIn<MessageRowWithSender>(
+            `SELECT m.*, u.username as sender_username, u.display_name as sender_name, u.avatar_url as sender_avatar, u.is_bot as sender_is_bot
+             FROM messages m
+             JOIN users u ON m.sender_id = u.id
+             WHERE m.id IN ({{IN}})`,
+            unique
+        );
+        if (rows.length === 0) return messages;
+
+        const ctx = await this.buildFormatContext(rows);
+        for (const row of rows) {
+            messages.set(row.id, await this.formatMessageRow(row, ctx));
+        }
+        return messages;
+    }
+
+    private static async formatMessageRow(
+        row: MessageRowWithSender,
+        ctx?: MessageFormatContext
+    ): Promise<Message> {
         // Server-side decryption exists only for the legacy `[ENCRYPTED:...]`
         // placeholder format this service itself produces. Real client-sealed
         // WebCrypto envelopes ({"v":1,"n":...,"c":...}) MUST stay sealed here:
@@ -946,7 +1147,9 @@ export class MessageService {
         // decryptIncoming skip it (see client/src/services/e2ee.ts) and the UI
         // would render raw ciphertext JSON.
         let contentText = row.content_text;
-        const isE2EE = await ChatService.isChatE2EE(row.chat_id);
+        const isE2EE = ctx
+            ? ctx.isE2EE.get(row.chat_id) ?? false
+            : await ChatService.isChatE2EE(row.chat_id);
         if (isE2EE) {
             if (row.ciphertext_payload) {
                 // Client-sealed payload: leave content_text as stored (blank) and
@@ -998,31 +1201,37 @@ export class MessageService {
             }
         }
 
-        const receipts = BaseService.query<{ status: ReceiptStatus }>(
-            `
+        let status: ReceiptStatus = 'SENT';
+        if (ctx) {
+            status = ctx.receipts.get(row.id) ?? 'SENT';
+        } else {
+            const receipts = BaseService.query<{ status: ReceiptStatus }>(
+                `
       SELECT status FROM message_receipts WHERE message_id = ? AND user_id != ?
     `,
-            [row.id, row.sender_id]
-        );
+                [row.id, row.sender_id]
+            );
 
-        let status: ReceiptStatus = 'SENT';
-        if (receipts.some((r) => r.status === 'READ')) {
-            status = 'READ';
-        } else if (receipts.some((r) => r.status === 'DELIVERED')) {
-            status = 'DELIVERED';
+            if (receipts.some((r) => r.status === 'READ')) {
+                status = 'READ';
+            } else if (receipts.some((r) => r.status === 'DELIVERED')) {
+                status = 'DELIVERED';
+            }
         }
 
         let replyTo: MessageSummary | undefined;
         if (row.reply_to_message_id) {
-            const parent = BaseService.queryOne<MessageSummary>(
-                `
+            const parent = ctx
+                ? ctx.replyTargets.get(row.reply_to_message_id)
+                : BaseService.queryOne<MessageSummary>(
+                      `
             SELECT m.id, m.sender_id, m.content_text, m.type, u.display_name as sender_name
             FROM messages m
             JOIN users u ON m.sender_id = u.id
             WHERE m.id = ?
           `,
-                [row.reply_to_message_id]
-            );
+                      [row.reply_to_message_id]
+                  );
 
             if (parent) {
                 replyTo = {
@@ -1044,7 +1253,9 @@ export class MessageService {
                 mediaMetadata = JSON.parse(row.media_metadata);
                 if (mediaMetadata && mediaMetadata.pollId) {
                     // Load poll from SQLite (persists across restarts)
-                    poll = (await this.getPoll(mediaMetadata.pollId)) ?? undefined;
+                    poll = ctx
+                        ? ctx.polls.get(mediaMetadata.pollId)
+                        : ((await this.getPoll(mediaMetadata.pollId)) ?? undefined);
                 }
                 // Extract link preview data if present
                 if (mediaMetadata && mediaMetadata.url) {
@@ -1062,12 +1273,18 @@ export class MessageService {
         }
 
         // Thread replies count
-        const threadCountRow = BaseService.queryOne<{ count: number }>(
-            `
+        let threadMessageCount = 0;
+        if (ctx) {
+            threadMessageCount = ctx.threadCounts.get(row.id) ?? 0;
+        } else {
+            const threadCountRow = BaseService.queryOne<{ count: number }>(
+                `
       SELECT COUNT(*) as count FROM messages WHERE reply_to_message_id = ? AND is_deleted = 0
     `,
-            [row.id]
-        );
+                [row.id]
+            );
+            threadMessageCount = threadCountRow ? threadCountRow.count : 0;
+        }
 
         // Forwarding provenance: attribution fields are present only when the
         // forwarder kept attribution (forwarded_from_sender_id set).
@@ -1075,12 +1292,14 @@ export class MessageService {
         if (row.forwarded_from_message_id) {
             forwardedFrom = { messageId: row.forwarded_from_message_id };
             if (row.forwarded_from_sender_id) {
-                const originalSender = BaseService.queryOne<{
-                    id: string;
-                    display_name: string;
-                }>(`SELECT id, display_name FROM users WHERE id = ?`, [
-                    row.forwarded_from_sender_id,
-                ]);
+                const originalSender = ctx
+                    ? ctx.forwardedSenders.get(row.forwarded_from_sender_id)
+                    : BaseService.queryOne<{
+                          id: string;
+                          display_name: string;
+                      }>(`SELECT id, display_name FROM users WHERE id = ?`, [
+                          row.forwarded_from_sender_id,
+                      ]);
                 if (originalSender) {
                     forwardedFrom.senderId = originalSender.id;
                     forwardedFrom.senderName = originalSender.display_name;
@@ -1089,7 +1308,9 @@ export class MessageService {
         }
 
         // Get views from Redis
-        const views = (await RedisService.getInstance().getViews(row.id)) || 128;
+        const views =
+            (ctx ? ctx.views.get(row.id) ?? 0 : await RedisService.getInstance().getViews(row.id)) ||
+            128;
 
         return {
             id: row.id,
@@ -1104,8 +1325,8 @@ export class MessageService {
             media_metadata: mediaMetadata,
             poll,
             views_count: views,
-            thread_message_count: threadCountRow ? threadCountRow.count : 0,
-            reactions: this.getMessageReactions(row.id),
+            thread_message_count: threadMessageCount,
+            reactions: ctx ? ctx.reactions.get(row.id) ?? {} : this.getMessageReactions(row.id),
             is_pinned: Boolean(row.is_pinned),
             is_edited: Boolean(row.is_edited),
             edit_timestamp: row.edit_timestamp || undefined,

@@ -56,7 +56,7 @@ export class ChannelService {
     }
 
     static async getUserChannels(userId: string): Promise<Chat[]> {
-        return (await ChatService.getUserChats(userId)).filter((chat) => chat.type === 'CHANNEL');
+        return await ChatService.getUserChats(userId, { type: 'CHANNEL' });
     }
 
     static async getChannelMembers(channelId: string, userId: string): Promise<ChatMember[]> {

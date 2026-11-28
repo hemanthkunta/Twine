@@ -66,23 +66,41 @@ export const SCHEMA_SQL = `
 
         -- Medium-term signed prekeys for X3DH handshakes. The signature is stored
         -- beside the public key so a peer can verify it before building a session.
+        --
+        -- Scoped per device: every installation publishes signed prekey id 1, so a
+        -- user-scoped table would let one installation silently overwrite
+        -- another's signed prekey. The overwritten half is then used to derive a
+        -- root key the recipient cannot reproduce, and the handshake fails with an
+        -- opaque "OperationError".
         CREATE TABLE IF NOT EXISTS signed_prekeys (
           user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          device_id INTEGER NOT NULL DEFAULT 1,
           pre_key_id INTEGER NOT NULL,
           public_key TEXT NOT NULL,
           signature TEXT NOT NULL,
           timestamp TEXT DEFAULT (datetime('now')),
-          PRIMARY KEY (user_id, pre_key_id)
+          PRIMARY KEY (user_id, device_id, pre_key_id)
         );
 
         -- Single-use prekeys for X3DH replay protection. One row is consumed per
         -- session initiation; stale rows that were never used are cleaned up.
+        -- Consumed rows are stamped with consumed_at rather than deleted so a
+        -- later bundle republish can never put a key that was already handed out
+        -- back into the pool (see keyDirectory.service.ts).
+        --
+        -- Scoped per device for the same reason as signed_prekeys: the pool
+        -- holds the *public* half of a key whose private half lives in exactly
+        -- one installation's key store. A key id that is unique per user but
+        -- shared by two devices would be handed out with the wrong public half,
+        -- and the two sides would derive different X3DH root keys.
         CREATE TABLE IF NOT EXISTS one_time_prekeys (
           user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          device_id INTEGER NOT NULL DEFAULT 1,
           pre_key_id INTEGER NOT NULL,
           public_key TEXT NOT NULL,
           created_at TEXT DEFAULT (datetime('now')),
-          PRIMARY KEY (user_id, pre_key_id)
+          consumed_at TEXT,
+          PRIMARY KEY (user_id, device_id, pre_key_id)
         );
 
         CREATE TABLE IF NOT EXISTS push_subscriptions (
@@ -97,17 +115,28 @@ export const SCHEMA_SQL = `
 
         -- Registered devices for each user. Each device has its own identity key
         -- and pre-key bundle. A user may have multiple registered devices.
+        --
+        -- install_id identifies the *installation* that owns the device. It is
+        -- a stable, client-generated token: two browser profiles (or two
+        -- phones) of the same account are two installations and therefore two
+        -- devices, each with its own key material. Without it, both would
+        -- claim the same device id, overwrite each other's signed prekey and
+        -- one-time prekey pool, and the peers that had already handshaked with
+        -- the first installation would fail to decrypt with an opaque
+        -- "OperationError".
         CREATE TABLE IF NOT EXISTS devices (
             user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
             device_id INTEGER NOT NULL,
             device_name TEXT,
             public_key TEXT NOT NULL,  -- Ed25519 identity public key (33 bytes with 0x05 prefix, base64)
+            install_id TEXT,
             is_revoked INTEGER NOT NULL DEFAULT 0,
             created_at TEXT DEFAULT (datetime('now')),
             last_seen_at TEXT,
             PRIMARY KEY (user_id, device_id)
         );
         CREATE INDEX IF NOT EXISTS idx_devices_revoked ON devices(user_id, is_revoked);
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_devices_install ON devices(user_id, install_id) WHERE install_id IS NOT NULL;
 
         -- Pre-key bundles for X3DH handshake. One row per (user, device), storing all
         -- public key material needed for X3DH key agreement. Private keys
@@ -461,6 +490,10 @@ export const SCHEMA_MIGRATIONS: string[] = [
     // Per-chat default disappearing timer (seconds; 0 = off). New messages in
     // the chat inherit this TTL into messages.expires_at.
     'ALTER TABLE chats ADD COLUMN disappearing_ttl_seconds INTEGER NOT NULL DEFAULT 0',
+    // One-time prekeys are stamped instead of deleted (see the table comment).
+    // Existing rows stay usable: they have always been deleted on handout, so
+    // NULL means "not handed out yet" for rows created under the old scheme.
+    'ALTER TABLE one_time_prekeys ADD COLUMN consumed_at TEXT',
 
     // Scheduled messages plus supporting indexes (CREATE IF NOT EXISTS is
     // a no-op on current-schema databases).

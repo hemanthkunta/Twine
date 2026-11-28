@@ -1,5 +1,6 @@
 import { WebSocket } from 'ws';
 import { AuthService } from '../../services/auth.service.js';
+import { KeyDirectoryService } from '../../services/keyDirectory.service.js';
 import { PresenceService, ConnectedClient } from '../../services/presence.service.js';
 import { WSAuthHandshakePayload, WSAuthAckPayload } from '../../types/protocol.js';
 import { safeSend, createFrame } from './frameUtils.js';
@@ -48,11 +49,28 @@ export function handleAuthHandshake(
         return { clientSession: null, registeredClient: null };
     }
 
+    const e2eeDeviceId = payload.e2ee_device_id;
+    if (e2eeDeviceId !== undefined) {
+        if (!Number.isSafeInteger(e2eeDeviceId) || e2eeDeviceId <= 0) {
+            sendError('INVALID_DEVICE_ID', 'Invalid E2EE device id');
+            socket.close(4002, 'Invalid device id');
+            return { clientSession: null, registeredClient: null };
+        }
+
+        const device = KeyDirectoryService.getDevice(user.id, e2eeDeviceId);
+        if (device?.isRevoked) {
+            sendError('DEVICE_REVOKED', 'This device has been revoked');
+            socket.close(4003, 'Device revoked');
+            return { clientSession: null, registeredClient: null };
+        }
+    }
+
     const newClientSession = { userId: user.id, deviceId: payload.device_id };
     const newRegisteredClient = PresenceService.registerConnection(
         user.id,
         socket,
-        payload.device_id
+        payload.device_id,
+        e2eeDeviceId
     );
 
     const ackPayload: WSAuthAckPayload = {

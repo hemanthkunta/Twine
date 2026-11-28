@@ -404,7 +404,10 @@ async function runE2EEncryptionTests() {
         else { failCount++; console.log(`  ❌ ${r.testName} - ${r.error}`); }
     }
     console.log(`\nTotal Tests: ${results.length} | Passed: ${passCount} | Failed: ${failCount}`);
-    if (failCount > 0) process.exit(1);
+
+    // Open SQLite/Redis handles keep the event loop alive, so exit explicitly
+    // instead of leaving the process to hang after a successful run.
+    process.exit(failCount > 0 ? 1 : 0);
 }
 
 runE2EEncryptionTests().catch(err => { console.error('Fatal E2E Encryption Test Failure:', err); process.exit(1); });

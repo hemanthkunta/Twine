@@ -8,7 +8,7 @@
     "dev": "tsx watch src/server.ts",
     "build": "tsc",
     "start": "node dist/server.js",
-    "test": "npm run test:schema && npm run test:security && npm run test:comprehensive",
+    "test": "npm run test:schema && npm run test:security && npm run test:comprehensive && npm run test:2fa",
     "test:schema": "tsx src/test/schema_consistency.test.ts",
     "test:forward": "tsx src/test/forward_fts_check.ts",
     "test:security": "tsx src/test/security_audit_suite.ts",

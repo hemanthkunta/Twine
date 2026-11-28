@@ -5,6 +5,35 @@ import { Chat, ChatMember, UserSummary, ChatType } from '../types/protocol.js';
 import { MessageService } from './message.service.js';
 import { SignalProtocolService } from './signalProtocol.service.js';
 
+/**
+ * The chat list is paged so that a long-lived account cannot force an
+ * unbounded payload onto every client. The default keeps a full list of a
+ * typical account in one round trip; the maximum is a hard ceiling.
+ */
+const DEFAULT_CHAT_PAGE_SIZE = 50;
+const MAX_CHAT_PAGE_SIZE = 200;
+
+/**
+ * One row of the chat list, with everything the client needs to render the
+ * chat-list entry itself (as opposed to the chat's messages, which are
+ * hydrated separately).
+ */
+interface ChatListRow {
+    id: string;
+    type: string;
+    title: string | null;
+    description: string | null;
+    avatar_url: string | null;
+    creator_id: string | null;
+    is_e2ee: number;
+    disappearing_ttl_seconds: number;
+    created_at: string;
+    updated_at: string;
+    member_count: number;
+    pinned_message_id: string | null;
+    is_muted: number;
+}
+
 export class ChatService {
     /**
      * Predicate that hides messages a member has cleared from their own view.
@@ -15,54 +44,196 @@ export class ChatService {
      */
     static readonly NOT_CLEARED_PREDICATE = `m.created_at > COALESCE((SELECT cm.cleared_at FROM chat_members cm WHERE cm.chat_id = m.chat_id AND cm.user_id = ?), '')`;
 
+    /**
+     * The one chat id a pair of users shares.
+     *
+     * Derived from the two user ids so that every process computes the same
+     * value for the same pair. A direct chat is therefore *addressable*: two
+     * clients racing to open the same conversation converge on one row instead
+     * of creating two, and a lookup never has to guess between several
+     * equally-valid candidates.
+     */
+    static directChatId(userAId: string, userBId: string): string {
+        const [first, second] = [userAId, userBId].sort();
+        const digest = crypto.createHash('sha256').update(`${first}:${second}`).digest('hex');
+        return `dm_${digest.slice(0, 24)}`;
+    }
+
+    /**
+     * Find the direct chat two users share, if any.
+     *
+     * When more than one row matches (a database written before direct chats
+     * were idempotent), the most recently active one wins so that both clients
+     * pick the same conversation. `consolidateDuplicateDirectChats` repairs such
+     * databases at startup.
+     */
+    static findDirectChat(userAId: string, userBId: string): { id: string } | null {
+        return BaseService.queryOne<{ id: string }>(
+            `
+      SELECT c.id
+      FROM chats c
+      JOIN chat_members cm1 ON c.id = cm1.chat_id AND cm1.user_id = ?
+      JOIN chat_members cm2 ON c.id = cm2.chat_id AND cm2.user_id = ?
+      WHERE c.type = 'DIRECT'
+      ORDER BY c.updated_at DESC, c.id ASC
+      LIMIT 1
+    `,
+            [userAId, userBId]
+        );
+    }
+
     static async getOrCreateDirectChat(userAId: string, userBId: string): Promise<Chat> {
         if (userAId === userBId) {
             throw new Error('Cannot start a direct chat with yourself');
         }
 
-        const existing = BaseService.queryOne<{
-            id: string;
-            type: string;
-            created_at: string;
-            updated_at: string;
-            is_e2ee: number;
-        }>(
-            `
-      SELECT c.id, c.type, c.created_at, c.updated_at, c.is_e2ee
-      FROM chats c
-      JOIN chat_members cm1 ON c.id = cm1.chat_id AND cm1.user_id = ?
-      JOIN chat_members cm2 ON c.id = cm2.chat_id AND cm2.user_id = ?
-      WHERE c.type = 'DIRECT'
-    `,
-            [userAId, userBId]
-        );
+        // The whole lookup-then-create runs inside one IMMEDIATE transaction:
+        // the write lock is taken before the first read, so a second caller
+        // waits for this one to commit and then observes the chat it created.
+        // With a deferred transaction the second caller would read "no chat
+        // exists" from its own snapshot and insert a second one.
+        const chatId = BaseService.transaction((conn) => {
+            const existing = conn
+                .prepare(
+                    `
+          SELECT c.id
+          FROM chats c
+          JOIN chat_members cm1 ON c.id = cm1.chat_id AND cm1.user_id = ?
+          JOIN chat_members cm2 ON c.id = cm2.chat_id AND cm2.user_id = ?
+          WHERE c.type = 'DIRECT'
+          ORDER BY c.updated_at DESC, c.id ASC
+          LIMIT 1
+        `
+                )
+                .get(userAId, userBId) as { id: string } | undefined;
 
-        if (existing) {
-            return (await this.getChatById(existing.id, userAId))!;
-        }
+            if (existing) return existing.id;
 
-        const chatId = `chat_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
-        BaseService.execute(
-            `
-      INSERT INTO chats (id, type, is_e2ee)
-      VALUES (?, 'DIRECT', 1)
-    `,
-            [chatId]
-        );
-
-        const cm1 = `cm_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
-        const cm2 = `cm_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
-
-        BaseService.execute(
-            `INSERT INTO chat_members (id, chat_id, user_id, role) VALUES (?, ?, ?, 'MEMBER')`,
-            [cm1, chatId, userAId]
-        );
-        BaseService.execute(
-            `INSERT INTO chat_members (id, chat_id, user_id, role) VALUES (?, ?, ?, 'MEMBER')`,
-            [cm2, chatId, userBId]
-        );
+            // Deterministic id: two concurrent creators compute the same value,
+            // and INSERT OR IGNORE makes the second one a no-op even if the
+            // transaction above were ever bypassed.
+            const id = ChatService.directChatId(userAId, userBId);
+            conn
+                .prepare(`INSERT OR IGNORE INTO chats (id, type, is_e2ee) VALUES (?, 'DIRECT', 1)`)
+                .run(id);
+            conn
+                .prepare(
+                    `INSERT OR IGNORE INTO chat_members (id, chat_id, user_id, role) VALUES (?, ?, ?, 'MEMBER')`
+                )
+                .run(`cm_${id}_${userAId}`, id, userAId);
+            conn
+                .prepare(
+                    `INSERT OR IGNORE INTO chat_members (id, chat_id, user_id, role) VALUES (?, ?, ?, 'MEMBER')`
+                )
+                .run(`cm_${id}_${userBId}`, id, userBId);
+            return id;
+        }, true);
 
         return (await this.getChatById(chatId, userAId))!;
+    }
+
+    /**
+     * Merge direct chats that duplicate the same pair of users.
+     *
+     * A direct chat is a conversation with one person, so a user must never see
+     * two of them with the same peer. Duplicates used to be possible because
+     * the "does this chat exist?" check and the insert were not atomic, and the
+     * schema placed no constraint on the pair. The result is not merely a
+     * cosmetic wart: the two clients can open different rows, so a message sent
+     * to one is invisible in the other — it looks exactly like a lost message.
+     *
+     * The repair keeps the busiest conversation, moves the other rows' messages
+     * into it, and drops the emptied duplicates. Nothing is deleted: every
+     * message ends up in the surviving chat.
+     *
+     * @returns the number of duplicate chats that were merged away
+     */
+    static consolidateDuplicateDirectChats(): number {
+        const duplicates = BaseService.query<{ chat_id: string; user_a: string; user_b: string; n: number }>(
+            `
+      SELECT members.chat_id AS chat_id,
+             members.user_a AS user_a,
+             members.user_b AS user_b,
+             COUNT(*) AS n
+      FROM (
+        SELECT c.id AS chat_id,
+               MIN(cm.user_id) AS user_a,
+               MAX(cm.user_id) AS user_b,
+               COUNT(cm.user_id) AS member_count
+        FROM chats c
+        JOIN chat_members cm ON cm.chat_id = c.id
+        WHERE c.type = 'DIRECT'
+        GROUP BY c.id
+      ) AS members
+      WHERE members.member_count = 2
+      GROUP BY members.user_a, members.user_b
+      HAVING COUNT(*) > 1
+    `
+        );
+
+        let merged = 0;
+
+        for (const group of duplicates) {
+            const chats = BaseService.query<{ id: string; created_at: string; message_count: number }>(
+                `
+        SELECT c.id AS id,
+               c.created_at AS created_at,
+               (SELECT COUNT(*) FROM messages m WHERE m.chat_id = c.id) AS message_count
+        FROM chats c
+        JOIN chat_members cm ON cm.chat_id = c.id
+        WHERE c.type = 'DIRECT'
+          AND c.id IN (
+            SELECT chat_id FROM chat_members
+            WHERE user_id IN (?, ?)
+          )
+        GROUP BY c.id
+        ORDER BY message_count DESC, created_at ASC, id ASC
+      `,
+                [group.user_a, group.user_b]
+            );
+
+            if (chats.length < 2) continue;
+
+            const canonical = chats[0].id;
+
+            BaseService.transaction((conn) => {
+                for (const dup of chats.slice(1)) {
+                    // Move the conversation content over to the surviving chat.
+                    conn.prepare(`UPDATE messages SET chat_id = ? WHERE chat_id = ?`).run(canonical, dup.id);
+                    conn.prepare(`UPDATE scheduled_messages SET chat_id = ? WHERE chat_id = ?`).run(canonical, dup.id);
+                    conn.prepare(`UPDATE outbox_queue SET chat_id = ? WHERE chat_id = ?`).run(canonical, dup.id);
+
+                    // Single-row-per-chat tables: only carry the row over when the
+                    // surviving chat does not have one yet.
+                    const hasPinned = conn
+                        .prepare(`SELECT 1 AS present FROM pinned_messages WHERE chat_id = ?`)
+                        .get(canonical);
+                    if (!hasPinned) {
+                        conn.prepare(`UPDATE pinned_messages SET chat_id = ? WHERE chat_id = ?`).run(canonical, dup.id);
+                    }
+
+                    // Drafts are keyed by (user, chat): keep the surviving chat's
+                    // draft, and adopt the duplicate's only where it has none.
+                    conn
+                        .prepare(
+                            `
+              UPDATE chat_drafts SET chat_id = ?
+              WHERE chat_id = ?
+                AND user_id NOT IN (SELECT user_id FROM chat_drafts WHERE chat_id = ?)
+            `
+                        )
+                        .run(canonical, dup.id, canonical);
+
+                    // Deleting the chat cascades its member rows away; the
+                    // surviving chat already has a row for both users.
+                    conn.prepare(`DELETE FROM chats WHERE id = ?`).run(dup.id);
+                }
+            }, true);
+
+            merged += chats.length - 1;
+        }
+
+        return merged;
     }
 
     static async getChatById(chatId: string, userId: string): Promise<Chat | null> {
@@ -118,12 +289,16 @@ export class ChatService {
         );
 
         // Last message
+        // `created_at` only has second resolution, so two messages sent in the
+        // same second tie. `rowid` is the insertion order and breaks the tie
+        // in favour of the message that was actually sent last — without it
+        // the preview could show the older of the two.
         const lastMsgRow = BaseService.queryOne<{ id: string }>(
             `
       SELECT m.id FROM messages m
       WHERE m.chat_id = ? AND m.is_deleted = 0
         AND ${ChatService.NOT_CLEARED_PREDICATE}
-      ORDER BY m.created_at DESC LIMIT 1
+      ORDER BY m.created_at DESC, m.rowid DESC LIMIT 1
     `,
             [chatId, userId]
         ) as { id: string } | undefined;
@@ -232,32 +407,284 @@ export class ChatService {
         return (await this.getChatById(chatId, userId))!;
     }
 
-    static async getUserChats(userId: string): Promise<Chat[]> {
+    /**
+     * Rows the chat list needs, resolved with set-based queries.
+     *
+     * The former implementation called `getChatById` once per chat, and each
+     * of those calls ran about ten separate queries (peer, member count, last
+     * message, unread count, pin, mute, plus the lookups behind the message
+     * formatter). With a hundred chats in the list that was over a thousand
+     * round trips per request. Every lookup below is resolved once for the
+     * whole page instead.
+     */
+    private static async buildChats(
+        rows: ChatListRow[],
+        userId: string
+    ): Promise<Chat[]> {
+        if (rows.length === 0) return [];
+
+        const chatIds = rows.map((r) => r.id);
+
+        // Peers of the 1:1 chats.
+        const directIds = rows.filter((r) => r.type === 'DIRECT').map((r) => r.id);
+        const peers = new Map<string, UserSummary>();
+        if (directIds.length > 0) {
+            const peerRows = BaseService.queryIn<{
+                chat_id: string;
+                id: string;
+                username: string;
+                display_name: string;
+                avatar_url: string;
+                last_seen_at: string;
+                is_bot: number;
+            }>(
+                `SELECT cm.chat_id AS chat_id, u.id AS id, u.username AS username,
+                        u.display_name AS display_name, u.avatar_url AS avatar_url,
+                        u.last_seen_at AS last_seen_at, u.is_bot AS is_bot
+                 FROM chat_members cm
+                 JOIN chat_members vm ON vm.chat_id = cm.chat_id AND vm.user_id = ?
+                 JOIN users u ON u.id = cm.user_id
+                 WHERE cm.chat_id IN ({{IN}}) AND cm.user_id != vm.user_id`,
+                directIds,
+                [userId]
+            );
+            for (const peer of peerRows) {
+                peers.set(peer.chat_id, {
+                    id: peer.id,
+                    username: peer.username,
+                    display_name: peer.display_name,
+                    avatar_url: peer.avatar_url,
+                    last_seen_at: peer.last_seen_at,
+                    is_bot: Boolean(peer.is_bot),
+                });
+            }
+        }
+
+        // The newest message of every chat (the chat-list preview).
+        const lastMessageIds = new Map<string, string>();
+        const lastRows = BaseService.queryIn<{ chat_id: string; id: string }>(
+            `SELECT chat_id, id FROM (
+                 SELECT m.chat_id AS chat_id, m.id AS id,
+                        ROW_NUMBER() OVER (
+                            PARTITION BY m.chat_id
+                            ORDER BY m.created_at DESC, m.rowid DESC
+                        ) AS rn
+                 FROM messages m
+                 JOIN chat_members cm ON cm.chat_id = m.chat_id AND cm.user_id = ?
+                 WHERE m.chat_id IN ({{IN}})
+                   AND m.is_deleted = 0
+                   AND m.created_at > COALESCE(cm.cleared_at, '')
+             ) WHERE rn = 1`,
+            chatIds,
+            [userId]
+        );
+        for (const last of lastRows) {
+            lastMessageIds.set(last.chat_id, last.id);
+        }
+
+        // Unread counters: messages from other members that the viewer has not
+        // acknowledged with a READ receipt.
+        const unreadCounts = new Map<string, number>();
+        const unreadRows = BaseService.queryIn<{ chat_id: string; count: number }>(
+            `SELECT m.chat_id AS chat_id, COUNT(*) AS count
+             FROM messages m
+             JOIN chat_members cm ON cm.chat_id = m.chat_id AND cm.user_id = ?
+             WHERE m.chat_id IN ({{IN}})
+               AND m.sender_id != cm.user_id
+               AND m.is_deleted = 0
+               AND m.created_at > COALESCE(cm.cleared_at, '')
+               AND NOT EXISTS (
+                   SELECT 1 FROM message_receipts mr
+                   WHERE mr.message_id = m.id
+                     AND mr.user_id = cm.user_id
+                     AND mr.status = 'READ'
+               )
+             GROUP BY m.chat_id`,
+            chatIds,
+            [userId]
+        );
+        for (const unread of unreadRows) {
+            unreadCounts.set(unread.chat_id, unread.count);
+        }
+
+        // The last and pinned messages of every chat, formatted in one batch.
+        const messageIds = [
+            ...new Set(
+                [
+                    ...lastMessageIds.values(),
+                    ...rows.map((r) => r.pinned_message_id).filter(Boolean),
+                ].filter((id): id is string => Boolean(id))
+            ),
+        ];
+        const messages = await MessageService.getMessagesByIds(messageIds);
+
+        // Safety numbers only exist for 1:1 E2EE chats; resolve them together
+        // so a user with several direct chats does not serialise the work.
+        const safetyNumbers = new Map<string, string | undefined>();
+        await Promise.all(
+            rows.map(async (row) => {
+                if (row.type !== 'DIRECT' || !row.is_e2ee) return;
+                const peerUser = peers.get(row.id);
+                if (!peerUser) return;
+                safetyNumbers.set(
+                    row.id,
+                    (await this.calculateSafetyNumber(
+                        userId,
+                        row.type,
+                        Boolean(row.is_e2ee),
+                        peerUser.id
+                    )) ?? undefined
+                );
+            })
+        );
+
+        const chats: Chat[] = [];
+        for (const row of rows) {
+            const peerUser = row.type === 'DIRECT' ? peers.get(row.id) : undefined;
+            const lastMessageId = lastMessageIds.get(row.id);
+            const chat: Chat = {
+                id: row.id,
+                type: row.type as ChatType,
+                title:
+                    row.type === 'DIRECT' && peerUser
+                        ? peerUser.display_name
+                        : (row.title ?? undefined),
+                description: row.description ?? undefined,
+                avatar_url:
+                    row.type === 'DIRECT' && peerUser
+                        ? peerUser.avatar_url
+                        : (row.avatar_url ?? undefined),
+                creator_id: row.creator_id ?? undefined,
+                is_e2ee: Boolean(row.is_e2ee),
+                disappearing_ttl_seconds: row.disappearing_ttl_seconds ?? 0,
+                member_count: row.member_count ?? 1,
+                created_at: row.created_at,
+                updated_at: row.updated_at,
+                peer_user: peerUser,
+                last_message: lastMessageId ? messages.get(lastMessageId) : undefined,
+                pinned_message: row.pinned_message_id
+                    ? messages.get(row.pinned_message_id)
+                    : undefined,
+                unread_count: unreadCounts.get(row.id) ?? 0,
+                is_muted: Boolean(row.is_muted),
+                safety_number: safetyNumbers.get(row.id),
+            };
+
+            if (row.type === 'SAVED') {
+                chat.is_saved_messages = true;
+            }
+
+            chats.push(chat);
+        }
+        return chats;
+    }
+
+    /**
+     * Load a page of the user's chat list.
+     *
+     * The page is bounded so a long-lived account cannot make the client
+     * download an unbounded payload; `total` and `has_more` let the client
+     * page through the rest.
+     */
+    static async getUserChatsPage(
+        userId: string,
+        options: { limit?: number; offset?: number } = {}
+    ): Promise<{ chats: Chat[]; total: number; has_more: boolean }> {
         // Ensure Saved Messages chat exists
         await this.getOrCreateSavedMessagesChat(userId);
 
-        const rows = BaseService.query<{ id: string }>(
+        const limit = Math.min(
+            Math.max(Math.trunc(options.limit ?? DEFAULT_CHAT_PAGE_SIZE), 1),
+            MAX_CHAT_PAGE_SIZE
+        );
+        const offset = Math.max(Math.trunc(options.offset ?? 0), 0);
+
+        const total =
+            BaseService.queryOne<{ count: number }>(
+                `SELECT COUNT(*) as count
+                 FROM chats c
+                 JOIN chat_members cm ON c.id = cm.chat_id
+                 WHERE cm.user_id = ?`,
+                [userId]
+            )?.count ?? 0;
+
+        const idRows = BaseService.query<{ id: string }>(
+            `SELECT c.id
+             FROM chats c
+             JOIN chat_members cm ON c.id = cm.chat_id AND cm.user_id = ?
+             ORDER BY (c.type = 'SAVED') DESC, c.updated_at DESC, c.id ASC
+             LIMIT ? OFFSET ?`,
+            [userId, limit, offset]
+        );
+        const chatIds = idRows.map((r) => r.id);
+        if (chatIds.length === 0) {
+            return { chats: [], total, has_more: offset < total };
+        }
+
+        const rows = BaseService.queryIn<ChatListRow>(
+            `SELECT c.id AS id, c.type AS type, c.title AS title,
+                    c.description AS description, c.avatar_url AS avatar_url,
+                    c.creator_id AS creator_id, c.is_e2ee AS is_e2ee,
+                    c.disappearing_ttl_seconds AS disappearing_ttl_seconds,
+                    c.created_at AS created_at, c.updated_at AS updated_at,
+                    (SELECT COUNT(*) FROM chat_members mc WHERE mc.chat_id = c.id) AS member_count,
+                    (SELECT pm.message_id FROM pinned_messages pm WHERE pm.chat_id = c.id LIMIT 1) AS pinned_message_id,
+                    cm.is_muted AS is_muted
+             FROM chats c
+             JOIN chat_members cm ON c.id = cm.chat_id AND cm.user_id = ?
+             WHERE c.id IN ({{IN}})
+             ORDER BY (c.type = 'SAVED') DESC, c.updated_at DESC, c.id ASC`,
+            chatIds,
+            [userId]
+        );
+
+        const chats = await this.buildChats(rows, userId);
+        return {
+            chats,
+            total,
+            has_more: offset + chats.length < total,
+        };
+    }
+
+    static async getUserChats(
+        userId: string,
+        options: { type?: ChatType } = {}
+    ): Promise<Chat[]> {
+        // Ensure Saved Messages chat exists
+        await this.getOrCreateSavedMessagesChat(userId);
+
+        const idRows = BaseService.query<{ id: string }>(
             `
       SELECT c.id
       FROM chats c
       JOIN chat_members cm ON c.id = cm.chat_id
       WHERE cm.user_id = ?
-      ORDER BY (c.type = 'SAVED') DESC, c.updated_at DESC
+      ${options.type ? 'AND c.type = ?' : ''}
+      ORDER BY (c.type = 'SAVED') DESC, c.updated_at DESC, c.id ASC
     `,
+            options.type ? [userId, options.type] : [userId]
+        );
+
+        if (idRows.length === 0) return [];
+
+        const rows = BaseService.queryIn<ChatListRow>(
+            `SELECT c.id AS id, c.type AS type, c.title AS title,
+                    c.description AS description, c.avatar_url AS avatar_url,
+                    c.creator_id AS creator_id, c.is_e2ee AS is_e2ee,
+                    c.disappearing_ttl_seconds AS disappearing_ttl_seconds,
+                    c.created_at AS created_at, c.updated_at AS updated_at,
+                    (SELECT COUNT(*) FROM chat_members mc WHERE mc.chat_id = c.id) AS member_count,
+                    (SELECT pm.message_id FROM pinned_messages pm WHERE pm.chat_id = c.id LIMIT 1) AS pinned_message_id,
+                    cm.is_muted AS is_muted
+             FROM chats c
+             JOIN chat_members cm ON c.id = cm.chat_id AND cm.user_id = ?
+             WHERE c.id IN ({{IN}})
+             ORDER BY (c.type = 'SAVED') DESC, c.updated_at DESC, c.id ASC`,
+            idRows.map((r) => r.id),
             [userId]
         );
 
-        const chats = [];
-        for (const r of rows) {
-            const chat = await this.getChatById(r.id, userId);
-            if (chat) {
-                if (chat.type === 'SAVED') {
-                    chat.is_saved_messages = true;
-                }
-                chats.push(chat);
-            }
-        }
-        return chats;
+        return await this.buildChats(rows, userId);
     }
 
     static getChatMemberIds(chatId: string): string[] {

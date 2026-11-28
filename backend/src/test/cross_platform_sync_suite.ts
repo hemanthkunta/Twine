@@ -249,6 +249,13 @@ async function runCrossPlatformSyncSuite() {
         console.error('❌ Cross-Platform Sync Test Failed:', err);
         process.exit(1);
     }
+
+    // Open Redis/SQLite handles keep the event loop alive, so exit explicitly
+    // instead of leaving the process to hang after a successful run.
+    process.exit(0);
 }
 
-runCrossPlatformSyncSuite();
+runCrossPlatformSyncSuite().catch((err) => {
+    console.error('Fatal Cross-Platform Sync Failure:', err);
+    process.exit(1);
+});

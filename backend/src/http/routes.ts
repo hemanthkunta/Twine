@@ -12,7 +12,12 @@ import { ChannelAnalyticsService } from '../services/analytics.service.js';
 import { FederationBridgeService } from '../services/federation.service.js';
 import { PushNotificationService } from '../services/push.service.js';
 import { BlockService } from '../services/block.service.js';
-import { KeyDirectoryService } from '../services/keyDirectory.service.js';
+import {
+    KeyDirectoryService,
+    DeviceConflictError,
+    DeviceNotFoundError,
+    DeviceRevokedError,
+} from '../services/keyDirectory.service.js';
 import { SenderKeyService, BadRequestError, ForbiddenError } from '../services/senderKey.service.js';
 import { ScheduledMessageService } from '../services/scheduledMessage.service.js';
 import { HistoryTransferService } from '../services/historyTransfer.service.js';
@@ -447,8 +452,13 @@ router.get('/users/search', authMiddleware, (req: Request, res: Response) => {
 // 4. Chats, Groups & Channels
 router.get('/chats', authMiddleware, async (req: Request, res: Response) => {
     const userId = (req as any).user.id;
-    const userChats = await ChatService.getUserChats(userId);
-    const chats = userChats.map((c) => {
+    const limit = Number.parseInt(String((req.query.limit as string) ?? ''), 10);
+    const offset = Number.parseInt(String((req.query.offset as string) ?? ''), 10);
+    const page = await ChatService.getUserChatsPage(userId, {
+        limit: Number.isFinite(limit) ? limit : undefined,
+        offset: Number.isFinite(offset) ? offset : undefined,
+    });
+    const chats = page.chats.map((c) => {
         if (c.peer_user) {
             c.peer_user.is_online = c.peer_user.is_bot
                 ? true
@@ -456,7 +466,7 @@ router.get('/chats', authMiddleware, async (req: Request, res: Response) => {
         }
         return c;
     });
-    res.json({ chats });
+    res.json({ chats, total: page.total, has_more: page.has_more });
 });
 
 router.post('/chats/direct', authMiddleware, async (req: Request, res: Response) => {
@@ -1164,6 +1174,20 @@ router.get('/users/blocked', authMiddleware, (req: Request, res: Response) => {
 // E2EE Public-Key Directory (identity keys + wrapped group sender keys).
 // Only public keys and opaque sealed blobs travel over the wire; private key
 // material never leaves the client (see client/src/services/e2ee.ts).
+
+/**
+ * Parse a numeric device id from a URL parameter.
+ *
+ * `parseInt('12abc')` returns 12, which would let a malformed path address a
+ * different device than the caller wrote. Device ids are positive decimal
+ * integers, so accept only that exact representation.
+ */
+function parseDeviceId(value: unknown): number | null {
+    if (typeof value !== 'string' || !/^[1-9]\d*$/.test(value)) return null;
+    const deviceId = Number(value);
+    return Number.isSafeInteger(deviceId) ? deviceId : null;
+}
+
 router.post('/keys/publish', authMiddleware, (req: Request, res: Response) => {
     const userId = (req as any).user.id;
     const { publicKey } = req.body ?? {};
@@ -1213,7 +1237,7 @@ router.post('/keys/bundle', authMiddleware, async (req: Request, res: Response) 
     }
 
     // Validate deviceId is a positive integer
-    if (typeof deviceId !== 'number' || deviceId <= 0 || !Number.isInteger(deviceId)) {
+    if (typeof deviceId !== 'number' || deviceId <= 0 || !Number.isSafeInteger(deviceId)) {
         res.status(400).json({ error: 'Invalid deviceId', code: 'KEYS_001' });
         return;
     }
@@ -1247,8 +1271,20 @@ router.post('/keys/bundle', authMiddleware, async (req: Request, res: Response) 
             identityKey,
             oneTimePreKeys: oneTimePreKeys || []
         });
+        // Keep the device row in step with the identity the device actually
+        // publishes. The device may have registered before it had key
+        // material, so this is where its public key becomes known.
+        KeyDirectoryService.updateDevicePublicKey(userId, deviceId, identityKey);
         res.json({ success: true });
     } catch (err: any) {
+        if (err instanceof DeviceNotFoundError) {
+            res.status(404).json({ error: 'Device not found', code: 'DEVICE_404' });
+            return;
+        }
+        if (err instanceof DeviceRevokedError) {
+            res.status(403).json({ error: 'Device has been revoked', code: 'DEVICE_REVOKED' });
+            return;
+        }
         console.error('[PreKey Bundle Store Error]', err);
         res.status(500).json({ error: 'Failed to store pre-key bundle', code: 'KEYS_500' });
     }
@@ -1270,21 +1306,80 @@ router.get('/keys/bundle/:userId', authMiddleware, async (req: Request, res: Res
         return;
     }
 
-    // Consume a one-time pre-key if available
+    // Consume a one-time pre-key. The pool may legitimately be empty, in which
+    // case the client must omit the OPK entirely rather than reuse the base
+    // prekey (see SignalClientService.ensureSession).
     const oneTimePreKey = KeyDirectoryService.consumeOneTimePreKey(targetUserId, bundle.deviceId);
-    if (oneTimePreKey) {
-        bundle.oneTimePreKeys = [oneTimePreKey];
-    }
+    bundle.oneTimePreKeys = oneTimePreKey ? [oneTimePreKey] : [];
 
     res.json({ bundle });
+});
+
+/**
+ * The published identity of one device.
+ *
+ * Non-consuming by design: a peer that only wants to check or pin a peer's
+ * identity must not spend one of that device's one-time prekeys to get it.
+ * The bundle endpoint (`/keys/bundle/:userId/:deviceId`) consumes one on
+ * every call, which drained the pool and — worse — let a peer read the
+ * identity of whichever device published most recently rather than the
+ * device it was actually talking to.
+ */
+router.get('/keys/identity/:userId/:deviceId', authMiddleware, (req: Request, res: Response) => {
+    const targetUserId = req.params.userId;
+    const targetDeviceId = parseDeviceId(req.params.deviceId);
+
+    if (targetDeviceId === null) {
+        res.status(400).json({ error: 'Invalid deviceId', code: 'KEYS_001' });
+        return;
+    }
+
+    const device = KeyDirectoryService.getDevice(targetUserId, targetDeviceId);
+    if (!device) {
+        res.status(404).json({ error: 'Device not found', code: 'DEVICE_404' });
+        return;
+    }
+    if (device.isRevoked) {
+        res.status(403).json({ error: 'Device has been revoked', code: 'DEVICE_REVOKED' });
+        return;
+    }
+
+    const identity = KeyDirectoryService.getDeviceIdentity(targetUserId, targetDeviceId);
+    if (!identity) {
+        res.status(404).json({ error: 'No identity published for this device', code: 'KEYS_404' });
+        return;
+    }
+
+    res.json({ identity });
 });
 
 // Device Management API
 // List all registered devices for the authenticated user
 router.get('/keys/devices/:userId', authMiddleware, (req, res) => {
+    const connected = PresenceService.getConnectedE2eeDeviceIds(req.params.userId);
     const devices = KeyDirectoryService.listDevices(req.params.userId)
         .filter(device => !device.isRevoked)
-        .map(({ deviceId, publicKey, isRevoked }) => ({ deviceId, publicKey, isRevoked, deviceName: null }));
+        .map(({ deviceId, publicKey, isRevoked, deviceName, lastSeenAt }) => {
+            // The Signal identity key of *this* device. It travels with the
+            // device list so a sender can pin the key it seals to without a
+            // second round trip per device — and, more importantly, without
+            // asking the bundle endpoint, which spends one of the device's
+            // one-time prekeys on every call.
+            const identity = KeyDirectoryService.getDeviceIdentity(req.params.userId, deviceId);
+            return {
+                deviceId,
+                publicKey,
+                isRevoked,
+                deviceName,
+                lastSeenAt,
+                identityKey: identity?.identityKey ?? null,
+                registrationId: identity?.registrationId ?? null,
+                // Whether this device currently holds a live WebSocket. A sender
+                // uses it to decide which of the recipient's devices are worth
+                // sealing for right now.
+                connected: connected.has(deviceId)
+            };
+        });
     res.json({ devices });
 });
 router.get('/devices', authMiddleware, (req: Request, res: Response) => {
@@ -1293,24 +1388,109 @@ router.get('/devices', authMiddleware, (req: Request, res: Response) => {
     res.json({ devices });
 });
 
-// Register a new device for the authenticated user
+/**
+ * How many devices one account may link at the same time.
+ *
+ * Every installation publishes its own pre-key bundle, and a direct message
+ * is sealed once per device of the recipient. An account that links an
+ * unbounded number of installations would therefore make every outgoing
+ * message grow linearly — and every first contact to a new installation
+ * would fetch one bundle per linked device. The limit keeps that fan-out
+ * bounded; devices that are still connected are never evicted, so an active
+ * session is never cut off.
+ */
+const MAX_DEVICES_PER_USER = (() => {
+    const raw = Number(process.env.MAX_DEVICES_PER_USER ?? 10);
+    return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 10;
+})();
+
+/**
+ * Revoke the least recently seen devices of an account once it links more
+ * than `MAX_DEVICES_PER_USER` of them.
+ *
+ * The newest device and every currently connected device are kept: a device
+ * that is live keeps a fresh `last_seen_at`, so it is never the one picked
+ * for eviction.
+ *
+ * Evicted devices are *removed* rather than revoked. A revoked device stays
+ * revoked until the user re-links it, which would leave an installation that
+ * is merely out of date unable to come back at all.
+ */
+function evictExcessDevices(userId: string, keepDeviceId: number): void {
+    const active = KeyDirectoryService.listActiveDevices(userId);
+    if (active.length <= MAX_DEVICES_PER_USER) return;
+
+    const connected = PresenceService.getConnectedE2eeDeviceIds(userId);
+    let excess = active.length - MAX_DEVICES_PER_USER;
+
+    for (const device of active) {
+        if (excess <= 0) break;
+        if (device.deviceId === keepDeviceId) continue;
+        if (connected.has(device.deviceId)) continue;
+        if (KeyDirectoryService.removeDevice(userId, device.deviceId)) {
+            excess--;
+        }
+    }
+}
+
+/**
+ * Register (or re-register) a device for the authenticated user.
+ *
+ * `installId` identifies the installation. It is what makes registration
+ * safe: an installation that is already known keeps its device id, while a
+ * device id owned by a *different* installation is refused with 409 instead
+ * of being overwritten.
+ *
+ * `deviceId` may be omitted: the server then allocates the next free id for
+ * the account. A client that has not generated its key material yet cannot
+ * know which id it will end up with — the id is part of the key store's
+ * address — so it asks for one first and publishes its bundle afterwards.
+ *
+ * `publicKey` may be omitted for that same first registration; the bundle
+ * publish fills it in.
+ */
 router.post('/devices', authMiddleware, (req: Request, res: Response) => {
     const userId = (req as any).user.id;
-    const { deviceId, deviceName, publicKey } = req.body ?? {};
+    const { deviceId, deviceName, publicKey, installId } = req.body ?? {};
 
-    if (!deviceId || typeof deviceId !== 'number') {
+    if (deviceId !== undefined && (typeof deviceId !== 'number' || !Number.isSafeInteger(deviceId) || deviceId <= 0)) {
         res.status(400).json({ error: 'Invalid deviceId', code: 'DEVICE_001' });
         return;
     }
-    if (!KeyDirectoryService.isValidPublicKey(publicKey)) {
+    if (publicKey !== undefined && publicKey !== null && publicKey !== '' && !KeyDirectoryService.isValidPublicKey(publicKey)) {
         res.status(400).json({ error: 'Invalid public key format', code: 'DEVICE_002' });
         return;
     }
 
     try {
-        const device = KeyDirectoryService.registerDevice(userId, deviceId, deviceName ?? null, publicKey);
+        // Allocation and insertion are one transaction inside the service. A
+        // separate MAX(device_id) query would let two simultaneous installs
+        // receive the same id.
+        const device = KeyDirectoryService.registerDevice(
+            userId,
+            deviceId,
+            deviceName ?? null,
+            typeof publicKey === 'string' && publicKey.length > 0 ? publicKey : '',
+            typeof installId === 'string' && installId.length > 0 ? installId : null
+        );
+        evictExcessDevices(userId, device.deviceId);
         res.json({ device });
     } catch (err: any) {
+        if (err instanceof DeviceConflictError) {
+            // Another installation owns this device id. The client must pick a
+            // different one: sharing an id would let the two installations
+            // overwrite each other's key material.
+            res.status(409).json({
+                error: 'Device id is already in use by another installation',
+                code: 'DEVICE_CONFLICT',
+                deviceId: err.deviceId
+            });
+            return;
+        }
+        if (err instanceof DeviceRevokedError) {
+            res.status(403).json({ error: 'Device has been revoked', code: 'DEVICE_REVOKED' });
+            return;
+        }
         console.error('[Device Register Error]', err);
         res.status(500).json({ error: 'Failed to register device', code: 'DEVICE_500' });
     }
@@ -1319,9 +1499,9 @@ router.post('/devices', authMiddleware, (req: Request, res: Response) => {
 // Get a specific device
 router.get('/devices/:deviceId', authMiddleware, (req: Request, res: Response) => {
     const userId = (req as any).user.id;
-    const deviceId = parseInt(req.params.deviceId, 10);
+    const deviceId = parseDeviceId(req.params.deviceId);
 
-    if (isNaN(deviceId)) {
+    if (deviceId === null) {
         res.status(400).json({ error: 'Invalid deviceId', code: 'DEVICE_001' });
         return;
     }
@@ -1338,9 +1518,9 @@ router.get('/devices/:deviceId', authMiddleware, (req: Request, res: Response) =
 // Revoke a device
 router.delete('/devices/:deviceId', authMiddleware, (req: Request, res: Response) => {
     const userId = (req as any).user.id;
-    const deviceId = parseInt(req.params.deviceId, 10);
+    const deviceId = parseDeviceId(req.params.deviceId);
 
-    if (isNaN(deviceId)) {
+    if (deviceId === null) {
         res.status(400).json({ error: 'Invalid deviceId', code: 'DEVICE_001' });
         return;
     }
@@ -1357,10 +1537,10 @@ router.delete('/devices/:deviceId', authMiddleware, (req: Request, res: Response
 // Get pre-key bundle for a specific device
 router.get('/keys/bundle/:userId/:deviceId', authMiddleware, async (req: Request, res: Response) => {
     const targetUserId = req.params.userId;
-    const targetDeviceId = parseInt(req.params.deviceId, 10);
+    const targetDeviceId = parseDeviceId(req.params.deviceId);
     const requesterId = (req as any).user.id;
 
-    if (isNaN(targetDeviceId)) {
+    if (targetDeviceId === null) {
         res.status(400).json({ error: 'Invalid deviceId', code: 'KEYS_001' });
         return;
     }
@@ -1388,11 +1568,10 @@ router.get('/keys/bundle/:userId/:deviceId', authMiddleware, async (req: Request
         return;
     }
 
-    // Consume a one-time pre-key if available
+    // Consume a one-time pre-key. An empty pool is a valid X3DH state; the
+    // client omits the OPK rather than reusing the base prekey.
     const oneTimePreKey = KeyDirectoryService.consumeOneTimePreKey(targetUserId, targetDeviceId);
-    if (oneTimePreKey) {
-        bundle.oneTimePreKeys = [oneTimePreKey];
-    }
+    bundle.oneTimePreKeys = oneTimePreKey ? [oneTimePreKey] : [];
 
     res.json({ bundle });
 });

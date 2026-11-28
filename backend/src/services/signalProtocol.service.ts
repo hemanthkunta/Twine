@@ -16,6 +16,18 @@ class ProtocolStore implements StorageType {
   /** Owning user id, used to publish public keys into the directory. */
   private ownerId: string;
   private identityKeyPair: KeyPairType<ArrayBuffer> | null = null;
+  /**
+   * In-flight identity-key generation.
+   *
+   * The key pair used to be created with a check-then-act sequence: callers
+   * saw `identityKeyPair === null`, then awaited the generation, and only
+   * afterwards assigned the result. Two concurrent callers therefore each
+   * generated their own pair, and the second silently replaced the first.
+   * That made the server's safety number differ between two identical
+   * requests, and made the published public key disagree with the pair in
+   * use. Sharing the in-flight promise makes generation idempotent.
+   */
+  private identityKeyPairPromise: Promise<KeyPairType<ArrayBuffer>> | null = null;
   private registrationId: number = 0;
   private identityKeys: Map<string, ArrayBuffer> = new Map();
   private signedPreKeys: Map<number, KeyPairType<ArrayBuffer>> = new Map();
@@ -33,6 +45,27 @@ class ProtocolStore implements StorageType {
       return this.identityKeyPair;
     }
 
+    // Share one generation across concurrent callers.
+    if (!this.identityKeyPairPromise) {
+      this.identityKeyPairPromise = this.createIdentityKeyPair();
+    }
+    try {
+      this.identityKeyPair = await this.identityKeyPairPromise;
+      return this.identityKeyPair;
+    } finally {
+      // Allow a retry if generation failed; on success `identityKeyPair` is
+      // set, so the next call short-circuits above.
+      this.identityKeyPairPromise = null;
+    }
+  }
+
+  /**
+   * Load the stored public key for this user, or generate a fresh key pair.
+   *
+   * Split out of `getIdentityKeyPair` so the generation itself can be shared
+   * between concurrent callers.
+   */
+  private async createIdentityKeyPair(): Promise<KeyPairType<ArrayBuffer>> {
     // Try to load from keyDirectory service - get the public key if published.
     // Lookup uses the owner's real user id: the old `identity_<registrationId>`
     // key never matched anything published by users.
@@ -43,15 +76,14 @@ class ProtocolStore implements StorageType {
       // we'll generate a new key pair and use the stored public key if it matches
       // For simplicity in this implementation, we'll just generate a new key pair
       // In a real implementation, private keys would be managed client-side
-      this.identityKeyPair = await KeyHelper.generateIdentityKeyPair();
-      return this.identityKeyPair;
+      return await KeyHelper.generateIdentityKeyPair();
     }
 
     // Generate new identity key pair
-    this.identityKeyPair = await KeyHelper.generateIdentityKeyPair();
+    const keyPair = await KeyHelper.generateIdentityKeyPair();
     // Store the public key in keyDirectory service for others to find
     try {
-      const publicKeyBuf = this.identityKeyPair.pubKey;
+      const publicKeyBuf = keyPair.pubKey;
       const publicKeyStr = Buffer.from(publicKeyBuf).toString('base64');
       // Publish under the owner's real user id: `identity_<registrationId>` is not
       // a user, so the insert violated the identity_keys.user_id foreign key.
@@ -63,7 +95,7 @@ class ProtocolStore implements StorageType {
       console.warn('Failed to publish identity public key:', e);
     }
 
-    return this.identityKeyPair;
+    return keyPair;
   }
 
   async getLocalRegistrationId(): Promise<number | undefined> {
