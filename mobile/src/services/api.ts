@@ -3,6 +3,13 @@
 const API_BASE = process.env.EXPO_PUBLIC_API_BASE_URL || 'http://localhost:4000/api';
 
 /**
+ * The status the backend answers with for *every* authentication failure —
+ * a missing header, a malformed token, an expired token, a revoked session.
+ * See `authMiddleware` in `backend/src/http/routes.ts`.
+ */
+const AUTH_FAILED = 419;
+
+/**
  * An API failure with the server's HTTP status and machine-readable code.
  *
  * The device registry uses those fields to distinguish a stale cached device
@@ -21,17 +28,285 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * Is this failure the end of the session, or a temporary problem?
+ *
+ * Only the server's *rejection* of the credentials ends a session: an
+ * invalid or revoked refresh token answers `401`, a revoked session `419`.
+ * Everything else — no network, a server that is down, a rate limiter — is
+ * temporary. Treating those as "the session is over" signs the user out
+ * every time the phone loses connectivity for a moment, which is both
+ * wrong and destructive (the stored refresh token is thrown away with it).
+ */
+export function isSessionGoneError(err: unknown): boolean {
+  if (!(err instanceof ApiError)) return false;
+  const status = err.status;
+  // No status at all: the request never reached the server.
+  if (status === undefined) return false;
+  // Temporary: the client may try again.
+  if (status === 408 || status === 429) return false;
+  // The server is broken or busy — the credentials may still be fine.
+  if (status >= 500) return false;
+  return status >= 400;
+}
+
+const BASE64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+/** Base64url → a UTF-8 string. Returns null when the input is not base64. */
+function decodeBase64Url(value: string): string | null {
+  const normalized = value.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4);
+
+  let binary = '';
+  let buffer = 0;
+  let bits = 0;
+  for (const char of padded) {
+    if (char === '=') break;
+    const index = BASE64_ALPHABET.indexOf(char);
+    if (index < 0) continue;
+    buffer = (buffer << 6) | index;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      binary += String.fromCharCode((buffer >> bits) & 0xff);
+    }
+  }
+
+  try {
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return new TextDecoder('utf-8').decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * When the access token expires, in milliseconds since the epoch.
+ *
+ * The claim is read from the token itself, so the client can renew a token
+ * *before* the server rejects it. `null` means "the token does not say" —
+ * the client then treats it as valid and lets the server decide.
+ */
+function readJwtExpiry(token: string): number | null {
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+
+  const json = decodeBase64Url(parts[1]);
+  if (!json) return null;
+
+  try {
+    const payload = JSON.parse(json);
+    if (payload && typeof payload.exp === 'number') return payload.exp * 1000;
+  } catch {
+    // Not a JWT we understand — the server is the authority.
+  }
+  return null;
+}
+
 class ApiService {
   private token: string | null = null;
+  private refreshToken: string | null = null;
+  /** In-flight renewal, so parallel failures share one round trip. */
+  private refreshPromise: Promise<string> | null = null;
+  /** Told when the session cannot be renewed any more. */
+  private sessionExpiredHandler: ((reason: Error) => void) | null = null;
+  /** Told after every renewal, so the stored session can be updated. */
+  private sessionRenewedHandler:
+    | ((session: { token: string; refreshToken: string | null }) => void)
+    | null = null;
 
   setToken(token: string) {
     this.token = token;
+  }
+
+  /**
+   * Set the access token *and* the refresh token.
+   *
+   * The access token is short-lived (15 minutes). The refresh token is what
+   * keeps the session alive past that, so a client that only stores the
+   * access token silently stops working after a quarter of an hour.
+   */
+  setSession(token: string, refreshToken?: string | null) {
+    this.token = token;
+    if (refreshToken !== undefined) this.refreshToken = refreshToken ?? null;
+  }
+
+  getAccessToken(): string | null {
+    return this.token;
+  }
+
+  getRefreshToken(): string | null {
+    return this.refreshToken;
+  }
+
+  /** Forget the session (sign-out, or a session the server refused). */
+  clearSession() {
+    this.token = null;
+    this.refreshToken = null;
+  }
+
+  /**
+   * Register the callback that runs when the session is gone for good.
+   *
+   * The app uses it to send the user back to the sign-in screen instead of
+   * leaving a signed-out UI that keeps failing every request.
+   */
+  onSessionExpired(handler: ((reason: Error) => void) | null) {
+    this.sessionExpiredHandler = handler;
+  }
+
+  /**
+   * Register the callback that runs after every renewal.
+   *
+   * The server **rotates** the refresh token: the one that was used is
+   * invalidated and a new one is handed out. A client that keeps the old one
+   * (in the keystore, say) comes back with a refresh token the server has
+   * already revoked — the next launch ends the session with "Invalid or
+   * revoked refresh token". The app therefore rewrites the stored session
+   * whenever the tokens change.
+   */
+  onSessionRenewed(
+    handler: ((session: { token: string; refreshToken: string | null }) => void) | null,
+  ) {
+    this.sessionRenewedHandler = handler;
+  }
+
+  /**
+   * Renew the access token with the refresh token.
+   *
+   * The server rotates the refresh token on every renewal, so the new one is
+   * kept. Concurrent callers share one request: a burst of parallel calls
+   * that all hit an expired token must not rotate the refresh token several
+   * times in a row — the last rotation would win and the others would be
+   * worthless.
+   */
+  async refreshSession(): Promise<string> {
+    if (this.refreshPromise) return this.refreshPromise;
+
+    const refreshToken = this.refreshToken;
+    if (!refreshToken) {
+      throw new ApiError(
+        'The session cannot be renewed — sign in again',
+        401,
+        'AUTH_006',
+      );
+    }
+
+    const promise = (async () => {
+      try {
+        const res = await fetch(API_BASE + '/auth/refresh', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ refreshToken }),
+        });
+
+        const raw = await res.text();
+        let payload: any = undefined;
+        if (raw) {
+          try {
+            payload = JSON.parse(raw);
+          } catch {
+            payload = raw;
+          }
+        }
+
+        if (!res.ok) {
+          const message =
+            payload && typeof payload === 'object' && typeof payload.error === 'string'
+              ? payload.error
+              : typeof payload === 'string' && payload
+                ? payload
+                : `HTTP ${res.status}`;
+          const code =
+            payload && typeof payload === 'object' && typeof payload.code === 'string'
+              ? payload.code
+              : undefined;
+          throw new ApiError(message, res.status, code);
+        }
+
+        const token =
+          payload && typeof payload.token === 'string'
+            ? payload.token
+            : payload && typeof payload.accessToken === 'string'
+              ? payload.accessToken
+              : null;
+        if (!token) {
+          throw new ApiError('The refresh response carried no access token', res.status);
+        }
+
+        this.token = token;
+        if (payload && typeof payload.refreshToken === 'string') {
+          this.refreshToken = payload.refreshToken;
+        }
+        // The refresh token was rotated: the stored session has to be
+        // rewritten, or the next launch presents a revoked one.
+        this.sessionRenewedHandler?.({
+          token,
+          refreshToken: this.refreshToken,
+        });
+        return token;
+      } catch (err) {
+        const error = err instanceof Error ? err : new Error(String(err));
+        // Only a rejection of the credentials ends the session. A phone that
+        // is out of network for a moment must not be signed out — the stored
+        // refresh token is the user's session, and throwing it away would
+        // make them sign in again.
+        if (isSessionGoneError(error)) {
+          this.clearSession();
+          this.sessionExpiredHandler?.(error);
+        }
+        throw error;
+      }
+    })();
+
+    this.refreshPromise = promise;
+    try {
+      return await promise;
+    } finally {
+      if (this.refreshPromise === promise) this.refreshPromise = null;
+    }
+  }
+
+  /**
+   * An access token that is valid right now.
+   *
+   * A token that is expired — or about to expire — is renewed first. This is
+   * what the WebSocket uses before a reconnect: reconnecting with a dead
+   * token would be closed by the server (`4001`) over and over again.
+   */
+  async ensureFreshToken(minRemainingMs = 60_000): Promise<string> {
+    const token = this.token;
+    if (!token) {
+      throw new ApiError('Not signed in', 401, 'AUTH_006');
+    }
+
+    const expiresAt = readJwtExpiry(token);
+    if (expiresAt !== null && expiresAt - Date.now() > minRemainingMs) {
+      return token;
+    }
+
+    if (!this.refreshToken) {
+      if (expiresAt !== null && expiresAt <= Date.now()) {
+        throw new ApiError(
+          'The session has expired — sign in again',
+          401,
+          'AUTH_007',
+        );
+      }
+      // The token does not say when it expires: keep using it and let the
+      // server decide.
+      return token;
+    }
+
+    return this.refreshSession();
   }
 
   private async request<T>(
     method: string,
     path: string,
     body?: any,
+    allowRefresh = true,
   ): Promise<T> {
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
@@ -57,6 +332,15 @@ class ApiService {
     }
 
     if (!res.ok) {
+      // The access token is short-lived. A client that has been open longer
+      // than the token lives gets 419 on every call — while the *session* is
+      // still perfectly alive. It is renewed with the refresh token and the
+      // call is retried once.
+      if (res.status === AUTH_FAILED && allowRefresh && this.refreshToken) {
+        await this.refreshSession();
+        return this.request<T>(method, path, body, false);
+      }
+
       const message =
         payload && typeof payload === 'object' && typeof payload.error === 'string'
           ? payload.error
@@ -88,7 +372,7 @@ class ApiService {
     if (!demoUser) {
       throw new Error('Demo account "' + account + '" not found');
     }
-    return this.request<{ user: User; token: string }>(
+    return this.request<{ user: User; token: string; refreshToken?: string }>(
       'POST',
       '/auth/demo-login',
       { userId: demoUser.id },
@@ -110,8 +394,8 @@ class ApiService {
   async completeTwoFactorChallenge(
     challengeId: string,
     token: string,
-  ): Promise<LoginResult & { user: User; token: string }> {
-    return this.request<LoginResult & { user: User; token: string }>(
+  ): Promise<LoginResult & { user: User; token: string; refreshToken?: string }> {
+    return this.request<LoginResult & { user: User; token: string; refreshToken?: string }>(
       'POST',
       '/auth/2fa/challenge',
       { challengeId, token },

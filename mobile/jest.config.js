@@ -37,6 +37,8 @@ module.exports = {
   moduleNameMapper: {
     '^expo-secure-store$': '<rootDir>/test/mocks/expo-secure-store.ts',
     '^expo-crypto$': '<rootDir>/test/mocks/expo-crypto.ts',
+    '^@react-native-async-storage/async-storage$':
+      '<rootDir>/test/mocks/async-storage.ts',
   },
   testMatch: ['<rootDir>/__tests__/**/*.test.ts?(x)'],
   collectCoverageFrom: ['src/**/*.{ts,tsx}', '!src/**/*.d.ts'],

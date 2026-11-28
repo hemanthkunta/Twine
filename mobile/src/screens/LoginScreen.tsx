@@ -6,13 +6,16 @@ import { StatusBar } from 'expo-status-bar';
 const DEMO_ACCOUNTS = ['alice', 'bob', 'charlie', 'diana'];
 
 export default function LoginScreen() {
-  const { loginDemo, login, submitTwoFactorCode } = useApp();
+  const { loginDemo, login, submitTwoFactorCode, state } = useApp();
   const [loading, setLoading] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [challengeId, setChallengeId] = useState<string | null>(null);
   const [code, setCode] = useState('');
+
+  // Why the app sent the user back here (an expired session, for example).
+  const message = error ?? state.authError;
 
   const handleDemoLogin = async (account: string) => {
     try {
@@ -167,9 +170,9 @@ export default function LoginScreen() {
         </View>
       )}
 
-      {error && (
+      {message && (
         <View style={styles.errorBox}>
-          <Text style={styles.errorText}>{error}</Text>
+          <Text style={styles.errorText}>{message}</Text>
         </View>
       )}
     </ScrollView>

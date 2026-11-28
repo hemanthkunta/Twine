@@ -1,4 +1,5 @@
 import './cryptoPolyfill';
+import { ensureTextDecoderSupportsUtf16Le } from './textDecoderPolyfill';
 import { cbc, gcm } from '@noble/ciphers/aes';
 import { p256 } from '@noble/curves/p256';
 import { hkdf } from '@noble/hashes/hkdf';
@@ -270,6 +271,11 @@ let libsignalModule: any = null;
  */
 export async function loadLibsignal(): Promise<any> {
   if (!libsignalModule) {
+    // `curve25519-ts` decodes a utf-16le table while its module body runs, so
+    // the global decoder has to understand that label *before* libsignal is
+    // evaluated. The platform decoder (Expo's winter runtime) only knows
+    // utf-8 — see `textDecoderPolyfill`.
+    ensureTextDecoderSupportsUtf16Le();
     const mod: any = await import('libsignal-protocol-typescript');
     mod.setWebCrypto(webCryptoShim);
     libsignalModule = mod;

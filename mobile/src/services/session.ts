@@ -1,0 +1,65 @@
+import * as SecureStore from 'expo-secure-store';
+import { User } from '../types';
+
+/**
+ * The signed-in session, kept in the platform keystore.
+ *
+ * The access token is short-lived, so the session also holds the refresh
+ * token — that is what lets the app renew itself after the access token
+ * expires, and what lets it come back after the OS killed it.
+ *
+ * Without this, an app restart left the UI showing a signed-in user while
+ * every request went out unauthenticated ("missing or malformed
+ * Authorization header"): the React state survived, the token did not.
+ */
+const SESSION_KEY = 'session.v1';
+
+export interface StoredSession {
+  user: User;
+  token: string;
+  refreshToken?: string | null;
+}
+
+export class SessionService {
+  /** Remember the session so the next launch can resume it. */
+  static async save(session: StoredSession): Promise<void> {
+    try {
+      await SecureStore.setItemAsync(SESSION_KEY, JSON.stringify(session));
+    } catch (err) {
+      // A keystore that refuses the write must not break the sign-in; the
+      // session simply does not survive a restart.
+      console.warn('Could not persist the session:', err);
+    }
+  }
+
+  /** The remembered session, or null when there is none (or it is broken). */
+  static async load(): Promise<StoredSession | null> {
+    try {
+      const raw = await SecureStore.getItemAsync(SESSION_KEY);
+      if (!raw) return null;
+
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object') return null;
+      if (!parsed.user?.id || typeof parsed.token !== 'string') return null;
+
+      return {
+        user: parsed.user as User,
+        token: parsed.token,
+        refreshToken:
+          typeof parsed.refreshToken === 'string' ? parsed.refreshToken : null,
+      };
+    } catch (err) {
+      console.warn('Could not read the stored session:', err);
+      return null;
+    }
+  }
+
+  /** Forget the session (sign-out, or a session the server refused). */
+  static async clear(): Promise<void> {
+    try {
+      await SecureStore.deleteItemAsync(SESSION_KEY);
+    } catch (err) {
+      console.warn('Could not clear the stored session:', err);
+    }
+  }
+}

@@ -653,7 +653,14 @@ export class SignalClientService {
         expiresAt: Date.now() + this.PEER_IDENTITY_CACHE_TTL_MS,
       });
       return key;
-    } catch {
+    } catch (err: any) {
+      // The reason is worth keeping: without it a transient failure (a
+      // rate-limited or offline directory read) is reported to the user as
+      // "no public key", which names a key problem where the directory was
+      // simply not reachable.
+      console.warn(
+        `[E2EE] could not read the identity of ${cacheKey}: ${err?.message ?? err}`,
+      );
       const cached = this.peerIdentityCache.get(cacheKey);
       if (cached && cached.expiresAt > Date.now()) return cached.key;
       return null;

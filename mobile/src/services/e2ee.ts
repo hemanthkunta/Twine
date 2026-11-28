@@ -1,7 +1,9 @@
 import api from './api';
 import { base64ToBytes, bytesToBase64, parseGroupEnvelope, utf8Decode, utf8Encode } from './crypto';
+import { ensureTextDecoderSupportsUtf16Le } from './textDecoderPolyfill';
 import { GroupE2EEService } from './e2eeGroup.service';
 import { IdentityService } from './identity';
+import OfflineStorageService from './offlineStorage';
 import { PeerDeviceGoneError, SignalClientService } from './signalClient';
 import { DeviceService } from './device';
 import { Chat, Message } from '../types';
@@ -279,6 +281,7 @@ export class E2EEService {
     }
 
     try {
+      ensureTextDecoderSupportsUtf16Le();
       const libsignal = await import('libsignal-protocol-typescript');
       const sealTargets: typeof activePeerDevices = [];
 
@@ -478,6 +481,7 @@ export class E2EEService {
             // message.
             async (body) => {
               message.content_text = body;
+              await OfflineStorageService.saveMessageLocally(myUserId, message);
             },
           );
         } catch {
@@ -507,6 +511,16 @@ export class E2EEService {
     const payload = message.ciphertext_payload;
     if (!payload || message.content_text) return;
 
+    // A Signal message key is single-use: once the body has been read, it can
+    // never be read again. The server only keeps the ciphertext, so the body
+    // has to come from the local cache — otherwise every restart turns the
+    // conversation back into placeholders.
+    const cached = await OfflineStorageService.findKnownBody(myUserId, message);
+    if (cached) {
+      message.content_text = cached;
+      return;
+    }
+
     // Group messages carry their own sender and ratchet iteration, so they take
     // a different path and never touch the peer-key lookup below.
     if (parseGroupEnvelope(payload)) {
@@ -521,6 +535,7 @@ export class E2EEService {
         // message.
         async (body) => {
           message.content_text = body;
+          await OfflineStorageService.saveMessageLocally(myUserId, message);
         },
       );
       message.content_text = plain ?? '[Encrypted message — key unavailable]';
@@ -575,6 +590,7 @@ export class E2EEService {
     }
 
     try {
+      ensureTextDecoderSupportsUtf16Le();
       const libsignal = await import('libsignal-protocol-typescript');
       const remoteAddress = new libsignal.SignalProtocolAddress(
         keyOwnerId,
@@ -613,10 +629,22 @@ export class E2EEService {
         // could never be read again.
         async (plaintext) => {
           message.content_text = plaintext;
+          // The body is kept in the local cache for the same reason: it is
+          // the only copy that survives a restart.
+          await OfflineStorageService.saveMessageLocally(myUserId, message);
         },
       );
-    } catch {
+    } catch (err: any) {
       // Stale session, tampered ciphertext, or rotated identity key.
+      //
+      // The reason is worth keeping: "Unable to decrypt this message" on its
+      // own cannot be told apart from a key that never arrived, a spent
+      // message key or a rejected identity — and those need different fixes.
+      console.warn(
+        `[E2EE] could not decrypt a message from ${keyOwnerId}:${senderDeviceId}: ${
+          err?.message ?? err
+        }`,
+      );
       message.content_text = '[Unable to decrypt this message]';
     }
   }

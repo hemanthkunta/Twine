@@ -197,4 +197,55 @@ describe('mobile Signal client', () => {
       ),
     ).toBe(false);
   });
+
+  it('opens the first message of a peer that had no session yet', async () => {
+    // The phone publishes its bundle (device 2) ...
+    const phone = await SignalClientService.generatePreKeyBundle(ALICE, 2, {
+      preKeyCount: 3,
+    });
+    server.reply('GET', `/keys/bundle/${ALICE}/2`, 200, { bundle: phone });
+
+    // ... and the peer publishes its own (every sender does).
+    const peer = await SignalClientService.generatePreKeyBundle(BOB, 2, {
+      preKeyCount: 3,
+    });
+    server.reply('GET', `/keys/bundle/${BOB}/2`, 200, { bundle: peer });
+
+    // The peer builds the session from the published bundle — this is the
+    // X3DH handshake, so the message that follows is a pre-key message.
+    expect(await SignalClientService.ensureSession(BOB, 2, ALICE, 2)).toBe(true);
+
+    const libsignal = await loadLibsignal();
+    const phoneAddress = new libsignal.SignalProtocolAddress(ALICE, 2);
+    const bobAddress = new libsignal.SignalProtocolAddress(BOB, 2);
+    const ciphertext = await SignalClientService.encrypt(
+      BOB,
+      2,
+      phoneAddress,
+      'first contact',
+    );
+
+    const envelope = JSON.parse(
+      Buffer.from(ciphertext, 'base64').toString('utf8'),
+    );
+    // A first message must be a pre-key message, otherwise the recipient
+    // never learns the session.
+    expect(envelope.type).toBe(3);
+
+    // The phone has never talked to this peer: it has no session and never
+    // fetched the peer's bundle.
+    expect(
+      await SignalStore.loadSession(ALICE, 2, bobAddress.toString()),
+    ).toBeUndefined();
+
+    const plaintext = await SignalClientService.decrypt(
+      ALICE,
+      2,
+      bobAddress,
+      ciphertext,
+      async () => {},
+    );
+
+    expect(plaintext).toBe('first contact');
+  });
 });

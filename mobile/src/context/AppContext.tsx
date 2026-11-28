@@ -1,11 +1,13 @@
 ﻿import React, { createContext, useContext, useReducer, useCallback, ReactNode } from 'react';
 import { User, Chat, Message, MessageType, MediaKind, WsFrame, ReceiptStatus, WsMessageAck, WsReceiptUpdate, WsNewMessagePayload } from '../types';
 import WebSocketService from '../services/ws';
-import api from '../services/api';
+import api, { isSessionGoneError } from '../services/api';
 import * as ImagePicker from 'expo-image-picker';
 import { File } from 'expo-file-system';
 import { DeviceService } from '../services/device';
+import { SessionService } from '../services/session';
 import { E2EEService, PLAINTEXT_MARKER } from '../services/e2ee';
+import OfflineStorageService from '../services/offlineStorage';
 
 const WS_URL = process.env.EXPO_PUBLIC_WS_URL || 'ws://localhost:4000/ws';
 
@@ -30,6 +32,8 @@ interface AppState {
   e2eeDeviceId: number;
   /** Last E2EE failure, shown to the user. */
   e2eeError: string | null;
+  /** Why the session ended, shown on the sign-in screen. */
+  authError: string | null;
 }
 
 const initialState: AppState = {
@@ -43,6 +47,7 @@ const initialState: AppState = {
   isConnected: false,
   e2eeDeviceId: 0,
   e2eeError: null,
+  authError: null,
 };
 
 // ── Actions ──────────────────────────────────────────────────────────
@@ -61,7 +66,8 @@ type Action =
   | { type: 'SET_TYPING'; chatId: string; users: { user_id: string; display_name: string }[] }
   | { type: 'CLEAR_TYPING'; chatId: string }
   | { type: 'SET_E2EE_DEVICE'; deviceId: number }
-  | { type: 'SET_E2EE_ERROR'; error: string | null };
+  | { type: 'SET_E2EE_ERROR'; error: string | null }
+  | { type: 'SET_AUTH_ERROR'; error: string | null };
 
 function reducer(state: AppState, action: Action): AppState {
   switch (action.type) {
@@ -130,6 +136,8 @@ function reducer(state: AppState, action: Action): AppState {
       return { ...state, e2eeDeviceId: action.deviceId };
     case 'SET_E2EE_ERROR':
       return { ...state, e2eeError: action.error };
+    case 'SET_AUTH_ERROR':
+      return { ...state, authError: action.error };
     default:
       return state;
   }
@@ -176,6 +184,73 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const typingTimers = React.useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   const stateRef = React.useRef(state);
   stateRef.current = state;
+
+  // The socket's reconnect handler has to fetch the chat list and the open
+  // conversation again (the messages that arrived during the outage were
+  // never delivered). The callbacks that do that are declared further down,
+  // so the handler reaches them through these refs instead of closing over
+  // them — a `useCallback` dependency would be evaluated before they exist.
+  const reloadChatsRef = React.useRef<() => void>(() => {});
+  const reloadMessagesRef = React.useRef<(chatId: string) => void>(() => {});
+
+  // Whether the chat list has ever been loaded successfully, and the load
+  // that is currently running. The socket uses both to decide whether a
+  // (re)connect has to fetch the list again: a socket that connects for the
+  // first time after an outage has to, because the list it tried to fetch
+  // while the backend was unreachable never arrived.
+  const chatsLoadedRef = React.useRef(false);
+  const chatsLoadRef = React.useRef<Promise<void> | null>(null);
+
+  // The account the session belongs to. The renewal callback needs it to
+  // rewrite the stored session, and a renewal can happen before the reducer
+  // has re-rendered — so the user is remembered here, synchronously.
+  const sessionUserRef = React.useRef<User | null>(null);
+
+  // A session that cannot be renewed ends the app session: the alternative
+  // is a signed-in UI whose every request fails with "invalid or expired
+  // token".
+  React.useEffect(() => {
+    api.onSessionExpired((reason) => {
+      wsRef.current?.disconnect();
+      wsRef.current = null;
+      sessionUserRef.current = null;
+      void SessionService.clear();
+      dispatch({ type: 'LOGOUT' });
+      dispatch({
+        type: 'SET_AUTH_ERROR',
+        error: 'Your session ended — please sign in again.',
+      });
+      console.warn('Session ended:', reason.message);
+    });
+    return () => api.onSessionExpired(null);
+  }, []);
+
+  // The server rotates the refresh token on every renewal, so the session in
+  // the keystore has to be rewritten whenever the tokens change. Without
+  // this the stored refresh token is the one that was just revoked, and the
+  // next launch ends the session with "Invalid or revoked refresh token".
+  React.useEffect(() => {
+    api.onSessionRenewed((session) => {
+      const user = sessionUserRef.current;
+      if (!user) return;
+      void SessionService.save({
+        user,
+        token: session.token,
+        refreshToken: session.refreshToken,
+      });
+    });
+    return () => api.onSessionRenewed(null);
+  }, []);
+
+  // The socket belongs to this provider. When the provider goes away, the
+  // socket goes with it — otherwise its reconnect timer keeps running and
+  // keeps opening connections to a backend nobody is looking at any more.
+  React.useEffect(() => {
+    return () => {
+      wsRef.current?.disconnect();
+      wsRef.current = null;
+    };
+  }, []);
 
   // ── E2EE helpers ───────────────────────────────────────────────────
   const chatFor = React.useCallback((chatId: string): Chat | undefined => {
@@ -225,7 +300,54 @@ export function AppProvider({ children }: { children: ReactNode }) {
       wsRef.current = ws;
       dispatch({ type: 'SET_CONNECTED', connected: false });
 
-      ws.onConnect(() => dispatch({ type: 'SET_CONNECTED', connected: true }));
+      // The access token is short-lived. The socket asks for a valid one
+      // before every reconnect, so a client that was open longer than the
+      // token lives does not reconnect with a dead token forever.
+      ws.setTokenProvider(() => api.ensureFreshToken());
+
+      // A session that cannot be renewed any more (revoked, or the refresh
+      // token is gone) ends the app session instead of failing every call.
+      ws.onSessionExpired((reason) => {
+        dispatch({ type: 'LOGOUT' });
+        dispatch({
+          type: 'SET_AUTH_ERROR',
+          error: 'Your session ended — please sign in again.',
+        });
+        console.warn('Session ended:', reason.message);
+      });
+
+      // A socket that comes back after an outage has missed every message
+      // that arrived in between — the server does not replay them. The chat
+      // list and the open conversation are therefore fetched again, so the
+      // app comes back whole instead of showing an empty screen.
+      //
+      // The same is true for the *first* connect after a launch that could
+      // not reach the backend: the chat list was never fetched, so it is
+      // fetched now. A first connect after a healthy launch has nothing to
+      // catch up on and is left alone.
+      let hasConnectedBefore = false;
+      ws.onConnect(() => {
+        dispatch({ type: 'SET_CONNECTED', connected: true });
+
+        // The Signal device id is allocated by the server. If the app started
+        // while the backend was unreachable, the id could not be resolved
+        // then — the network is back now, so it can be.
+        const owner = stateRef.current.user;
+        if (owner && !stateRef.current.e2eeDeviceId) {
+          void DeviceService.ensureE2eeDeviceId(owner.id)
+            .then((deviceId) => dispatch({ type: 'SET_E2EE_DEVICE', deviceId }))
+            .catch((err) =>
+              console.warn('Could not resolve the E2EE device id:', err),
+            );
+        }
+
+        if (hasConnectedBefore || !chatsLoadedRef.current) {
+          reloadChatsRef.current();
+          const activeChatId = stateRef.current.activeChatId;
+          if (activeChatId) reloadMessagesRef.current(activeChatId);
+        }
+        hasConnectedBefore = true;
+      });
       ws.onDisconnect(() => dispatch({ type: 'SET_CONNECTED', connected: false }));
 
       // Handle incoming events (aligned with backend protocol)
@@ -234,6 +356,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const msg = payload.message;
         void (async () => {
           await decryptMessages([msg], msg.chat_id);
+          // The body of a sealed message is single-use: the only copy that
+          // survives a restart is the one kept here.
+          const owner = stateRef.current.user;
+          if (owner) {
+            await OfflineStorageService.saveMessageLocally(owner.id, msg);
+          }
           dispatch({ type: 'ADD_MESSAGE', chatId: msg.chat_id, message: msg });
           dispatch({
             type: 'UPDATE_CHAT',
@@ -322,9 +450,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   // ── Actions ────────────────────────────────────────────────────────
   const startSession = useCallback(
-    async (user: User, token: string) => {
-      api.setToken(token);
+    async (user: User, token: string, refreshToken?: string | null) => {
+      // Both tokens are kept: the access token authenticates the calls, the
+      // refresh token renews it when it expires.
+      api.setSession(token, refreshToken ?? null);
+      sessionUserRef.current = user;
       dispatch({ type: 'SET_USER', user, token });
+      dispatch({ type: 'SET_AUTH_ERROR', error: null });
+      // The session is remembered in the keystore, so an app restart resumes
+      // it instead of leaving a signed-in UI that cannot call anything.
+      await SessionService.save({ user, token, refreshToken: refreshToken ?? null });
       const device = await DeviceService.getDeviceRecord(user.id);
       const e2eeDeviceId = await DeviceService.ensureE2eeDeviceId(user.id);
       dispatch({ type: 'SET_E2EE_DEVICE', deviceId: e2eeDeviceId });
@@ -336,7 +471,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const loginDemo = useCallback(
     async (account: string) => {
       const res = await api.loginDemo(account);
-      await startSession(res.user, res.token);
+      await startSession(res.user, res.token, res.refreshToken);
     },
     [startSession],
   );
@@ -352,8 +487,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
           method: challenge.method,
         };
       }
-      const session = res as { user: User; token: string };
-      await startSession(session.user, session.token);
+      const session = res as { user: User; token: string; refreshToken?: string };
+      await startSession(session.user, session.token, session.refreshToken);
       return null;
     },
     [startSession],
@@ -362,7 +497,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const submitTwoFactorCode = useCallback(
     async (challengeId: string, token: string) => {
       const res = await api.completeTwoFactorChallenge(challengeId, token);
-      await startSession(res.user, res.token);
+      await startSession(res.user, res.token, res.refreshToken);
     },
     [startSession],
   );
@@ -370,24 +505,25 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const logout = useCallback(() => {
     wsRef.current?.disconnect();
     wsRef.current = null;
+    api.clearSession();
+    sessionUserRef.current = null;
+    void SessionService.clear();
+    // The cached bodies are the decrypted messages of this account: they do
+    // not survive the sign-out (the browser client clears them too).
+    void OfflineStorageService.clearAll();
     E2EEService.reset();
     dispatch({ type: 'LOGOUT' });
-  }, []);
-
-  const loadChats = useCallback(async () => {
-    try {
-      const res = await api.getChats();
-      dispatch({ type: 'SET_CHATS', chats: res.chats });
-    } catch (e) {
-      console.warn('Failed to load chats:', e);
-    }
   }, []);
 
   const loadMessages = useCallback(
     async (chatId: string) => {
       try {
         const res = await api.getMessages(chatId);
-        const messages = res.messages.reverse();
+        // The server already returns the page in chronological order (oldest
+        // first, newest last — see `MessageService.getChatMessages`). Reversing
+        // it here turned the conversation upside down: the newest message sat
+        // at the top and the oldest at the bottom.
+        const messages = res.messages;
         await decryptMessages(messages, chatId);
         dispatch({ type: 'SET_MESSAGES', chatId, messages });
       } catch (e) {
@@ -396,6 +532,172 @@ export function AppProvider({ children }: { children: ReactNode }) {
     },
     [decryptMessages],
   );
+
+  const loadChats = useCallback(async (): Promise<void> => {
+    // One load at a time. The chat-list screen loads the list when it
+    // mounts, the socket loads it again after an outage, and a pull-to-
+    // refresh can fire while one of those is still running — three parallel
+    // loads would decrypt every preview three times.
+    if (chatsLoadRef.current) return chatsLoadRef.current;
+
+    const run = (async () => {
+      try {
+        const res = await api.getChats();
+        // The list is shown first: the previews below need the network (a peer
+        // whose key this device does not know yet), and the conversation list
+        // must not wait for that.
+        dispatch({ type: 'SET_CHATS', chats: res.chats });
+
+        // A sealed message has an empty `content_text`, so the chat list shows
+        // a blank preview for every encrypted conversation. The preview *is*
+        // the message body, so it is opened here.
+        //
+        // Group keys are deliberately not provisioned: this runs on every
+        // launch and every refresh, once per chat. A user in a hundred groups
+        // would fire hundreds of member requests each time, drain the API
+        // rate-limit bucket and make unrelated actions fail with `429`. The
+        // conversation pane provisions the keys for the chat being read.
+        const owner = stateRef.current.user;
+        const e2eeDeviceId = stateRef.current.e2eeDeviceId;
+        if (!owner || !e2eeDeviceId) return;
+
+        await Promise.all(
+          res.chats.map(async (chat) => {
+            const last = chat.last_message;
+            if (!last || last.content_text || !last.ciphertext_payload) return;
+            await E2EEService.decryptIncoming(
+              last,
+              owner.id,
+              e2eeDeviceId,
+              chat.peer_user?.id ?? null,
+              chat,
+              { provisionGroupKeys: false },
+            );
+            // A preview that cannot be opened says so — an empty line would
+            // look like a broken row.
+            if (!last.content_text) last.content_text = 'Encrypted message';
+          }),
+        );
+
+        dispatch({ type: 'SET_CHATS', chats: res.chats });
+        chatsLoadedRef.current = true;
+      } catch (e) {
+        // The list could not be fetched. A socket that connects later has to
+        // try again — this is the "the backend was down at launch" case.
+        chatsLoadedRef.current = false;
+        console.warn('Failed to load chats:', e);
+      }
+    })();
+
+    chatsLoadRef.current = run;
+    try {
+      await run;
+    } finally {
+      if (chatsLoadRef.current === run) chatsLoadRef.current = null;
+    }
+  }, []);
+
+  // The socket's reconnect handler needs these two. They are declared after
+  // `initWs`, so the handler reads them through refs instead of closing over
+  // values that do not exist yet.
+  React.useEffect(() => {
+    reloadChatsRef.current = () => {
+      void loadChats();
+    };
+    reloadMessagesRef.current = (chatId: string) => {
+      void loadMessages(chatId);
+    };
+  }, [loadChats, loadMessages]);
+
+  // ── Resume a stored session ─────────────────────────────────────────
+  //
+  // A launch without a sign-in resumes the session that was stored in the
+  // keystore. The access token is renewed first when it has expired, so the
+  // WebSocket handshake does not go out with a dead token.
+  //
+  // A *temporary* failure must not end the session: a phone that cannot reach
+  // the backend right now (a dead spot, a tunnel, a server restart) stays
+  // signed in, and the socket reconnects as soon as the network is back.
+  // Only the server's rejection of the credentials signs the user out.
+  React.useEffect(() => {
+    let cancelled = false;
+
+    void (async () => {
+      const stored = await SessionService.load();
+      if (!stored || cancelled) return;
+
+      api.setSession(stored.token, stored.refreshToken ?? null);
+      sessionUserRef.current = stored.user;
+
+      const endSession = async (reason: string) => {
+        if (cancelled) return;
+        api.clearSession();
+        sessionUserRef.current = null;
+        await SessionService.clear();
+        dispatch({ type: 'LOGOUT' });
+        dispatch({
+          type: 'SET_AUTH_ERROR',
+          error: 'Your session ended — please sign in again.',
+        });
+        console.warn('Could not resume the stored session:', reason);
+      };
+
+      // The token is renewed when it has expired. A network failure here is
+      // not a dead session — the stored token is used for now and the socket
+      // renews it on the next successful round trip.
+      let token = stored.token;
+      try {
+        token = await api.ensureFreshToken();
+      } catch (err) {
+        const error = err instanceof Error ? err : new Error(String(err));
+        if (isSessionGoneError(error)) {
+          await endSession(error.message);
+          return;
+        }
+        console.warn(
+          'Could not renew the session — the backend is unreachable, staying signed in:',
+          error.message,
+        );
+      }
+      if (cancelled) return;
+
+      // The device record tells the socket which installation it is. The same
+      // rule applies: a temporary failure keeps the session.
+      let wsDeviceId: string | null = null;
+      let e2eeDeviceId = 0;
+      try {
+        const device = await DeviceService.getDeviceRecord(stored.user.id);
+        wsDeviceId = device.wsDeviceId;
+        e2eeDeviceId = await DeviceService.ensureE2eeDeviceId(stored.user.id);
+      } catch (err) {
+        const error = err instanceof Error ? err : new Error(String(err));
+        if (isSessionGoneError(error)) {
+          await endSession(error.message);
+          return;
+        }
+        console.warn(
+          'Could not resolve the device — the backend is unreachable, staying signed in:',
+          error.message,
+        );
+      }
+      if (cancelled) return;
+
+      dispatch({ type: 'SET_USER', user: stored.user, token });
+      dispatch({ type: 'SET_E2EE_DEVICE', deviceId: e2eeDeviceId });
+      if (wsDeviceId) {
+        initWs(token, wsDeviceId, e2eeDeviceId);
+      }
+      // The chat list is not fetched here: the chat-list screen fetches it
+      // as soon as the user is set, and the socket fetches it again if that
+      // attempt did not reach the backend.
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+    // The resume runs once, when the app starts.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const sendMessageAction = useCallback(
     async (chatId: string, content: string, replyToId?: string) => {
@@ -452,6 +754,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
         ciphertext_payload: isPlaintext ? undefined : sealed,
         reply_to_id: replyToId,
       });
+
+      // The body of a sealed message is single-use, and this installation is
+      // the only one that can read it: keep it, or the message is unreadable
+      // after a restart (the server only holds the ciphertext). A message
+      // that was sent in the clear is on the server already.
+      if (!isPlaintext) {
+        await OfflineStorageService.saveMessageLocally(user.id, optimisticMsg);
+      }
     },
     [chatFor],
   );

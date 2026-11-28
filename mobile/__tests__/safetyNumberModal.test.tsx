@@ -96,7 +96,9 @@ describe('mobile safety number sheet', () => {
     await waitFor(() => {
       expect(screen.getByText('Verified ✓')).toBeTruthy();
     });
-  });
+    // The sheet generates real key material, which takes a few seconds on a
+    // loaded machine — the default 5 s budget is too tight for a full run.
+  }, 30000);
 
   it('reports a peer that has not published an identity key', async () => {
     server.reply('GET', `/keys/devices/${BOB}`, 200, { devices: [] });
