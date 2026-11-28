@@ -1,4 +1,4 @@
-﻿import React, { useEffect, useRef } from 'react';
+﻿import React, { useEffect, useRef, useState } from 'react';
 import { View, FlatList, Text, TouchableOpacity, StyleSheet, KeyboardAvoidingView, Platform } from 'react-native';
 import { Chat, Message } from '../types';
 import { useApp } from '../context/AppContext';
@@ -6,6 +6,7 @@ import MessageBubble from '../components/MessageBubble';
 import MessageInput from '../components/MessageInput';
 import TypingIndicator from '../components/TypingIndicator';
 import UserAvatar from '../components/UserAvatar';
+import SafetyNumberModal from '../components/SafetyNumberModal';
 
 interface Props {
   chat: Chat;
@@ -15,9 +16,21 @@ interface Props {
 export default function ChatScreen({ chat, onBack }: Props) {
   const { state, loadMessages, sendMessage, sendMediaMessage, sendTyping, markRead, clearE2eeError } = useApp();
   const flatRef = useRef<FlatList>(null);
+  const [showSafetyNumber, setShowSafetyNumber] = useState(false);
   const messages = state.messages[chat.id] || [];
   const typingUsers = state.typingUsers[chat.id] || [];
   const isOnline = chat.type === 'DIRECT' ? chat.peer_user?.is_online : undefined;
+  /**
+   * A safety number identifies a link between two *devices*, so the modal is
+   * only available where that link exists: a direct chat with a peer that has
+   * published an identity key. Groups use sender keys instead and have no
+   * per-peer safety number.
+   */
+  const canVerifySafetyNumber =
+    chat.type === 'DIRECT' &&
+    !chat.is_saved_messages &&
+    Boolean(chat.peer_user?.id) &&
+    state.e2eeDeviceId > 0;
 
   const title =
     chat.type === 'DIRECT'
@@ -75,6 +88,16 @@ export default function ChatScreen({ chat, onBack }: Props) {
             </Text>
           ) : null}
         </View>
+        {canVerifySafetyNumber && (
+          <TouchableOpacity
+            onPress={() => setShowSafetyNumber(true)}
+            style={styles.safetyBtn}
+            accessibilityRole="button"
+            accessibilityLabel="Verify Safety Number"
+            testID="open-safety-number">
+            <Text style={styles.safetyIcon}>🛡</Text>
+          </TouchableOpacity>
+        )}
       </View>
 
       {/* Encryption failure notice */}
@@ -122,6 +145,16 @@ export default function ChatScreen({ chat, onBack }: Props) {
         onSendMedia={(kind) => sendMediaMessage(chat.id, kind)}
         onTyping={(isTyping) => sendTyping(chat.id, isTyping)}
       />
+
+      {showSafetyNumber && chat.peer_user && state.user && (
+        <SafetyNumberModal
+          visible={showSafetyNumber}
+          peer={chat.peer_user}
+          myUserId={state.user.id}
+          myDeviceId={state.e2eeDeviceId}
+          onClose={() => setShowSafetyNumber(false)}
+        />
+      )}
     </KeyboardAvoidingView>
   );
 }
@@ -165,6 +198,13 @@ const styles = StyleSheet.create({
   },
   statusText: {
     fontSize: 12,
+  },
+  safetyBtn: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  safetyIcon: {
+    fontSize: 18,
   },
   messageList: {
     flexGrow: 1,

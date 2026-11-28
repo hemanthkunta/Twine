@@ -3,6 +3,7 @@ import {
   base64ToArrayBuffer,
   base64ToBytes,
   bytesToBase64,
+  computeSafetyNumber,
   loadLibsignal,
   utf8Decode,
   utf8Encode,
@@ -144,17 +145,17 @@ export class SignalClientService {
    *    refuses to encrypt/decrypt until the user explicitly verifies the change.
    *
    * 3. **Safety Number Verification**: Users can compare a 60-digit safety number
-   *    (derived from both parties' Ed25519 identity keys) via QR code or manual
-   *    comparison. When both users mark the peer as "Verified", the client
-   *    records this explicit trust decision.
+   *    (derived from both parties' Ed25519 identity keys) via manual
+   *    comparison. When the user marks the peer as "Verified", the client
+   *    records this explicit trust decision and adopts the key the number was
+   *    derived from.
    *
    * 4. **Explicit Verification Required for Active MITM Protection**:
    *    - Without verification: Protected against passive eavesdropping only
    *    - With verification: Protected against active MITM (server substitution)
    *
    * The methods `computeSafetyNumber`, `isPeerVerified`, and `setPeerVerified`
-   * (on SignalProtocolStore) implement this flow. See SignalProtocolStore for
-   * the storage logic.
+   * implement this flow. See SignalStore for the storage logic.
    */
 
   /**
@@ -735,6 +736,104 @@ export class SignalClientService {
     }
 
     return [...connected, newest];
+  }
+
+  /**
+   * The peer device a safety number belongs to.
+   *
+   * A safety number identifies a *link between two devices*, so it has to be
+   * computed for one concrete installation. The peer may have several: the
+   * live ones come first (lowest id, so the answer is stable while several are
+   * connected), and the most recently seen one is the fallback when the peer
+   * is offline.
+   *
+   * The list is read fresh: it carries live presence, and a snapshot that is a
+   * few seconds old can name a device that has already gone away.
+   */
+  static async resolvePeerDeviceForLink(peerUserId: string): Promise<number | null> {
+    const devices = await this.listDevices(peerUserId, { forceRefresh: true });
+    const active = devices.filter((device) => !device.isRevoked);
+    if (active.length === 0) return null;
+
+    const connected = active.filter((device) => device.connected);
+    if (connected.length > 0) {
+      return connected.reduce((lowest, device) =>
+        device.deviceId < lowest.deviceId ? device : lowest
+      ).deviceId;
+    }
+
+    const newest = active.reduce((best, device) => {
+      const bestAt = best.lastSeenAt ? Date.parse(best.lastSeenAt) : 0;
+      const deviceAt = device.lastSeenAt ? Date.parse(device.lastSeenAt) : 0;
+      return deviceAt > bestAt ? device : best;
+    }, active[0]);
+    return newest.deviceId;
+  }
+
+  /**
+   * The 60-digit safety number of a peer device.
+   *
+   * Both halves come from the directory: our own identity key and the key the
+   * peer publishes right now. The peer's key is read through the
+   * non-consuming identity endpoint — the pre-key bundle endpoint hands out one
+   * of the device's one-time pre-keys on every call, and it may also answer
+   * for a different device than the one being asked about.
+   */
+  static async computeSafetyNumber(
+    myUserId: string,
+    myDeviceId: number,
+    peerUserId: string,
+    peerDeviceId: number,
+  ): Promise<string | null> {
+    const localKey = await SignalStore.getLocalIdentityKey(myUserId, myDeviceId);
+    if (!localKey) return null;
+
+    const peerKey = await this.getRemoteIdentityKey(peerUserId, peerDeviceId);
+    if (!peerKey) return null;
+
+    return computeSafetyNumber(new Uint8Array(localKey), new Uint8Array(peerKey));
+  }
+
+  /** Whether the user has explicitly verified this peer device. */
+  static async isPeerVerified(
+    myUserId: string,
+    myDeviceId: number,
+    peerUserId: string,
+    peerDeviceId: number,
+  ): Promise<boolean> {
+    return SignalStore.isPeerVerified(myUserId, myDeviceId, peerUserId, peerDeviceId);
+  }
+
+  /**
+   * Record the user's verification decision for a peer device.
+   *
+   * Verifying also adopts the key the directory publishes right now: the
+   * safety number the user compared was derived from exactly that key, and it
+   * is the only way a pin that no longer matches can be recovered — the client
+   * refuses a changed key until the user has vouched for the new one.
+   */
+  static async setPeerVerified(
+    myUserId: string,
+    myDeviceId: number,
+    peerUserId: string,
+    peerDeviceId: number,
+    verified: boolean,
+  ): Promise<void> {
+    if (verified) {
+      const remote = await this.getRemoteIdentityKey(peerUserId, peerDeviceId);
+      if (!remote) {
+        throw new Error('The peer device has not published an identity key yet');
+      }
+      await SignalStore.pinVerifiedIdentity(
+        myUserId,
+        myDeviceId,
+        peerUserId,
+        peerDeviceId,
+        remote,
+      );
+      return;
+    }
+    await SignalStore.setPeerVerified(myUserId, myDeviceId, peerUserId, peerDeviceId, false);
   }
 
   /** Decode a base64 identity key into raw bytes. */

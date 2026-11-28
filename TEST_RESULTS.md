@@ -19,12 +19,12 @@
 | `npm run test:sync` | ✅ PASS | 5 | 0 | 2026-11-26 |
 | `npm run test:2fa` | ✅ PASS | 31 | 0 | 2026-11-26 |
 | `npm run test:e2e` (Playwright, `tests/agents`) | ✅ PASS | 67 | 0 | 2026-11-26 |
-| `npm run test:mobile` (jest-expo, `mobile/__tests__`) | ✅ PASS | 26 | 0 | 2026-11-28 |
+| `npm run test:mobile` (jest-expo, `mobile/__tests__`) | ✅ PASS | 40 | 0 | 2026-11-28 |
 
 **Total Backend Automated Checks:** **157 passing** (126 core + 31 2FA)
 
-**Mobile client checks:** 26/26 (see
-[Mobile client runtime verification](#-mobile-client-runtime-verification-jest-expo-26-tests)
+**Mobile client checks:** 40/40 (see
+[Mobile client runtime verification](#-mobile-client-runtime-verification-jest-expo-40-tests)
 below). The mobile client was typecheck-only until this suite was added — the
 parity fixes it mirrors were never executed, only compiled.
 
@@ -135,9 +135,9 @@ VAPID_SUBJECT=mailto:admin@example.com
 
 ---
 
-## 📱 Mobile client runtime verification (jest-expo, 26 tests)
+## 📱 Mobile client runtime verification (jest-expo, 40 tests)
 
-**Last run: 2026-11-28 — 26 passed / 0 failed**, three consecutive runs, zero
+**Last run: 2026-11-28 — 40 passed / 0 failed**, three consecutive runs, zero
 retries (`npm --prefix mobile run test`, ~12 s per run).
 
 The mobile client was typecheck-only until this suite: the parity fixes it
@@ -174,6 +174,8 @@ code) and response parsing are all real code paths.
 | Device registry | `mobile/__tests__/device.test.ts` | 3 | The **server-assigned** device id is used and cached; `409 DEVICE_CONFLICT` drops the stale id and re-registers under the *same* install id (the installation keeps its key material); `403 DEVICE_REVOKED` comes back as a **new installation** with a fresh install id |
 | Group crypto | `mobile/__tests__/groupCrypto.test.ts` | 4 | The P-256 shared key agrees on both sides; a wrapped sender key opens only for the member it was wrapped for; the group message key ratchets (the next key does not open the previous envelope); a payload that is not a group envelope is rejected |
 | Rendering | `mobile/__tests__/messageBubble.test.tsx` | 2 | The app renders under the Expo test preset: a text body is shown, a deleted message is marked |
+| Safety number | `mobile/__tests__/safetyNumber.test.ts` | 12 | The 60-digit number is derived identically on both ends and matches an **independent** implementation (Node's SHA-256, not the app's `@noble/hashes`); it is twelve groups of five digits and changes when either key changes; the verification decision is recorded **per device link**; withdrawing it keeps the pinned key; a **rotated key stays refused** until the user re-verifies it, and the key it replaced is refused afterwards; re-pinning drops the Double Ratchet session bound to the old key; the peer identity is read **without spending a pre-key**; the live peer device is resolved (the newest one when the peer is offline) |
+| Safety-number sheet | `mobile/__tests__/safetyNumberModal.test.tsx` | 2 | The sheet renders the number and the "Mark as Verified" action, and the tap **records** the trust decision; a peer that has not published an identity key is reported instead of silently showing nothing |
 
 **The suite is not vacuous.** A mutation check made `discardDeferredWrites()`
 commit the held-back writes — the original defect, where the ratchet advanced
@@ -182,15 +184,11 @@ client suites; the mutation was reverted and the suite is green again.
 
 **Still unverified on mobile**
 
-- **No "Mark as Verified" flow.** The mobile client has no safety-number UI and
-  no writer for the `verified` flag, so `isPeerVerified()` always reports
-  `false`; the mobile client relies on trust on first use. The browser client's
-  safety-number verification is *not* mirrored here.
 - **No on-device or simulator run.** The native module *wiring* itself
   (`expo-secure-store`, `expo-crypto` under Hermes) is exercised only through
   its stand-ins.
-- **No mobile UI flow.** The suite covers the service layer and one component
-  render, not login → chat → send on a phone.
+- **No mobile UI flow.** The suite covers the service layer and the component
+  renders, not login → chat → send on a phone.
 
 ---
 
@@ -421,7 +419,7 @@ same order as the unpaged list.
 
 ### Medium Term
 - [ ] Real Twilio/Vonage integration (optional - free webhook works)
-- [~] Mobile client (Expo) testing — **service layer now covered** (26/26, jest-expo); an on-device/simulator run and the "Mark as Verified" flow are still open
+- [~] Mobile client (Expo) testing — **service layer now covered** (40/40, jest-expo), including the "Mark as Verified" safety-number flow; an on-device/simulator run is still open
 - [ ] Group calls (SFU)
 - [ ] Bot API platform
 

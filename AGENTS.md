@@ -26,7 +26,7 @@ This file provides guidance to agents working with this Telegram-style real-time
 
 ### Mobile (from `mobile/`)
 - `npm run dev` — Expo dev server
-- `npm test` — jest-expo suite (26 checks) — no simulator, no device
+- `npm test` — jest-expo suite (40 checks) — no simulator, no device
 - `npx tsc --noEmit` — typecheck (includes `__tests__/` and `test/`)
 
 ### Root
@@ -141,12 +141,19 @@ This file provides guidance to agents working with this Telegram-style real-time
 
 ### Latest verification (2026-11-28)
 
-- **The mobile client now has runtime verification.** `npm --prefix mobile run test` runs a `jest-expo` suite (the preset Expo ships for SDK 57) with **26/26 checks green** — no emulator, no device, no Detox build. The native modules are replaced by in-memory stand-ins that keep the real contracts (`expo-secure-store` → a Map, `expo-crypto` → Node's CSPRNG); the Signal protocol, the keystore semantics and the API client are the real code.
+- **The mobile client now has runtime verification.** `npm --prefix mobile run test` runs a `jest-expo` suite (the preset Expo ships for SDK 57) with **40/40 checks green** — no emulator, no device, no Detox build. The native modules are replaced by in-memory stand-ins that keep the real contracts (`expo-secure-store` → a Map, `expo-crypto` → Node's CSPRNG); the Signal protocol, the keystore semantics and the API client are the real code.
 - What the suite pins down: the Signal store keeps **one identity per installation** and **one trust pin per device link** (a changed key on one device is refused while the account's other device keeps its own pin); `deferDurableWrites` holds the ratchet and the spent one-time pre-key back until the body has been taken, and `discardDeferredWrites` leaves the key unspent; the base pre-key can never be removed as a one-time key; pre-key ids never repeat; the device registry uses the **server-assigned** id, drops a stale id on `409 DEVICE_CONFLICT` without losing the installation's key material, and comes back as a **new installation** on `403 DEVICE_REVOKED`.
 - The suite also runs a **real Signal round trip** (Alice → Bob, encrypt → decrypt) through `libsignal-protocol-typescript` against the mobile store, plus the torn-write case: a body that cannot be persisted leaves the message key unspent, so the same ciphertext can still be opened afterwards.
 - A mutation check confirmed the suite is not vacuous: making `discardDeferredWrites()` commit the held-back writes (the original defect) fails **3** of the checks.
-- The suite passes **3× in a row (26/26, zero retries)**. `npx tsc --noEmit -p mobile` exits 0 and covers `mobile/__tests__/` and `mobile/test/`.
-- **Still unverified on mobile:** the app has no "Mark as Verified" flow (no safety-number UI and no writer for the `verified` flag — `isPeerVerified()` therefore always reports `false`; trust on first use is what the mobile client relies on). There is also no on-device/simulator run, so the native module wiring itself (`expo-secure-store`, `expo-crypto`) is exercised only through its stand-ins.
+- The suite passes **3× in a row (40/40, zero retries)**. `npx tsc --noEmit -p mobile` exits 0 and covers `mobile/__tests__/` and `mobile/test/`.
+- **Still unverified on mobile:** there is no on-device/simulator run, so the native module wiring itself (`expo-secure-store`, `expo-crypto`) is exercised only through its stand-ins, and no mobile UI flow (login → chat → send) is covered end to end.
+
+### Mobile safety-number verification (2026-11-28)
+
+- **MOBILE-01 is closed.** The phone has the browser's "Mark as Verified" flow: `computeSafetyNumber()` (SHA-256 over the two Ed25519 identity keys in lexicographic hex order → twelve groups of five digits, byte-identical to the browser's number), `setPeerVerified()` / `pinVerifiedIdentity()` in the store, `resolvePeerDeviceForLink()` / `computeSafetyNumber()` / `isPeerVerified()` / `setPeerVerified()` in `SignalClientService`, and a `SafetyNumberModal` sheet opened from the shield button of a **direct** chat (`mobile/src/screens/ChatScreen.tsx`).
+- The mobile trust semantics were **not** loosened: the client still refuses *every* key change. A pin never moves on its own — a peer that rotates its key is refused, and the way back is the safety number: the user compares it out of band and taps "Mark as Verified", which adopts the directory's current key as the new pin (and then the *old* key is refused too). Re-pinning also drops the Double Ratchet session bound to the old key.
+- The peer's key is read through the **non-consuming** identity endpoint — the pre-key bundle endpoint spends a one-time pre-key and may answer for a different device. A peer device is resolved before the number is computed (live installations first, else the most recently seen one); the device list is read fresh, since a cached snapshot can name a device that has already gone away.
+- `expo-clipboard` (SDK 57) was added for "Copy Numbers". The suite checks the algorithm against an **independent** implementation (Node's SHA-256, not the app's `@noble/hashes`), the per-device-link recording, the refusal of a rotated key and the recovery through re-verification, the non-consuming read, the peer-device resolution, and the sheet itself (number on screen, tap recorded).
 
 ### Verification snapshot (2026-11-02)
 

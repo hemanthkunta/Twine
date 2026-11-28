@@ -47,7 +47,17 @@ import { base64ToArrayBuffer, bytesToBase64 } from './crypto';
  * - `isTrustedIdentity()`: Returns true for TOFU (first contact) or if keys match.
  *   Returns false if keys mismatch (key change detected).
  * - `isPeerVerified()`: Returns true ONLY if user explicitly tapped "Mark as Verified".
+ * - `setPeerVerified()`: Records the user's explicit verification decision.
+ * - `pinVerifiedIdentity()`: Adopts the key the user just vouched for.
  * - `saveIdentity()`: Records the identity key (called on first contact).
+ *
+ * A pin never moves on its own. A peer may rotate its identity key (reinstall,
+ * profile reset), and the directory will then publish a key that no longer
+ * matches the pin — the client refuses it, because that is precisely the
+ * substitution an active man-in-the-middle performs. The way back is the
+ * safety number: the user compares it with the peer out of band and taps
+ * "Mark as Verified", which adopts the directory's current key as the new pin
+ * (`pinVerifiedIdentity()`). Until that happens the client stays strict.
  *
  * See E2EEService.sealForChat() for how this integrates with message sealing:
  * it THROWS if peer is not verified and identity key is not trusted.
@@ -567,12 +577,27 @@ export class SignalStore {
     const key = trustKey(userId, deviceId, identifier, peerDeviceId);
     const record = await readJson<TrustRecord>(key);
     const incoming = bytesToBase64(new Uint8Array(identityKey));
-    if (!record) {
-      await writeJson(key, { identityKeyBase64: incoming });
+    // No pin yet — or a placeholder written before any key was observed:
+    // trust on first use. A verification recorded against the placeholder
+    // carries over, because the user did vouch for this device link.
+    if (!record || !record.identityKeyBase64) {
+      await writeJson(key, {
+        identityKeyBase64: incoming,
+        ...(record?.verified === true ? { verified: true } : {}),
+      });
       return true;
     }
     if (record.identityKeyBase64 !== incoming) {
-      console.warn('Identity key mismatch for', identifier, '- refusing to trust');
+      if (record.verified === true) {
+        // The user compared this key out of band and vouched for it. A change
+        // now is exactly the attack explicit verification exists to catch.
+        console.warn(
+          `[E2EE] Identity key changed for ${identifier} after explicit verification — ` +
+          'refusing. Re-verify the safety number to accept the new key.',
+        );
+      } else {
+        console.warn('Identity key mismatch for', identifier, '- refusing to trust');
+      }
       return false;
     }
     return true;
@@ -588,8 +613,11 @@ export class SignalStore {
     const key = trustKey(userId, deviceId, encodedAddress, peerDeviceId);
     const incoming = bytesToBase64(new Uint8Array(publicKey));
     const record = await readJson<TrustRecord>(key);
-    if (!record) {
-      await writeJson(key, { identityKeyBase64: incoming });
+    if (!record || !record.identityKeyBase64) {
+      await writeJson(key, {
+        identityKeyBase64: incoming,
+        ...(record?.verified === true ? { verified: true } : {}),
+      });
       return true;
     }
     if (record.identityKeyBase64 !== incoming) {
@@ -605,10 +633,84 @@ export class SignalStore {
     peerUserId: string,
     peerDeviceId: number,
   ): Promise<boolean> {
-    const record = await readJson<TrustRecord>(
+    const record = await this.getTrustRecord(userId, deviceId, peerUserId, peerDeviceId);
+    return record?.verified === true;
+  }
+
+  /** The pin of one peer device: the key it was trusted with, and whether the user vouched for it. */
+  static async getTrustRecord(
+    userId: string,
+    deviceId: number,
+    peerUserId: string,
+    peerDeviceId: number,
+  ): Promise<TrustRecord | null> {
+    return readJson<TrustRecord>(
       storageKey('trust', `${userId}:${deviceId}:${peerUserId}:${peerDeviceId}`),
     );
-    return record?.verified === true;
+  }
+
+  /**
+   * Record the user's explicit verification decision for a peer device.
+   *
+   * The pin itself is left alone: un-verifying a link does not throw away the
+   * key it was trusted with, it only stops claiming that the user vouched for
+   * it. A record that does not exist yet gets a placeholder — the key is
+   * filled in by the first contact, or by `pinVerifiedIdentity()`.
+   */
+  static async setPeerVerified(
+    userId: string,
+    deviceId: number,
+    peerUserId: string,
+    peerDeviceId: number,
+    verified: boolean,
+  ): Promise<void> {
+    const key = storageKey('trust', `${userId}:${deviceId}:${peerUserId}:${peerDeviceId}`);
+    const record = await readJson<TrustRecord>(key);
+    await writeJson(key, {
+      identityKeyBase64: record?.identityKeyBase64 ?? '',
+      verified,
+    });
+  }
+
+  /**
+   * Adopt the identity key the user just vouched for.
+   *
+   * The safety number a user compares out of band is derived from the key in
+   * the directory, so "Mark as Verified" also has to adopt that exact key.
+   * Without this, a peer whose key rotated could never be recovered: the pin
+   * would keep failing closed even after the user re-verified.
+   *
+   * When the key really changed, the session for that device is dropped. A
+   * Double Ratchet session is bound to the identity key it was negotiated
+   * with, so keeping it after the pin changes leaves a record that can never
+   * decrypt the peer's new traffic. Removing it lets the next message
+   * establish a fresh session from scratch.
+   */
+  static async pinVerifiedIdentity(
+    userId: string,
+    deviceId: number,
+    peerUserId: string,
+    peerDeviceId: number,
+    identityKey: ArrayBuffer,
+  ): Promise<void> {
+    const key = storageKey('trust', `${userId}:${deviceId}:${peerUserId}:${peerDeviceId}`);
+    const incoming = bytesToBase64(new Uint8Array(identityKey));
+    const record = await readJson<TrustRecord>(key);
+    await writeJson(key, { identityKeyBase64: incoming, verified: true });
+
+    if (record?.identityKeyBase64 && record.identityKeyBase64 !== incoming) {
+      // libsignal keys sessions by `SignalProtocolAddress.toString()`: name.deviceId.
+      await this.removeSession(userId, deviceId, `${peerUserId}.${peerDeviceId}`);
+    }
+  }
+
+  /** The local device's Ed25519 identity public key — the half a safety number is built from. */
+  static async getLocalIdentityKey(
+    userId: string,
+    deviceId: number,
+  ): Promise<ArrayBuffer | null> {
+    const pair = await this.getIdentityKeyPair(userId, deviceId);
+    return pair?.pubKey ?? null;
   }
 
   /* ---------- P-256 identity (group sender keys) ---------- */
@@ -857,6 +959,44 @@ export class SignalProtocolStore implements StorageType {
 
   removeSession(encodedAddress: string): Promise<void> {
     return SignalStore.removeSession(this.userId, this.deviceId, encodedAddress);
+  }
+
+  /* ---------- Verification ---------- */
+
+  /** This installation's Ed25519 identity public key — one half of a safety number. */
+  getLocalIdentityKey(): Promise<ArrayBuffer | null> {
+    return SignalStore.getLocalIdentityKey(this.userId, this.deviceId);
+  }
+
+  /** Whether the user has explicitly verified this peer device. */
+  isPeerVerified(peerUserId: string, peerDeviceId: number): Promise<boolean> {
+    return SignalStore.isPeerVerified(this.userId, this.deviceId, peerUserId, peerDeviceId);
+  }
+
+  /** Record (or withdraw) the user's verification decision for a peer device. */
+  setPeerVerified(peerUserId: string, peerDeviceId: number, verified: boolean): Promise<void> {
+    return SignalStore.setPeerVerified(
+      this.userId,
+      this.deviceId,
+      peerUserId,
+      peerDeviceId,
+      verified,
+    );
+  }
+
+  /** Adopt the identity key the user just vouched for. */
+  pinVerifiedIdentity(
+    peerUserId: string,
+    peerDeviceId: number,
+    identityKey: ArrayBuffer,
+  ): Promise<void> {
+    return SignalStore.pinVerifiedIdentity(
+      this.userId,
+      this.deviceId,
+      peerUserId,
+      peerDeviceId,
+      identityKey,
+    );
   }
 }
 

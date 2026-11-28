@@ -1,6 +1,6 @@
 # QA_REPORT — Twine / "Aether" Messaging Platform
 
-**Status as of 2026-11-28:** all ten CORE-01…CORE-10 findings are closed in code and covered by `test:core` (28/28) plus the suites listed below. Two-factor authentication is implemented and verified (31/31 checks). The Playwright agent E2E suite is green: **67/67 across nine suites — 0 failed, 0 flaky** (full run with `--retries=1`, no retry consumed), after fixing the real product defects behind its earlier failures (see [Browser agent E2E remediation](#browser-agent-e2e-remediation--2026-11-18)). The **mobile client now has runtime verification** as well: a `jest-expo` suite of **26/26 checks** (see [Mobile client runtime verification](#mobile-client-runtime-verification--2026-11-28)) — it was typecheck-only until then. What remains unverified is external delivery (real SMS and push receipt) and the on-device behaviour of the mobile app. Read the 2026-11-02 section as the pre-fix baseline, not as current state.
+**Status as of 2026-11-28:** all ten CORE-01…CORE-10 findings are closed in code and covered by `test:core` (28/28) plus the suites listed below. Two-factor authentication is implemented and verified (31/31 checks). The Playwright agent E2E suite is green: **67/67 across nine suites — 0 failed, 0 flaky** (full run with `--retries=1`, no retry consumed), after fixing the real product defects behind its earlier failures (see [Browser agent E2E remediation](#browser-agent-e2e-remediation--2026-11-18)). The **mobile client now has runtime verification** as well: a `jest-expo` suite of **40/40 checks** (see [Mobile client runtime verification](#mobile-client-runtime-verification--2026-11-28)) — it was typecheck-only until then — and the **"Mark as Verified" safety-number flow is ported** (MOBILE-01 closed, see [Mobile safety-number verification](#mobile-safety-number-verification--2026-11-28)). What remains unverified is external delivery (real SMS and push receipt) and the on-device behaviour of the mobile app. Read the 2026-11-02 section as the pre-fix baseline, not as current state.
 
 **Latest targeted audit:** 2026-11-02 (Phases 1–2; see below). **Historical full-report verification:** 2026-09-15. Findings outside the latest audit's scope retain their earlier verification status.
 
@@ -300,6 +300,9 @@ them against the shipping code.
 (`npm --prefix mobile run test`, ~12 s per run). `npx tsc --noEmit -p mobile`
 exits 0 and covers `mobile/__tests__/` and `mobile/test/`.
 
+After the safety-number port (the next section) the suite grew to **40/40
+checks**.
+
 | Area | What is verified |
 |------|------------------|
 | Key material | One identity key pair per installation; the published bundle carries only genuine one-time pre-keys (the base pre-key is never served as an OPK); key material is reused, not regenerated; pre-key ids never repeat |
@@ -330,6 +333,63 @@ and the suite is green again.
 | Finding | Evidence | Requirement |
 |---------|----------|-------------|
 | MOBILE-01 | `mobile/src/services/signalStore.ts:602` (`isPeerVerified`), `mobile/src/services/signalClient.ts:148` (documents `setPeerVerified`) | The mobile client has **no "Mark as Verified" flow**. There is no safety-number UI, and nothing ever writes the `verified` flag, so `isPeerVerified()` always reports `false`. The browser client's safety-number verification is **not** mirrored. Implement the safety-number computation, the verification writer and the UI |
+| MOBILE-02 | `mobile/jest.config.js` | No on-device or emulator run. The native module wiring under Hermes (`expo-secure-store`, `expo-crypto`) is exercised only through its stand-ins; a simulator run needs an Android system image and an AVD |
+| MOBILE-03 | `mobile/__tests__/` (service layer + one component render) | No mobile **UI flow** is covered — login → chat list → conversation → send → receive is not exercised end to end |
+
+MOBILE-01 is closed in the next section; MOBILE-02 and MOBILE-03 remain open.
+
+---
+
+## Mobile safety-number verification — 2026-11-28
+
+**MOBILE-01 is closed.** The phone now has the same "Mark as Verified" flow
+the browser has, and the same trust semantics behind it.
+
+### What was missing
+
+The mobile store had a *reader* for the `verified` flag and no writer at all,
+so `isPeerVerified()` answered `false` for every peer, forever. The service
+doc block even named `computeSafetyNumber` / `setPeerVerified` as if they
+existed. The browser client's flow — the only protection against an **active**
+man-in-the-middle (a server that substitutes its own identity key cannot change
+the number both ends see) — was simply missing on the phone.
+
+### What was ported
+
+| Layer | Change |
+|---|---|
+| `mobile/src/services/crypto.ts` | `computeSafetyNumber(localPub, peerPub)` — SHA-256 over the two Ed25519 identity keys concatenated in **lexicographic hex order**, rendered as twelve groups of five digits. Byte-for-byte identical to the browser's number, so a phone user and a browser user see the same fingerprint |
+| `mobile/src/services/signalStore.ts` | `setPeerVerified()` writes the decision **without** touching the pinned key; `pinVerifiedIdentity()` adopts the key the user vouched for; `getLocalIdentityKey()` / `getTrustRecord()` expose what the number is built from. A placeholder record (verification before first contact) no longer poisons the pin — it is treated as trust-on-first-use and the verification carries over |
+| `mobile/src/services/signalClient.ts` | `resolvePeerDeviceForLink()` (live devices first, else the most recently seen — the list is read fresh, a cached snapshot can name a device that has already gone away), `computeSafetyNumber()`, `isPeerVerified()`, `setPeerVerified()`. Verifying reads the peer's current key through the **non-consuming** identity endpoint and pins it — the pre-key bundle endpoint spends a one-time pre-key and may answer for a different device |
+| `mobile/src/components/SafetyNumberModal.tsx` | The sheet: twelve groups of five digits, "Copy Numbers" (`expo-clipboard`, SDK 57), "Mark as Verified" / "Verified ✓", and an explicit error when the peer has not published an identity key |
+| `mobile/src/screens/ChatScreen.tsx` | A shield button in the header of a **direct** chat opens the sheet. Groups use sender keys and have no per-peer safety number, so the button is not offered there |
+
+### The trust semantics were not loosened
+
+The mobile client was *stricter* than the browser before the port: it refused
+**every** key change, while the browser refreshes an unverified pin. That
+behaviour is kept. A pin never moves on its own — a peer that rotates its key
+(reinstall, profile reset) is refused, which is exactly what a server
+substituting a key looks like. The way back is the safety number: the user
+compares it out of band and taps "Mark as Verified", which adopts the
+directory's current key as the new pin. After that the **old** key is refused
+too — the pin moved, it did not widen.
+
+Re-pinning a device also drops its Double Ratchet session: a session is bound
+to the identity key it was negotiated with, so keeping it would leave a record
+that can never decrypt the peer's new traffic.
+
+**Verified result: 40/40 mobile checks**, `npx tsc --noEmit -p mobile` exits 0.
+The new checks cover the algorithm against an **independent** implementation
+(Node's SHA-256, not the app's `@noble/hashes`), the per-device-link recording,
+the refusal of a rotated key and the recovery through re-verification, the
+non-consuming identity read, the peer-device resolution, and the sheet itself
+(number on screen, tap recorded, error when the peer has no key).
+
+**Still open on mobile**
+
+| Finding | Evidence | Requirement |
+|---------|----------|-------------|
 | MOBILE-02 | `mobile/jest.config.js` | No on-device or emulator run. The native module wiring under Hermes (`expo-secure-store`, `expo-crypto`) is exercised only through its stand-ins; a simulator run needs an Android system image and an AVD |
 | MOBILE-03 | `mobile/__tests__/` (service layer + one component render) | No mobile **UI flow** is covered — login → chat list → conversation → send → receive is not exercised end to end |
 

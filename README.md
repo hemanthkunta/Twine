@@ -85,7 +85,7 @@ A full-stack, cloud-first messaging platform architecture inspired by Telegram w
 | **Free SMS/OTP** | **Adapters ready** | Webhook + devCode verified; real provider delivery unverified |
 | **TURN/WebRTC Config** | **Configured** | coturn compose + credential endpoint ready; not load-tested |
 | **Extensibility (Phase 4)** | **In Progress** | Bot API, AI, federation planned |
-| **Mobile Platform** | **Scaffolded** | Expo/React Native structure ready; service layer runtime-verified (26/26, jest-expo) |
+| **Mobile Platform** | **Scaffolded** | Expo/React Native structure ready; service layer runtime-verified (40/40, jest-expo), including the "Mark as Verified" safety-number flow |
 | **Enterprise (Phase 5)** | **Planned** | Org controls, compliance, plugins |
 
 **Test Results: 157/157 Backend Checks Passing** — verified 2026-11-26 (Playwright agent E2E count in TEST_RESULTS.md)
@@ -103,7 +103,7 @@ A full-stack, cloud-first messaging platform architecture inspired by Telegram w
 | 2fa | 31 | 31 |
 | **Total** | **157** | **157** |
 
-**Mobile client: 26/26 checks passing** (`npm run test:mobile`, jest-expo,
+**Mobile client: 40/40 checks passing** (`npm run test:mobile`, jest-expo,
 verified 2026-11-28) — the service layer, including a real Signal round trip.
 No emulator or device is needed; an on-device run is still outstanding.
 
@@ -172,7 +172,7 @@ messagingproject/
 │   │   │   └── e2eeGroup.service.ts    # Sender keys for group chats
 │   │   ├── components/                 # ChatListItem, MessageBubble, MessageInput, …
 │   │   └── screens/                    # Login, ChatList, Chat, Settings
-│   ├── __tests__/                      # jest-expo suite (26 checks)
+│   ├── __tests__/                      # jest-expo suite (40 checks)
 │   ├── test/mocks/                     # In-memory expo-secure-store / expo-crypto
 │   └── package.json
 │
@@ -274,10 +274,15 @@ The backend will automatically serve TURN credentials to clients via `/api/turn-
 - **With verification**: Protected against server substitution attacks
 
 ### Verify Safety Number Flow
-1. Open peer's profile → "Encryption" / "Verify Safety Number"
-2. Compare 60-digit safety number via QR scan or manual comparison
-3. Both users tap "Mark as Verified"
-4. Client records explicit trust decision; future key changes require re-verification
+1. Open a **direct** chat → tap the shield in the header ("Verify Safety Number")
+2. Compare the 60-digit safety number (12 groups of 5 digits) via manual comparison
+3. Tap "Mark as Verified" (both users)
+4. Client records the explicit trust decision **for that device link** and adopts the key the number was derived from; future key changes are refused until the user verifies again
+
+The same flow is available in the browser client and in the Expo mobile client
+(`mobile/src/components/SafetyNumberModal.tsx`). Both derive the *same* number
+from the same two identity keys, so a phone user and a browser user can compare
+it with each other.
 
 ### Group Chat Limitation
 Group E2EE uses **sender keys** with a documented **server-substitution risk**:

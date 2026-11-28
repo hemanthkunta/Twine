@@ -220,6 +220,44 @@ export const webCryptoShim = {
   subtle: subtleShim,
 };
 
+/**
+ * The 60-digit safety number of a device link.
+ *
+ * This is the Signal Protocol fingerprint: SHA-256 over the two Ed25519
+ * identity keys, concatenated in lexicographic order, rendered as 12 groups of
+ * five digits. Both ends derive the same number from the same pair of keys,
+ * so two people can compare it out of band and know that no third party is
+ * sitting in the middle.
+ *
+ * The keys are ordered by their *hex* representation, which is what the browser
+ * client does — the two implementations have to agree byte for byte or a
+ * browser user and a phone user would never see the same number.
+ */
+export function computeSafetyNumber(
+  localPublicKey: Uint8Array,
+  peerPublicKey: Uint8Array,
+): string {
+  const localHex = bytesToHex(localPublicKey);
+  const peerHex = bytesToHex(peerPublicKey);
+  const [first, second] =
+    localHex < peerHex
+      ? [localPublicKey, peerPublicKey]
+      : [peerPublicKey, localPublicKey];
+
+  const combined = new Uint8Array(first.length + second.length);
+  combined.set(first, 0);
+  combined.set(second, first.length);
+
+  const hash = sha256(combined);
+  const groups: string[] = [];
+  for (let i = 0; i < 12; i++) {
+    const b1 = hash[(i * 2) % hash.length];
+    const b2 = hash[(i * 2 + 1) % hash.length];
+    groups.push((((b1 << 8) | b2) % 100000).toString().padStart(5, '0'));
+  }
+  return groups.join(' ');
+}
+
 let libsignalModule: any = null;
 
 /**
