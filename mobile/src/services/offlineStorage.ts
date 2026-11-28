@@ -24,6 +24,20 @@ import { Message } from '../types';
  *    ciphertext.
  *  - The cache is namespaced by account, so a second account signing in on the
  *    same phone never sees the first one's messages.
+ *
+ * Two races decide whether a body survives, and both are handled here:
+ *
+ *  - **One read per chat.** Everybody who asks for a chat that is not in the
+ *    cache yet shares the same read, and therefore the same array. Two cold
+ *    reads of one chat would each parse their own copy, and the one that
+ *    lands last would replace the other's array — taking the body that was
+ *    merged into it along. A history page is opened with `Promise.all`, so
+ *    that race is the normal case, not the exception.
+ *  - **An epoch per sign-out.** `clearAll` drops the cache; a read or a write
+ *    that started before the drop must not seed the cache and must not write
+ *    any more. Otherwise a decrypt that is still running when the user signs
+ *    out puts the body it just recovered back into the storage, after
+ *    `clearAll` deleted it.
  */
 const KEY_PREFIX = 'offline.messages.v1:';
 
@@ -74,9 +88,52 @@ function byCreatedAt(a: CachedMessage, b: CachedMessage): number {
   return left - right;
 }
 
+/**
+ * The state a read was started in.
+ *
+ * It is compared with the state of the cache when the read is over: if the
+ * cache was dropped in between, the read is stale and its result may not
+ * touch the cache any more.
+ */
+interface CacheStamp {
+  /** The epoch of the whole cache — bumped by `clearAll` (a sign-out). */
+  epoch: number;
+  /** The epoch of one chat — bumped by `clearMessagesForChat`. */
+  chat: number;
+}
+
+/** A read that is in flight. Everybody who joins it gets the same array. */
+interface InFlightRead {
+  /** The state the read was started in. */
+  stamp: CacheStamp;
+  /** The read itself. */
+  promise: Promise<CachedMessage[]>;
+}
+
 export class OfflineStorageService {
   /** The cached messages, per chat. Loaded lazily from disk. */
   private static cache = new Map<string, CachedMessage[]>();
+
+  /**
+   * The reads that are in flight, per chat.
+   *
+   * One read per chat: everybody who asks for a chat that is not in the cache
+   * yet shares this promise, and therefore the same array. Without it, N
+   * concurrent opens of a history page would each read the chat, each parse
+   * their own array and each overwrite the cache entry — the last one to
+   * land wins, and the bodies that were merged into the arrays that lost are
+   * gone for good.
+   */
+  private static inFlight = new Map<string, InFlightRead>();
+
+  /**
+   * The state the last read of every chat was started in.
+   *
+   * A read that was started before the cache was dropped is stale, and the
+   * chat it belongs to counts as read in the *old* epoch: a write that
+   * follows it belongs to the session that ended.
+   */
+  private static loadStamp = new Map<string, CacheStamp>();
 
   /** The chats whose cache has to be written. */
   private static dirty = new Set<string>();
@@ -89,6 +146,41 @@ export class OfflineStorageService {
     resolve: () => void;
     reject: (err: unknown) => void;
   }> = [];
+
+  /** The write that is running right now (if any). */
+  private static writing: Promise<void> | null = null;
+
+  /**
+   * The epoch of the cache.
+   *
+   * `clearAll` — a sign-out — bumps it. A read or a write that was started
+   * before the bump is stale: it must not seed the cache and it must not
+   * write. Otherwise a decrypt that is still running when the user signs out
+   * writes the body it just recovered back into the storage, after
+   * `clearAll` deleted it, and the body survives the sign-out it was supposed
+   * to disappear with.
+   */
+  private static epoch = 0;
+
+  /** The epoch of every chat that was cleared on its own. */
+  private static chatEpoch = new Map<string, number>();
+
+  /**
+   * The epoch in which a chat was last read (`getLocalMessages` or
+   * `findKnownBody`), or opened (`markChatRead`).
+   *
+   * A write is only accepted for a chat that was read in the current epoch.
+   * A chat that was read before the sign-out and has not been read since
+   * belongs to the session that ended: the decrypt that opened it is still
+   * running, and its body must not come back. A chat that was never read is
+   * not restricted — there is no session of its own that could leak.
+   *
+   * A write that belongs to the session that is running says so: the call
+   * site marks the chat as open (`markChatRead`) before it writes. That is
+   * what the optimistic copy of a message the user has just sent does — it
+   * is written before anything of that chat was read.
+   */
+  private static readEpoch = new Map<string, number>();
 
   private static key(userId: string, chatId: string): string {
     return `${KEY_PREFIX}${userId}:${chatId}`;
@@ -103,6 +195,7 @@ export class OfflineStorageService {
   ): Promise<CachedMessage[]> {
     if (!userId || !chatId) return [];
     const list = await OfflineStorageService.load(userId, chatId);
+    OfflineStorageService.markRead(OfflineStorageService.cacheKey(userId, chatId));
     return list.slice().sort(byCreatedAt);
   }
 
@@ -118,7 +211,9 @@ export class OfflineStorageService {
     message: Message,
   ): Promise<string | null> {
     if (!userId || !message.chat_id) return null;
+    const cacheKey = OfflineStorageService.cacheKey(userId, message.chat_id);
     const list = await OfflineStorageService.load(userId, message.chat_id);
+    OfflineStorageService.markRead(cacheKey);
     const cached = list.find(
       (row) =>
         row.id === message.id ||
@@ -129,6 +224,28 @@ export class OfflineStorageService {
     if (!cached) return null;
     if (isPlaceholderBody(cached.content_text)) return null;
     return cached.content_text;
+  }
+
+  /**
+   * Remember that the account has this chat open in the current session.
+   *
+   * A write is only accepted for a chat that was read in the current epoch.
+   * A chat that is *open* belongs to the session that is running, so this is
+   * what makes a later write to it acceptable — the optimistic save of a
+   * message the user has just typed, for example, which is written before
+   * anything of that chat was read.
+   *
+   * It marks the chat as read in the **current** epoch, not in the epoch of
+   * an older read: a chat that was read before the last sign-out and has not
+   * been read since still belongs to the session that ended, and the write
+   * that follows it is refused (see `saveMessagesLocally`).
+   */
+  static markChatRead(userId: string, chatId: string): void {
+    if (!userId || !chatId) return;
+    OfflineStorageService.readEpoch.set(
+      OfflineStorageService.cacheKey(userId, chatId),
+      OfflineStorageService.epoch,
+    );
   }
 
   /** Keep one message. */
@@ -149,14 +266,36 @@ export class OfflineStorageService {
   ): Promise<void> {
     if (!userId) return;
 
+    // The epoch is captured before the first await: a sign-out that happens
+    // while this write is in flight must not be undone by it.
+    const epoch = OfflineStorageService.epoch;
+
     const chats = new Set<string>();
     for (const message of messages) {
       if (!message.chat_id) continue;
+      const cacheKey = OfflineStorageService.cacheKey(userId, message.chat_id);
+
+      // The chat was read before the last sign-out and has not been read
+      // since: this write belongs to the session that ended, and the body it
+      // carries must not survive the sign-out. Only this chat is dropped —
+      // the other chats of the batch are still saved.
+      const readAt = OfflineStorageService.readEpoch.get(cacheKey);
+      if (readAt !== undefined && readAt !== epoch) continue;
+
       const list = await OfflineStorageService.load(userId, message.chat_id);
+
+      // A sign-out happened while the read was in flight.
+      if (OfflineStorageService.epoch !== epoch) return;
+      // The chat was dropped while the read was in flight: the array we hold
+      // is no longer the cache entry, so a body merged into it would never
+      // reach the device.
+      if (OfflineStorageService.cache.get(cacheKey) !== list) return;
+
       OfflineStorageService.merge(list, message);
       chats.add(message.chat_id);
     }
     if (chats.size === 0) return;
+    if (OfflineStorageService.epoch !== epoch) return;
 
     for (const chatId of chats) {
       OfflineStorageService.dirty.add(OfflineStorageService.cacheKey(userId, chatId));
@@ -170,8 +309,15 @@ export class OfflineStorageService {
     chatId: string,
   ): Promise<void> {
     if (!userId || !chatId) return;
-    OfflineStorageService.cache.delete(OfflineStorageService.cacheKey(userId, chatId));
-    OfflineStorageService.dirty.delete(OfflineStorageService.cacheKey(userId, chatId));
+    const cacheKey = OfflineStorageService.cacheKey(userId, chatId);
+    // The chat gets its own epoch: a read that is in flight must not seed the
+    // entry again, and a write that is in flight must not put it back.
+    OfflineStorageService.chatEpoch.set(
+      cacheKey,
+      (OfflineStorageService.chatEpoch.get(cacheKey) ?? 0) + 1,
+    );
+    OfflineStorageService.cache.delete(cacheKey);
+    OfflineStorageService.dirty.delete(cacheKey);
     try {
       await AsyncStorage.removeItem(OfflineStorageService.key(userId, chatId));
     } catch (err) {
@@ -181,9 +327,14 @@ export class OfflineStorageService {
 
   /** Forget every cached message (used when the account changes). */
   static async clearAll(): Promise<void> {
+    // Everything that was read or written before this point belongs to the
+    // session that is ending: an in-flight decrypt must not put its body back.
+    OfflineStorageService.epoch += 1;
     OfflineStorageService.cache.clear();
     OfflineStorageService.dirty.clear();
     try {
+      // A write that is already running must not land after the removal.
+      await OfflineStorageService.writing;
       const keys = await AsyncStorage.getAllKeys();
       const ours = keys.filter((key) => key.startsWith(KEY_PREFIX));
       if (ours.length > 0) await AsyncStorage.multiRemove(ours as string[]);
@@ -200,35 +351,19 @@ export class OfflineStorageService {
    */
   static dropMemoryCache(): void {
     OfflineStorageService.cache.clear();
+    OfflineStorageService.inFlight.clear();
+    OfflineStorageService.loadStamp.clear();
+    OfflineStorageService.readEpoch.clear();
   }
 
   /** Write the pending changes now (used by the tests and on teardown). */
   static async flush(): Promise<void> {
-    if (OfflineStorageService.timer) {
-      clearTimeout(OfflineStorageService.timer);
-      OfflineStorageService.timer = null;
-    }
-
-    const chats = Array.from(OfflineStorageService.dirty);
-    OfflineStorageService.dirty.clear();
-    const waiters = OfflineStorageService.waiters;
-    OfflineStorageService.waiters = [];
-
+    const promise = OfflineStorageService.writeDirty();
+    OfflineStorageService.writing = promise;
     try {
-      for (const cacheKey of chats) {
-        const list = OfflineStorageService.cache.get(cacheKey) ?? [];
-        const separator = cacheKey.indexOf(':');
-        const userId = separator < 0 ? cacheKey : cacheKey.slice(0, separator);
-        const chatId = separator < 0 ? '' : cacheKey.slice(separator + 1);
-        await AsyncStorage.setItem(
-          OfflineStorageService.key(userId, chatId),
-          JSON.stringify(list),
-        );
-      }
-      for (const waiter of waiters) waiter.resolve();
-    } catch (err) {
-      for (const waiter of waiters) waiter.reject(err);
-      throw err;
+      await promise;
+    } finally {
+      if (OfflineStorageService.writing === promise) OfflineStorageService.writing = null;
     }
   }
 
@@ -298,15 +433,61 @@ export class OfflineStorageService {
     list.splice(0, list.length - MAX_MESSAGES_PER_CHAT);
   }
 
-  /** The cached messages of one chat, loaded on first use. */
-  private static async load(
+  /**
+   * The cached messages of one chat, loaded on first use.
+   *
+   * One read per chat: everybody who asks for a chat that is not in the cache
+   * yet gets the same array, so a body that is merged into it is seen by
+   * everybody and survives the write.
+   */
+  private static async load(userId: string, chatId: string): Promise<CachedMessage[]> {
+    const cacheKey = OfflineStorageService.cacheKey(userId, chatId);
+
+    const cached = OfflineStorageService.cache.get(cacheKey);
+    if (cached) {
+      OfflineStorageService.loadStamp.set(
+        cacheKey,
+        OfflineStorageService.currentStamp(cacheKey),
+      );
+      return cached;
+    }
+
+    // A read is already on its way: join it instead of starting a second one.
+    // The array it produces is the array everybody gets.
+    const pending = OfflineStorageService.inFlight.get(cacheKey);
+    if (pending) {
+      const list = await pending.promise;
+      OfflineStorageService.loadStamp.set(cacheKey, pending.stamp);
+      return list;
+    }
+
+    const stamp = OfflineStorageService.currentStamp(cacheKey);
+    const promise = OfflineStorageService.readChat(userId, chatId, cacheKey, stamp);
+    OfflineStorageService.inFlight.set(cacheKey, { stamp, promise });
+    try {
+      const list = await promise;
+      OfflineStorageService.loadStamp.set(cacheKey, stamp);
+      return list;
+    } finally {
+      // The read is over: the next one starts from scratch.
+      const current = OfflineStorageService.inFlight.get(cacheKey);
+      if (current?.promise === promise) OfflineStorageService.inFlight.delete(cacheKey);
+    }
+  }
+
+  /**
+   * Read one chat from the device.
+   *
+   * The read is only seeded into the cache if the cache was not dropped while
+   * it was running: a sign-out that happened in between must not be undone by
+   * the entry this read would create.
+   */
+  private static async readChat(
     userId: string,
     chatId: string,
+    cacheKey: string,
+    stamp: CacheStamp,
   ): Promise<CachedMessage[]> {
-    const cacheKey = OfflineStorageService.cacheKey(userId, chatId);
-    const cached = OfflineStorageService.cache.get(cacheKey);
-    if (cached) return cached;
-
     let list: CachedMessage[] = [];
     try {
       const raw = await AsyncStorage.getItem(OfflineStorageService.key(userId, chatId));
@@ -319,12 +500,77 @@ export class OfflineStorageService {
       list = [];
     }
 
+    if (OfflineStorageService.isStale(stamp, cacheKey)) return [];
+
     OfflineStorageService.cache.set(cacheKey, list);
     return list;
   }
 
+  /** The state of the cache right now. */
+  private static currentStamp(cacheKey: string): CacheStamp {
+    return {
+      epoch: OfflineStorageService.epoch,
+      chat: OfflineStorageService.chatEpoch.get(cacheKey) ?? 0,
+    };
+  }
+
+  /** Whether the cache was dropped after the stamp was taken. */
+  private static isStale(stamp: CacheStamp, cacheKey: string): boolean {
+    return (
+      stamp.epoch !== OfflineStorageService.epoch ||
+      stamp.chat !== (OfflineStorageService.chatEpoch.get(cacheKey) ?? 0)
+    );
+  }
+
+  /**
+   * Remember that a chat was read.
+   *
+   * A read that was started before the cache was dropped belongs to the old
+   * session: the epoch of that read is the one that is remembered, so the
+   * write that follows it is refused.
+   */
+  private static markRead(cacheKey: string): void {
+    const stamp = OfflineStorageService.loadStamp.get(cacheKey);
+    OfflineStorageService.readEpoch.set(cacheKey, stamp?.epoch ?? OfflineStorageService.epoch);
+  }
+
   private static cacheKey(userId: string, chatId: string): string {
     return `${userId}:${chatId}`;
+  }
+
+  /** Write the chats whose cache changed. */
+  private static async writeDirty(): Promise<void> {
+    if (OfflineStorageService.timer) {
+      clearTimeout(OfflineStorageService.timer);
+      OfflineStorageService.timer = null;
+    }
+
+    const chats = Array.from(OfflineStorageService.dirty);
+    OfflineStorageService.dirty.clear();
+    const waiters = OfflineStorageService.waiters;
+    OfflineStorageService.waiters = [];
+
+    // A sign-out that happens while the write is running must not be undone
+    // by it.
+    const epoch = OfflineStorageService.epoch;
+
+    try {
+      for (const cacheKey of chats) {
+        if (OfflineStorageService.epoch !== epoch) break;
+        const list = OfflineStorageService.cache.get(cacheKey) ?? [];
+        const separator = cacheKey.indexOf(':');
+        const userId = separator < 0 ? cacheKey : cacheKey.slice(0, separator);
+        const chatId = separator < 0 ? '' : cacheKey.slice(separator + 1);
+        await AsyncStorage.setItem(
+          OfflineStorageService.key(userId, chatId),
+          JSON.stringify(list),
+        );
+      }
+      for (const waiter of waiters) waiter.resolve();
+    } catch (err) {
+      for (const waiter of waiters) waiter.reject(err);
+      throw err;
+    }
   }
 
   private static scheduleFlush(): Promise<void> {

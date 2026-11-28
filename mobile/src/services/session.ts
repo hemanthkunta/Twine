@@ -21,14 +21,25 @@ export interface StoredSession {
 }
 
 export class SessionService {
-  /** Remember the session so the next launch can resume it. */
-  static async save(session: StoredSession): Promise<void> {
+  /**
+   * Remember the session so the next launch can resume it.
+   *
+   * Returns `false` when the keystore refused the write. The server rotates
+   * the refresh token on every renewal, so a failed write of a *renewed*
+   * session leaves the keystore holding a token the server has already
+   * revoked — the next launch ends the session with "Invalid or revoked
+   * refresh token". The caller has to know that, so the failure is reported
+   * instead of only being logged.
+   */
+  static async save(session: StoredSession): Promise<boolean> {
     try {
       await SecureStore.setItemAsync(SESSION_KEY, JSON.stringify(session));
+      return true;
     } catch (err) {
       // A keystore that refuses the write must not break the sign-in; the
       // session simply does not survive a restart.
       console.warn('Could not persist the session:', err);
+      return false;
     }
   }
 

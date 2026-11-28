@@ -8,8 +8,7 @@ import { DeviceService } from '../services/device';
 import { SessionService } from '../services/session';
 import { E2EEService, PLAINTEXT_MARKER } from '../services/e2ee';
 import OfflineStorageService from '../services/offlineStorage';
-
-const WS_URL = process.env.EXPO_PUBLIC_WS_URL || 'ws://localhost:4000/ws';
+import { resolveWsUrl } from '../services/endpoints';
 
 function deriveMessageType(mimeType: string): MessageType {
   if (mimeType.startsWith('image/')) return 'IMAGE';
@@ -206,24 +205,36 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // has re-rendered — so the user is remembered here, synchronously.
   const sessionUserRef = React.useRef<User | null>(null);
 
+  // Every path that ends a session goes through here, so the socket, the
+  // in-memory session, the keystore and the UI are always torn down together.
+  //
+  // The WebSocket used to end the session on its own, and that path only
+  // dispatched the logout: the dead session stayed in the keystore, so the
+  // next launch restored a signed-in UI whose every request failed — an app
+  // that looked signed in and could do nothing.
+  const endSession = React.useCallback((reason: string) => {
+    wsRef.current?.disconnect();
+    wsRef.current = null;
+    api.clearSession();
+    sessionUserRef.current = null;
+    void SessionService.clear();
+    dispatch({ type: 'LOGOUT' });
+    dispatch({
+      type: 'SET_AUTH_ERROR',
+      error: 'Your session ended — please sign in again.',
+    });
+    console.warn('Session ended:', reason);
+  }, []);
+
   // A session that cannot be renewed ends the app session: the alternative
   // is a signed-in UI whose every request fails with "invalid or expired
   // token".
   React.useEffect(() => {
     api.onSessionExpired((reason) => {
-      wsRef.current?.disconnect();
-      wsRef.current = null;
-      sessionUserRef.current = null;
-      void SessionService.clear();
-      dispatch({ type: 'LOGOUT' });
-      dispatch({
-        type: 'SET_AUTH_ERROR',
-        error: 'Your session ended — please sign in again.',
-      });
-      console.warn('Session ended:', reason.message);
+      endSession(reason.message);
     });
     return () => api.onSessionExpired(null);
-  }, []);
+  }, [endSession]);
 
   // The server rotates the refresh token on every renewal, so the session in
   // the keystore has to be rewritten whenever the tokens change. Without
@@ -237,6 +248,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
         user,
         token: session.token,
         refreshToken: session.refreshToken,
+      }).then((saved) => {
+        if (!saved) {
+          // The server revoked the old refresh token, so the keystore now
+          // holds one that is already dead. The app keeps working, but the
+          // next launch will end the session.
+          console.warn(
+            'Could not persist the renewed session — the next launch will need a new sign-in.',
+          );
+        }
       });
     });
     return () => api.onSessionRenewed(null);
@@ -296,7 +316,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     (token: string, wsDeviceId: string, e2eeDeviceId: number) => {
       if (wsRef.current) wsRef.current.disconnect();
 
-      const ws = new WebSocketService(WS_URL);
+      // The socket URL is resolved from the same setting the API uses, so the
+      // two cannot end up on different hosts (on a phone, `localhost` is the
+      // phone itself).
+      const ws = new WebSocketService(resolveWsUrl());
       wsRef.current = ws;
       dispatch({ type: 'SET_CONNECTED', connected: false });
 
@@ -307,13 +330,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
       // A session that cannot be renewed any more (revoked, or the refresh
       // token is gone) ends the app session instead of failing every call.
+      // The teardown is the same one the API layer uses, so the keystore
+      // cannot keep a session the server already refused.
       ws.onSessionExpired((reason) => {
-        dispatch({ type: 'LOGOUT' });
-        dispatch({
-          type: 'SET_AUTH_ERROR',
-          error: 'Your session ended — please sign in again.',
-        });
-        console.warn('Session ended:', reason.message);
+        endSession(reason.message);
       });
 
       // A socket that comes back after an outage has missed every message
@@ -445,7 +465,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
       ws.connect(token, wsDeviceId, e2eeDeviceId);
     },
-    [decryptMessages, publishKeys],
+    [decryptMessages, publishKeys, endSession],
   );
 
   // ── Actions ────────────────────────────────────────────────────────
@@ -503,6 +523,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
   );
 
   const logout = useCallback(() => {
+    // End the session on the server too, so the refresh token cannot be used
+    // any more. The request captures the current token synchronously, before
+    // the local session is cleared below, and the local sign-out does not
+    // wait for the network.
+    void api.logout().catch(() => {});
     wsRef.current?.disconnect();
     wsRef.current = null;
     api.clearSession();
@@ -629,7 +654,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       api.setSession(stored.token, stored.refreshToken ?? null);
       sessionUserRef.current = stored.user;
 
-      const endSession = async (reason: string) => {
+      const abortStoredSession = async (reason: string) => {
         if (cancelled) return;
         api.clearSession();
         sessionUserRef.current = null;
@@ -651,7 +676,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       } catch (err) {
         const error = err instanceof Error ? err : new Error(String(err));
         if (isSessionGoneError(error)) {
-          await endSession(error.message);
+          await abortStoredSession(error.message);
           return;
         }
         console.warn(
@@ -672,7 +697,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       } catch (err) {
         const error = err instanceof Error ? err : new Error(String(err));
         if (isSessionGoneError(error)) {
-          await endSession(error.message);
+          await abortStoredSession(error.message);
           return;
         }
         console.warn(
@@ -760,6 +785,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
       // after a restart (the server only holds the ciphertext). A message
       // that was sent in the clear is on the server already.
       if (!isPlaintext) {
+        // The chat is open in this session, so a write to it belongs to this
+        // session. Without this the cache would refuse the write when the
+        // chat was last read before the last sign-out — and the body of the
+        // message would be lost for good.
+        OfflineStorageService.markChatRead(user.id, chatId);
         await OfflineStorageService.saveMessageLocally(user.id, optimisticMsg);
       }
     },

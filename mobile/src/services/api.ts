@@ -43,11 +43,20 @@ export function isSessionGoneError(err: unknown): boolean {
   const status = err.status;
   // No status at all: the request never reached the server.
   if (status === undefined) return false;
-  // Temporary: the client may try again.
-  if (status === 408 || status === 429) return false;
-  // The server is broken or busy — the credentials may still be fine.
-  if (status >= 500) return false;
-  return status >= 400;
+  // Only the two statuses the backend uses for a *credential* rejection:
+  //   401 — the refresh token is invalid or revoked (`POST /auth/refresh`)
+  //   419 — the access token is missing, invalid, expired, or its session was
+  //         revoked (`authMiddleware` answers every auth failure with 419)
+  //
+  // Everything else says nothing about the session:
+  //   403 — "not a member of this chat", "device has been revoked"
+  //   404 — an unknown route, a missing key-directory entry
+  //   400 — a validation error
+  //   408 / 429 / 5xx — temporary, the client may try again
+  //
+  // Treating those as "the session is over" signed the user out **and threw
+  // the stored refresh token away** over an ordinary permission error.
+  return status === 401 || status === 419;
 }
 
 const BASE64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
@@ -109,6 +118,17 @@ class ApiService {
   private refreshToken: string | null = null;
   /** In-flight renewal, so parallel failures share one round trip. */
   private refreshPromise: Promise<string> | null = null;
+  /**
+   * Bumped whenever the session is replaced or cleared.
+   *
+   * A renewal is a round trip: while it is in flight the user can sign out
+   * or sign in as somebody else. The answer belongs to the session that asked
+   * for it, so it may only be applied while this counter is unchanged —
+   * otherwise a stale renewal puts the *previous* account's credentials into
+   * the current account's session (the UI would show Bob while every request
+   * went out as Alice).
+   */
+  private sessionEpoch = 0;
   /** Told when the session cannot be renewed any more. */
   private sessionExpiredHandler: ((reason: Error) => void) | null = null;
   /** Told after every renewal, so the stored session can be updated. */
@@ -128,6 +148,10 @@ class ApiService {
    * access token silently stops working after a quarter of an hour.
    */
   setSession(token: string, refreshToken?: string | null) {
+    // A new session invalidates every renewal that is still in flight: its
+    // answer belongs to the session that was replaced.
+    this.sessionEpoch++;
+    this.refreshPromise = null;
     this.token = token;
     if (refreshToken !== undefined) this.refreshToken = refreshToken ?? null;
   }
@@ -142,8 +166,12 @@ class ApiService {
 
   /** Forget the session (sign-out, or a session the server refused). */
   clearSession() {
+    this.sessionEpoch++;
     this.token = null;
     this.refreshToken = null;
+    // A renewal that is still in flight belongs to the session that was just
+    // cleared — it must not be shared with the next one.
+    this.refreshPromise = null;
   }
 
   /**
@@ -193,6 +221,12 @@ class ApiService {
       );
     }
 
+    // The session this renewal belongs to. The server rotates the refresh
+    // token, so the answer may only be applied to the session that asked for
+    // it: a sign-out or a new sign-in that happens while the request is in
+    // flight must not be overwritten by the answer to an older question.
+    const epoch = this.sessionEpoch;
+
     const promise = (async () => {
       try {
         const res = await fetch(API_BASE + '/auth/refresh', {
@@ -235,6 +269,18 @@ class ApiService {
           throw new ApiError('The refresh response carried no access token', res.status);
         }
 
+        // The session changed while the renewal was in flight — the user
+        // signed out, or signed in as somebody else. The answer belongs to a
+        // session that no longer exists, so it is dropped: applying it would
+        // put the previous account's credentials into the current one.
+        if (this.sessionEpoch !== epoch) {
+          throw new ApiError(
+            'The session changed while it was being renewed',
+            409,
+            'AUTH_008',
+          );
+        }
+
         this.token = token;
         if (payload && typeof payload.refreshToken === 'string') {
           this.refreshToken = payload.refreshToken;
@@ -252,7 +298,11 @@ class ApiService {
         // is out of network for a moment must not be signed out — the stored
         // refresh token is the user's session, and throwing it away would
         // make them sign in again.
-        if (isSessionGoneError(error)) {
+        //
+        // The epoch guard matters here too: a renewal that failed after the
+        // session was replaced must not clear — or report as expired — the
+        // session that replaced it.
+        if (isSessionGoneError(error) && this.sessionEpoch === epoch) {
           this.clearSession();
           this.sessionExpiredHandler?.(error);
         }
@@ -406,8 +456,23 @@ class ApiService {
     return this.request<{ user: User }>('GET', '/auth/me');
   }
 
+  /**
+   * End the session on the server.
+   *
+   * Without this the refresh token stays valid server-side until it expires,
+   * so a sign-out only ever ended the session on this device.
+   *
+   * No renewal on the way out: a sign-out must not rotate the refresh token
+   * (that would report a renewed session while the user is leaving, and the
+   * renewed token would be written back to the keystore).
+   */
   async logout() {
-    return this.request<{ success: boolean }>('POST', '/auth/logout');
+    return this.request<{ success: boolean }>(
+      'POST',
+      '/auth/logout',
+      undefined,
+      false,
+    );
   }
 
 
