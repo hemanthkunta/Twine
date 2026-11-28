@@ -85,7 +85,7 @@ A full-stack, cloud-first messaging platform architecture inspired by Telegram w
 | **Free SMS/OTP** | **Adapters ready** | Webhook + devCode verified; real provider delivery unverified |
 | **TURN/WebRTC Config** | **Configured** | coturn compose + credential endpoint ready; not load-tested |
 | **Extensibility (Phase 4)** | **In Progress** | Bot API, AI, federation planned |
-| **Mobile Platform** | **Scaffolded** | Expo/React Native structure ready |
+| **Mobile Platform** | **Scaffolded** | Expo/React Native structure ready; service layer runtime-verified (26/26, jest-expo) |
 | **Enterprise (Phase 5)** | **Planned** | Org controls, compliance, plugins |
 
 **Test Results: 157/157 Backend Checks Passing** — verified 2026-11-26 (Playwright agent E2E count in TEST_RESULTS.md)
@@ -102,6 +102,10 @@ A full-stack, cloud-first messaging platform architecture inspired by Telegram w
 | sync | 5 | 5 |
 | 2fa | 31 | 31 |
 | **Total** | **157** | **157** |
+
+**Mobile client: 26/26 checks passing** (`npm run test:mobile`, jest-expo,
+verified 2026-11-28) — the service layer, including a real Signal round trip.
+No emulator or device is needed; an on-device run is still outstanding.
 
 ---
 
@@ -159,6 +163,19 @@ messagingproject/
 │   ├── vite.config.ts
 │   └── package.json
 │
+├── mobile/
+│   ├── src/
+│   │   ├── services/
+│   │   │   ├── signalClient.ts         # E2EE Signal Protocol client (parity with client/)
+│   │   │   ├── signalStore.ts          # SecureStore-backed key material + trust pins
+│   │   │   ├── device.ts               # Server-assigned Signal device id
+│   │   │   └── e2eeGroup.service.ts    # Sender keys for group chats
+│   │   ├── components/                 # ChatListItem, MessageBubble, MessageInput, …
+│   │   └── screens/                    # Login, ChatList, Chat, Settings
+│   ├── __tests__/                      # jest-expo suite (26 checks)
+│   ├── test/mocks/                     # In-memory expo-secure-store / expo-crypto
+│   └── package.json
+│
 ├── docs/
 │   └── FREE_SMS_SETUP.md              # Complete free SMS documentation
 │
@@ -210,6 +227,9 @@ cd backend && npm run test:phase1  # Terminal 2
 
 # Sync tests (requires Redis)
 cd backend && npm run test:sync
+
+# Mobile client suite (jest-expo — no emulator, no device)
+npm run test:mobile
 
 # E2EE incognito browser tests
 $env:PW_BASE_URL="http://localhost:3002"

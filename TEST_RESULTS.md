@@ -1,6 +1,6 @@
 # Test Results & Progress Tracking
 
-**Last Updated:** 2026-11-26
+**Last Updated:** 2026-11-28
 **Project:** Twine/Aether Messaging Platform
 
 ---
@@ -19,8 +19,14 @@
 | `npm run test:sync` | ✅ PASS | 5 | 0 | 2026-11-26 |
 | `npm run test:2fa` | ✅ PASS | 31 | 0 | 2026-11-26 |
 | `npm run test:e2e` (Playwright, `tests/agents`) | ✅ PASS | 67 | 0 | 2026-11-26 |
+| `npm run test:mobile` (jest-expo, `mobile/__tests__`) | ✅ PASS | 26 | 0 | 2026-11-28 |
 
 **Total Backend Automated Checks:** **157 passing** (126 core + 31 2FA)
+
+**Mobile client checks:** 26/26 (see
+[Mobile client runtime verification](#-mobile-client-runtime-verification-jest-expo-26-tests)
+below). The mobile client was typecheck-only until this suite was added — the
+parity fixes it mirrors were never executed, only compiled.
 
 **Playwright agent E2E:** 67/67 green across all nine suites (see
 [Browser Agent E2E](#-browser-agent-e2e-playwright-67-tests) below). The earlier
@@ -126,6 +132,65 @@ VAPID_SUBJECT=mailto:admin@example.com
 - [x] IDOR protection
 - [x] Stored XSS prevention
 - [x] 50k char DoS limit
+
+---
+
+## 📱 Mobile client runtime verification (jest-expo, 26 tests)
+
+**Last run: 2026-11-28 — 26 passed / 0 failed**, three consecutive runs, zero
+retries (`npm --prefix mobile run test`, ~12 s per run).
+
+The mobile client was typecheck-only until this suite: the parity fixes it
+mirrors (per-installation device id, per-device-link trust, deferred ratchet
+writes) had never been *executed*, only compiled.
+
+**Why `jest-expo` and not Detox.** The SDK 57 unit-testing guide
+(<https://docs.expo.dev/versions/v57.0.0/>) is the supported path for a suite
+that needs no device. Detox would additionally need an Android emulator: this
+machine has the Android SDK's `platform-tools`, `platforms/android-35` and
+`build-tools/35.0.0`, but **no `emulator` binary, no system image and no AVD**,
+so a Detox build could not be installed or run here. The suite therefore
+exercises the platform-agnostic service layer, which is where every parity fix
+lives.
+
+**What is real and what is stubbed.** The Signal protocol
+(`libsignal-protocol-typescript`), the mobile keystore semantics, the API
+client and the components are the shipping code. Only the two native modules
+are replaced, by stand-ins that keep their contracts:
+
+| Module | Stand-in | Contract kept |
+|--------|-----------|----------------|
+| `expo-secure-store` | `mobile/test/mocks/expo-secure-store.ts` | string key → string value, no enumeration, "absent" ≠ "empty" |
+| `expo-crypto` | `mobile/test/mocks/expo-crypto.ts` | `getRandomValues` from Node's CSPRNG (real randomness) |
+
+The API client is exercised against a fake backend (`mobile/test/helpers/fakeServer.ts`)
+that intercepts `fetch`, so request building, the `ApiError` mapping (status +
+code) and response parsing are all real code paths.
+
+| Suite | File | Checks | Covers |
+|-------|------|--------|--------|
+| Signal store | `mobile/__tests__/signalStore.test.ts` | 11 | One identity per installation; one trust pin per device link (a rotated key on one device is refused while the account's other device keeps its own pin); trust on first use is not an explicit verification; the ratchet write is held back until the body has been taken and dropped when it could not be; a spent one-time pre-key survives a rollback; the base pre-key can never be removed as a one-time key; pre-key ids never repeat; the install id and the device record are per installation; the group sender-key state is per chat |
+| Signal client | `mobile/__tests__/signalClient.test.ts` | 6 | Only genuine one-time pre-keys are published (the base pre-key is never served as an OPK); key material is reused, not regenerated; a real Alice → Bob encrypt → decrypt round trip; **the torn-write case** — a body that cannot be persisted leaves the message key unspent, so the same ciphertext can still be opened afterwards; the ratchet advances once the body is persisted; two installations of one account are trusted separately (the first phone's pin refuses the second phone's key) |
+| Device registry | `mobile/__tests__/device.test.ts` | 3 | The **server-assigned** device id is used and cached; `409 DEVICE_CONFLICT` drops the stale id and re-registers under the *same* install id (the installation keeps its key material); `403 DEVICE_REVOKED` comes back as a **new installation** with a fresh install id |
+| Group crypto | `mobile/__tests__/groupCrypto.test.ts` | 4 | The P-256 shared key agrees on both sides; a wrapped sender key opens only for the member it was wrapped for; the group message key ratchets (the next key does not open the previous envelope); a payload that is not a group envelope is rejected |
+| Rendering | `mobile/__tests__/messageBubble.test.tsx` | 2 | The app renders under the Expo test preset: a text body is shown, a deleted message is marked |
+
+**The suite is not vacuous.** A mutation check made `discardDeferredWrites()`
+commit the held-back writes — the original defect, where the ratchet advanced
+before the body was durable. **Three** checks failed, in the store and the
+client suites; the mutation was reverted and the suite is green again.
+
+**Still unverified on mobile**
+
+- **No "Mark as Verified" flow.** The mobile client has no safety-number UI and
+  no writer for the `verified` flag, so `isPeerVerified()` always reports
+  `false`; the mobile client relies on trust on first use. The browser client's
+  safety-number verification is *not* mirrored here.
+- **No on-device or simulator run.** The native module *wiring* itself
+  (`expo-secure-store`, `expo-crypto` under Hermes) is exercised only through
+  its stand-ins.
+- **No mobile UI flow.** The suite covers the service layer and one component
+  render, not login → chat → send on a phone.
 
 ---
 
@@ -356,7 +421,7 @@ same order as the unpaged list.
 
 ### Medium Term
 - [ ] Real Twilio/Vonage integration (optional - free webhook works)
-- [ ] Mobile client (Expo) testing
+- [~] Mobile client (Expo) testing — **service layer now covered** (26/26, jest-expo); an on-device/simulator run and the "Mark as Verified" flow are still open
 - [ ] Group calls (SFU)
 - [ ] Bot API platform
 
@@ -387,6 +452,9 @@ cd backend && npm run test:comprehensive && npm run test:otp && npm run test:for
 # Phase 1 (requires live backend)
 cd backend && npm run dev      # Terminal 1
 cd backend && npm run test:phase1  # Terminal 2
+
+# Mobile client suite (no device, no emulator)
+npm run test:mobile
 
 # Start services
 cd backend && npm run dev      # Backend on :4000

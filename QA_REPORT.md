@@ -1,6 +1,6 @@
 # QA_REPORT — Twine / "Aether" Messaging Platform
 
-**Status as of 2026-11-26:** all ten CORE-01…CORE-10 findings are closed in code and covered by `test:core` (28/28) plus the suites listed below. Two-factor authentication is implemented and verified (31/31 checks). The Playwright agent E2E suite is green: **67/67 across nine suites — 0 failed, 0 flaky** (full run with `--retries=1`, no retry consumed), after fixing the real product defects behind its earlier failures (see [Browser agent E2E remediation](#browser-agent-e2e-remediation--2026-11-18)). What remains unverified is external delivery (real SMS and push receipt). Read the 2026-11-02 section as the pre-fix baseline, not as current state.
+**Status as of 2026-11-28:** all ten CORE-01…CORE-10 findings are closed in code and covered by `test:core` (28/28) plus the suites listed below. Two-factor authentication is implemented and verified (31/31 checks). The Playwright agent E2E suite is green: **67/67 across nine suites — 0 failed, 0 flaky** (full run with `--retries=1`, no retry consumed), after fixing the real product defects behind its earlier failures (see [Browser agent E2E remediation](#browser-agent-e2e-remediation--2026-11-18)). The **mobile client now has runtime verification** as well: a `jest-expo` suite of **26/26 checks** (see [Mobile client runtime verification](#mobile-client-runtime-verification--2026-11-28)) — it was typecheck-only until then. What remains unverified is external delivery (real SMS and push receipt) and the on-device behaviour of the mobile app. Read the 2026-11-02 section as the pre-fix baseline, not as current state.
 
 **Latest targeted audit:** 2026-11-02 (Phases 1–2; see below). **Historical full-report verification:** 2026-09-15. Findings outside the latest audit's scope retain their earlier verification status.
 
@@ -286,6 +286,52 @@ inbound messages fail with the same error.
 
 After this change the reload suite (`multi-device-sync`) passes **3× in a row
 (18/18, zero retries used)**.
+
+---
+
+## Mobile client runtime verification — 2026-11-28
+
+Until now the mobile client was **typecheck-only**: the E2EE parity fixes it
+mirrors (per-installation device id, per-device-link trust, deferred ratchet
+writes) had never been executed, only compiled. A `jest-expo` suite now runs
+them against the shipping code.
+
+**Verified result: 26/26 checks, three consecutive runs, zero retries**
+(`npm --prefix mobile run test`, ~12 s per run). `npx tsc --noEmit -p mobile`
+exits 0 and covers `mobile/__tests__/` and `mobile/test/`.
+
+| Area | What is verified |
+|------|------------------|
+| Key material | One identity key pair per installation; the published bundle carries only genuine one-time pre-keys (the base pre-key is never served as an OPK); key material is reused, not regenerated; pre-key ids never repeat |
+| Trust | The trust pin is keyed by device link, not by account: a rotated key on one device is refused while the account's other device keeps its own pin, and the first phone's pin refuses the second phone's key. Trust on first use is **not** an explicit verification |
+| Durability | `deferDurableWrites` holds the ratchet and the spent one-time pre-key back until the body has been taken; `discardDeferredWrites` leaves the key unspent, so a body that could not be persisted can still be opened afterwards; the base pre-key can never be removed as a one-time key |
+| Device registry | The **server-assigned** device id is used and cached; `409 DEVICE_CONFLICT` drops the stale id and re-registers under the *same* install id (the installation keeps its key material); `403 DEVICE_REVOKED` comes back as a **new installation** with a fresh install id |
+| Group crypto | The P-256 shared key agrees on both sides; a wrapped sender key opens only for the member it was wrapped for; the group message key ratchets |
+| Rendering | The app renders under the Expo test preset (a text body is shown, a deleted message is marked) |
+
+**Scope of the harness.** `jest-expo` — the preset Expo ships for SDK 57 — runs
+the platform-agnostic service layer, which is where every parity fix lives. A
+Detox build was not possible on this machine: the Android SDK has
+`platform-tools`, `platforms/android-35` and `build-tools/35.0.0`, but **no
+`emulator` binary, no system image and no AVD**. Only the two native modules
+are stubbed (`expo-secure-store` → an in-memory map, `expo-crypto` → Node's
+CSPRNG); the Signal protocol, the keystore semantics and the API client are
+the shipping code, and the API client runs against a fake backend that
+intercepts `fetch`, so request building and the `ApiError` mapping are real
+code paths.
+
+**The suite is not vacuous.** A mutation check made `discardDeferredWrites()`
+commit the held-back writes — the original defect, where the ratchet advanced
+before the body was durable. **Three** checks failed; the mutation was reverted
+and the suite is green again.
+
+**Still open on mobile**
+
+| Finding | Evidence | Requirement |
+|---------|----------|-------------|
+| MOBILE-01 | `mobile/src/services/signalStore.ts:602` (`isPeerVerified`), `mobile/src/services/signalClient.ts:148` (documents `setPeerVerified`) | The mobile client has **no "Mark as Verified" flow**. There is no safety-number UI, and nothing ever writes the `verified` flag, so `isPeerVerified()` always reports `false`. The browser client's safety-number verification is **not** mirrored. Implement the safety-number computation, the verification writer and the UI |
+| MOBILE-02 | `mobile/jest.config.js` | No on-device or emulator run. The native module wiring under Hermes (`expo-secure-store`, `expo-crypto`) is exercised only through its stand-ins; a simulator run needs an Android system image and an AVD |
+| MOBILE-03 | `mobile/__tests__/` (service layer + one component render) | No mobile **UI flow** is covered — login → chat list → conversation → send → receive is not exercised end to end |
 
 ---
 

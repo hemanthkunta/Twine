@@ -24,10 +24,16 @@ This file provides guidance to agents working with this Telegram-style real-time
 - `npm run build` — `tsc && vite build`
 - `npm run preview` — preview production build
 
+### Mobile (from `mobile/`)
+- `npm run dev` — Expo dev server
+- `npm test` — jest-expo suite (26 checks) — no simulator, no device
+- `npx tsc --noEmit` — typecheck (includes `__tests__/` and `test/`)
+
 ### Root
 - `npm run dev` — concurrently runs backend + client (cyan/magenta labels)
 - `npm run build` — builds both
 - `npm run test:backend` — backend E2E test
+- `npm run test:mobile` — mobile jest-expo suite
 - `npm run test:e2e` — Playwright tests
 - `npm run test:agents:<suite>` — agent test runner (`auth`, `direct`, `group`, `webrtc`, `presence`, `sync`, `parallel`, `all`)
 - `npm run sync` — runs `scripts/sync.mjs`
@@ -50,6 +56,7 @@ This file provides guidance to agents working with this Telegram-style real-time
 - **Suites must call `process.exit(...)` explicitly.** Backend suites leave Redis/SQLite handles open, which keeps the event loop alive. A suite that only exits on *failure* hangs forever when everything passes. Fixed 2026-11-18 for `test:security`, `test:comprehensive`, and `test:sync`; keep the pattern (`process.exit(failed ? 1 : 0)`) in any new suite.
 - **Playwright tests** in `tests/agents/` — need `npx playwright install` first
 - **Agent test runner**: `node run-agent-tests.js <suite>` from root; suites: `auth`, `direct`, `group`, `webrtc`, `presence`, `sync`, `parallel`, `all`
+- **Mobile tests** (`mobile/`, jest-expo) need no device — but Jest's CommonJS runtime cannot evaluate a native `import()`, and the app imports libsignal lazily. `mobile/test/babel/dynamicImportToRequire.js` rewrites `import()` into `require()` for the test build only (Metro, which builds the app, is untouched). The Expo runtime's `TextDecoder` only knows `utf-8`, so `mobile/jest.setup.js` restores Node's — `curve25519-ts` decodes a `utf-16le` table while its module body runs.
 - **Demo users**: Alice/Bob/Charlie/Diana seeded on startup; use 1-click switcher in AuthModal
 - **Two tabs required** for real-time testing (incognito or separate windows)
 
@@ -131,6 +138,15 @@ This file provides guidance to agents working with this Telegram-style real-time
 - **Playwright agent E2E is green: 67/67 across all nine suites — 0 failed, 0 flaky** (`npx playwright test tests/agents --project=chromium --reporter=list --retries=1`, 16.7 min, `_allagents14.out`). The run was allowed one retry and **consumed none**.
 - The reload repro (`tests/agents/debug_reload.spec.ts`, run with `_reload.config.ts` because `playwright.config.ts` ignores `debug_*.spec.ts`) passes: Bob decrypts the post-reload message.
 - **Dev-server gotcha:** Vite's watcher does not always pick up a *newly created* source file (`client/src/services/device.ts` was added while the dev server was running). The served module was then stale and the app threw `DeviceService.getResolvedDeviceId is not a function` on every chat-list decrypt, which emptied the chat list and made every agent suite fail at the composer selector. Restart `npm run dev` after adding a new module; if a freshly-written method is "missing" in the browser, suspect a stale Vite module graph before hunting a product bug.
+
+### Latest verification (2026-11-28)
+
+- **The mobile client now has runtime verification.** `npm --prefix mobile run test` runs a `jest-expo` suite (the preset Expo ships for SDK 57) with **26/26 checks green** — no emulator, no device, no Detox build. The native modules are replaced by in-memory stand-ins that keep the real contracts (`expo-secure-store` → a Map, `expo-crypto` → Node's CSPRNG); the Signal protocol, the keystore semantics and the API client are the real code.
+- What the suite pins down: the Signal store keeps **one identity per installation** and **one trust pin per device link** (a changed key on one device is refused while the account's other device keeps its own pin); `deferDurableWrites` holds the ratchet and the spent one-time pre-key back until the body has been taken, and `discardDeferredWrites` leaves the key unspent; the base pre-key can never be removed as a one-time key; pre-key ids never repeat; the device registry uses the **server-assigned** id, drops a stale id on `409 DEVICE_CONFLICT` without losing the installation's key material, and comes back as a **new installation** on `403 DEVICE_REVOKED`.
+- The suite also runs a **real Signal round trip** (Alice → Bob, encrypt → decrypt) through `libsignal-protocol-typescript` against the mobile store, plus the torn-write case: a body that cannot be persisted leaves the message key unspent, so the same ciphertext can still be opened afterwards.
+- A mutation check confirmed the suite is not vacuous: making `discardDeferredWrites()` commit the held-back writes (the original defect) fails **3** of the checks.
+- The suite passes **3× in a row (26/26, zero retries)**. `npx tsc --noEmit -p mobile` exits 0 and covers `mobile/__tests__/` and `mobile/test/`.
+- **Still unverified on mobile:** the app has no "Mark as Verified" flow (no safety-number UI and no writer for the `verified` flag — `isPeerVerified()` therefore always reports `false`; trust on first use is what the mobile client relies on). There is also no on-device/simulator run, so the native module wiring itself (`expo-secure-store`, `expo-crypto`) is exercised only through its stand-ins.
 
 ### Verification snapshot (2026-11-02)
 
