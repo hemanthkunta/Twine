@@ -85,7 +85,7 @@ A full-stack, cloud-first messaging platform architecture inspired by Telegram w
 | **Free SMS/OTP** | **Adapters ready** | Webhook + devCode verified; real provider delivery unverified |
 | **TURN/WebRTC Config** | **Configured** | coturn compose + credential endpoint ready; not load-tested |
 | **Extensibility (Phase 4)** | **In Progress** | Bot API, AI, federation planned |
-| **Mobile Platform** | **Scaffolded** | Expo/React Native structure ready; service layer runtime-verified (40/40, jest-expo), including the "Mark as Verified" safety-number flow |
+| **Mobile Platform** | **Runtime-verified** | Expo/React Native app, service layer verified (102/102, jest-expo) and **run on a real Android phone** (login → chat list → conversation → send → receive → restart → outage → token renewal), including the "Mark as Verified" safety-number flow |
 | **Enterprise (Phase 5)** | **Planned** | Org controls, compliance, plugins |
 
 **Test Results: 157/157 Backend Checks Passing** — verified 2026-11-26 (Playwright agent E2E count in TEST_RESULTS.md)
@@ -103,9 +103,16 @@ A full-stack, cloud-first messaging platform architecture inspired by Telegram w
 | 2fa | 31 | 31 |
 | **Total** | **157** | **157** |
 
-**Mobile client: 40/40 checks passing** (`npm run test:mobile`, jest-expo,
+**Mobile client: 102/102 checks passing** (`npm run test:mobile`, jest-expo,
 verified 2026-11-28) — the service layer, including a real Signal round trip.
-No emulator or device is needed; an on-device run is still outstanding.
+No emulator or device is needed for the suite. The app was additionally **run
+on a real Android phone** (vivo I2202, Expo Go SDK 57): login → chat list →
+conversation → send → receive → restart → backend outage → token renewal,
+with **eleven** product defects found and fixed on the way, plus **eight more**
+found by a code review of those changes (see `QA_REPORT.md` §
+"Mobile on-device verification" and § "What a code review of the committed
+changes found"). A **release** bundle was not built — the device run used
+Expo Go.
 
 ---
 
@@ -169,11 +176,14 @@ messagingproject/
 │   │   │   ├── signalClient.ts         # E2EE Signal Protocol client (parity with client/)
 │   │   │   ├── signalStore.ts          # SecureStore-backed key material + trust pins
 │   │   │   ├── device.ts               # Server-assigned Signal device id
+│   │   │   ├── session.ts              # Session persistence (expo-secure-store)
+│   │   │   ├── offlineStorage.ts       # Durable cache of decrypted message bodies
+│   │   │   ├── textDecoderPolyfill.ts  # utf-16le TextDecoder for Expo's runtime
 │   │   │   └── e2eeGroup.service.ts    # Sender keys for group chats
 │   │   ├── components/                 # ChatListItem, MessageBubble, MessageInput, …
 │   │   └── screens/                    # Login, ChatList, Chat, Settings
-│   ├── __tests__/                      # jest-expo suite (40 checks)
-│   ├── test/mocks/                     # In-memory expo-secure-store / expo-crypto
+│   ├── __tests__/                      # jest-expo suite (102 checks)
+│   ├── test/mocks/                     # In-memory expo-secure-store / expo-crypto / AsyncStorage
 │   └── package.json
 │
 ├── docs/
@@ -228,7 +238,7 @@ cd backend && npm run test:phase1  # Terminal 2
 # Sync tests (requires Redis)
 cd backend && npm run test:sync
 
-# Mobile client suite (jest-expo — no emulator, no device)
+# Mobile client suite (jest-expo — no emulator, no device needed)
 npm run test:mobile
 
 # E2EE incognito browser tests
@@ -302,4 +312,4 @@ The UI shows per-message encryption badges (encrypted vs. unencrypted) because:
 
 **Repository:** https://github.com/hemanthkunta/Twine
 
-All changes pushed to `main` branch. Latest commit includes all 157 passing backend checks, free SMS setup, 2FA, E2EE incognito tests, and TURN configuration. Browser E2E and real provider delivery are still pending.
+All changes pushed to `main` branch. Latest commit includes all 157 passing backend checks, free SMS setup, 2FA, E2EE incognito tests, and TURN configuration. Real SMS/provider delivery is still pending.

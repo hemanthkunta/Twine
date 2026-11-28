@@ -19,14 +19,17 @@
 | `npm run test:sync` | ✅ PASS | 5 | 0 | 2026-11-26 |
 | `npm run test:2fa` | ✅ PASS | 31 | 0 | 2026-11-26 |
 | `npm run test:e2e` (Playwright, `tests/agents`) | ✅ PASS | 67 | 0 | 2026-11-26 |
-| `npm run test:mobile` (jest-expo, `mobile/__tests__`) | ✅ PASS | 40 | 0 | 2026-11-28 |
+| `npm run test:mobile` (jest-expo, `mobile/__tests__`) | ✅ PASS | 102 | 0 | 2026-11-28 |
+| Mobile on-device run (real phone, Expo Go SDK 57) | ✅ PASS | 1 flow | 0 | 2026-11-28 |
 
 **Total Backend Automated Checks:** **157 passing** (126 core + 31 2FA)
 
-**Mobile client checks:** 40/40 (see
-[Mobile client runtime verification](#-mobile-client-runtime-verification-jest-expo-40-tests)
+**Mobile client checks:** 102/102 (see
+[Mobile client runtime verification](#-mobile-client-runtime-verification-jest-expo-102-tests)
 below). The mobile client was typecheck-only until this suite was added — the
-parity fixes it mirrors were never executed, only compiled.
+parity fixes it mirrors were never executed, only compiled. The app was also
+run on a **real Android phone** — see
+[Mobile on-device verification](#-mobile-on-device-verification-real-android-phone).
 
 **Playwright agent E2E:** 67/67 green across all nine suites (see
 [Browser Agent E2E](#-browser-agent-e2e-playwright-67-tests) below). The earlier
@@ -135,10 +138,10 @@ VAPID_SUBJECT=mailto:admin@example.com
 
 ---
 
-## 📱 Mobile client runtime verification (jest-expo, 40 tests)
+## 📱 Mobile client runtime verification (jest-expo, 102 tests)
 
-**Last run: 2026-11-28 — 40 passed / 0 failed**, three consecutive runs, zero
-retries (`npm --prefix mobile run test`, ~12 s per run).
+**Last run: 2026-11-28 — 102 passed / 0 failed**, three consecutive runs, zero
+retries (`npm --prefix mobile run test`, ~8 s per run).
 
 The mobile client was typecheck-only until this suite: the parity fixes it
 mirrors (per-installation device id, per-device-link trust, deferred ratchet
@@ -155,13 +158,14 @@ lives.
 
 **What is real and what is stubbed.** The Signal protocol
 (`libsignal-protocol-typescript`), the mobile keystore semantics, the API
-client and the components are the shipping code. Only the two native modules
+client and the components are the shipping code. Only the three native modules
 are replaced, by stand-ins that keep their contracts:
 
 | Module | Stand-in | Contract kept |
 |--------|-----------|----------------|
 | `expo-secure-store` | `mobile/test/mocks/expo-secure-store.ts` | string key → string value, no enumeration, "absent" ≠ "empty" |
 | `expo-crypto` | `mobile/test/mocks/expo-crypto.ts` | `getRandomValues` from Node's CSPRNG (real randomness) |
+| `@react-native-async-storage/async-storage` | `mobile/test/mocks/async-storage.ts` | string key → string value, bulk operations, "absent" ≠ "empty" |
 
 The API client is exercised against a fake backend (`mobile/test/helpers/fakeServer.ts`)
 that intercepts `fetch`, so request building, the `ApiError` mapping (status +
@@ -170,25 +174,127 @@ code) and response parsing are all real code paths.
 | Suite | File | Checks | Covers |
 |-------|------|--------|--------|
 | Signal store | `mobile/__tests__/signalStore.test.ts` | 11 | One identity per installation; one trust pin per device link (a rotated key on one device is refused while the account's other device keeps its own pin); trust on first use is not an explicit verification; the ratchet write is held back until the body has been taken and dropped when it could not be; a spent one-time pre-key survives a rollback; the base pre-key can never be removed as a one-time key; pre-key ids never repeat; the install id and the device record are per installation; the group sender-key state is per chat |
-| Signal client | `mobile/__tests__/signalClient.test.ts` | 6 | Only genuine one-time pre-keys are published (the base pre-key is never served as an OPK); key material is reused, not regenerated; a real Alice → Bob encrypt → decrypt round trip; **the torn-write case** — a body that cannot be persisted leaves the message key unspent, so the same ciphertext can still be opened afterwards; the ratchet advances once the body is persisted; two installations of one account are trusted separately (the first phone's pin refuses the second phone's key) |
+| Signal client | `mobile/__tests__/signalClient.test.ts` | 7 | Only genuine one-time pre-keys are published (the base pre-key is never served as an OPK); key material is reused, not regenerated; a real Alice → Bob encrypt → decrypt round trip; **the torn-write case** — a body that cannot be persisted leaves the message key unspent, so the same ciphertext can still be opened afterwards; the ratchet advances once the body is persisted; two installations of one account are trusted separately (the first phone's pin refuses the second phone's key); **the first message of a peer that had no session yet** opens (X3DH handshake, pre-key message) |
 | Device registry | `mobile/__tests__/device.test.ts` | 3 | The **server-assigned** device id is used and cached; `409 DEVICE_CONFLICT` drops the stale id and re-registers under the *same* install id (the installation keeps its key material); `403 DEVICE_REVOKED` comes back as a **new installation** with a fresh install id |
 | Group crypto | `mobile/__tests__/groupCrypto.test.ts` | 4 | The P-256 shared key agrees on both sides; a wrapped sender key opens only for the member it was wrapped for; the group message key ratchets (the next key does not open the previous envelope); a payload that is not a group envelope is rejected |
 | Rendering | `mobile/__tests__/messageBubble.test.tsx` | 2 | The app renders under the Expo test preset: a text body is shown, a deleted message is marked |
 | Safety number | `mobile/__tests__/safetyNumber.test.ts` | 12 | The 60-digit number is derived identically on both ends and matches an **independent** implementation (Node's SHA-256, not the app's `@noble/hashes`); it is twelve groups of five digits and changes when either key changes; the verification decision is recorded **per device link**; withdrawing it keeps the pinned key; a **rotated key stays refused** until the user re-verifies it, and the key it replaced is refused afterwards; re-pinning drops the Double Ratchet session bound to the old key; the peer identity is read **without spending a pre-key**; the live peer device is resolved (the newest one when the peer is offline) |
 | Safety-number sheet | `mobile/__tests__/safetyNumberModal.test.tsx` | 2 | The sheet renders the number and the "Mark as Verified" action, and the tap **records** the trust decision; a peer that has not published an identity key is reported instead of silently showing nothing |
+| Session renewal | `mobile/__tests__/apiSession.test.ts` | 9 | An expired access token is renewed and the call is retried; parallel failures share **one** renewal (the refresh token is rotated by the server, so it must not be rotated twice); a **refused** refresh token ends the session; a **network failure** and a broken server do **not** — a phone that is out of coverage keeps its session; a token that is still valid is not renewed; one that is about to expire is; the **rotated** pair is reported so the stored session can be rewritten |
+| Session store | `mobile/__tests__/session.test.ts` | 3 | The session (`user`, access token, refresh token) is kept in the keystore under `session.v1`; it is cleared on sign-out; an unreadable stored session is ignored |
+| `TextDecoder` polyfill | `mobile/__tests__/textDecoderPolyfill.test.ts` | 7 | `utf-16le` / `utf-16be` / `utf-16` work on a UTF-8-only decoder (the Expo Go runtime) and every other label still goes to the platform decoder; installing it twice changes nothing |
+| Offline cache | `mobile/__tests__/offlineStorage.test.ts` | 17 | A decrypted body is found again; a **placeholder never overwrites** a body that is already known; a body cached under a temporary id is found under the server id; the accounts stay apart; a body survives a restart; a page of messages is written in one go; everything is forgotten on request; **concurrent readers of one chat share one read and one array**, so a body that one of them merged in is not lost; a **sign-out during a decrypt** refuses the write-back, and a chat that is opened again in the new session works |
+| Sealed history | `mobile/__tests__/offlineCache.test.ts` | 2 | A browser-shaped `multi_device` envelope is opened by the phone and the body is **still there after the app was restarted**; the same ciphertext **without** the cache is unreadable — which is the defect that was fixed |
+| Session resume | `mobile/__tests__/appResume.test.tsx` | 3 | A launch that cannot reach the backend **keeps** the stored session and the signed-in user (the phone used to ask for a password); a launch whose refresh token the server **refuses** ends the session and forgets it; the **rotated** refresh token is written back to the keystore, so the *next* launch can resume too |
+| Session lifecycle | `mobile/__tests__/sessionLifecycle.test.ts` | 7 | A renewal that finishes after a sign-out **does not restore** the session; a stale renewal **does not overwrite** the credentials of a new account; a refusal that belongs to an old session does not tear down the new one; a refused refresh token of the current session does; only **401 and 419** end a session (a 403 or a 404 do not); a sign-out **ends the session on the server**, and it does not renew on the way out |
+| WebSocket backoff | `mobile/__tests__/wsBackoff.test.ts` | 8 | The backoff **grows** after a refused handshake (`4001`) and after a TCP failure, on the browser's schedule (`1000 * 1.5^attempts`, capped at 30 s); it is reset **only** on `auth:ack`; the close code and the reason are logged (and the token is not); a **sign-out during the token await cancels** the reconnect — no socket is opened and no session is reported as expired; a temporary failure keeps retrying |
+| Endpoints | `mobile/__tests__/endpoints.test.ts` | 5 | The socket URL is derived from the API base URL (`http` → `ws`, `https` → `wss`, the `/api` suffix is dropped); an explicit `EXPO_PUBLIC_WS_URL` wins; the default is `ws://localhost:4000/ws` |
 
 **The suite is not vacuous.** A mutation check made `discardDeferredWrites()`
 commit the held-back writes — the original defect, where the ratchet advanced
 before the body was durable. **Three** checks failed, in the store and the
-client suites; the mutation was reverted and the suite is green again.
+client suites; the mutation was reverted and the suite is green again. The
+same was done for the fixes that came out of the code review: disabling the
+session epoch fails **two** checks, turning `markChatRead()` into a no-op
+fails **one**, and pinning the reconnect delay to a flat 1 s — the shape of
+the refused-handshake defect — fails **four** — so the new checks really do
+pin the behaviour down.
 
 **Still unverified on mobile**
 
-- **No on-device or simulator run.** The native module *wiring* itself
-  (`expo-secure-store`, `expo-crypto` under Hermes) is exercised only through
-  its stand-ins.
-- **No mobile UI flow.** The suite covers the service layer and the component
-  renders, not login → chat → send on a phone.
+- **No release build.** The on-device run used **Expo Go** (SDK 57.0.9) with a
+  Metro dev server, so the JavaScript bundle is unbundled and the dev overlay
+  is live. A production bundle (`expo export` / EAS) was not built or
+  installed.
+- **Media, calls and group key provisioning were not driven on the phone.**
+  The upload path, WebRTC, the group sender-key exchange and the safety-number
+  sheet remain covered by the service-layer suite only.
+
+---
+
+## 📱 Mobile on-device verification (real Android phone)
+
+**Last run: 2026-11-28 — PASS.** The app was run on a **real Android phone**
+(vivo I2202, `10BCA20PL6000EG`) over adb with Expo Go SDK 57 and a Metro dev
+server (`adb reverse tcp:4000` / `tcp:8081`), driven with `agent-device`.
+Bob's **browser** client was the peer, so both ends of a sealed conversation
+ran on different platforms and different key stores.
+
+| Step | Result |
+|------|--------|
+| Login (demo quick-login as Alice) | ✅ the chat list rendered |
+| Conversation (Bob Vance) | ✅ history rendered oldest → newest |
+| Send ("Hello from the real device") | ✅ bubble + `✓` receipt, message in the backend |
+| Receive ("Fresh reply for the real device") | ✅ rendered as **plain text** on the phone |
+| Restart (force-stop + reload) | ✅ session resumed without a sign-in, the body was **still readable** |
+| Chat-list preview | ✅ the sealed preview showed the decrypted body (it was empty before the fix) |
+| Backend outage (`adb reverse --remove tcp:4000`) | ✅ the app **stayed signed in**, the socket kept retrying, and when the route came back the chat list was fetched again — every chat and the decrypted preview were there |
+| Token renewal + restart | ✅ the rotated refresh token is stored, so the relaunch after a renewal resumes the session instead of asking for a password (before the fix: `Invalid or revoked refresh token`) |
+
+**Ten product defects were found on the device and fixed** (details in
+`QA_REPORT.md` § "Mobile on-device verification"):
+
+1. **The app could not publish its keys at all** — `curve25519-ts` decodes a
+   `utf-16le` table at module scope and Expo Go's `TextDecoder` is UTF-8-only
+   → production-side polyfill (`mobile/src/services/textDecoderPolyfill.ts`).
+2. **The access token was never renewed** (15 min TTL) → every call failed
+   with `419`; fixed in `mobile/src/services/api.ts` (419 → one refresh → one
+   retry, single-flight) and `mobile/src/services/ws.ts` (a valid token before
+   every reconnect).
+3. **The session was not persisted** — every launch started at the sign-in
+   screen; fixed by `mobile/src/services/session.ts` (keystore, `session.v1`).
+4. **A network failure signed the user out** and deleted the stored session;
+   only a server *rejection* ends a session now (`isSessionGoneError`).
+5. **The WebSocket reconnect backoff was in milliseconds** — it is in seconds
+   now, and the counter survives an automatic reconnect.
+6. **Every decrypted message was lost on restart** (a Signal message key is
+   single-use and the server only holds the ciphertext) — fixed by
+   `mobile/src/services/offlineStorage.ts`, a durable cache of the decrypted
+   bodies in AsyncStorage, written *before* the ratchet that spends the key is
+   committed.
+7. **The chat list showed an empty preview for every sealed chat** — the
+   preview is decrypted now with `provisionGroupKeys: false`.
+8. **A launch that could not reach the backend signed the user out** — the
+   resume path ended the session on *any* error; now only a server *rejection*
+   does, so a phone that starts during an outage stays signed in.
+9. **The app came back from an outage with an empty chat list** — the socket's
+   connect handler now refetches the list and the open conversation (a
+   reconnect misses the messages that arrived in between) and resolves the
+   Signal device id the launch could not.
+10. **The rotated refresh token was never stored** — the server revokes the
+    refresh token it just replaced, so the stored session held a dead token
+    and the *next* launch ended the session; the renewal now reports the
+    rotated pair (`api.onSessionRenewed`) and the app rewrites the keystore.
+11. **A refused WebSocket handshake was retried about once a second, forever**
+    — the reconnect backoff was reset in `onopen`, as soon as the TCP
+    connection was accepted, so a server that *refused* the handshake
+    (`4001 Unauthorized`) restarted the delay at its shortest value on every
+    attempt. The backend log during the device run showed a burst of
+    `[WebSocket] CLOSED user=unauthenticated code=4001`. The backoff is now
+    reset **only** on `auth:ack` (the browser's behaviour), the close code and
+    reason are logged, and the socket URL is derived from the API base URL.
+    **Proven on the device**: a stand-in server that refuses every handshake
+    logged the gap between the attempts — 1.5 s, 2.2 s, 3.2 s, 4.2 s, 5.9 s,
+    8.7 s, 11.3 s, 18.7 s, 27 s instead of the flat ~1 s of the defect.
+
+Plus the **message history was reversed** on the phone (`res.messages.reverse()`
+on a server response that is already oldest → newest).
+
+A **code review** of the changes committed for the device run found **eight
+more defects** that the device run cannot reach — each of them needs a
+sign-out, a re-login or a restart to land (details in `QA_REPORT.md` § "What a
+code review of the committed changes found"):
+
+| # | Severity | Defect | Fix |
+|---|----------|--------|-----|
+| R1 | HIGH | A renewal that finished after a sign-out **restored the session** — the app went on using the previous account's credentials while the UI showed the new one | `ApiService` carries a **session epoch**: a renewal drops its answer when the session changed |
+| R2 | HIGH | The WebSocket reconnect **could not be cancelled** — a reconnect awaiting a fresh token woke up after the sign-out and opened a live, authenticated socket nobody owns | `WebSocketService` carries a **generation counter**: `disconnect()` bumps it and a stale reconnect gives up |
+| R3 | MEDIUM | The offline cache could **lose a decrypted body for good** — concurrent cold reads each replaced the cache entry, and a Signal message key is single-use | One **in-flight load per key**, so every caller shares one read and one array |
+| R4 | MEDIUM | The WebSocket ended the session **without cleaning up** — the dead session stayed in the keystore, so the next launch restored a signed-in UI whose every request failed | One `endSession()` tears down the socket, the in-memory session and the keystore together |
+| R5 | MEDIUM | A failed keystore write was **swallowed** — the server rotates the refresh token, so a failed write strands a revoked token | `SessionService.save()` reports whether the write succeeded |
+| R6 | LOW | **Every 4xx ended the session** — a 403 ("not a member of this chat") or a 404 signed the user out *and deleted the stored refresh token* | `isSessionGoneError` counts only **401** and **419** — the statuses the backend uses for a credential rejection |
+| R7 | LOW | A sign-out **never ended the session on the server** — the refresh token stayed valid until it expired | `api.logout()` is called on the way out, without a renewal |
+| R8 | LOW | A sign-out **raced an in-flight decrypt** — a decrypt that was still running could write the body back after the cache was cleared | `OfflineStorageService` carries an **epoch**; `clearAll()` bumps it |
 
 ---
 
@@ -419,7 +525,7 @@ same order as the unpaged list.
 
 ### Medium Term
 - [ ] Real Twilio/Vonage integration (optional - free webhook works)
-- [~] Mobile client (Expo) testing — **service layer now covered** (40/40, jest-expo), including the "Mark as Verified" safety-number flow; an on-device/simulator run is still open
+- [~] Mobile client (Expo) testing — **service layer now covered** (102/102, jest-expo), including the "Mark as Verified" safety-number flow, and the app was **run on a real Android phone** (2026-11-28); media upload and WebRTC calls were not driven on the device
 - [ ] Group calls (SFU)
 - [ ] Bot API platform
 

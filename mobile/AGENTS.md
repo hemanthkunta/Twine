@@ -5,15 +5,105 @@ Read the exact versioned docs at https://docs.expo.dev/versions/v57.0.0/ before 
 ## Tests
 
 ```bash
-npm test          # jest-expo suite (40 checks) — no simulator, no device
+npm test          # jest-expo suite (102 checks) — no simulator, no device
 npx tsc --noEmit # typecheck (includes __tests__/ and test/)
 ```
 
 The suite uses the `jest-expo` preset that ships with SDK 57 (see the
-"Unit testing with Jest" guide in the versioned Expo docs). `expo-secure-store`
-and `expo-crypto` are replaced by in-memory stand-ins under `mobile/test/mocks/`;
-everything else — the Signal protocol, the keystore semantics, the API client —
-is the real code.
+"Unit testing with Jest" guide in the versioned Expo docs). `expo-secure-store`,
+`expo-crypto` and `@react-native-async-storage/async-storage` are replaced by
+in-memory stand-ins under `mobile/test/mocks/`; everything else — the Signal
+protocol, the keystore semantics, the API client — is the real code.
+
+## On-device reality (verified 2026-11-28 on a vivo I2202, Expo Go SDK 57)
+
+The app was run on a real phone over adb. The defects below were found there
+and are fixed; keep them fixed.
+
+- **`TextDecoder` must support `utf-16le`.** `curve25519-ts` evaluates
+  `new TextDecoder('utf-16le')` at *module scope*, and Expo Go's winter
+  runtime only knows `utf-8` → `RangeError: Unknown encoding: utf-16le` → the
+  key publication fails silently. `src/services/textDecoderPolyfill.ts` adds
+  the UTF-16 labels and delegates everything else; it must be installed
+  **before** libsignal is loaded (the dynamic import in `src/services/crypto.ts`
+  is the choke point).
+- **The access token lives 15 minutes.** `src/services/api.ts` renews it
+  (a `419` → one refresh → one retry, single-flight) and `src/services/ws.ts`
+  asks for a valid token before every reconnect. Without this the phone goes
+  silent after a quarter of an hour.
+- **The server rotates the refresh token.** Every renewal hands out a *new*
+  refresh token and revokes the one that was used, so the renewal has to be
+  written back to the keystore (`api.onSessionRenewed` →
+  `SessionService.save`). A client that keeps the old token in the keystore
+  comes back to a session the server has already invalidated
+  ("Invalid or revoked refresh token").
+- **A network failure is not the end of the session.** Only a server
+  *rejection* of the credentials ends it (`isSessionGoneError`); a dead
+  network or a `5xx` keeps the session and the WebSocket keeps retrying.
+  This holds on the **resume** path too: a launch that cannot reach the
+  backend stays signed in — only a refused refresh token ends the session.
+- **The reconnect backoff is in seconds.** The base delays are seconds
+  (browser parity: `1000 * 1.5^attempts`, capped at 30 s). Returning the raw
+  number reconnects every 1–30 *milliseconds* while the server is
+  unreachable, and the counter must survive an automatic reconnect instead of
+  falling back to the shortest delay. Keep the mobile schedule **identical**
+  to `client/src/services/ws.ts` — the two clients share one backend and one
+  network.
+- **The backoff is reset only on `auth:ack`.** An open socket only means the
+  TCP connection was accepted — the server can still refuse the handshake
+  right afterwards (`4001 Unauthorized`). Resetting the counter in `onopen`
+  restarted the delay at its shortest value on every refusal, so a refused
+  handshake was retried about once a second, forever. The close code and the
+  reason are logged (`[WS] closed: code=4001 reason=Unauthorized`), and the
+  socket URL is derived from `EXPO_PUBLIC_API_BASE_URL` unless
+  `EXPO_PUBLIC_WS_URL` is set explicitly (`src/services/endpoints.ts`).
+  **Proven on the device** against a stand-in server that refuses every
+  handshake: the gaps between the attempts grow 1.5 s → 2.2 s → 3.2 s → … →
+  27 s instead of staying flat at ~1 s.
+- **A sign-out cancels the pending reconnect.** A reconnect has to ask the
+  session for a fresh token first, and that await takes time. If the user
+  signs out in the meantime, the reconnect must not wake up later and open a
+  socket nobody owns — a live, authenticated socket that no one can close.
+  `src/services/ws.ts` carries a generation counter: `disconnect()` bumps it
+  and a reconnect that comes back with a stale generation gives up (and does
+  not report an expired session).
+- **A renewal that finished after a sign-out is dropped.** The server
+  **rotates** the refresh token, so a stale answer applied to a newer session
+  is not cosmetic: it would put the previous account's credentials into the
+  current one. `src/services/api.ts` carries a session epoch; `setSession()`
+  and `clearSession()` bump it and a renewal drops its answer when it
+  changed.
+- **Only a credential rejection ends the session.** `isSessionGoneError`
+  counts **401** (an invalid or revoked refresh token) and **419** (every
+  authentication failure) — the two statuses the backend uses for a
+  credential rejection. A 403 ("not a member of this chat", "device has been
+  revoked"), a 404 or a 400 says nothing about the session and must not
+  delete the stored refresh token.
+- **A sign-out ends the session on the server too** (`api.logout()`), and it
+  must not renew on the way out: a renewal rotates the refresh token and
+  reports a renewed session while the user is leaving.
+- **The session is persisted** in `expo-secure-store` under `session.v1`
+  (`src/services/session.ts`) and resumed on launch.
+- **An outage empties the chat list unless something refetches it.** The
+  socket's connect handler reloads the list and the open conversation when it
+  is a **reconnect** or when the list was **never loaded** (the launch
+  happened during the outage), and it resolves the Signal device id the
+  launch could not. The list is loaded **once at a time**, so the screen
+  mount, the socket and a refresh cannot decrypt every preview three times.
+- **A decrypted body is single-use.** The server only holds the ciphertext,
+  so the body has to survive a restart: `src/services/offlineStorage.ts`
+  keeps it in AsyncStorage, and it is written in the `persistPlaintext`
+  callback — *before* the ratchet that spends the message key is committed.
+  A placeholder never overwrites a body that is already known.
+- **The chat-list preview is the message body** and is decrypted with
+  `provisionGroupKeys: false` — group keys are the conversation pane's job,
+  or every refresh would fire a member request per chat.
+- **The message history is not reversed.** The server returns oldest → newest;
+  `AppContext.loadMessages` must not reverse it again.
+- **The mobile gates the send path on `chat.is_e2ee`** (the server's flag)
+  while the browser gates on `E2EEService.isSealable()`. In the seeded demo
+  only `chat_alice_bob_101` is not an E2EE chat, so the two clients differ
+  there — the browser is intentionally left as it is.
 
 ## Trust model
 
