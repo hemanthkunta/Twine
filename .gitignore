@@ -50,6 +50,69 @@ Thumbs.db
 *.sln
 *.sw?
 
+# Test & debug artifacts
+test_*.json
+test_*.mjs
+test_*.js
+test-*.png
+test-twine.spec.js
+
+# Probe & debug scripts
+_probe*.mjs
+_probe*.log
+_probe*.err.log
+_probe*.json
+_probe*.txt
+
+# Auth & login debug files
+_login*.json
+_sk.json
+_keybody.json
+_tok.txt
+_authhdr.txt
+
+# Backend & server logs
+_backend*.log
+_e2ee*.log
+_verify*.log
+_dev.out
+_dev.err
+
+# Debug output files
+_agents*.txt
+_dm.txt
+_c4.txt
+_s4.txt
+_*.out
+_diag*.cjs
+# Root-level scratch scripts (DB probes, result readers) kept on disk but not tracked
+_*.cjs
+
+# Scratch scripts and specs kept on disk but not tracked
+backend/_*.cjs
+backend/_*.ts
+tests/agents/debug_*.spec.ts
+tests/test_ws.spec.ts
+_reload.config.ts
+# Duplicate of the canonical root runner (package.json points at ./run-agent-tests.js)
+scripts/run-agent-tests.js
+
+# Misc temp files
+opencode-test.txt
+update_todo.py
+webhook-server.js
+webhook-server.mjs
+.kilo-agent-writetest.txt
+
+# Tool / agent scratch output
+.expo/
+.kilo/
+.azure/
+.playwright/
+graphify-out/
+output/
+gui-test-screenshots/
+
 backend/backend/uploads/
 node_modules
 client/node_modules

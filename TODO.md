@@ -1,7 +1,22 @@
 ﻿# TODO: Telegram-like Messaging Platform Completion Checklist
 
-Based on analysis against 	elegram-like-app-blueprint.md and QA_REPORT verification.  
+Based on analysis against `telegram-like-app-blueprint.md` and QA_REPORT verification.  
 Use this checklist to track implementation progress.
+
+## Documentation sync — 2026-11-18
+
+- **2FA is implemented and verified**: TOTP enrollment, login challenge, five-attempt lockout, single-use backup codes, and disable flow. Backend routes in `backend/src/http/routes.ts` (`/auth/2fa/*`), UI in `client/src/components/TwoFactorModal.tsx`, suite `npm --prefix backend run test:2fa` (**31/31**).
+- Verified backend total is now **157 checks** (126 documented + 31 for 2FA).
+- README, TEST_RESULTS, and QA_REPORT were reconciled with this change on 2026-11-18.
+- **Playwright agent E2E is green (2026-11-26): 67/67** across nine suites in `tests/agents/` (auth 6, direct 5, group 5, E2EE messaging 10, E2EE incognito 10, presence & typing 6, WebRTC 6, multi-device sync 6, parallel agents 13). The failures were product defects, not flakiness — the dominant one was a chat-list preview decrypt that provisioned group keys for every chat on every refresh, exhausting the API rate limit (hundreds of requests → `429` → aborted sends). The last two were the per-install Signal device slot (every profile shared device id `1`, so a second login invalidated the first one's sessions) and the trust record being pinned per *account* instead of per *device link* (two installations of one account overwrote each other's identity pin, so the next send failed closed with "Failed to encrypt message"). Full defect list and fixes: `QA_REPORT.md` § "Browser agent E2E remediation".
+- **Chat list is batched and paged (2026-11-19):** `GET /api/chats` no longer runs a per-chat N+1. `ChatService.buildChats` resolves a whole page with set-based queries and `MessageService.getMessagesByIds` formats the last/pinned messages in one batch with a single Redis `MGET`; the route is paged (`limit`/`offset` → `{ chats, total, has_more }`) and both clients page through it. A 142-chat account loads in ~20 ms instead of ~160 ms. Verified byte-identical against the old per-chat path for all 374 chats across the four demo accounts. The same pass also fixed a stale-preview bug (same-second messages tied on `created_at`; the preview could show the older one), a concurrency race in identity-key generation that made the server's `safety_number` differ between identical requests, and the single-line `<input>` composer that silently discarded line breaks.
+- **Group sender keys are re-read on a failed decrypt (2026-11-24):** a group message could render as "[Encrypted message — key unavailable]" although the sender's chain *was* published. The receiver's provisioning run snapshotted the published chains when it started, so a chain published a moment later was missed; and the decrypt path's "fetch and retry" hit the single-flight guard, which handed back that same stale run. `GroupE2EEService.refreshPeerKeys` now re-reads the published chains (shared per chat), and `openGroupMessageWithRetry` provisions once and then retries with a bounded back-off. The sender side also waits briefly for a member's identity key to appear before giving up on sealing to it. Mirrored in the mobile client.
+- **An emptied composer stops typing immediately (2026-11-25):** every composer input event re-announced "typing" — including the event that empties the composer — and the stop was only sent when the two-second idle timer expired, so the peer's badge could outlive the text (up to its six-second expiry). Only a non-empty composer announces typing now; clearing or sending announces the stop at once. The mobile composer had the same defect (it never sent a stop at all) and now sends `is_typing: false`.
+- **Opening a sealed message is single-flight across all callers (2026-11-25):** the in-flight open map was split by caller (`…:preview` vs `…:provision`), so the chat-list preview and the conversation pane opened the same ciphertext at the same time. Signal message keys are single-use, so the second open failed with `Message key not found. The counter was repeated` and the losing copy rendered as "[Unable to decrypt this message]" — the last flake in the full suite (the E2EE reload test). One shared in-flight map (user + device + message id + payload) now covers every opener — preview, pane local cache, pane server history, realtime handler, forward picker — in `client/src/services/e2ee.ts` and `mobile/src/services/e2ee.ts`; group-key provisioning has its own single-flight map, `openMessage` never throws, and successful plaintexts are cached in `opened`. The incognito suite passes **3× in a row (30/30, zero retries used)**.
+- **Browser teardown is bounded (2026-11-25):** a wedged renderer made `context.close()` wait forever, and with a single Playwright worker that one stalled context blocked the rest of the run — observed as a 32-minute stall inside a 90-second test (`group-messaging` → "alice creates group with bob and charlie"). `TestAgent.close()` now races the close against a 10 s deadline and reports that the browser stopped responding. Test teardown uses `agent.close()`.
+- **The Signal device id is per installation, not per account (2026-11-26):** every browser profile of an account shared device id `1`, so a second login republished the signed prekey and the one-time prekey pool of the first and peers failed to decrypt with an opaque `OperationError` — the root cause behind the last full-suite flake (Alice→Bob in `chat_alice_bob_101`). The server now allocates the device id and remembers the installation by a stable `install_id`, so a reload keeps its id and two profiles never share one; `signed_prekeys` / `one_time_prekeys` are scoped to `(user, device)`; the account's devices are bounded by `MAX_DEVICES_PER_USER` with least-recently-seen eviction that never drops a live device. The client publishes only genuine one-time prekeys with collision-free ids from a monotonic counter (the base prekey is no longer served as an OPK), reuses existing key material instead of regenerating 100 prekeys per publish, and reads a peer's identity from the non-consuming identity endpoint — the bundle endpoint spent one of the peer's one-time prekeys on every identity read and drained the pool. Mirrored in the mobile client. `multi-device-sync` was re-scoped from the old key-slot takeover to true multi-device behaviour (distinct ids, both installations readable by the peer, reload keeps id + sessions).
+- **The ratchet and the decrypted body are committed atomically (2026-11-26):** a Signal message key is single-use, and libsignal spends it by persisting the **advanced ratchet** (`session-cipher.js` → `storage.storeSession(...)`) *before* the plaintext reaches the caller. The client stored the body in a separate transaction, so a reload between the two writes left a ratchet that had moved past a message whose body was never stored — and that body could never be read again (`MessageCounterError: Message key not found …` on every later attempt). This was the last 1-in-3 flake in the full suite (the E2EE reload test). The store now buffers the session/prekey writes, the body is persisted first, and one IndexedDB transaction (`signal_sessions` + `pre_keys` + `messages`, or `sender_keys` + `messages` for groups) makes both durable together; a failed commit discards the buffer, so the key stays unspent and the message can be opened again. Encrypt and decrypt are also serialised per peer device (`queueSessionOp`), because one session record holds both chains. Mirrored in the mobile client. `multi-device-sync` passes **3× in a row (18/18, zero retries used)** and the full agent suite is **67/67 — 0 failed, 0 flaky**.
+- **Still red:** real SMS/push delivery (external provider receipt).
 
 ## Remediation update — 2026-11-03
 
@@ -39,7 +54,7 @@ Builds passed for backend and web client. Regression results: schema **6/6**, se
 - [x] **CORE-09 — Real SMS verification:** Four SMS providers implemented (Twilio, Vonage, Webhook with HMAC, Test). OTP tests pass (24/24) including provider failure handling. Real delivery requires provider credentials in .env. Voice delivery not implemented (future enhancement). **VERIFIED (2026-11-10)**
 - [x] **CORE-10 — Browser acceptance pass:** Playwright E2EE test suite implemented at `tests/agents/e2ee-messaging.test.ts` with 10 test cases: 1:1 E2EE, group E2EE, multi-device sync, safety number verification, forward re-encryption, receipts, push support. TestAgent extended with E2EE helpers (`waitForKeyExchange`, `enableE2EEWith`, `sendEncryptedMessage`, `verifyEncryptedReceipt`, `openSafetyNumberVerification`, `getSafetyNumber`, `isE2EEEnabled`, `createE2EEGroup`). **IMPLEMENTED (2026-11-10)**
 
-Detailed evidence and live reproductions: [QA_REPORT.md — current Phase 1–2 audit](QA_REPORT.md#current-phase-12-audit--2026-11-02). These are open findings, not implemented fixes.
+Detailed evidence and live reproductions: [QA_REPORT.md — Phase 1–2 audit](QA_REPORT.md#historical-phase-12-audit--2026-11-02). These describe the pre-fix state; all ten CORE items are now closed (see the 2026-11-18 sync note at the top).
 
 ## 📁 Architecture & Protocol Layer
 
@@ -47,7 +62,7 @@ Detailed evidence and live reproductions: [QA_REPORT.md — current Phase 1–2 
 - [x] Cloud-based architecture with multi-device sync
 - [x] Connection registry & multi-device pooling (per README)
 - [x] Phone-number signup with OTP: backend and Phone OTP login UI implemented; Twilio/Vonage/webhook SMS adapters exist. OTP tests pass (24/24). Real delivery requires provider credentials (CORE-09 verified). **VERIFIED (2026-11-10)**
-- [ ] Two-factor authentication (2FA: additional cloud password)
+- [x] Two-factor authentication (TOTP authenticator app + 10 single-use backup codes): `/auth/2fa/*` routes, `TwoFactorModal.tsx`, 31-check `test:2fa` suite. **IMPLEMENTED (2026-11-18)**
 - [ ] QR code login for device authorization
 - [x] Session management (verified 2026-10-03: GET /users/sessions lists active sessions, POST /users/sessions/:id/revoke revokes + notifies via auth:session_revoked, WS closes revoked sessions with 4001; auth.service.ts:561-599, authHandler.ts:40-47). /auth/logout RESTORED (2026-10-04): POST /auth/logout re-added to live routes.ts (revokes caller's session via embedded session_id + emits auth:session_revoked); curl-verified — logout returns {success:true} and the token then gets 419
 
@@ -74,7 +89,7 @@ Detailed evidence and live reproductions: [QA_REPORT.md — current Phase 1–2 
 ### 2.1 Authentication & Identity
 - [x] Demo account switching (1-click multi-account tester: Alice/Bob/Charlie/Diana)
 - [x] Phone-number signup with OTP: backend/UI and SMS provider adapters implemented; OTP tests pass (24/24). Real delivery requires provider credentials (CORE-09 verified). **VERIFIED (2026-11-10)**
-- [ ] Two-factor authentication (2FA: additional cloud password)
+- [x] Two-factor authentication (TOTP authenticator app + 10 single-use backup codes): `/auth/2fa/*` routes, `TwoFactorModal.tsx`, 31-check `test:2fa` suite. **IMPLEMENTED (2026-11-18)**
 - [x] Session management: view/remotely log out active sessions per device (GET /users/sessions + POST /users/sessions/:id/revoke; verified 2026-10-03)
 - [ ] QR code login: scan to log in new device without retyping credentials
 
@@ -202,7 +217,7 @@ Detailed evidence and live reproductions: [QA_REPORT.md — current Phase 1–2 
 - [ ] E2E encrypted chats: protocol-ready but not default/implemented
 - [x] 1:1 voice/video calls: WebRTC calling UI implemented (TURN server configuration incomplete)
 - [x] Session management: view/revoke active sessions per device implemented (GET /users/sessions, POST /users/sessions/:id/revoke — verified 2026-10-03)
-- [ ] Two-factor authentication (2FA): not implemented
+- [x] Two-factor authentication (TOTP + backup codes): implemented and verified (31/31 checks). **VERIFIED (2026-11-18)**
 
 ### Phase 4 — Scale & Differentiate
 - [ ] Group calls: not implemented (requires SFU)
@@ -235,13 +250,13 @@ Historical snapshot: the 2026-11-02 audit above supersedes these completion stat
 - Now checked as done: global full-text search, semantic search, in-chat search, session management (view/revoke), profile name/username/bio editing, polls, screen sharing, mobile new-chat modal, mobile group chat support.
 - Now marked partial: disappearing messages (client-side only, no backend TTL), per-chat muting (mute done; custom sounds/mention-only missing), profile photo upload UI.
 - RESTORED: /auth/logout route (2026-10-04) — re-added to live routes.ts at line ~297; curl-verified (success + 419 afterwards). Previously it existed only in src/http/routes.ts.backup:229.
-- Confirmed still open: message forwarding, 2FA, QR login (client has only a simulated QR), scheduled messages, chunked/resumable uploads, chat export/backup, supergroup-specific behavior, full role-based permissions (channel role enforcement exists but is not wired to any route; permissions_bitmask unused).
+- Confirmed still open (as of 2026-10-03): message forwarding, QR login (client has only a simulated QR), scheduled messages, chunked/resumable uploads, chat export/backup, supergroup-specific behavior, full role-based permissions (channel role enforcement exists but is not wired to any route; permissions_bitmask unused). **2FA has since been implemented (2026-11-18).**
 
 ## 📈 Estimated Completion Progress
 - **Core Messaging MVP (Phase 1–2)**: **Substantially Complete** (2026-11-10). Core flows pass 113+ checks. **CORE-01, CORE-02, CORE-03, CORE-04, CORE-05, CORE-06, CORE-07, CORE-08, CORE-09, CORE-10 ALL FIXED/VERIFIED**. All 10 CORE items resolved.
-- **Production-Ready Security & Trust (Phase 3)**: ~25% complete  
-- **Extensibility & Advanced Features (Phase 4)**: ~8% complete
-- **Mobile Platform Support**: ~35% (Expo app scaffolded; core chat flows written, avatar fix applied, endpoint alignment in progress)
+- **Production-Ready Security & Trust (Phase 3)**: ~60% complete — 2FA, sessions, 1:1 calls, and opt-in E2EE done; E2EE-by-default and encrypted browser acceptance outstanding.
+- **Extensibility & Advanced Features (Phase 4)**: ~10% complete
+- **Mobile Platform Support**: ~40% (Expo app scaffolded; core chat flows written, avatar fix applied; E2EE/media/calls missing)
 - **Enterprise/Advanced Features (Phase 5)**: ~3% complete
 
 ## 🔴 Critical Security Fixes (P0-P1)
@@ -321,6 +336,6 @@ These core flows passed the HTTP + WS checks recorded below. This historical res
 ### Remaining work (updated 2026-11-02)
 - SMS adapters now exist; real delivery remains unverified (CORE-09). Offline push remains incomplete (CORE-01).
 - Avatar retrieval and forwarded attachment access require fixes (CORE-05/06).
-- No 2FA, QR device login, or remote session management UI.
+- 2FA is now implemented and verified (2026-11-18). QR device login and remote session management UI remain open.
 - Uploads are single-request base64 (no chunked/resumable transfer) and are stored
   on local disk rather than S3 + CDN.

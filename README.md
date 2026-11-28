@@ -20,10 +20,12 @@ A full-stack, cloud-first messaging platform architecture inspired by Telegram w
   - $\checkmark\checkmark$ **Delivered** (Double grey ticks upon socket delivery)
   - $\checkmark\checkmark$ **Read** (Double cyan ticks upon recipient viewing chat)
 - **Audio Feedback**: Subtle synthesized sound effects using the Web Audio API for message sent and received events.
-- **E2EE Ready Payload Model**: Database and protocol support for `ciphertext_payload` and prekey bundles.
+- **E2EE Payload Model**: Database and protocol support for `ciphertext_payload` and prekey bundles. E2EE is **opt-in** — users must verify safety numbers for active MITM protection. See [E2EE Documentation](./client/src/services/e2ee.ts).
 
 ### 3. Core Features (All Working)
-- **Groups & Channels**: Create supergroups and broadcast channels with member management
+- **Groups & Channels**: Create groups and broadcast channels with member management and posting enforcement
+- **Batched, Paged Chat List**: `GET /api/chats` resolves a whole page with set-based queries and one Redis `MGET` instead of a per-chat N+1, and is paged (`limit`/`offset`). A 142-chat account loads in ~20 ms instead of ~160 ms
+- **Two-Factor Authentication**: TOTP authenticator enrollment, login challenge, and 10 single-use backup codes
 - **Media Sharing**: Upload/download images with authenticated access control
 - **Message Forwarding**: With attribution, hidden attribution, and cross-chat search
 - **Full-Text Search**: FTS5-powered search across plaintext messages
@@ -35,7 +37,11 @@ A full-stack, cloud-first messaging platform architecture inspired by Telegram w
 - **Presence & Status**: Online/offline/last-seen with live indicators
 
 ### 4. Security (All Tests Passing)
-- **126/126 Backend Tests Passing**: Schema, Security, Comprehensive, OTP, Forward/FTS, E2EE, Phase1, Sync
+- **157/157 Backend Checks Passing** (2026-11-26): Schema, Security, Comprehensive, OTP, Forward/FTS, E2EE, Phase1, Sync, 2FA
+- **Playwright Agent E2E**: auth, direct/group messaging, E2EE (incl. incognito), presence/typing, WebRTC, multi-device sync, parallel agents — see TEST_RESULTS.md for the current count
+- **Per-installation Signal devices**: every browser profile / app install gets its own Signal device id, so linking a second device no longer invalidates the first one's sessions (see QA_REPORT.md)
+- **Per-device-link trust**: the identity-key pin is scoped to the peer *device* (not the account), so two installations of one account no longer overwrite each other's pin and refuse each other's keys (see QA_REPORT.md)
+- **Durable decrypted history**: the offline cache never lets a "could not decrypt" placeholder replace a body it already holds, the decrypt path always uses the device id the server confirmed for the installation, and the ratchet that spends a single-use message key is committed in the *same* transaction as the body it unlocked — so a reload can no longer strand a message (see QA_REPORT.md)
 - **Security Audit**: SQL Injection, JWT tampering, IDOR, XSS, DoS — all 11 checks secure
 - **E2EE Foundations**: Signal Protocol key exchange, prekey bundles, safety numbers
 - **Web Push**: VAPID configured, service worker ready
@@ -67,21 +73,22 @@ A full-stack, cloud-first messaging platform architecture inspired by Telegram w
 
 ---
 
-## 📊 Completion Status: **100% CORE COMPLETE**
+## 📊 Completion Status: **CORE MVP COMPLETE — PRODUCTION VERIFICATION PENDING**
 
 | Category | Progress | Details |
 |----------|----------|---------|
-| **Core Messaging MVP (Phase 1-2)** | **100%** | All 126 backend tests passing |
-| **Production-Ready Security (Phase 3)** | **100%** | 11/11 security checks secure |
-| **E2EE & Encryption** | **100%** | Signal Protocol + 10 incognito browser tests |
-| **Sync & Multi-Device** | **100%** | 5/5 cross-platform sync tests |
-| **Free SMS/OTP** | **100%** | Webhook + devCode (no paid provider) |
-| **TURN/WebRTC Config** | **100%** | Docker compose + backend ready |
+| **Core Messaging MVP (Phase 1-2)** | **100% (code)** | All 126 core checks pass; real SMS/push delivery unverified |
+| **Production-Ready Security (Phase 3)** | **~60%** | 11/11 security checks; 2FA done; E2EE still opt-in |
+| **E2EE & Encryption** | **Built, opt-in** | Signal Protocol foundations; safety-number verification; group sender-keys carry a documented server-substitution risk |
+| **2FA** | **100%** | TOTP + 10 single-use backup codes, 31/31 checks |
+| **Sync & Multi-Device** | **100%** | 5/5 cross-platform sync tests (requires Redis) |
+| **Free SMS/OTP** | **Adapters ready** | Webhook + devCode verified; real provider delivery unverified |
+| **TURN/WebRTC Config** | **Configured** | coturn compose + credential endpoint ready; not load-tested |
 | **Extensibility (Phase 4)** | **In Progress** | Bot API, AI, federation planned |
 | **Mobile Platform** | **Scaffolded** | Expo/React Native structure ready |
 | **Enterprise (Phase 5)** | **Planned** | Org controls, compliance, plugins |
 
-**Test Results: 126/126 Backend Tests Passing**
+**Test Results: 157/157 Backend Checks Passing** — verified 2026-11-26 (Playwright agent E2E count in TEST_RESULTS.md)
 
 | Test Suite | Passed | Total |
 |------------|--------|-------|
@@ -93,7 +100,8 @@ A full-stack, cloud-first messaging platform architecture inspired by Telegram w
 | e2ee | 8 | 8 |
 | phase1 | 30 | 30 |
 | sync | 5 | 5 |
-| **Total** | **126** | **126** |
+| 2fa | 31 | 31 |
+| **Total** | **157** | **157** |
 
 ---
 
@@ -118,7 +126,7 @@ messagingproject/
 │   │   │   └── otp.service.ts         # OTP/SMS providers
 │   │   ├── ws/gateway.ts              # WebSocket server & event router
 │   │   ├── http/routes.ts             # Express REST endpoints
-│   │   ├── test/                      # 8 test suites (126 tests)
+│   │   ├── test/                      # 9 test suites (157 checks)
 │   │   └── server.ts                  # Server entry point
 │   ├── package.json
 │   └── tsconfig.json
@@ -193,8 +201,8 @@ npm run dev
 
 ### 4. Run Automated Tests
 ```bash
-# Backend tests (all 126)
-cd backend && npm run test:comprehensive && npm run test:otp && npm run test:forward && npm run test:e2ee && npm run test:security && npm run test:schema
+# Backend tests (all 157)
+cd backend && npm run test:comprehensive && npm run test:otp && npm run test:2fa && npm run test:forward && npm run test:e2ee && npm run test:security && npm run test:schema
 
 # Phase 1 integration (requires live backend)
 cd backend && npm run dev          # Terminal 1
@@ -229,6 +237,39 @@ The backend will automatically serve TURN credentials to clients via `/api/turn-
 | [TODO.md](./TODO.md) | Detailed completion checklist |
 | [TEST_RESULTS.md](./TEST_RESULTS.md) | Latest test results & progress |
 | [QA_REPORT.md](./QA_REPORT.md) | Security & reliability audit |
+| [E2EE Implementation](./client/src/services/e2ee.ts) | E2EE orchestration, opt-in model, safety numbers |
+| [Signal Client](./client/src/services/signalClient.ts) | Signal Protocol client, trust model, key management |
+| [Group E2EE](./client/src/services/e2eeGroup.service.ts) | Sender keys, server-substitution risk (SECURITY WARNING) |
+
+---
+
+## 🔐 E2EE Trust Model (Critical Security Notice)
+
+**E2EE is NOT enabled by default.** This is a deliberate design choice.
+
+### Opt-In Model
+- **Trust-On-First-Use (TOFU)**: First contact accepts server-provided identity key
+- **Safety Number Verification**: Required for active MITM protection
+- **Without verification**: Protected against passive eavesdropping only
+- **With verification**: Protected against server substitution attacks
+
+### Verify Safety Number Flow
+1. Open peer's profile → "Encryption" / "Verify Safety Number"
+2. Compare 60-digit safety number via QR scan or manual comparison
+3. Both users tap "Mark as Verified"
+4. Client records explicit trust decision; future key changes require re-verification
+
+### Group Chat Limitation
+Group E2EE uses **sender keys** with a documented **server-substitution risk**:
+- Server stores opaque wrapped sender keys (unsigned)
+- Malicious server can substitute one member's wrap with another's
+- See [`e2eeGroup.service.ts`](./client/src/services/e2eeGroup.service.ts) SECURITY WARNING banner
+
+### Per-Message Encryption Status
+The UI shows per-message encryption badges (encrypted vs. unencrypted) because:
+- Messages to peers without published keys fall back to plaintext
+- Non-E2EE chats (channels, saved messages) are always plaintext
+- The UI must NOT blanket-claim encryption for every message
 
 ---
 
@@ -236,4 +277,4 @@ The backend will automatically serve TURN credentials to clients via `/api/turn-
 
 **Repository:** https://github.com/hemanthkunta/Twine
 
-All changes pushed to `main` branch. Latest commit includes all 126 passing tests, free SMS setup, E2EE incognito tests, and TURN configuration.
+All changes pushed to `main` branch. Latest commit includes all 157 passing backend checks, free SMS setup, 2FA, E2EE incognito tests, and TURN configuration. Browser E2E and real provider delivery are still pending.

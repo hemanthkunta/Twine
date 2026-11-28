@@ -1,6 +1,6 @@
 # Test Results & Progress Tracking
 
-**Last Updated:** 2026-11-16
+**Last Updated:** 2026-11-26
 **Project:** Twine/Aether Messaging Platform
 
 ---
@@ -9,21 +9,35 @@
 
 | Test Suite | Status | Passed | Failed | Last Run |
 |------------|--------|--------|--------|----------|
-| `npm run test:schema` | ✅ PASS | 6 | 0 | 2026-11-17 |
-| `npm run test:security` | ✅ SECURE | 11 | 0 | 2026-11-17 |
-| `npm run test:comprehensive` | ✅ PASS | 30 | 0 | 2026-11-17 |
-| `npm run test:otp` | ✅ PASS | 24 | 0 | 2026-11-17 |
-| `npm run test:forward` | ✅ PASS | 12 | 0 | 2026-11-17 |
-| `npm run test:e2ee` | ✅ PASS | 8 | 0 | 2026-11-17 |
-| `npm run test:phase1` | ✅ PASS | 30 | 0 | 2026-11-17 |
-| `npm run test:sync` | ✅ PASS | 5 | 0 | 2026-11-17 |
-| `npm run test:e2e` (Playwright) | ❌ FAILING | - | - | 2026-11-17 |
+| `npm run test:schema` | ✅ PASS | 6 | 0 | 2026-11-26 |
+| `npm run test:security` | ✅ SECURE | 11 | 0 | 2026-11-26 |
+| `npm run test:comprehensive` | ✅ PASS | 30 | 0 | 2026-11-26 |
+| `npm run test:otp` | ✅ PASS | 24 | 0 | 2026-11-26 |
+| `npm run test:forward` | ✅ PASS | 12 | 0 | 2026-11-26 |
+| `npm run test:e2ee` | ✅ PASS | 8 | 0 | 2026-11-26 |
+| `npm run test:phase1` | ✅ PASS | 30 | 0 | 2026-11-26 |
+| `npm run test:sync` | ✅ PASS | 5 | 0 | 2026-11-26 |
+| `npm run test:2fa` | ✅ PASS | 31 | 0 | 2026-11-26 |
+| `npm run test:e2e` (Playwright, `tests/agents`) | ✅ PASS | 67 | 0 | 2026-11-26 |
 
-**Total Backend Automated Checks:** **126 passing** (all backend tests pass)
+**Total Backend Automated Checks:** **157 passing** (126 core + 31 2FA)
 
-**Playwright E2E Tests:** Failing due to frontend instability (Vite websocket proxy, message delivery between clients)
+**Playwright agent E2E:** 67/67 green across all nine suites (see
+[Browser Agent E2E](#-browser-agent-e2e-playwright-67-tests) below). The earlier
+"failing" status was caused by real product defects, which are now fixed — not by
+test flakiness. The two group-E2EE flakes (a message stuck on "[Encrypted
+message — key unavailable]" although the sender's chain *was* published) were
+fixed by re-reading the published chains when a group decryption fails; the two
+suites now pass **3× in a row (45/45, zero retries used)**. The reload flake
+(the same ciphertext opened twice concurrently, so the loser rendered as
+"[Unable to decrypt this message]") was fixed by sharing one in-flight open
+across every caller. The **last** flake — an opaque `OperationError` on
+Alice→Bob messages — was the deeper defect #26 below: every browser profile of
+an account shared one Signal device id, so linking a second installation
+invalidated the first one's sessions. The Signal device id is now per
+installation.
 
-*Sync test now passes with Redis running
+*Sync test passes with Redis running on 6379
 
 ---
 
@@ -67,6 +81,14 @@ VAPID_SUBJECT=mailto:admin@example.com
 - [x] JWT access + refresh token issuance
 - [x] Session management (view/revoke)
 
+### Two-Factor Authentication
+- [x] TOTP enrollment with pending-secret activation (2FA not active until a code is confirmed)
+- [x] Login challenge for password and OTP logins
+- [x] Single-use challenges with five-attempt lockout
+- [x] 10 single-use backup codes (regenerate with a valid TOTP)
+- [x] Disable flow requires a valid TOTP or backup code
+- [x] `test:2fa` — 31/31 checks (run entirely in-process)
+
 ### Real-time Messaging
 - [x] 1:1 direct chat creation
 - [x] WebSocket auth handshake + ack
@@ -108,6 +130,104 @@ VAPID_SUBJECT=mailto:admin@example.com
 ---
 
 ## 🌐 Browser Testing Progress
+
+### Browser Agent E2E (Playwright, 67 tests)
+
+All nine agent suites pass against the live backend (`localhost:4000`) and Vite
+client (`localhost:3000`), run serialized (`workers: 1`, `fullyParallel: false`)
+so one session per user runs at a time and the assertions stay deterministic.
+Each browser context is a separate *installation* and therefore a separate
+Signal device — see defect 26 below.
+
+**Last full run: 2026-11-26 — 67 passed / 0 failed / 0 flaky** (16.7 min,
+`npx playwright test tests/agents --project=chromium --reporter=list
+--retries=1`, `_allagents14.out`). The suite was run with `--retries=1` and
+**no retry was consumed**.
+
+| Suite | File | Tests | Status |
+|-------|------|-------|--------|
+| Auth | `tests/agents/auth.test.ts` | 6 | ✅ PASS |
+| Direct messaging | `tests/agents/direct-messaging.test.ts` | 5 | ✅ PASS |
+| Group messaging | `tests/agents/group-messaging.test.ts` | 5 | ✅ PASS |
+| E2EE messaging | `tests/agents/e2ee-messaging.test.ts` | 10 | ✅ PASS |
+| E2EE incognito contexts | `tests/agents/e2ee-incognito.test.ts` | 10 | ✅ PASS |
+| Presence & typing | `tests/agents/presence-typing.test.ts` | 6 | ✅ PASS |
+| WebRTC calling | `tests/agents/webrtc-calling.test.ts` | 6 | ✅ PASS |
+| Multi-device sync | `tests/agents/multi-device-sync.test.ts` | 6 | ✅ PASS |
+| Parallel agents | `tests/agents/parallel-runner.test.ts` | 13 | ✅ PASS |
+
+#### Product defects fixed to reach 0 failed / 0 flaky
+
+| # | Defect | Fix |
+|---|--------|-----|
+| 1 | `chat:created` was never broadcast, so a newly created group did not appear in the other members' clients | Backend broadcasts `chat:created` to all members |
+| 2 | `getChatMessages` returned the *oldest* page instead of the newest | Query orders/limits by newest page |
+| 3 | History fetch replaced the local message list instead of merging it | Merge by id, preserving optimistic/queued messages |
+| 4 | The message toolbar was unmounted while hovering another element, so it could not be clicked | Toolbar stays mounted |
+| 5 | The forward modal ignored `Escape` | `Escape` closes the modal |
+| 6 | `startDirectChat` matched user rows page-wide and could open the wrong chat | Scoped to the modal |
+| 7 | `selectChat` waited indefinitely for a chat that never appears | Bounded to 8s with a clear error |
+| 8 | Decrypting the same message twice threw (single-use message key) | Plaintext is cached in the `opened` map, making decryption idempotent |
+| 9 | The client reused one one-time prekey for several messages; the server handed out the same prekey repeatedly | Server consumes one-time prekeys (`consumed_at`) and the client clears `pendingPreKey` after the prekey message |
+| 10 | The client published 100 fresh prekeys on **every send** (100 curve25519 keypairs + 100 IndexedDB writes per message) | `ensureSession` publishes only the peer's bundle; publishing happens once at connect |
+| 11 | `pendingPreKey` was keyed by the wrong address and never cleared, so the next send reused a spent prekey | Keyed by `remoteAddress.toString()`, cleared when the ciphertext is a prekey message |
+| 12 | Concurrent sends to one peer raced on the session/prekey state | Per-address `pendingEncrypts` queue + single-flight `pendingSessions` |
+| 13 | The WebSocket handshake completed before the prekey bundle was published, so a peer that sent immediately sealed to a stale key | The bundle is published *before* the handshake; readiness is exposed as `document.documentElement.dataset.wsReady` and `ws:ready` / `ws:not-ready` events |
+| 14 | The chat list decrypted each chat's last message and, on failure, provisioned **full group keys** (member list + one key lookup per member + a wrap POST) for every group on every login/refresh — hundreds of requests that drained the API rate-limit bucket and made unrelated actions fail with `429 Too Many Requests` | Preview decryption opts out of group-key provisioning (`provisionGroupKeys: false`); the conversation pane still provisions. Group provisioning is single-flight per chat and member identity-key lookups are de-duplicated in-flight. A login + refresh now issues **15** API requests instead of hundreds |
+| 15 | A failed send (e.g. sealing rejected) was invisible to the tests: the composer cleared, so the helper reported success | `sendMessage` waits for the message bubble and reports the app's `alert()` reason; `createGroup` reports the modal's inline API error |
+| 16 | `schema.sql` did not carry the `one_time_prekeys.consumed_at` column added by the OTK fix, so the schema-consistency suite failed | Reference schema updated to match `SCHEMA_SQL` |
+| 17 | `getOrCreateDirectChat` did a lookup-then-insert outside a transaction, so concurrent creates produced **9 duplicate Alice↔Bob DIRECT rows**. Each member opened a different row of what should have been one conversation, so messages were invisible to the peer | Deterministic chat id (`sha256` of the sorted user ids), lookup + insert in one `BEGIN IMMEDIATE` transaction with `INSERT OR IGNORE`, plus a startup repair (`consolidateDuplicateDirectChats`) that merges existing duplicate pairs into the busiest chat |
+| 18 | The message composer was a single-line `<input>`, which silently discards line breaks — a multi-line message could not be composed at all and the `Shift+Enter` newline branch was dead code | The composer is an auto-growing `<textarea>` (`rows=1`, capped at 160px, `resize-none`); `Enter` sends and `Shift+Enter` inserts a line break. The mobile composer already used a `multiline` `TextInput` |
+| 19 | `GET /api/chats` called `getChatById` once per chat (~10 queries each) and read the view counters one Redis `GET` at a time — over a thousand round trips for a 117-chat account | Set-based batched builder: one chat-metadata query, one peer query, one window-function query for the last message, one grouped query for the unread counts; the last/pinned messages are formatted in one batch with a single Redis `MGET` |
+| 20 | `GET /api/chats` was unbounded — every client downloaded the whole chat list on every login and refresh | The route is paged (`limit`/`offset`, default 50, max 200) and returns `total` / `has_more`; the browser and mobile clients page through the result |
+| 21 | The chat-list preview could show the **older** of two messages sent in the same second (`created_at` only has second resolution, so `ORDER BY created_at DESC LIMIT 1` returned an arbitrary row) | Both the per-chat and the batched path break the tie with `m.rowid DESC` — the insertion order — so the preview shows the message that was actually sent last |
+| 22 | `ProtocolStore.getIdentityKeyPair()` generated the key pair with a check-then-act sequence, so concurrent callers each generated their own pair and the second replaced the first — the server's `safety_number` differed between two identical requests | The in-flight generation is shared, so the key pair is created once per user no matter how many callers race |
+| 23 | A group message could be rendered as **"[Encrypted message — key unavailable]"** although the sender's chain *was* published. The receiver's provisioning run snapshotted the published chains when it started, so a chain published a moment later was missed; and the decrypt path's "fetch and retry" hit the single-flight guard, which handed back that same stale run | The ingest step is split out and exposed as `refreshPeerKeys` (re-reads the published chains, shared per chat). A failed group decryption provisions once and then retries with a bounded back-off, re-reading the chains each round. The sender side also waits briefly for a member's identity key to appear before giving up on sealing to it |
+| 24 | Every composer input event re-announced "typing" — **including the event that empties the composer** — and the stop was only sent when the two-second idle timer expired. Clearing the composer therefore re-armed the peer's indicator for another two seconds, and for its full six-second expiry if the stop frame was lost, so the peer's "typing" badge could outlive the text | An emptied composer now announces the stop **immediately** and cancels the idle timer; only a non-empty composer announces typing. The mobile composer had the same defect (it never sent a stop at all) and now sends `is_typing: false` when the text is cleared or the message is sent |
+| 25 | The in-flight open map was **split** by caller (`…:preview` vs `…:provision`), so the chat-list preview and the conversation pane opened the *same* ciphertext concurrently. Signal message keys are single-use, so the second open failed with `Message key not found. The counter was repeated` and the losing copy rendered as **"[Unable to decrypt this message]"**. This was the last flake in the full suite (the E2EE reload test, 64 passed / 1 flaky / 0 failed) | One shared in-flight map keyed by user + device + message id + payload covers **every** opener — chat-list preview, pane local cache, pane server history, realtime handler, forward picker. Group-key provisioning moved to its own single-flight map, `openMessage` never throws (a body that cannot be opened keeps its placeholder so it can be retried later), and successful plaintexts are cached in `opened`. The browser and mobile clients are at parity |
+| 26 | **Every browser profile of an account shared one Signal device id** (hardcoded `1`). A second login republished device 1 with a fresh identity, withdrew the account's one-time prekey pool and overwrote the shared signed prekey, so a peer that had already handshaked derived a different X3DH root key and failed to decrypt with an opaque `OperationError` (empty message). It surfaced as the last flake in the full suite: Alice→Bob direct messages in `chat_alice_bob_101` timed out on Bob's side with 20 × `direct decrypt failed: … OperationError` | The Signal device id is now **per installation**: the server allocates it, the client recognises itself with a stable install id (`localStorage`), and key material (`signed_prekeys`, `one_time_prekeys`, the published identity) is scoped to `(user, device)` instead of `(user)`. The client publishes only genuine one-time prekeys with collision-free ids from a monotonic counter (the base prekey is no longer served as an OPK — the recipient deletes the prekey id it sees in the first prekey message, so every later handshake derived a different root key), reuses existing key material instead of regenerating 100 prekeys on every publish, and reads a peer's identity from a **non-consuming** endpoint (the bundle endpoint spent one of the peer's one-time prekeys on every identity read and drained the pool). The server marks a device as `connected` while it holds a live WebSocket, the client seals for the connected devices (falling back to the most recently seen one), and the account's devices are bounded by `MAX_DEVICES_PER_USER` with least-recently-seen eviction that never drops a live device. The browser and mobile clients are at parity |
+| 27 | The safety-number path resolved the peer device by **hardcoding device `1`**, so a peer whose installations were allocated higher ids (the normal case since defect 26) was compared against the wrong identity key. The safety-number modal showed a number for a device the user was not talking to, and the verification decision was recorded against an installation that was never compared — two suites failed (`Safety numbers match on both Alice and Bob`, `E2EE Safety Number verification UI is accessible`) | The peer device is resolved before the comparison: connected installations first, otherwise the most recently seen one, read fresh from the device list (not from the 5 s cache). The safety number is computed from that device's identity key, the verification decision is recorded for that same device, and the history-transfer key uses the destination device's identity. The mobile client already addressed devices explicitly |
+| 28 | The **trust record was pinned per account, not per device link**. Two installations of one account hold different identity keys, but both wrote to the same trust row, so the pins ping-ponged (`Peer identity rotated for usr_alice_001:53: 059b… -> 0542…`, then `:52: 0542… -> 059b…`). The next send then failed closed with `Identity key … does not match the pinned key … Refusing envelopes sealed under the old key` — surfacing as the generic **"Failed to encrypt message"**. libsignal makes this unavoidable from the outside: its trust callback receives only the peer's **name** (`isTrustedIdentity(remoteAddress.name, …)`), never the device id | Trust is now keyed by `(our user, our device, peer user, peer device)`. Because libsignal drops the device id on the way in, the store is handed to it as a **scoped view** (`withPeerDevice(peerDeviceId)`) at every call site that knows the remote address — session build, prekey processing, encrypt and decrypt. A pre-upgrade (user-scoped) record is still read as a *hint*, and its verification only carries over while it still describes the key at hand. The send path also skips one untrusted or unreachable device instead of aborting the whole fan-out, and still fails closed when no device remains. The browser and mobile clients are at parity |
+| 29 | The **local cache let a placeholder overwrite a decrypted body**. The realtime handler and the history loader wrote whatever `content_text` a message carried, so a body that had already been opened was replaced by `"[No envelope for this device]"` or `"[Unable to decrypt this message]"` as soon as a second open failed. Signal message keys are single-use, so the body could not be recovered by opening the ciphertext again — after a reload the message stayed a placeholder forever | The cache refuses to let a placeholder replace a real body: the write keeps the known body when the incoming one is a placeholder, both for the same id and for a twin id that carries the same ciphertext. A body that *is* decrypted always wins. The browser and mobile clients are at parity (the mobile client has no IndexedDB message cache) |
+| 30 | The decrypt path ran with a **fabricated device id**: `resolveDeviceId` fell back to `1` when the id could not be resolved, and the chat-open effect did not depend on the resolved id, so the history could be opened with the default id. The envelope of a sealed message is addressed to the installation's real device id, so the lookup failed with `"[No envelope for this device]"` — and, per defect 29, that placeholder could destroy the body the cache already held | There is no fallback id any more. The id the server confirmed is authoritative (`DeviceService.getResolvedDeviceId`), the decrypt path corrects a stale id before it looks up the envelope, and the chat-open effect depends on the resolved id so it re-runs once the id is known. The mobile client got the same correction |
+| 31 | The seal path read the peer's device list from a **5-second cache**, so a snapshot could name a device that had just gone away while the device the recipient was actually using was missing from it. The message was then sealed for the wrong device and arrived with no envelope the recipient could open | The seal path reads the device list **fresh** (the list carries live presence) and seals for the connected devices *and* for the most recently seen one — the installation that is about to come online. The browser and mobile clients are at parity |
+| 32 | The ratchet was advanced **before** the decrypted body was durable, so an interrupted decrypt lost the body permanently. libsignal spends a single-use message key by persisting the advanced ratchet (`session-cipher.js` → `storage.storeSession(...)`) and only *then* hands the plaintext back; a reload between the two writes left a ratchet that had moved past a message whose body was never stored. Every later attempt failed with `MessageCounterError: Message key not found. The counter was repeated or the key was not filled.` — this was the last 1-in-3 flake in the full suite (the E2EE reload test) | The ratchet and the body are now committed **atomically**: the store buffers the session/prekey writes, the body is persisted first, and one IndexedDB transaction (`signal_sessions` + `pre_keys` + `messages`, or `sender_keys` + `messages` for groups) makes both durable together. A failed commit discards the buffer, so the key stays unspent and the message can be opened again. Encrypt and decrypt are also serialised per peer device, because one session record holds both chains. The browser and mobile clients are at parity |
+
+**Chat-list performance** — live development database, 142 chats for Alice:
+
+| | Before | After |
+|---|---|---|
+| Whole-list load | 160 ms, 1 request, 120 KB | **18–26 ms**, 3 requests, 148 KB |
+| SQL round trips | ~1,170 (10 per chat) | 8 per page |
+| Redis round trips | 234 sequential `GET`s | 1 `MGET` per page |
+
+The account had **21 % more chats** than when the baseline was taken, so this is a
+~6× improvement rather than a wash. The batched builder was verified against the
+per-chat path: all 374 chats across the four demo accounts are byte-identical,
+and paging with `limit` ∈ {1, 7, 50, 200, 1000} returns the same chats in the
+same order as the unpaged list.
+
+#### Test-harness hardening (no assertions weakened)
+
+- `sendMessage` serialises typing per agent: a page has one composer, so two
+  concurrent `fill()` + `Enter()` pairs interleaved and the app sent the two texts
+  concatenated as one message (the first was never sent). The storm test now
+  queues typing per agent while the four agents still send concurrently.
+- The bubble assertion is now exact — the rendered message body must equal the
+  sent text after the renderer's normalisation — so a merged bubble can no longer
+  pass as a successful send. A `data-testid="message-text"` hook separates the
+  body from the bubble chrome. The normalisation is line-aware, so a multi-line
+  message is compared line by line instead of being flattened.
+- The harness captures each page's console output and attaches the `[E2EE]` lines
+  to a `waitForMessage` timeout, so an E2EE failure reports the libsignal error
+  behind it instead of a bare timeout. Diagnostics only — no assertion was
+  relaxed.
+- Context teardown is **bounded** (`TestAgent.close()`, 10 s deadline). A wedged
+  renderer makes `context.close()` wait forever, and with a single worker that
+  one stalled context blocks the rest of the run — observed once as a
+  **32-minute stall inside a 90-second test**. The close is now raced against a
+  deadline, so a browser that stops responding is reported instead of hanging
+  the suite.
 
 ### Manual Browser Tests Completed
 | Feature | Status | Notes |
@@ -192,7 +312,14 @@ VAPID_SUBJECT=mailto:admin@example.com
 - [x] Fixed JWT_SECRET mismatch between test + backend processes
 - [x] Added `JWT_SECRET=dev-jwt-secret-32-chars-minimum-length-fixed` to .env files
 - [x] Sync test now passes: **5/5 cross-platform tests**
-- [x] All backend tests passing: **126 total checks**
+- [x] All backend tests passing: **157 total checks** (126 core + 31 2FA)
+
+### 8. 2FA Verification (2026-11-18)
+- [x] Ran `npm --prefix backend run test:2fa` → **31/31 checks**
+- [x] Confirmed enrollment, challenge, lockout, backup-code, and disable flows
+- [x] Reconciled TODO / README / TEST_RESULTS / QA_REPORT totals (157)
+- [x] Fixed a test-harness hang: `security`, `comprehensive`, and `sync` only called `process.exit()` on *failure*, so an all-green run never returned. All three now exit explicitly (`npm test` completes with exit 0: 6+11+30+31).
+- [x] Fixed `testEventEmitter` to use `http` instead of `https` — the backend is cleartext, so every dashboard test event had been failing with EPROTO.
 
 ---
 
@@ -201,13 +328,13 @@ VAPID_SUBJECT=mailto:admin@example.com
 | Issue | Status | Notes |
 |-------|--------|-------|
 | Redis unavailable | **FIXED** | Redis installed & running on 6379; sync test passes |
-| Playwright E2E | Partial | Socket timeouts, flaky (~1/8 runs) |
+| Playwright E2E | **FIXED** | 67/67 agent tests green; the failures were product defects (rate-limit storm, prekey reuse, publish race, message-order bugs, shared Signal device slot), now listed above |
 | Multi-server fan-out | Untested | Requires Redis cluster |
 | Real SMS delivery | Not verified | Needs Twilio/Vonage credentials |
 | Real Web Push delivery | Not verified | Subagent testing |
 | Browser E2EE interop | **BLOCKED** | Session sharing between tabs, persistent modal dialogs, broken chat navigation |
 | Push notification button | **FOUND** | In Settings → Notifications tab (not header) |
-| Push notification browser test | **FAILED** | HTTP 429 from provider; browser automation rate limited |
+| Push notification browser test | **PARTIAL** | Button exists under Settings → Notifications; earlier automated attempt hit HTTP 429, so real device delivery is still unverified |
 | E2EE incognito test | **COMPLETE** | 10 tests in tests/agents/e2ee-incognito.test.ts (incognito contexts) |
 | Free SMS documentation | **COMPLETE** | docs/FREE_SMS_SETUP.md, README.md, .env.example, package.json |
 | TURN server | **CONFIGURED** | Docker compose + config ready (coturn needs Docker to run) |
@@ -223,9 +350,9 @@ VAPID_SUBJECT=mailto:admin@example.com
 
 ### Short Term
 - [x] Install Redis for multi-server testing
-- [ ] Fix Playwright E2E flakiness (Vite websocket proxy, message delivery)
+- [x] Fix Playwright E2E flakiness (rate-limit request storm, prekey reuse, publish/online race, message ordering)
 - [x] Locate push notification UI element (Settings → Notifications tab)
-- [ ] Test WebRTC calls (1:1)
+- [x] Test WebRTC calls (1:1)
 
 ### Medium Term
 - [ ] Real Twilio/Vonage integration (optional - free webhook works)
