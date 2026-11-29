@@ -1,4 +1,4 @@
-﻿import { User, Chat, Message, UserSession, LoginResult, TwoFactorChallenge, ChatMember } from '../types';
+﻿import { User, Chat, Message, LoginResult, TwoFactorChallenge, ChatMember } from '../types';
 
 const API_BASE = process.env.EXPO_PUBLIC_API_BASE_URL || 'http://localhost:4000/api';
 
@@ -569,15 +569,6 @@ class ApiService {
       mimeType,
       waveform,
     });
-  }
-
-  // ── Sessions ──────────────────────────────────────────────────────
-  async getSessions() {
-    return this.request<{ sessions: UserSession[] }>('GET', '/users/sessions');
-  }
-
-  async revokeSession(sessionId: string) {
-    return this.request<{ success: boolean }>('POST', '/users/sessions/' + sessionId + '/revoke');
   }
 
   // ── E2EE keys and devices ─────────────────────────────────────────
