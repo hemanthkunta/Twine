@@ -13,6 +13,10 @@ import { FederationBridgeService } from '../services/federation.service.js';
 import { PushNotificationService } from '../services/push.service.js';
 import { BlockService } from '../services/block.service.js';
 import {
+    ChatAdminService,
+    ChatAdminError,
+} from '../services/chatAdmin.service.js';
+import {
     KeyDirectoryService,
     DeviceConflictError,
     DeviceNotFoundError,
@@ -524,6 +528,96 @@ router.get('/chats/:id/members', authMiddleware, (req: Request, res: Response) =
 
     const members = ChatService.getChatMembers(chatId);
     res.json({ members });
+});
+
+// ── Group / channel administration ─────────────────────────────────────
+//
+// The backend had the operations (`GroupService.addMembers`, `removeMember`)
+// and a channel-specific guard, but no route exposed them — which is why
+// "manage the members of a group" was a gap on both clients.
+//
+// The rules are in one place (`ChatAdminService`) so that the route, the
+// tests and the clients cannot drift apart:
+//   * an owner or an admin may add, remove and re-role members,
+//   * an admin may not touch another admin, and nobody may touch the owner,
+//   * only the owner may hand over the ownership (and then the previous
+//     owner becomes an admin),
+//   * nobody removes themselves here — leaving is its own action.
+const answerChatAdminError = (res: Response, err: unknown): void => {
+    if (err instanceof ChatAdminError) {
+        res.status(err.status).json({ error: err.message, code: err.code });
+        return;
+    }
+    const message = err instanceof Error ? err.message : 'The action failed';
+    res.status(400).json({ error: message });
+};
+
+/** Tell every member that the member list changed. */
+const broadcastMembersUpdated = (chatId: string): void => {
+    const members = ChatService.getChatMembers(chatId);
+    PresenceService.broadcastToUsers(ChatService.getChatMemberIds(chatId), {
+        type: 'chat:updated',
+        payload: { chat_id: chatId, members },
+        timestamp: Date.now(),
+    });
+};
+
+router.post('/chats/:id/members', authMiddleware, async (req: Request, res: Response) => {
+    const actorId = (req as any).user.id;
+    const chatId = req.params.id;
+    const body = req.body ?? {};
+    const userIds: string[] = Array.isArray(body.userIds)
+        ? body.userIds
+        : body.userId
+            ? [body.userId]
+            : [];
+
+    try {
+        const members = await ChatAdminService.addMembers(chatId, userIds, actorId);
+        broadcastMembersUpdated(chatId);
+        res.status(201).json({ members });
+    } catch (err: any) {
+        answerChatAdminError(res, err);
+    }
+});
+
+router.delete('/chats/:id/members/:userId', authMiddleware, (req: Request, res: Response) => {
+    const actorId = (req as any).user.id;
+    const chatId = req.params.id;
+
+    try {
+        ChatAdminService.removeMember(chatId, req.params.userId, actorId);
+        broadcastMembersUpdated(chatId);
+        res.json({ success: true });
+    } catch (err: any) {
+        answerChatAdminError(res, err);
+    }
+});
+
+router.put('/chats/:id/members/:userId', authMiddleware, (req: Request, res: Response) => {
+    const actorId = (req as any).user.id;
+    const chatId = req.params.id;
+    const role = (req.body ?? {}).role;
+
+    try {
+        ChatAdminService.setRole(chatId, req.params.userId, role, actorId);
+        broadcastMembersUpdated(chatId);
+        res.json({ members: ChatService.getChatMembers(chatId) });
+    } catch (err: any) {
+        answerChatAdminError(res, err);
+    }
+});
+
+router.post('/chats/:id/leave', authMiddleware, (req: Request, res: Response) => {
+    const userId = (req as any).user.id;
+    const chatId = req.params.id;
+
+    try {
+        ChatAdminService.leave(chatId, userId);
+        res.json({ success: true });
+    } catch (err: any) {
+        answerChatAdminError(res, err);
+    }
 });
 
 router.get('/chats/:id/messages', authMiddleware, async (req: Request, res: Response) => {
