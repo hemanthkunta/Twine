@@ -116,6 +116,8 @@ export interface Message {
   reply_to?: MessageSummary;
   linkPreview?: LinkPreview;
   poll_id?: string;
+  /** The poll attached to this message, when the message carries one. */
+  poll?: Poll;
   is_pinned?: boolean;
   is_edited: boolean;
   edit_timestamp?: string;
