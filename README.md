@@ -281,6 +281,47 @@ The backend will automatically serve TURN credentials to clients via `/api/turn-
 
 ---
 
+## 🚀 Deploying to a server
+
+The repository ships a production image: the `Dockerfile` builds the browser
+client and the backend, runs the server as the unprivileged `node` user and
+answers `/api/health`. `docker-compose.yml` adds Redis and three named volumes
+(the SQLite database, the uploaded media, the Redis append-only file).
+
+```bash
+# 1. Copy the example environment file and edit it
+cp .env.example .env
+
+# 2. Bring the stack up
+docker compose up -d --build
+```
+
+The server refuses to start in production mode without these three:
+
+| Variable | Why |
+|---|---|
+| `JWT_SECRET` | ≥ 32 characters. It signs every access token; an ephemeral secret would invalidate every session on restart. |
+| `TURN_SHARED_SECRET` | ≥ 16 characters, and it must match coturn's `static-auth-secret`. |
+| `TURN_URLS` | e.g. `turn:turn.example.com:3478,turns:turn.example.com:5349`. Without it the app starts but calls cannot connect outside your LAN. |
+
+Two more are **not** fatal but decide whether a feature works:
+
+| Variable | Effect when it is missing |
+|---|---|
+| `SMS_PROVIDER` (`twilio` / `vonage` / `webhook`) + its credentials | The server starts, but **every OTP sign-in request fails**. See [FREE_SMS_SETUP.md](./docs/FREE_SMS_SETUP.md). |
+| `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` | Browser push is disabled and the app says so, instead of failing. Generate the pair once with the backend's `web-push.generateVAPIDKeys()`. |
+
+`CORS_ORIGIN` must name the origin the browser client is served from, and
+`DB_PATH` / `UPLOADS_DIR` must point at the mounted volumes (the compose file
+already sets them to `/app/data` and `/app/uploads`).
+
+> **The development database is not a production database.** It holds five seeded
+> accounts — Alice, Bob, Charlie and Diana (password `password123`) plus the
+> built-in "Aether AI Assistant". Change those passwords or delete the accounts
+> before exposing the server.
+
+---
+
 ## 📖 Documentation
 
 | Document | Description |

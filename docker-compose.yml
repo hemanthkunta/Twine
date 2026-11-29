@@ -14,8 +14,36 @@ services:
       - UPLOADS_DIR=/app/uploads
       - REDIS_HOST=redis
       - REDIS_PORT=6379
+      - REDIS_PASSWORD=${REDIS_PASSWORD:-}
+      - REDIS_DB=${REDIS_DB:-0}
+      - LOG_LEVEL=${LOG_LEVEL:-info}
       - TURN_SHARED_SECRET=${TURN_SHARED_SECRET:?TURN_SHARED_SECRET must be configured}
       - TURN_URLS=${TURN_URLS:?TURN_URLS must be configured}
+      # SMS/OTP delivery — required for the phone sign-in flow. One of:
+      #   SMS_PROVIDER=twilio   (+ TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM_NUMBER)
+      #   SMS_PROVIDER=vonage   (+ VONAGE_API_KEY, VONAGE_API_SECRET, VONAGE_FROM_NUMBER)
+      #   SMS_PROVIDER=webhook  (+ SMS_WEBHOOK_URL [, SMS_WEBHOOK_METHOD, SMS_WEBHOOK_HEADERS,
+      #                                  SMS_WEBHOOK_HMAC_SECRET])
+      # Without one, the server still starts but every OTP request fails.
+      - SMS_PROVIDER=${SMS_PROVIDER:-}
+      - TWILIO_ACCOUNT_SID=${TWILIO_ACCOUNT_SID:-}
+      - TWILIO_AUTH_TOKEN=${TWILIO_AUTH_TOKEN:-}
+      - TWILIO_FROM_NUMBER=${TWILIO_FROM_NUMBER:-}
+      - VONAGE_API_KEY=${VONAGE_API_KEY:-}
+      - VONAGE_API_SECRET=${VONAGE_API_SECRET:-}
+      - VONAGE_FROM_NUMBER=${VONAGE_FROM_NUMBER:-}
+      - SMS_WEBHOOK_URL=${SMS_WEBHOOK_URL:-}
+      - SMS_WEBHOOK_METHOD=${SMS_WEBHOOK_METHOD:-POST}
+      - SMS_WEBHOOK_HEADERS=${SMS_WEBHOOK_HEADERS:-}
+      - SMS_WEBHOOK_HMAC_SECRET=${SMS_WEBHOOK_HMAC_SECRET:-}
+      # Browser Web Push — generate with the backend's web-push.generateVAPIDKeys().
+      # Empty means push is disabled (the service reports "not configured" instead of failing).
+      - VAPID_PUBLIC_KEY=${VAPID_PUBLIC_KEY:-}
+      - VAPID_PRIVATE_KEY=${VAPID_PRIVATE_KEY:-}
+      - VAPID_SUBJECT=${VAPID_SUBJECT:-}
+      # Optional managed TURN provider, an alternative to self-hosted coturn.
+      - METERED_API_KEY=${METERED_API_KEY:-}
+      - METERED_APP_NAME=${METERED_APP_NAME:-}
     depends_on:
       redis:
         condition: service_healthy
