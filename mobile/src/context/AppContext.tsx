@@ -732,9 +732,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
       // Seal the body before anything leaves the device. An E2EE chat that
       // cannot be sealed fails closed: the plaintext is never sent.
+      //
+      // The rule is the browser's rule (`client/src/services/e2ee.ts`): a
+      // conversation is encrypted when it *can* be sealed — a direct chat with
+      // a peer, or a group with sender keys — not when a database column says
+      // so. The old gate read `chat.is_e2ee`, the server's flag, and the two
+      // clients disagreed: the browser encrypted a direct chat whose row said
+      // `is_e2ee = 0` (the seeded `chat_alice_bob_101`), while the phone sent
+      // the same conversation in the clear. The phone's message was readable
+      // by the server in a chat the browser treats as encrypted.
       let sealed: string;
       try {
-        if (!chat.is_e2ee) {
+        if (!E2EEService.canSeal(chat)) {
           sealed = PLAINTEXT_MARKER;
         } else {
           const deviceId = stateRef.current.e2eeDeviceId;
