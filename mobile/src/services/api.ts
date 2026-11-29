@@ -407,6 +407,27 @@ class ApiService {
     return payload as T;
   }
 
+  /**
+   * A public door to the request pipeline.
+   *
+   * The per-feature services (`poll.service.ts`, `thread.service.ts`, …) live
+   * in their own modules so they can be developed and tested on their own,
+   * but they must go through this client: it carries the access token, renews
+   * it when the server answers `419`, and maps a failure to an `ApiError`
+   * with the status and the machine-readable code. A feature service that
+   * called `fetch` directly would lose all of that.
+   *
+   * `method` and `path` are the same pair `request` takes.
+   */
+  async call<T>(
+    method: string,
+    path: string,
+    body?: any,
+    allowRefresh = true,
+  ): Promise<T> {
+    return this.request<T>(method, path, body, allowRefresh);
+  }
+
   // ── Auth ──────────────────────────────────────────────────────────
   async getDemoUsers() {
     return this.request<{
