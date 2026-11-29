@@ -5,15 +5,16 @@ Read the exact versioned docs at https://docs.expo.dev/versions/v57.0.0/ before 
 ## Tests
 
 ```bash
-npm test          # jest-expo suite (102 checks) — no simulator, no device
+npm test          # jest-expo suite (525 checks) — no simulator, no device
 npx tsc --noEmit # typecheck (includes __tests__/ and test/)
 ```
 
 The suite uses the `jest-expo` preset that ships with SDK 57 (see the
 "Unit testing with Jest" guide in the versioned Expo docs). `expo-secure-store`,
-`expo-crypto` and `@react-native-async-storage/async-storage` are replaced by
-in-memory stand-ins under `mobile/test/mocks/`; everything else — the Signal
-protocol, the keystore semantics, the API client — is the real code.
+`expo-crypto`, `@react-native-async-storage/async-storage`, `expo-audio` and
+`expo-file-system` are replaced by in-memory stand-ins under
+`mobile/test/mocks/`; everything else — the Signal protocol, the keystore
+semantics, the API client — is the real code.
 
 ## On-device reality (verified 2026-11-28 on a vivo I2202, Expo Go SDK 57)
 
@@ -100,10 +101,63 @@ and are fixed; keep them fixed.
   or every refresh would fire a member request per chat.
 - **The message history is not reversed.** The server returns oldest → newest;
   `AppContext.loadMessages` must not reverse it again.
-- **The mobile gates the send path on `chat.is_e2ee`** (the server's flag)
-  while the browser gates on `E2EEService.isSealable()`. In the seeded demo
-  only `chat_alice_bob_101` is not an E2EE chat, so the two clients differ
-  there — the browser is intentionally left as it is.
+- **The phone gates the send path on what it can *seal*, not on the server's
+  flag.** `E2EEService.canSeal(chat)` is the browser's rule
+  (`client/src/services/e2ee.ts`): a direct chat with a peer and a group are
+  encrypted, a saved-messages chat is not. The old gate read
+  `chat.is_e2ee` — the database column — and the two clients disagreed: the
+  seeded direct chat `chat_alice_bob_101` carries `is_e2ee = 0`, so the
+  browser encrypted it and the phone sent it in the clear. The browser was
+  intentionally left as it is; the phone was changed to match it
+  (`mobile/__tests__/sendGate.test.tsx`).
+
+## Feature parity (Phase 5, closed 2026-11-29)
+
+The phone now uses the backend capabilities it used to ignore. The contracts
+below are the ones that are easy to break:
+
+- **Where the features live.** `ChatScreen.tsx` is the hub for everything that
+  belongs to a conversation (search, members, chat settings, polls, schedule,
+  the scheduled list, forward, threads, reactions, link previews, voice notes,
+  block contact). `SettingsScreen.tsx` holds the account-wide ones (profile,
+  two-factor, devices and sessions, blocked contacts). `AppContext.tsx` owns
+  the state and the outbound actions (`sendMessage`, `sendMediaMessage`,
+  `sendVoiceNote`, `reactToMessage`, `editMessage`, `deleteMessage`,
+  `pinMessage`, `blockUser`, `unblockUser`) and the four inbound broadcasts.
+  Each feature has its own service module under `mobile/src/services/`; the
+  services use the public `ApiService.call<T>(method, path, body, allowRefresh)`
+  seam, so a feature never talks to `fetch` itself.
+
+- **Forwarding re-seals per destination.** The server rejects a missing or a
+  reused payload (`backend/src/services/message.service.ts`), so the client
+  decrypts the body locally and seals a **fresh** ciphertext for every
+  destination. A placeholder body ("Open and decrypt this message before
+  forwarding it.") and a destination that cannot receive an encrypted
+  forward are refused.
+- **Search is plaintext-only.** The server stores ciphertext, so FTS5 can only
+  match plaintext chats (`searchMessages` excludes ciphertext rows). The UI
+  says so instead of pretending.
+- **A scheduled message is refused in an encrypted chat.** The backend stores
+  a queued body in `scheduled_messages.content_text` in the clear and the
+  sweep sends it unencrypted, so the phone refuses to schedule there. The
+  flag it uses is `E2EEService.canSeal(chat)` — **not** `chat.is_e2ee`.
+- **Editing is refused in an encrypted chat.** The `chat:edit_message` frame
+  carries a **plaintext** body, so an edit inside a sealed chat would hand
+  the body to the server and destroy the ciphertext the recipient still
+  needs. The action menu takes an `allowEdit` flag and says why.
+- **Blocking is symmetric.** The server refuses the delivery in both
+  directions, the conversation is **not** deleted and the other side is **not**
+  told. The phone hides the conversation, refuses a send to it ("you blocked
+  this contact") and brings it back when the contact is unblocked.
+- **The disappearing timer reaches the cache.** `messages.expires_at` is a
+  SQLite UTC stamp written without a zone; `parseServerTimestamp` reads it
+  the way the backend reads its own stamps. An expired message is dropped
+  from the history and its body is no longer handed out by the offline cache.
+- **Media is not encrypted.** Voice notes, photos and files travel in the
+  clear, exactly as in the browser.
+- **Calls need a custom dev build.** `react-native-webrtc` cannot run in
+  Expo Go, so the phone shows an honest "not available in Expo Go" state
+  (`services/calls.service.ts`) — never a fake call screen.
 
 ## Trust model
 

@@ -26,7 +26,7 @@ This file provides guidance to agents working with this Telegram-style real-time
 
 ### Mobile (from `mobile/`)
 - `npm run dev` — Expo dev server
-- `npm test` — jest-expo suite (102 checks) — no simulator, no device
+- `npm test` — jest-expo suite (525 checks) — no simulator, no device
 - `npx tsc --noEmit` — typecheck (includes `__tests__/` and `test/`)
 
 ### Root
@@ -127,7 +127,7 @@ What is actually open:
   member's `sender_id` — see the banner in `senderKey.service.ts`. This is the one open cryptographic
   weakness, and it is a property of the current protocol design, not a regression.
 
-### Latest verification (2026-11-24)
+### Verification snapshot (2026-11-24)
 
 - 2FA suite added to the default `npm test` run: **31/31** checks pass in-process (`npm run test:2fa`). Combined with the suites below, the documented total is **157 checks**.
 - README, TODO, TEST_RESULTS, and QA_REPORT totals were reconciled to 157.
@@ -137,13 +137,13 @@ What is actually open:
 - Agent suites run serialized (`fullyParallel: false`, `workers: 1`): each account has one E2EE device per browser context, so parallel contexts of one user would fight over key material and the assertions would stop being deterministic.
 - `sendMessage` in `tests/agents/base.ts` waits for the message bubble (not just a cleared composer) and reports the app's `alert()` reason, so an aborted send can no longer pass as success.
 
-### Latest verification (2026-11-25)
+### Verification snapshot (2026-11-25)
 
 - **The last full-suite flake is gone** (`e2ee-incognito` → "E2EE persists after page reload"): the in-flight open map was split by caller (`…:preview` vs `…:provision`), so the chat-list preview and the conversation pane opened the same ciphertext at the same time. Signal message keys are single-use, so the second open failed with `Message key not found. The counter was repeated` and the losing copy rendered as "[Unable to decrypt this message]". One shared in-flight map (keyed by user + device + message id + payload) now covers every opener — preview, pane local cache, pane server history, realtime handler, forward picker — in `client/src/services/e2ee.ts` and `mobile/src/services/e2ee.ts`. The incognito suite passes **3× in a row (30/30, zero retries used)**.
 - `waitForMessage` in `tests/agents/base.ts` now attaches the page's `[E2EE]` console output to its timeout, so a decrypt failure reports the libsignal error behind it instead of a bare timeout. Diagnostics only — no assertion was relaxed.
 - Context teardown in `tests/agents/base.ts` is **bounded**: `TestAgent.close()` races `context.close()` against a 10 s deadline. A wedged renderer (a page stuck in a busy loop, or a browser that stopped answering CDP) otherwise pins the single Playwright worker for the rest of the run — observed once as a 32-minute stall inside a 90-second test. Use `agent.close()` in test teardown, not `agent['context'].close()`.
 
-### Latest verification (2026-11-26)
+### Verification snapshot (2026-11-26)
 
 - **The Signal device id is per installation, not per account** — the root cause of the last full-suite flake (Alice→Bob in `chat_alice_bob_101` timed out on Bob's side with 20 × `direct decrypt failed: … OperationError`). Every browser profile used to share device id `1`, so a second login republished the signed prekey and the one-time prekey pool of the first and peers derived a different X3DH root key. The server now allocates the device id and remembers the installation by a stable `install_id`; `signed_prekeys` / `one_time_prekeys` are scoped to `(user, device)`; the published identity is read per device, non-consumingly.
 - The client publishes **only genuine one-time prekeys** with collision-free ids from a persisted monotonic counter (the base prekey is no longer served as an OPK — the recipient deletes the pre-key id it sees in the first prekey message, so every later handshake derived a different root key), reuses existing key material instead of regenerating 100 prekeys on every publish, and seals for the peer's *connected* devices (falling back to the most recently seen one). Mirrored in `mobile/src`.
@@ -155,18 +155,18 @@ What is actually open:
 - **The decrypt path no longer runs with a fabricated device id**: `resolveDeviceId` used to fall back to `1`, and the chat-open effect did not depend on the resolved id, so the history could be opened with the default id and the envelope lookup missed ("[No envelope for this device]"). There is no fallback id any more — the id the server confirmed (`DeviceService.getResolvedDeviceId`) is authoritative, `E2EEService.decryptIncoming` corrects a stale id before it looks up the envelope, and the chat-open effect depends on the resolved id. Mirrored in `mobile/src`.
 - **The seal path reads the peer's device list fresh** (the cached 5 s snapshot could name a device that had just gone away while the device the recipient was using was missing from it) and seals for the connected devices **and** the most recently seen one. Mirrored in `mobile/src`.
 - **The ratchet and the decrypted body are now committed atomically.** A Signal message key is single-use, and libsignal spends it by persisting the advanced ratchet (`session-cipher.js` → `storage.storeSession(...)`) *before* the plaintext reaches the caller — so a reload between the ratchet write and the body write left a ratchet that had moved past a message whose body was never stored. That body was unrecoverable (`MessageCounterError: Message key not found …` on every later attempt). The store now buffers the session/prekey writes, the body is persisted first, and one IndexedDB transaction (`signal_sessions` + `pre_keys` + `messages`, or `sender_keys` + `messages` for groups) makes both durable together; a failed commit discards the buffer so the key stays unspent. Encrypt and decrypt are also serialised per peer device (`queueSessionOp`), because one session record holds both chains. Mirrored in `mobile/src`. The reload test (`multi-device-sync`) now passes **3× in a row (18/18, zero retries used)**.
-- Backend: **157/157** (`npm --prefix backend run test` → schema 6/6, security 11/11, comprehensive 30/30, 2FA 31/31; plus otp 24/24, forward 12/12, e2ee 8/8, phase1 30/30, sync 5/5). `npm --prefix backend run build` exit 0; `npx tsc --noEmit -p client` and `-p mobile` exit 0.
+- Backend: **157/157** (`npm --prefix backend run test` → schema 6/6, security 11/11, comprehensive 30/30, 2FA 31/31; plus otp 24/24, forward 12/12, e2ee 8/8, phase1 30/30, sync 5/5). `npm --prefix backend run build` exit 0; `npx tsc --noEmit -p client` and `-p mobile` exit 0. *(That day's figure — the current count is 200/200 in the default chain, 224 with OTP; see "App-gap wave verification (2026-11-29)" below.)*
 - **Playwright agent E2E is green: 67/67 across all nine suites — 0 failed, 0 flaky** (`npx playwright test tests/agents --project=chromium --reporter=list --retries=1`, 16.7 min, `_allagents14.out`). The run was allowed one retry and **consumed none**.
 - The reload repro (`tests/agents/debug_reload.spec.ts`, run with `_reload.config.ts` because `playwright.config.ts` ignores `debug_*.spec.ts`) passes: Bob decrypts the post-reload message.
 - **Dev-server gotcha:** Vite's watcher does not always pick up a *newly created* source file (`client/src/services/device.ts` was added while the dev server was running). The served module was then stale and the app threw `DeviceService.getResolvedDeviceId is not a function` on every chat-list decrypt, which emptied the chat list and made every agent suite fail at the composer selector. Restart `npm run dev` after adding a new module; if a freshly-written method is "missing" in the browser, suspect a stale Vite module graph before hunting a product bug.
 
-### Latest verification (2026-11-28)
+### Verification snapshot (2026-11-28)
 
-- **The mobile client now has runtime verification.** `npm --prefix mobile run test` runs a `jest-expo` suite (the preset Expo ships for SDK 57) with **102/102 checks green** — no emulator, no device, no Detox build. The native modules are replaced by in-memory stand-ins that keep the real contracts (`expo-secure-store` → a Map, `expo-crypto` → Node's CSPRNG, AsyncStorage → an in-memory Map); the Signal protocol, the keystore semantics and the API client are the real code.
+- **The mobile client now has runtime verification.** `npm --prefix mobile run test` runs a `jest-expo` suite (the preset Expo ships for SDK 57) with **102/102 checks green** — no emulator, no device, no Detox build. *(That day's figure; the current count is 525/525 across 52 suites — see "App-gap wave verification (2026-11-29)" below.)* The native modules are replaced by in-memory stand-ins that keep the real contracts (`expo-secure-store` → a Map, `expo-crypto` → Node's CSPRNG, AsyncStorage → an in-memory Map); the Signal protocol, the keystore semantics and the API client are the real code.
 - What the suite pins down: the Signal store keeps **one identity per installation** and **one trust pin per device link** (a changed key on one device is refused while the account's other device keeps its own pin); `deferDurableWrites` holds the ratchet and the spent one-time pre-key back until the body has been taken, and `discardDeferredWrites` leaves the key unspent; the base pre-key can never be removed as a one-time key; pre-key ids never repeat; the device registry uses the **server-assigned** id, drops a stale id on `409 DEVICE_CONFLICT` without losing the installation's key material, and comes back as a **new installation** on `403 DEVICE_REVOKED`.
 - The suite also runs a **real Signal round trip** (Alice → Bob, encrypt → decrypt) through `libsignal-protocol-typescript` against the mobile store, plus the torn-write case: a body that cannot be persisted leaves the message key unspent, so the same ciphertext can still be opened afterwards.
 - A mutation check confirmed the suite is not vacuous: making `discardDeferredWrites()` commit the held-back writes (the original defect) fails **3** of the checks.
-- The suite passes **3× in a row (102/102, zero retries)**. `npx tsc --noEmit -p mobile` exits 0 and covers `mobile/__tests__/` and `mobile/test/`. It was **40/40** when this section was written and grew to **72/72** with the on-device work below (session renewal, session persistence, session resume, the rotated refresh token, the durable body cache, the `TextDecoder` polyfill) and to **102/102** with the code review below (the session epoch, the WebSocket backoff, the endpoint resolution and the offline-cache races).
+- The suite passes **3× in a row (102/102, zero retries)**. `npx tsc --noEmit -p mobile` exits 0 and covers `mobile/__tests__/` and `mobile/test/`. It was **40/40** when this section was written and grew to **72/72** with the on-device work below (session renewal, session persistence, session resume, the rotated refresh token, the durable body cache, the `TextDecoder` polyfill) and to **102/102** with the code review below (the session epoch, the WebSocket backoff, the endpoint resolution and the offline-cache races). *(It is 525/525 today — see the app-gap wave section below.)*
 
 ### Mobile safety-number verification (2026-11-28)
 
@@ -201,10 +201,78 @@ What is actually open:
   - **R7 (LOW)** — a sign-out never ended the session **on the server**: the refresh token stayed valid until it expired. `api.logout()` is now called on the way out, deliberately without a renewal.
   - **R8 (LOW)** — a sign-out raced an in-flight decrypt: a decrypt that was still running could write the body back after the cache was cleared. `OfflineStorageService` now carries an epoch that `clearAll()` bumps.
 - The **message history was reversed** as well: `AppContext.loadMessages` called `res.messages.reverse()`, but the server already returns oldest → newest.
-- **Mobile vs browser:** the mobile gates the send path on `chat.is_e2ee` (the server's flag), the browser on `E2EEService.isSealable()`. In the seeded demo only `chat_alice_bob_101` is not an E2EE chat, so the two clients differ there. **The browser was left alone** — its 67/67 agent suite depends on it.
+- **Mobile vs browser:** the mobile gates the send path on `chat.is_e2ee` (the server's flag), the browser on `E2EEService.isSealable()`. In the seeded demo only `chat_alice_bob_101` is not an E2EE chat, so the two clients differ there. **The browser was left alone** — its 67/67 agent suite depends on it. *(Superseded on 2026-11-29: the phone now uses the browser's rule — see "App-gap plan" below.)*
 - **Placeholders are not all failures:** `[Encrypted message — local history unavailable]` means the message was sealed to *another installation* of the account (this device has no envelope for it); `[Encrypted message — key unavailable]` is a group message whose sender chain is not published to this device yet.
-- The mobile suite is now **102/102** (was 40 before this task) and `npx tsc --noEmit -p mobile` exits 0.
+- The mobile suite is now **102/102** (was 40 before this task) and `npx tsc --noEmit -p mobile` exits 0. *(That day's figure; it is 525/525 today.)*
 - **Still open:** the run used **Expo Go**, not a release build; media upload, WebRTC calls, the group sender-key exchange and the safety-number sheet were not driven on the device.
+
+### App-gap wave verification (2026-11-29)
+
+The app-gap audit (`docs/APP_GAP_PLAN.md`, Phases 0–6) is **implemented**. The gate was never
+weakened: no assertion was relaxed and no browser behaviour changed.
+
+- **Backend: 200 checks across the 10 suites of the default chain**, all green
+  (`npm --prefix backend run test` → schema 6, security 11, comprehensive 30, 2FA 31, core 28,
+  forward 12, analytics 17, poll 13, chat-admin 40, route-contract 12). `npm run test:otp` is
+  24 more checks and is **not** in the default chain (224 across 11 suites with it). The default
+  script used to run only 78 of the checks — it now runs every suite.
+- **Mobile: 525/525 across 52 suites** (`npm --prefix mobile run test`). The count grew from
+  102/102 across 32 suites; it must never shrink back.
+- **Browser: `npx tsc --noEmit -p client` exits 0 and the vitest suite is 8/8** across 3 files.
+  It was red at the baseline of the wave (Node ≥22's experimental `localStorage` shadows jsdom's);
+  the harness fix is `552080f`.
+- **Playwright agent E2E: 67/67 across the nine suites — 0 failed, 0 flaky** (15.0 min,
+  `--retries=1`, no retry consumed). The gate was re-run for this wave. Its *first* run that day
+  failed exactly one test — the stress test *"long-running conversation persistence"* — because the
+  **long-lived development database** had accumulated 381 chats for one user (the suite's own
+  group-creation stress test creates them on every run) and the browser client loads the whole chat
+  list. The same test passes in 17 s against a fresh database. The investigation is in
+  `QA_REPORT.md` § "Playwright agent E2E — 2026-11-29"; the product-level consequence (a client
+  that scales badly with hundreds of conversations) is in `docs/CAPABILITY_MATRIX.md` §
+  "The honest gaps".
+- **Dev-database gotcha:** run the agent suite against a **fresh** `backend/messaging.db` (stop the
+  backend, delete the file, start it again — it re-seeds the demo users). The old file was backed up
+  to `%TEMP%\opencode\messaging.db.bak-<timestamp>`. Do not run the backend test suite while the
+  dev server is up: it locks the SQLite file and the server dies with `database is locked`.
+- `npm --prefix backend run build` exits 0; `npx tsc --noEmit -p mobile` exits 0.
+- **What landed.** Phase 1 deleted the dead browser code and added a **route-contract guard**
+  (`backend/src/test/route_contract.test.ts`) that fails when a client calls a route the backend
+  does not serve. Phase 2 rewrote `backend/src/services/analytics.service.ts` so the channel
+  dashboard computes **real** numbers (the fabricated `|| 128` fallback is gone; the browser shows
+  `—` where no data exists) and removed the browser's fakes: the hardcoded AI audit log, the
+  simulated device pairing, the faked history scan, the invented mesh peers and the fake stories
+  bar. Phase 3 gave the phone 2FA, device/session management, blocking and profile editing.
+  Phase 4 made the phone use **the browser's own send gate** (`E2EEService.canSeal(chat)`) instead
+  of the `chat.is_e2ee` database column — the two clients had disagreed on the seeded direct chat
+  (`is_e2ee = 0`), so the browser encrypted it and the phone sent it in the clear; the browser was
+  deliberately not touched. Phase 5 closed all fifteen mobile-parity sub-tranches (search, polls,
+  threads, scheduled messages, forwarding, chat settings, link previews, voice notes, react/edit/
+  delete/pin, group & channel administration, channel creation, group members, push and calls
+  honesty, blocking, and the disappearing timer). Phase 6 is the bookkeeping.
+- **Contracts now pinned by a test** — the mobile send gate is the browser's rule; forwarding
+  re-seals a **fresh ciphertext per destination** and the server rejects a copied payload; search
+  is plaintext-only (the server stores ciphertext); scheduling into a sealed chat is refused (the
+  backend keeps the queued body in the clear); editing in a sealed chat is refused (the
+  `chat:edit_message` frame carries plaintext); blocking is symmetric, hides the conversation and
+  refuses the send **before anything is sealed**; the disappearing timer is read as a UTC stamp and
+  the offline cache honours it; group administration has one rule set for groups and channels and
+  broadcasts `chat:updated`; the poll quiz sends `correctOptionIndex`; the analytics dashboard never
+  invents a number.
+- **Two corrections to earlier claims.** `ApiService.getPublicKey()` (`GET /keys/:userId`) was
+  **not** dead code — it is the account-scoped identity read (`GET /keys/bundle/:userId` is the
+  pre-key-consuming endpoint). And the fabricated channel analytics came from the **backend**, not
+  from the browser component.
+- **Still open** — none of it is a code gap in the plan: mobile file attachments
+  (`expo-document-picker` absent, the send path throws), mobile push (`expo-notifications` absent,
+  Expo Go delivers no remote push on Android, and the backend still needs VAPID keys), mobile calls
+  (need a custom dev build with `react-native-webrtc`), mobile OTP sign-in (no screen), any AI
+  surface on mobile, the `@ai` copilot inside a sealed chat (the trigger lives in the plaintext),
+  the unsigned group sender-key wraps, history paging past the newest 50 messages on either client,
+  and real SMS/push provider delivery (production credentials — operational, not code).
+- **Not repeated:** the on-device phone run. The 2026-11-28 run covered login, chat list,
+  conversation, send, receive, restart, outage, reconnect and token renewal; the features added
+  after it are covered by the 525-check suite but were **not** driven on the real phone in this wave.
+  Calls and background push need a custom dev build.
 
 ### Verification snapshot (2026-11-02)
 

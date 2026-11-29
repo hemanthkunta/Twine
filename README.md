@@ -37,8 +37,8 @@ A full-stack, cloud-first messaging platform architecture inspired by Telegram w
 - **Presence & Status**: Online/offline/last-seen with live indicators
 
 ### 4. Security (All Tests Passing)
-- **157/157 Backend Checks Passing** (2026-11-26): Schema, Security, Comprehensive, OTP, Forward/FTS, E2EE, Phase1, Sync, 2FA
-- **Playwright Agent E2E**: auth, direct/group messaging, E2EE (incl. incognito), presence/typing, WebRTC, multi-device sync, parallel agents — see TEST_RESULTS.md for the current count
+- **200/200 Backend Checks Passing in the default chain** (2026-11-29; 224 with the OTP suite): Schema, Security, Comprehensive, 2FA, Core, Forward/FTS, Analytics, Poll, Chat-admin, Route-contract
+- **Playwright Agent E2E**: **67/67 — 0 failed, 0 flaky** across nine suites (auth, direct/group messaging, E2EE incl. incognito, presence/typing, WebRTC, multi-device sync, parallel agents), re-verified 2026-11-29 — see TEST_RESULTS.md
 - **Per-installation Signal devices**: every browser profile / app install gets its own Signal device id, so linking a second device no longer invalidates the first one's sessions (see QA_REPORT.md)
 - **Per-device-link trust**: the identity-key pin is scoped to the peer *device* (not the account), so two installations of one account no longer overwrite each other's pin and refuse each other's keys (see QA_REPORT.md)
 - **Durable decrypted history**: the offline cache never lets a "could not decrypt" placeholder replace a body it already holds, the decrypt path always uses the device id the server confirmed for the installation, and the ratchet that spends a single-use message key is committed in the *same* transaction as the body it unlocked — so a reload can no longer strand a message (see QA_REPORT.md)
@@ -77,42 +77,53 @@ A full-stack, cloud-first messaging platform architecture inspired by Telegram w
 
 | Category | Progress | Details |
 |----------|----------|---------|
-| **Core Messaging MVP (Phase 1-2)** | **100% (code)** | All 126 core checks pass; real SMS/push delivery unverified |
+| **Core Messaging MVP (Phase 1-2)** | **100% (code)** | All 200 default-chain backend checks pass; real SMS/push delivery unverified |
 | **Production-Ready Security (Phase 3)** | **~60%** | 11/11 security checks; 2FA done; E2EE still opt-in |
 | **E2EE & Encryption** | **Built, opt-in** | Signal Protocol foundations; safety-number verification; group sender-keys carry a documented server-substitution risk |
-| **2FA** | **100%** | TOTP + 10 single-use backup codes, 31/31 checks |
+| **2FA** | **100%** | TOTP + 10 single-use backup codes, 31/31 checks; enrol/disable/backup codes now work **on the phone** too |
 | **Sync & Multi-Device** | **100%** | 5/5 cross-platform sync tests (requires Redis) |
 | **Free SMS/OTP** | **Adapters ready** | Webhook + devCode verified; real provider delivery unverified |
 | **TURN/WebRTC Config** | **Configured** | coturn compose + credential endpoint ready; not load-tested |
 | **Extensibility (Phase 4)** | **In Progress** | Bot API, AI, federation planned |
-| **Mobile Platform** | **Runtime-verified** | Expo/React Native app, service layer verified (102/102, jest-expo) and **run on a real Android phone** (login → chat list → conversation → send → receive → restart → outage → token renewal), including the "Mark as Verified" safety-number flow |
+| **Mobile Platform** | **Feature parity reached** | Expo/React Native app, **525/525 checks** (jest-expo), **run on a real Android phone**, and now carrying the browser's feature set: 2FA, devices/sessions, blocking, profile editing, search, polls, threads, scheduled messages, forwarding, disappearing timers, clear history, mute, link previews, voice notes, reactions, edit/delete/pin, group & channel administration, channel creation |
 | **Enterprise (Phase 5)** | **Planned** | Org controls, compliance, plugins |
 
-**Test Results: 157/157 Backend Checks Passing** — verified 2026-11-26 (Playwright agent E2E count in TEST_RESULTS.md)
+**Test Results: 200/200 backend checks in the default chain** (224 with the OTP
+suite) — verified 2026-11-29; Playwright agent E2E **67/67** the same day
 
 | Test Suite | Passed | Total |
 |------------|--------|-------|
 | schema | 6 | 6 |
 | security | 11 | 11 |
 | comprehensive | 30 | 30 |
-| otp | 24 | 24 |
-| forward/fts | 12 | 12 |
-| e2ee | 8 | 8 |
-| phase1 | 30 | 30 |
-| sync | 5 | 5 |
 | 2fa | 31 | 31 |
-| **Total** | **157** | **157** |
+| core | 28 | 28 |
+| forward/fts | 12 | 12 |
+| analytics | 17 | 17 |
+| poll | 13 | 13 |
+| chat-admin | 40 | 40 |
+| route-contract | 12 | 12 |
+| **Total (default chain)** | **200** | **200** |
+| otp (not in the default chain) | 24 | 24 |
 
-**Mobile client: 102/102 checks passing** (`npm run test:mobile`, jest-expo,
-verified 2026-11-28) — the service layer, including a real Signal round trip.
-No emulator or device is needed for the suite. The app was additionally **run
-on a real Android phone** (vivo I2202, Expo Go SDK 57): login → chat list →
-conversation → send → receive → restart → backend outage → token renewal,
-with **eleven** product defects found and fixed on the way, plus **eight more**
-found by a code review of those changes (see `QA_REPORT.md` §
-"Mobile on-device verification" and § "What a code review of the committed
-changes found"). A **release** bundle was not built — the device run used
-Expo Go.
+**Mobile client: 525/525 checks passing across 52 suites** (`npm run test:mobile`,
+jest-expo, verified 2026-11-29) — the service layer, including a real Signal
+round trip, plus the whole feature set above. No emulator or device is needed
+for the suite. The app was additionally **run on a real Android phone**
+(vivo I2202, Expo Go SDK 57): login → chat list → conversation → send → receive
+→ restart → backend outage → token renewal, with **eleven** product defects
+found and fixed on the way, plus **eight more** found by a code review of those
+changes (see `QA_REPORT.md` § "Mobile on-device verification" and § "What a
+code review of the committed changes found"). A **release** bundle was not
+built — the device run used Expo Go. The features added after that run are
+covered by the suite but were **not** re-driven on the phone.
+
+**Known limits, stated plainly:** mobile file attachments need
+`expo-document-picker`, mobile push needs `expo-notifications` and a custom
+build (Expo Go delivers no remote push on Android), mobile calls need a custom
+build with `react-native-webrtc`, and every AI endpoint is keyword/rule
+matching rather than a model. See `docs/CAPABILITY_MATRIX.md` § "The honest
+gaps".
 
 ---
 
@@ -137,7 +148,7 @@ messagingproject/
 │   │   │   └── otp.service.ts         # OTP/SMS providers
 │   │   ├── ws/gateway.ts              # WebSocket server & event router
 │   │   ├── http/routes.ts             # Express REST endpoints
-│   │   ├── test/                      # 9 test suites (157 checks)
+│   │   ├── test/                      # 10 suites in the default chain (200 checks)
 │   │   └── server.ts                  # Server entry point
 │   ├── package.json
 │   └── tsconfig.json
@@ -182,7 +193,7 @@ messagingproject/
 │   │   │   └── e2eeGroup.service.ts    # Sender keys for group chats
 │   │   ├── components/                 # ChatListItem, MessageBubble, MessageInput, …
 │   │   └── screens/                    # Login, ChatList, Chat, Settings
-│   ├── __tests__/                      # jest-expo suite (102 checks)
+│   ├── __tests__/                      # jest-expo suite (525 checks)
 │   ├── test/mocks/                     # In-memory expo-secure-store / expo-crypto / AsyncStorage
 │   └── package.json
 │
@@ -228,8 +239,11 @@ npm run dev
 
 ### 4. Run Automated Tests
 ```bash
-# Backend tests (all 157)
-cd backend && npm run test:comprehensive && npm run test:otp && npm run test:2fa && npm run test:forward && npm run test:e2ee && npm run test:security && npm run test:schema
+# Backend tests — the default chain runs every suite (200 checks)
+cd backend && npm test
+
+# The OTP suite (24 more checks) is not in the default chain
+cd backend && npm run test:otp
 
 # Phase 1 integration (requires live backend)
 cd backend && npm run dev          # Terminal 1
@@ -244,6 +258,14 @@ npm run test:mobile
 # E2EE incognito browser tests
 $env:PW_BASE_URL="http://localhost:3002"
 npx playwright test tests/agents/e2ee-incognito.test.ts --project=chromium --headed
+
+# The full browser agent gate — 67 checks across nine suites
+# Run it against a FRESH backend/messaging.db: a long-lived dev database
+# accumulates hundreds of groups and the browser client loads the whole
+# chat list, which makes the stress test time out. See QA_REPORT.md
+# § "Playwright agent E2E — 2026-11-29".
+npm run dev            # terminal 1
+npx playwright test tests/agents --project=chromium
 ```
 
 ---
@@ -312,4 +334,4 @@ The UI shows per-message encryption badges (encrypted vs. unencrypted) because:
 
 **Repository:** https://github.com/hemanthkunta/Twine
 
-All changes pushed to `main` branch. Latest commit includes all 157 passing backend checks, free SMS setup, 2FA, E2EE incognito tests, and TURN configuration. Real SMS/provider delivery is still pending.
+All changes pushed to `main` branch. The latest work closes the app-gap audit: 200 passing backend checks in the default chain, a 525-check mobile suite with full feature parity, free SMS setup, 2FA, E2EE incognito tests, and TURN configuration. Real SMS/provider delivery is still pending.

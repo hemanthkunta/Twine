@@ -1,35 +1,57 @@
 # Test Results & Progress Tracking
 
-**Last Updated:** 2026-11-28
+**Last Updated:** 2026-11-29
 **Project:** Twine/Aether Messaging Platform
 
 ---
 
 ## 📊 Test Suite Results Summary
 
+**Backend — `npm --prefix backend run test` (the default chain, 10 suites): 200 checks, all green**
+
 | Test Suite | Status | Passed | Failed | Last Run |
 |------------|--------|--------|--------|----------|
-| `npm run test:schema` | ✅ PASS | 6 | 0 | 2026-11-26 |
-| `npm run test:security` | ✅ SECURE | 11 | 0 | 2026-11-26 |
-| `npm run test:comprehensive` | ✅ PASS | 30 | 0 | 2026-11-26 |
-| `npm run test:otp` | ✅ PASS | 24 | 0 | 2026-11-26 |
-| `npm run test:forward` | ✅ PASS | 12 | 0 | 2026-11-26 |
-| `npm run test:e2ee` | ✅ PASS | 8 | 0 | 2026-11-26 |
-| `npm run test:phase1` | ✅ PASS | 30 | 0 | 2026-11-26 |
-| `npm run test:sync` | ✅ PASS | 5 | 0 | 2026-11-26 |
-| `npm run test:2fa` | ✅ PASS | 31 | 0 | 2026-11-26 |
-| `npm run test:e2e` (Playwright, `tests/agents`) | ✅ PASS | 67 | 0 | 2026-11-26 |
-| `npm run test:mobile` (jest-expo, `mobile/__tests__`) | ✅ PASS | 102 | 0 | 2026-11-28 |
+| `npm run test:schema` | ✅ PASS | 6 | 0 | 2026-11-29 |
+| `npm run test:security` | ✅ SECURE | 11 | 0 | 2026-11-29 |
+| `npm run test:comprehensive` | ✅ PASS | 30 | 0 | 2026-11-29 |
+| `npm run test:2fa` | ✅ PASS | 31 | 0 | 2026-11-29 |
+| `npm run test:core` | ✅ PASS | 28 | 0 | 2026-11-29 |
+| `npm run test:forward` | ✅ PASS | 12 | 0 | 2026-11-29 |
+| `npm run test:analytics` | ✅ PASS | 17 | 0 | 2026-11-29 |
+| `npm run test:poll` | ✅ PASS | 13 | 0 | 2026-11-29 |
+| `npm run test:chat-admin` | ✅ PASS | 40 | 0 | 2026-11-29 |
+| `npm run test:route-contract` | ✅ PASS | 12 | 0 | 2026-11-29 |
+| **Default chain total** | ✅ PASS | **200** | **0** | 2026-11-29 |
+| `npm run test:otp` — *not in the default chain* | ✅ PASS | 24 | 0 | 2026-11-29 |
+| `npm run test:e2ee` — *not in the default chain* | ✅ PASS | 8 | 0 | 2026-11-26 |
+| `npm run test:phase1` — *not in the default chain, needs a live backend* | ✅ PASS | 30 | 0 | 2026-11-26 |
+| `npm run test:sync` — *not in the default chain, needs Redis* | ✅ PASS | 5 | 0 | 2026-11-26 |
+| `npm --prefix mobile run test` (jest-expo, 52 suites) | ✅ PASS | 525 | 0 | 2026-11-29 |
+| `npm --prefix client run test:ci` (vitest, 3 files) | ✅ PASS | 8 | 0 | 2026-11-29 |
+| `npx playwright test tests/agents --project=chromium` (nine suites) | ✅ PASS | 67 | 0 | 2026-11-29 |
 | Mobile on-device run (real phone, Expo Go SDK 57) | ✅ PASS | 1 flow | 0 | 2026-11-28 |
 
-**Total Backend Automated Checks:** **157 passing** (126 core + 31 2FA)
+**Total backend automated checks (default chain):** **200 passing** across ten suites.
+**With the OTP suite:** **224 passing** across eleven suites — `npm run test:otp` is a
+separate command and is deliberately not part of the default chain, so the two
+figures are never conflated.
 
-**Mobile client checks:** 102/102 (see
-[Mobile client runtime verification](#-mobile-client-runtime-verification-jest-expo-102-tests)
+**Mobile client checks:** 525/525 across 52 suites (see
+[Mobile client runtime verification](#-mobile-client-runtime-verification-jest-expo-525-checks-across-52-suites)
 below). The mobile client was typecheck-only until this suite was added — the
 parity fixes it mirrors were never executed, only compiled. The app was also
-run on a **real Android phone** — see
+run on a **real Android phone** on 2026-11-28 — see
 [Mobile on-device verification](#-mobile-on-device-verification-real-android-phone).
+The features added by the 2026-11-29 app-gap wave (2FA, devices, sessions,
+blocking, profile editing, search, polls, threads, scheduled messages,
+forwarding, chat settings, link previews, voice notes, message actions, group
+and channel administration) are covered by the suite but were **not** driven on
+the phone in that wave.
+
+**Browser vitest:** 8/8 across 3 files (`npm --prefix client run test:ci`). The
+harness itself was red before the app-gap wave — Node ≥22 ships an experimental
+`localStorage` global that shadows jsdom's, so the module import threw. Fixed in
+`552080f` (plan item P0.3); no product code was touched.
 
 **Playwright agent E2E:** 67/67 green across all nine suites (see
 [Browser Agent E2E](#-browser-agent-e2e-playwright-67-tests) below). The earlier
@@ -44,9 +66,67 @@ across every caller. The **last** flake — an opaque `OperationError` on
 Alice→Bob messages — was the deeper defect #26 below: every browser profile of
 an account shared one Signal device id, so linking a second installation
 invalidated the first one's sessions. The Signal device id is now per
-installation.
+installation. The browser's behaviour was **not** changed by the 2026-11-29 wave
+(only dead code, labels, fallbacks and backend analytics), so 67/67 stands as the
+last verified figure — now re-verified on 2026-11-29 against a **fresh**
+database. The wave's *first* run that day failed one stress test, and the cause
+was the accumulated development database (451 chats), not the wave: see
+[Browser Agent E2E](#-browser-agent-e2e-playwright-67-tests).
 
 *Sync test passes with Redis running on 6379
+
+---
+
+## ▶️ How to run everything
+
+```bash
+# Backend: the default chain — 200 checks across ten suites
+npm --prefix backend run test
+
+# Backend: the OTP suite on top of the chain — 24 more checks (224 across eleven suites)
+npm --prefix backend run test:otp
+
+# Backend build
+npm --prefix backend run build
+
+# Mobile: 525 checks across 52 suites — no device, no emulator
+npm --prefix mobile run test
+npx tsc --noEmit -p mobile
+
+# Browser: vitest (8 checks across 3 files) — test:ci also runs both typechecks
+npm --prefix client run test:ci
+npx tsc --noEmit -p client
+
+# Browser: the Playwright agent gate — 67 checks across nine suites.
+# Needs the backend on :4000 and the Vite client on :3000 running first.
+# IMPORTANT: run it against a FRESH backend/messaging.db — a long-lived dev
+# database accumulates hundreds of groups and the browser client loads the
+# whole chat list, which makes the stress test time out. See
+# QA_REPORT.md § "Playwright agent E2E — 2026-11-29".
+npm run dev            # terminal 1
+npx playwright test tests/agents --project=chromium
+```
+
+---
+
+## 📐 Count-monotonicity rule
+
+Two numbers in this file are floors, not observations:
+
+- **The mobile suite must never shrink below 525 checks.** It was 102 checks across
+  32 suites before the 2026-11-29 app-gap wave and is 525 checks across 52 suites
+  now. A change that drops checks has to be argued in this file and in
+  `QA_REPORT.md` — a suite that loses checks quietly is a regression that reads
+  like a green run.
+- **The backend default chain must never drop a suite.**
+  `npm --prefix backend run test` runs all ten suites (200 checks). Before the
+  wave it ran four of them (78 checks), so a suite could be green and still never
+  execute. The chain is now:
+  `test:schema && test:security && test:comprehensive && test:2fa && test:core &&
+  test:forward && test:analytics && test:poll && test:chat-admin && test:route-contract`
+  (`backend/package.json`). The OTP suite (24 checks) stays a separate command on
+  purpose; it is reported separately everywhere so the two totals are never
+  added up by accident.
 
 ---
 
@@ -138,10 +218,15 @@ VAPID_SUBJECT=mailto:admin@example.com
 
 ---
 
-## 📱 Mobile client runtime verification (jest-expo, 102 tests)
+## 📱 Mobile client runtime verification (jest-expo, 525 checks across 52 suites)
 
-**Last run: 2026-11-28 — 102 passed / 0 failed**, three consecutive runs, zero
-retries (`npm --prefix mobile run test`, ~8 s per run).
+**Last run: 2026-11-29 — 525 passed / 0 failed** (`npm --prefix mobile run test`).
+
+**History of this suite.** It was added on 2026-11-28 and passed **102 checks
+across 32 suites**, three consecutive runs, zero retries (~8 s per run). The
+2026-11-29 app-gap wave grew it to **525 checks across 52 suites**. The count
+must never shrink again — see the
+[count-monotonicity rule](#-count-monotonicity-rule).
 
 The mobile client was typecheck-only until this suite: the parity fixes it
 mirrors (per-installation device id, per-device-link trust, deferred ratchet
@@ -171,6 +256,11 @@ The API client is exercised against a fake backend (`mobile/test/helpers/fakeSer
 that intercepts `fetch`, so request building, the `ApiError` mapping (status +
 code) and response parsing are all real code paths.
 
+**Suite inventory — 52 files, 525 checks.** The first 16 suites are the ones
+added with the runtime-verification work on 2026-11-28 (102 checks); the other
+36 arrived with the 2026-11-29 app-gap wave (419 checks). No file is skipped or
+focused — there is not one `.only` or `.skip` in `mobile/__tests__/`.
+
 | Suite | File | Checks | Covers |
 |-------|------|--------|--------|
 | Signal store | `mobile/__tests__/signalStore.test.ts` | 11 | One identity per installation; one trust pin per device link (a rotated key on one device is refused while the account's other device keeps its own pin); trust on first use is not an explicit verification; the ratchet write is held back until the body has been taken and dropped when it could not be; a spent one-time pre-key survives a rollback; the base pre-key can never be removed as a one-time key; pre-key ids never repeat; the install id and the device record are per installation; the group sender-key state is per chat |
@@ -183,12 +273,56 @@ code) and response parsing are all real code paths.
 | Session renewal | `mobile/__tests__/apiSession.test.ts` | 9 | An expired access token is renewed and the call is retried; parallel failures share **one** renewal (the refresh token is rotated by the server, so it must not be rotated twice); a **refused** refresh token ends the session; a **network failure** and a broken server do **not** — a phone that is out of coverage keeps its session; a token that is still valid is not renewed; one that is about to expire is; the **rotated** pair is reported so the stored session can be rewritten |
 | Session store | `mobile/__tests__/session.test.ts` | 3 | The session (`user`, access token, refresh token) is kept in the keystore under `session.v1`; it is cleared on sign-out; an unreadable stored session is ignored |
 | `TextDecoder` polyfill | `mobile/__tests__/textDecoderPolyfill.test.ts` | 7 | `utf-16le` / `utf-16be` / `utf-16` work on a UTF-8-only decoder (the Expo Go runtime) and every other label still goes to the platform decoder; installing it twice changes nothing |
-| Offline cache | `mobile/__tests__/offlineStorage.test.ts` | 17 | A decrypted body is found again; a **placeholder never overwrites** a body that is already known; a body cached under a temporary id is found under the server id; the accounts stay apart; a body survives a restart; a page of messages is written in one go; everything is forgotten on request; **concurrent readers of one chat share one read and one array**, so a body that one of them merged in is not lost; a **sign-out during a decrypt** refuses the write-back, and a chat that is opened again in the new session works |
+| Offline cache | `mobile/__tests__/offlineStorage.test.ts` | 21 | A decrypted body is found again; a **placeholder never overwrites** a body that is already known; a body cached under a temporary id is found under the server id; the accounts stay apart; a body survives a restart; a page of messages is written in one go; everything is forgotten on request; **concurrent readers of one chat share one read and one array**, so a body that one of them merged in is not lost; a **sign-out during a decrypt** refuses the write-back, and a chat that is opened again in the new session works; a **disappearing** message is dropped from the cache |
 | Sealed history | `mobile/__tests__/offlineCache.test.ts` | 2 | A browser-shaped `multi_device` envelope is opened by the phone and the body is **still there after the app was restarted**; the same ciphertext **without** the cache is unreadable — which is the defect that was fixed |
 | Session resume | `mobile/__tests__/appResume.test.tsx` | 3 | A launch that cannot reach the backend **keeps** the stored session and the signed-in user (the phone used to ask for a password); a launch whose refresh token the server **refuses** ends the session and forgets it; the **rotated** refresh token is written back to the keystore, so the *next* launch can resume too |
 | Session lifecycle | `mobile/__tests__/sessionLifecycle.test.ts` | 7 | A renewal that finishes after a sign-out **does not restore** the session; a stale renewal **does not overwrite** the credentials of a new account; a refusal that belongs to an old session does not tear down the new one; a refused refresh token of the current session does; only **401 and 419** end a session (a 403 or a 404 do not); a sign-out **ends the session on the server**, and it does not renew on the way out |
 | WebSocket backoff | `mobile/__tests__/wsBackoff.test.ts` | 8 | The backoff **grows** after a refused handshake (`4001`) and after a TCP failure, on the browser's schedule (`1000 * 1.5^attempts`, capped at 30 s); it is reset **only** on `auth:ack`; the close code and the reason are logged (and the token is not); a **sign-out during the token await cancels** the reconnect — no socket is opened and no session is reported as expired; a temporary failure keeps retrying |
 | Endpoints | `mobile/__tests__/endpoints.test.ts` | 5 | The socket URL is derived from the API base URL (`http` → `ws`, `https` → `wss`, the `/api` suffix is dropped); an explicit `EXPO_PUBLIC_WS_URL` wins; the default is `ws://localhost:4000/ws` |
+| **Subtotal — 2026-11-28 suites** | **16 files** | **106** | |
+
+**The 36 suites added by the 2026-11-29 app-gap wave (419 checks):**
+
+| Suite | File | Checks | Covers |
+|-------|------|--------|--------|
+| Send gate | `mobile/__tests__/sendGate.test.tsx` | 4 | The mobile send gate follows the **browser's** sealability rule: a direct chat with a peer is **never** sent in the clear, the server's `is_e2ee` flag is **irrelevant** (a chat with `is_e2ee: false` still encrypts), a saved-messages chat cannot be sealed and is sent in the clear, and a group chat is never sent in the clear |
+| Two-factor service | `mobile/__tests__/twoFactorService.test.ts` | 19 | Status, setup (secret + URI + QR), activation, disable, backup-code generation, the sign-in challenge and its expiry; a 200 without a status/secret/code set is **not** read as success; an unknown number of backup codes is not turned into zero; a rejected code is an answer, not a failure; the backup codes are laid out one per line |
+| Two-factor sheets | `mobile/__tests__/twoFactorSheets.test.tsx` | 10 | The setup, the disable and the challenge sheets; a setup that was never confirmed is reported as **not active**; a rejected code activates nothing; new backup codes are shown once with the warning that they invalidate the old ones; a wrong challenge code shows the server's reason; the authenticator and a backup code can be swapped |
+| Sign-in challenge | `mobile/__tests__/loginTwoFactor.test.tsx` | 3 | The sign-in form shows the challenge when the account has a second factor; the answered challenge hands the session to the shell; an abandoned challenge leaves the sign-in form usable |
+| Devices service | `mobile/__tests__/devicesService.test.ts` | 10 | The linked devices are listed and the one this phone runs on is marked — but **never** when the phone cannot resolve its own id; this phone's own device cannot be revoked; another device can be; a revocation the server did not confirm is not reported as done; a malformed device id is refused before the request; a device is described without inventing fields the server did not send; the date is read out of the server timestamp rather than shifted |
+| Sessions service | `mobile/__tests__/sessionsService.test.ts` | 7 | The active sessions are listed, a missing device name is called "unknown" rather than guessed, a session is revoked, and a revocation the server did not confirm is not reported as done; an empty session id is refused before the request |
+| Device & session sheet | `mobile/__tests__/deviceManagementSheet.test.tsx` | 5 | The sheet lists the devices and marks the current one; a revocation asks first and re-reads the list afterwards; the sessions are listed and one is signed out after a confirmation; a server refusal and a load failure are both shown |
+| Block service | `mobile/__tests__/blockService.test.ts` | 11 | The blocked contacts are listed (an empty list is an empty list, not a failure); a contact is blocked and unblocked; blocking yourself or an empty user id is refused before the request; a block the server did not confirm is not reported as done; the server's own message is surfaced; the membership question is answered from the blocked list |
+| Block sheets | `mobile/__tests__/blockSheets.test.tsx` | 9 | The sheet says what blocking does and does not do, asks before it blocks and then blocks what the server confirmed, can be cancelled before anything is sent, refuses to block yourself, lists the blocked contacts and unblocks one, shows an unknown contact by its id rather than a made-up name, and shows an empty state and a load failure |
+| Blocked contacts | `mobile/__tests__/blockedContacts.test.tsx` | 7 | A blocked contact **leaves the chat list** and a send to one is refused **before anything is sealed**; the conversation is still shown when the contact is not blocked; the list survives a blocked list that cannot be read; blocking and unblocking hides and restores the conversation; a refused block leaves the list alone |
+| Profile service | `mobile/__tests__/profileService.test.ts` | 11 | Only the changed fields are sent; the username is lower-cased the way the server does it; an emptied bio is sent; an empty display name, a malformed username, an over-long bio and a save that changes nothing are refused before the request; an existing username that does not match the rule stays editable; the server's "taken" message is surfaced; a save the server did not confirm is not reported as done; every offending field is reported at once |
+| Profile sheet | `mobile/__tests__/profileEditorSheet.test.tsx` | 5 | The sheet shows the profile it is editing, saves the three fields and hands the profile back, refuses a malformed username without asking the server, shows the server's message when the save is refused, and closes on cancel |
+| Search service | `mobile/__tests__/searchService.test.ts` | 10 | The query is sent to the backend with only the filters the caller set; the server decides how many matches come back; a query that matched nothing is an empty list; a server error and a network failure are failures, not "nothing matched"; an **empty query is refused** instead of listing the newest messages; an answer without a message list is a failure |
+| Search screen | `mobile/__tests__/searchScreen.test.tsx` | 7 | The matches are rendered, the screen **says out loud that encrypted messages are not searched**, and the empty, error and loading states are shown; the search is scoped to the chat it was given and can be retried |
+| Poll service | `mobile/__tests__/pollService.test.ts` | 9 | A poll is created with the backend's contract and the optional fields are left out when the caller did not set them; a refusal is reported; a vote returns the poll with the new tally; a refused vote is a failure, not a poll without votes; the server's "closed poll" answer is recognised and not confused with an ordinary failure; a network failure is a failure, not an empty poll |
+| Poll card & composer | `mobile/__tests__/pollCard.test.tsx` | 9 | The question, the **real** counts and their share of the total are rendered, the vote the user already cast is marked, a poll nobody voted on yet is rendered, a tap sends the vote, a closed poll offers no vote, a failed vote keeps the poll as it was, a 404 is read as a closed poll, and the composer refuses a poll that is missing a question or an option |
+| Thread service | `mobile/__tests__/threadService.test.ts` | 11 | The parent and the replies are loaded from the **message** route, not from a chat; a sealed reply is opened with the conversation's decryption context; "Message not found" and "You are not a member of this chat" are surfaced; an unreachable server throws instead of returning an empty thread; a thread without a parent is refused; a 200 without a reply list or without a parent is not read as an empty thread; the backend's reply count is used; a reply body cannot be empty |
+| Thread view | `mobile/__tests__/threadView.test.tsx` | 6 | The loading state, the parent and the replies, the server's reason when the thread could not be loaded, an empty state only when the server said there are no replies; the reply is handed to the caller that owns the socket, and the text is kept with the reason when the reply could not be sent |
+| Scheduled service | `mobile/__tests__/scheduledService.test.ts` | 22 | A message is scheduled with the backend's contract, the optional fields are left out unless set, the text is trimmed and the time sent as a UTC timestamp; a time in the past, **an encrypted chat**, an empty message, a non-date and a time beyond the server's one-year horizon are refused before the request; the pending list, its cancel and the server's refusals are handled; a 2xx without a list or without a scheduled message is a failure; the bare timestamp is read as UTC and a full ISO timestamp as it is |
+| Scheduled sheet | `mobile/__tests__/scheduledMessagesSheet.test.tsx` | 13 | The pending messages are rendered, with an empty state, the server's failure instead of an empty list and a loading state; a cancel drops the row, and a refused cancel keeps the row and says why; a message is queued with the text and the chosen time, a quick preset fills the time; the sheet **tells the user the body is stored in plaintext and sent by the sweep**, refuses to schedule into an encrypted chat, refuses a time in the past and an empty message, and keeps the sheet open on a refusal |
+| Forward service | `mobile/__tests__/forwardService.test.ts` | 13 | A plaintext message is forwarded with the backend's contract; an encrypted message is **sealed again for every destination**; a copy that repeats the source ciphertext is refused and nothing is sent; a destination that cannot be sealed is refused; a message that could not be opened on this device and a placeholder body are refused; the source message is not changed; the server's refusal is reported; a 2xx without messages and a network failure are failures, not a forward; the attribution flag the user chose is sent; a forward without a destination is refused |
+| Forward picker | `mobile/__tests__/forwardPickerModal.test.tsx` | 7 | The message is forwarded to the chats the user picked, the message that is going to be forwarded is shown, the server's error keeps the sheet open, a refusal made by the service sends nothing, **a destination that cannot receive an encrypted forward is marked and cannot be picked**, nothing is sent while no destination is selected, and the sender name is hidden when the user asks for it |
+| Chat settings service | `mobile/__tests__/chatSettingsService.test.ts` | 22 | The disappearing timer is set with the backend's contract and the value the server confirmed is returned when it differs; a fractional, a negative and an over-long timer are refused before the request, and the longest one the server allows is accepted; a 2xx without a timer is not read as a timer that was set, and an unreachable server is a failure; the history is cleared, the chat is muted and unmuted with the backend's contract; a 2xx without the expected field is not read as success; the chat id is escaped in the path; the timer presets are labelled the way a person would say them and map back to exactly the seconds they came from |
+| Chat settings sheet | `mobile/__tests__/chatSettingsSheet.test.tsx` | 10 | The timer the chat carries is shown, a new timer and a mute/unmute report the state the server confirmed; clearing the history asks first and only then calls the server, can be cancelled without touching the server, and says before the fact that it is for everybody; a refused mute, history or timer shows the server's message |
+| Disappearing timer | `mobile/__tests__/messageExpiry.test.ts` | 11 | A plain SQLite stamp is read as **UTC**, a stamp that carries a zone is read as it is, an empty or unreadable stamp has no answer; a message without an expiry does not expire, one whose stamp has passed does, one still ahead is kept, one that cannot be read is kept, and the expiry happens exactly at the stamp; the expired ones are dropped and the order kept, including for an empty or missing list |
+| Link preview service | `mobile/__tests__/linkPreviewService.test.ts` | 20 | The preview is requested with the backend's contract and only the fields the server sent are kept; a link that is not http(s), a malformed link and an empty link are refused before the request; a 404 and a 2xx without a preview are "no preview", not a failure; a server failure and an unreachable server are failures; a 400 becomes the client's own refusal; links are pulled out of a sentence (query kept, balanced parenthesis kept, duplicates removed in order, non-http(s) ignored), a body without a link yields none, the host is read out of a link, and the "no preview" answer is recognised |
+| Link preview card | `mobile/__tests__/linkPreviewCard.test.tsx` | 9 | The title, description and site the server sent are rendered and no title is invented; the image is rendered; "no preview" is shown when the server cannot produce one; the server's message is shown when the request failed; a loading state is shown; the server is **not** asked when the caller already has the preview; the card is not pressable unless the shell gives it a handler |
+| Voice note service | `mobile/__tests__/voiceNoteService.test.ts` | 19 | The duration is shown the way a phone shows it and no duration is shown rather than a wrong one; the recording gets an extension the player can decode and a name after the moment it was recorded; the waveform is drawn from the samples, no waveform for a recording without samples, the samples are folded into a fixed number of bars, a short loud spike is kept, a quiet recording stays quiet and a level past the scale is clamped; the recording is uploaded with the backend's contract, an absolute media URL the server already answered with is kept, an empty recording and an over-long one are refused, the server's refusal and a network failure are reported, a 2xx without a media URL is a failure; the message the browser sends is built and a voice note goes out without a text body |
+| Voice-note components | `mobile/__tests__/voiceNoteComponents.test.tsx` | 14 | The recorder opens and closes, a recording is handed over, the captured waveform is drawn; a denied microphone permission and a recorder that could not start are reported, a recording that produced no file is reported and a cancelled recording is thrown away; the microphone is released when the recorder is closed mid-recording; the duration is shown; the file is fetched only when the note is tapped, a playing note can be paused, a note without a file says so |
+| Message actions service | `mobile/__tests__/messageActionsService.test.ts` | 31 | The frames the client sends: `chat:react`, `chat:edit_message` (new text as `content_text`), `chat:delete_message`, `chat:pin_message` (with the next pinned state) and unpinning with `is_pinned: false`; a missing message id, chat id, emoji, an empty body and a pin without a state are refused before the frame is sent; the sender may edit and delete their own message, nobody else may, and nobody may edit or delete or pin a deleted message, while any member may pin; the server shape becomes the mobile shape; reactions are added, removed and dropped, the list is not mutated, and the reactions are summarised for a screen reader; a broadcast replaces the reactions of one message, an edited message and a deleted message, and sets or clears the pinned message of the chat |
+| Message action components | `mobile/__tests__/messageActionComponents.test.tsx` | 23 | The reaction bar renders nothing without a reaction list, shows a chip per reaction with the number of users, does not show a reaction nobody used, marks only the account's own reaction, reports the tapped emoji and ignores a tap while it is disabled; the action menu renders nothing while closed, offers the documented emoji set, offers edit and delete to the sender and neither to anybody else, offers the pin to any member, refuses an edit without a body, throws a cancelled edit away, opens straight in the edit mode when asked, deletes only after a confirmation, and pins only after a confirmation and unpins a pinned message |
+| Group administration service | `mobile/__tests__/groupAdminService.test.ts` | 15 | The member list is read and an empty list the server never sent is not reported as one; members are added (and adding nobody is refused), a member is removed, a role is changed (and a role that does not exist is refused); the chat can be left; a removal, a departure or a group the server did not return is not reported as done; the server's refusal and its code are kept; a group and a **channel** are both created, and a group without a name is refused |
+| Group members sheet | `mobile/__tests__/groupMembersSheet.test.tsx` | 10 | The members are listed with their roles; the administration actions are offered to an owner and to an admin and to neither an ordinary member; leaving is not offered to the owner; a member can be promoted and removed; the server's refusal is shown; the sheet explains what a channel is and can leave the chat |
+| New-chat sheet | `mobile/__tests__/newChatModal.test.ts` | 11 | A channel is offered next to the group and is described as broadcast-only (a group is not called a broadcast); a channel is created with type `CHANNEL` and a group the way it always was; the created chat is added to the list or handed to a caller that owns it; a channel without a name and a chat without a member are refused; the server's refusal is shown; a direct chat still opens |
+| Push service | `mobile/__tests__/pushService.test.ts` | 10 | The server configuration is read and a server without a VAPID key is reported as "no key"; a device is subscribed and an incomplete subscription is refused; a subscription the server did not confirm is not reported as done; a subscription is removed and an empty endpoint is refused; the server's own message is surfaced; push is **not** promised in a build that cannot deliver it and is reported as available only when the build can |
+| Capability notices | `mobile/__tests__/capabilityNotices.test.tsx` | 6 | The call notice says why calls cannot be placed and how to fix it, names the WebRTC frames the browser client uses, can be closed, and a call is refused in a build that cannot place one and allowed in a build that can; the push notice says why push cannot be delivered **without promising it** |
+| **Subtotal — 2026-11-29 suites** | **36 files** | **419** | |
+| **Total** | **52 files** | **525** | |
 
 **The suite is not vacuous.** A mutation check made `discardDeferredWrites()`
 commit the held-back writes — the original defect, where the ratchet advanced
@@ -209,6 +343,14 @@ pin the behaviour down.
 - **Media, calls and group key provisioning were not driven on the phone.**
   The upload path, WebRTC, the group sender-key exchange and the safety-number
   sheet remain covered by the service-layer suite only.
+- **The 2026-11-29 app-gap features were not driven on the phone.** The
+  on-device run predates them. The 2FA sheets, device and session management,
+  blocking, profile editing, search, polls, threads, scheduled messages,
+  forwarding, chat settings, link previews, voice notes, message actions
+  (react/edit/delete/pin), group administration and channel creation are covered
+  by the 525-check suite **only** — none of them was exercised on the real
+  phone. See the "What was not done" section in `QA_REPORT.md` §
+  [App-gap audit and remediation — 2026-11-29](#app-gap-audit-and-remediation--2026-11-29).
 
 ---
 
@@ -308,10 +450,26 @@ so one session per user runs at a time and the assertions stay deterministic.
 Each browser context is a separate *installation* and therefore a separate
 Signal device — see defect 26 below.
 
-**Last full run: 2026-11-26 — 67 passed / 0 failed / 0 flaky** (16.7 min,
-`npx playwright test tests/agents --project=chromium --reporter=list
---retries=1`, `_allagents14.out`). The suite was run with `--retries=1` and
-**no retry was consumed**.
+**Last full run: 2026-11-29 (app-gap wave) and 2026-11-26 — 67 passed / 0 failed /
+0 flaky.** The 2026-11-29 run took 15.0 min
+(`npx playwright test tests/agents --project=chromium --reporter=list
+--retries=1`); the suite was run with `--retries=1` and **no retry was
+consumed**.
+
+The wave's first run was **66 passed / 1 failed** — the stress test
+*"long-running conversation persistence"* timed out. The cause was **not** the
+wave: the long-lived development database had accumulated **451 chats** (381 of
+them Alice's, mostly `SUPERGROUP` rows created by the suite's own group-creation
+stress test on earlier runs), and the browser client loads the **whole** chat
+list (`ApiService.getChats()` pages through every page until `has_more` is
+false) and re-renders it on every incoming message. The same test passed in
+**17.4 s** against a fresh database. The investigation is in `QA_REPORT.md` §
+"Playwright agent E2E — 2026-11-29"; the product-level consequence is recorded
+in `docs/CAPABILITY_MATRIX.md` § "The honest gaps".
+
+> **Run the agent gate against a fresh `backend/messaging.db`.** Stop the
+> backend, delete the file, start it again (it re-seeds the demo users), then
+> run the suite. The old file was backed up before it was replaced.
 
 | Suite | File | Tests | Status |
 |-------|------|-------|--------|
@@ -481,13 +639,13 @@ same order as the unpaged list.
 - [x] Fixed JWT_SECRET mismatch between test + backend processes
 - [x] Added `JWT_SECRET=dev-jwt-secret-32-chars-minimum-length-fixed` to .env files
 - [x] Sync test now passes: **5/5 cross-platform tests**
-- [x] All backend tests passing: **157 total checks** (126 core + 31 2FA)
+- [x] All backend tests passing: **157 total checks** (126 core + 31 2FA) — *the figure for that date; the default chain is now **200 checks across ten suites***
 
 ### 8. 2FA Verification (2026-11-18)
 - [x] Ran `npm --prefix backend run test:2fa` → **31/31 checks**
 - [x] Confirmed enrollment, challenge, lockout, backup-code, and disable flows
-- [x] Reconciled TODO / README / TEST_RESULTS / QA_REPORT totals (157)
-- [x] Fixed a test-harness hang: `security`, `comprehensive`, and `sync` only called `process.exit()` on *failure*, so an all-green run never returned. All three now exit explicitly (`npm test` completes with exit 0: 6+11+30+31).
+- [x] Reconciled TODO / README / TEST_RESULTS / QA_REPORT totals (157 — *reconciled again on 2026-11-29 to the 200-check default chain*)
+- [x] Fixed a test-harness hang: `security`, `comprehensive`, and `sync` only called `process.exit()` on *failure*, so an all-green run never returned. All three now exit explicitly (`npm test` completes with exit 0: 6+11+30+31 — *the chain of that date; the default chain now runs ten suites, 200 checks*).
 - [x] Fixed `testEventEmitter` to use `http` instead of `https` — the backend is cleartext, so every dashboard test event had been failing with EPROTO.
 
 ---
@@ -507,6 +665,13 @@ same order as the unpaged list.
 | E2EE incognito test | **COMPLETE** | 10 tests in tests/agents/e2ee-incognito.test.ts (incognito contexts) |
 | Free SMS documentation | **COMPLETE** | docs/FREE_SMS_SETUP.md, README.md, .env.example, package.json |
 | TURN server | **CONFIGURED** | Docker compose + config ready (coturn needs Docker to run) |
+| Mobile file attachments | **NOT BUILT** | `expo-document-picker` is absent; the mobile send path throws instead of uploading |
+| Mobile push | **NOT BUILT** | `expo-notifications` is absent and Expo Go delivers no remote push on Android; the backend also needs VAPID keys |
+| Mobile calls | **NEEDS A CUSTOM BUILD** | `react-native-webrtc` cannot run in Expo Go; the app shows an honest "not available in Expo Go" notice instead of a call screen |
+| Mobile OTP sign-in | **NOT BUILT** | The backend serves the OTP flow; the phone has no OTP screen |
+| Mobile features added 2026-11-29 on a real phone | **NOT VERIFIED ON DEVICE** | Covered by the 525-check suite only — the on-device run of 2026-11-28 predates the wave |
+| Client-side search over encrypted bodies | **NOT BUILT** | By design: the server stores ciphertext, so FTS5 matches plaintext chats only |
+| History paging past the newest 50 messages | **NOT BUILT** | Neither client pages deeper than the newest 50 messages |
 
 ---
 
@@ -525,7 +690,7 @@ same order as the unpaged list.
 
 ### Medium Term
 - [ ] Real Twilio/Vonage integration (optional - free webhook works)
-- [~] Mobile client (Expo) testing — **service layer now covered** (102/102, jest-expo), including the "Mark as Verified" safety-number flow, and the app was **run on a real Android phone** (2026-11-28); media upload and WebRTC calls were not driven on the device
+- [~] Mobile client (Expo) testing — **service layer now covered** (525/525 across 52 suites, jest-expo), including the "Mark as Verified" safety-number flow, the 2026-11-29 app-gap features, and the app was **run on a real Android phone** (2026-11-28); media upload and WebRTC calls were not driven on the device, and neither were the features added after that run
 - [ ] Group calls (SFU)
 - [ ] Bot API platform
 
@@ -550,15 +715,25 @@ same order as the unpaged list.
 ## 🔗 Quick Commands
 
 ```bash
-# Run all backend tests
-cd backend && npm run test:comprehensive && npm run test:otp && npm run test:forward && npm run test:e2ee && npm run test:security && npm run test:schema
+# Run all backend tests (the default chain — ten suites, 200 checks)
+npm --prefix backend run test
+
+# The OTP suite on top of the chain (24 more checks — 224 across eleven suites)
+npm --prefix backend run test:otp
 
 # Phase 1 (requires live backend)
 cd backend && npm run dev      # Terminal 1
 cd backend && npm run test:phase1  # Terminal 2
 
-# Mobile client suite (no device, no emulator)
+# Mobile client suite (no device, no emulator — 525 checks across 52 suites)
 npm run test:mobile
+
+# Browser client suite (vitest — 8 checks across 3 files)
+npm --prefix client run test:ci
+
+# Browser agent E2E (67 checks across nine suites — needs the backend and Vite running)
+npm run dev            # Terminal 1
+npx playwright test tests/agents --project=chromium
 
 # Start services
 cd backend && npm run dev      # Backend on :4000
