@@ -12,23 +12,49 @@ import {
 import { User, Chat } from '../types';
 import { useApp } from '../context/AppContext';
 import api from '../services/api';
+import { GroupAdminService } from '../services/groupAdmin.service';
 import UserAvatar from './UserAvatar';
+
+/** The chat types the modal can create. */
+export type NewChatType = 'GROUP' | 'CHANNEL';
+
+/** What the modal hands to whoever creates the chat. */
+export interface NewChatGroupParams {
+  title: string;
+  memberIds: string[];
+  type: NewChatType;
+}
 
 interface Props {
   visible: boolean;
   onClose: () => void;
   onOpenChat: (chat: Chat) => void;
+  /**
+   * Optional seam for the caller that owns the chat list.
+   *
+   * The modal creates the chat itself when this is absent (through the group
+   * administration service, which is the same `POST /groups/create` the
+   * browser uses), and adds it to the list through the app context. A caller
+   * that wants to own the creation passes it here; that caller is then
+   * responsible for the chat list.
+   */
+  onCreateGroup?: (params: NewChatGroupParams) => Promise<Chat>;
 }
 
-type Mode = 'direct' | 'group';
+type Mode = 'direct' | 'group' | 'channel';
 
-export default function NewChatModal({ visible, onClose, onOpenChat }: Props) {
-  const { createDirectChat, createGroup } = useApp();
+export default function NewChatModal({
+  visible,
+  onClose,
+  onOpenChat,
+  onCreateGroup,
+}: Props) {
+  const { createDirectChat, dispatch } = useApp();
   const [mode, setMode] = useState<Mode>('direct');
   const [query, setQuery] = useState('');
   const [users, setUsers] = useState<User[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [groupTitle, setGroupTitle] = useState('');
+  const [chatTitle, setChatTitle] = useState('');
   const [loading, setLoading] = useState(false);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -54,7 +80,7 @@ export default function NewChatModal({ visible, onClose, onOpenChat }: Props) {
       setQuery('');
       setUsers([]);
       setSelected(new Set());
-      setGroupTitle('');
+      setChatTitle('');
       setError(null);
       setMode('direct');
     }
@@ -83,9 +109,18 @@ export default function NewChatModal({ visible, onClose, onOpenChat }: Props) {
     }
   };
 
-  const createGroupChat = async () => {
-    if (!groupTitle.trim()) {
-      setError('Group name is required');
+  /**
+   * Create the group or the channel the tabs ask for.
+   *
+   * The backend takes both through the same route (`POST /groups/create`);
+   * the `type` says whether everybody may post or only the admins. The
+   * channel is broadcast-only, and the modal says so before the chat exists.
+   */
+  const createChat = async () => {
+    const type: NewChatType = mode === 'channel' ? 'CHANNEL' : 'GROUP';
+    const label = type === 'CHANNEL' ? 'Channel' : 'Group';
+    if (!chatTitle.trim()) {
+      setError(`${label} name is required`);
       return;
     }
     if (selected.size < 1) {
@@ -95,11 +130,21 @@ export default function NewChatModal({ visible, onClose, onOpenChat }: Props) {
     try {
       setCreating(true);
       setError(null);
-      const chat = await createGroup(groupTitle.trim(), Array.from(selected));
+      const title = chatTitle.trim();
+      const memberIds = Array.from(selected);
+      let chat: Chat;
+      if (onCreateGroup) {
+        chat = await onCreateGroup({ title, memberIds, type });
+      } else {
+        chat = await GroupAdminService.createGroup({ title, type, memberIds });
+        // The chat list is the app context's; the created chat goes in front
+        // of it, exactly as it did when the context created the group.
+        dispatch({ type: 'ADD_CHAT', chat });
+      }
       onClose();
       onOpenChat(chat);
     } catch (e: any) {
-      setError(e.message || 'Failed to create group');
+      setError(e.message || `Failed to create ${label.toLowerCase()}`);
     } finally {
       setCreating(false);
     }
@@ -114,6 +159,9 @@ export default function NewChatModal({ visible, onClose, onOpenChat }: Props) {
     );
   });
 
+  /** A channel is broadcast-only — the tabs say so before the chat exists. */
+  const isChannel = mode === 'channel';
+
   return (
     <Modal visible={visible} animationType="slide" transparent={false}>
       <View style={styles.container}>
@@ -127,6 +175,7 @@ export default function NewChatModal({ visible, onClose, onOpenChat }: Props) {
 
         <View style={styles.modeTabs}>
           <TouchableOpacity
+            testID="new-chat-tab-direct"
             style={[styles.tab, mode === 'direct' && styles.tabActive]}
             onPress={() => setMode('direct')}>
             <Text style={[styles.tabText, mode === 'direct' && styles.tabTextActive]}>
@@ -134,10 +183,19 @@ export default function NewChatModal({ visible, onClose, onOpenChat }: Props) {
             </Text>
           </TouchableOpacity>
           <TouchableOpacity
+            testID="new-chat-tab-group"
             style={[styles.tab, mode === 'group' && styles.tabActive]}
             onPress={() => setMode('group')}>
             <Text style={[styles.tabText, mode === 'group' && styles.tabTextActive]}>
               Group
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            testID="new-chat-tab-channel"
+            style={[styles.tab, mode === 'channel' && styles.tabActive]}
+            onPress={() => setMode('channel')}>
+            <Text style={[styles.tabText, mode === 'channel' && styles.tabTextActive]}>
+              Channel
             </Text>
           </TouchableOpacity>
         </View>
@@ -191,12 +249,18 @@ export default function NewChatModal({ visible, onClose, onOpenChat }: Props) {
         ) : (
           <View style={styles.groupContainer}>
             <TextInput
+              testID="new-chat-title-input"
               style={styles.searchInput}
-              value={groupTitle}
-              onChangeText={setGroupTitle}
-              placeholder="Group name"
+              value={chatTitle}
+              onChangeText={setChatTitle}
+              placeholder={isChannel ? 'Channel name' : 'Group name'}
               placeholderTextColor="#5E7A8E"
             />
+            {isChannel && (
+              <Text style={styles.channelHint} testID="new-chat-channel-hint">
+                A channel is broadcast-only: admins post, everyone reads.
+              </Text>
+            )}
             <Text style={styles.selectedCount}>
               {selected.size} selected
             </Text>
@@ -207,6 +271,7 @@ export default function NewChatModal({ visible, onClose, onOpenChat }: Props) {
                 const isSelected = selected.has(item.id);
                 return (
                   <TouchableOpacity
+                    testID={`new-chat-member-${item.id}`}
                     style={[styles.userRow, isSelected && styles.userRowSelected]}
                     onPress={() => toggleSelected(item.id)}
                     activeOpacity={0.7}>
@@ -229,20 +294,23 @@ export default function NewChatModal({ visible, onClose, onOpenChat }: Props) {
               }}
             />
             <TouchableOpacity
+              testID="new-chat-create-button"
               style={[styles.createButton, creating && styles.createButtonDisabled]}
-              onPress={createGroupChat}
+              onPress={createChat}
               disabled={creating}>
               {creating ? (
                 <ActivityIndicator color="#fff" size="small" />
               ) : (
-                <Text style={styles.createButtonText}>Create Group</Text>
+                <Text style={styles.createButtonText}>
+                  {isChannel ? 'Create Channel' : 'Create Group'}
+                </Text>
               )}
             </TouchableOpacity>
           </View>
         )}
 
         {error && (
-          <View style={styles.errorBox}>
+          <View style={styles.errorBox} testID="new-chat-error">
             <Text style={styles.errorText}>{error}</Text>
           </View>
         )}
@@ -370,6 +438,12 @@ const styles = StyleSheet.create({
   selectedCount: {
     color: '#7E93A0',
     fontSize: 13,
+    marginHorizontal: 14,
+    marginTop: 8,
+  },
+  channelHint: {
+    color: '#7E93A0',
+    fontSize: 12,
     marginHorizontal: 14,
     marginTop: 8,
   },
