@@ -12,6 +12,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { File } from 'expo-file-system';
 import { useApp } from '../context/AppContext';
 import UserAvatar from '../components/UserAvatar';
+import TwoFactorSetupSheet from '../components/TwoFactorSetupSheet';
 import api from '../services/api';
 
 export default function SettingsScreen() {
@@ -21,6 +22,7 @@ export default function SettingsScreen() {
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [showTwoFactor, setShowTwoFactor] = useState(false);
 
   useEffect(() => {
     if (user?.display_name) setDisplayName(user.display_name);
@@ -153,6 +155,20 @@ export default function SettingsScreen() {
           </TouchableOpacity>
         </View>
 
+        {/* Security */}
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>Security</Text>
+          <TouchableOpacity
+            style={styles.securityRow}
+            onPress={() => setShowTwoFactor(true)}
+            testID="open-two-factor">
+            <Text style={styles.securityLabel}>Two-factor authentication</Text>
+            <Text style={styles.securityHint}>
+              Set up, turn off or replace your backup codes
+            </Text>
+          </TouchableOpacity>
+        </View>
+
         {/* Info */}
         <View style={styles.section}>
           <View style={styles.row}>
@@ -176,6 +192,11 @@ export default function SettingsScreen() {
 
         <Text style={styles.version}>Mobile v1.0.0</Text>
       </ScrollView>
+
+      <TwoFactorSetupSheet
+        visible={showTwoFactor}
+        onClose={() => setShowTwoFactor(false)}
+      />
     </View>
   );
 }
@@ -300,6 +321,19 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     borderBottomWidth: 0.5,
     borderBottomColor: '#242F3D',
+  },
+  securityRow: {
+    paddingVertical: 8,
+  },
+  securityLabel: {
+    fontSize: 15,
+    color: '#E8ECEF',
+    fontWeight: '500',
+  },
+  securityHint: {
+    fontSize: 12,
+    color: '#7E93A0',
+    marginTop: 2,
   },
   label: {
     fontSize: 14,

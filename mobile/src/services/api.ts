@@ -459,22 +459,14 @@ class ApiService {
   }
 
   /**
-   * Complete a second-factor challenge with a TOTP code or backup code.
-   * The backend answers with the normal sign-in response.
+   * The current user.
+   *
+   * The second-factor routes live in `TwoFactorService` — it owns the whole
+   * second factor (setup, verification, backup codes and the sign-in
+   * challenge) and normalises the code before it is sent. This client keeps
+   * the request pipeline: the token, the renewal and the error mapping.
    */
-  async completeTwoFactorChallenge(
-    challengeId: string,
-    token: string,
-  ): Promise<LoginResult & { user: User; token: string; refreshToken?: string }> {
-    return this.request<LoginResult & { user: User; token: string; refreshToken?: string }>(
-      'POST',
-      '/auth/2fa/challenge',
-      { challengeId, token },
-    );
-  }
-
-  async getMe() {
-    return this.request<{ user: User }>('GET', '/auth/me');
+  async getMe() {    return this.request<{ user: User }>('GET', '/auth/me');
   }
 
   /**

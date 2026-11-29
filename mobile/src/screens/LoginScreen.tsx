@@ -2,17 +2,18 @@
 import { View, Text, TouchableOpacity, TextInput, StyleSheet, ActivityIndicator, ScrollView } from 'react-native';
 import { useApp } from '../context/AppContext';
 import { StatusBar } from 'expo-status-bar';
+import TwoFactorChallengeModal from '../components/TwoFactorChallengeModal';
+import type { LoginSession } from '../types';
 
 const DEMO_ACCOUNTS = ['alice', 'bob', 'charlie', 'diana'];
 
 export default function LoginScreen() {
-  const { loginDemo, login, submitTwoFactorCode, state } = useApp();
+  const { loginDemo, login, adoptSession, state } = useApp();
   const [loading, setLoading] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [challengeId, setChallengeId] = useState<string | null>(null);
-  const [code, setCode] = useState('');
 
   // Why the app sent the user back here (an expired session, for example).
   const message = error ?? state.authError;
@@ -48,22 +49,23 @@ export default function LoginScreen() {
     }
   };
 
-  const handleTwoFactor = async () => {
-    if (!challengeId || !code.trim()) {
-      setError('Enter the code from your authenticator app');
-      return;
-    }
-    try {
-      setLoading('2fa');
-      setError(null);
-      await submitTwoFactorCode(challengeId, code.trim());
-      setChallengeId(null);
-      setCode('');
-    } catch (e: any) {
-      setError(e.message || 'Two-factor verification failed');
-    } finally {
-      setLoading(null);
-    }
+  const handleTwoFactorCompleted = async (session: {
+    user: LoginSession['user'];
+    token: string;
+    refreshToken?: string;
+  }) => {
+    // The shell owns the session: it stores it, resolves the Signal device
+    // and connects the socket. The modal only answers the challenge.
+    await adoptSession(session);
+    setChallengeId(null);
+  };
+
+  const handleTwoFactorRestart = () => {
+    // The challenge is over (expired, already used, or invalidated after too
+    // many attempts). Retrying a dead challenge can never work — the sign-in
+    // form comes back instead.
+    setChallengeId(null);
+    setError(null);
   };
 
   return (
@@ -79,27 +81,15 @@ export default function LoginScreen() {
         <View style={styles.demoSection}>
           <Text style={styles.sectionTitle}>Two-factor authentication</Text>
           <Text style={styles.sectionSubtitle}>
-            Enter the 6-digit code (or a backup code) to finish signing in
+            This account has a second factor. Enter the 6-digit code from your
+            authenticator app (or one of your backup codes) to finish signing in.
           </Text>
-          <TextInput
-            style={styles.input}
-            placeholder="Authentication code"
-            placeholderTextColor="#5A7388"
-            value={code}
-            onChangeText={setCode}
-            autoCapitalize="none"
-            autoCorrect={false}
-            keyboardType="number-pad"
-          />
           <TouchableOpacity
             style={styles.primaryBtn}
-            onPress={handleTwoFactor}
-            disabled={loading !== null}>
-            {loading === '2fa' ? (
-              <ActivityIndicator color="#fff" size="small" />
-            ) : (
-              <Text style={styles.primaryBtnText}>Verify</Text>
-            )}
+            onPress={() => setChallengeId(null)}
+            disabled={loading !== null}
+            testID="twofactor-abandon">
+            <Text style={styles.primaryBtnText}>Use a different account</Text>
           </TouchableOpacity>
         </View>
       ) : (
@@ -160,7 +150,8 @@ export default function LoginScreen() {
           <TouchableOpacity
             style={styles.primaryBtn}
             onPress={handleLogin}
-            disabled={loading !== null}>
+            disabled={loading !== null}
+            testID="login-submit">
             {loading === 'login' ? (
               <ActivityIndicator color="#fff" size="small" />
             ) : (
@@ -175,6 +166,17 @@ export default function LoginScreen() {
           <Text style={styles.errorText}>{message}</Text>
         </View>
       )}
+
+      {/* The challenge is answered in a modal: it is a step of its own, not
+          another form on the sign-in screen. It offers a backup code, says
+          when the challenge is over, and hands the session to the shell. */}
+      <TwoFactorChallengeModal
+        visible={challengeId !== null}
+        challengeId={challengeId ?? ''}
+        onClose={() => setChallengeId(null)}
+        onCompleted={handleTwoFactorCompleted}
+        onRestart={handleTwoFactorRestart}
+      />
     </ScrollView>
   );
 }

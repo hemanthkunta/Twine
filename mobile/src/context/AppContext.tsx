@@ -1,5 +1,5 @@
 ﻿import React, { createContext, useContext, useReducer, useCallback, ReactNode } from 'react';
-import { User, Chat, Message, MessageType, MediaKind, WsFrame, ReceiptStatus, WsMessageAck, WsReceiptUpdate, WsNewMessagePayload } from '../types';
+import { User, Chat, Message, MessageType, MediaKind, WsFrame, ReceiptStatus, WsMessageAck, WsReceiptUpdate, WsNewMessagePayload, LoginSession } from '../types';
 import WebSocketService from '../services/ws';
 import api, { isSessionGoneError } from '../services/api';
 import * as ImagePicker from 'expo-image-picker';
@@ -9,6 +9,7 @@ import { SessionService } from '../services/session';
 import { E2EEService, PLAINTEXT_MARKER } from '../services/e2ee';
 import OfflineStorageService from '../services/offlineStorage';
 import { resolveWsUrl } from '../services/endpoints';
+import { TwoFactorService } from '../services/twoFactor.service';
 
 function deriveMessageType(mimeType: string): MessageType {
   if (mimeType.startsWith('image/')) return 'IMAGE';
@@ -156,6 +157,15 @@ interface AppContextType {
   loginDemo: (account: string) => Promise<void>;
   login: (identifier: string, password: string) => Promise<TwoFactorPrompt | null>;
   submitTwoFactorCode: (challengeId: string, token: string) => Promise<void>;
+  /**
+   * Adopt a session the shell was handed.
+   *
+   * The second-factor challenge is answered by `TwoFactorService`, which owns
+   * the request; the **shell** owns the session. This is the door between the
+   * two: it stores the session, resolves the Signal device and connects the
+   * socket — exactly what an ordinary sign-in does.
+   */
+  adoptSession: (session: LoginSession) => Promise<void>;
   logout: () => void;
   loadChats: () => Promise<void>;
   loadMessages: (chatId: string) => Promise<void>;
@@ -516,8 +526,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const submitTwoFactorCode = useCallback(
     async (challengeId: string, token: string) => {
-      const res = await api.completeTwoFactorChallenge(challengeId, token);
-      await startSession(res.user, res.token, res.refreshToken);
+      // The service normalises the code (a TOTP typed with a space, a backup
+      // code copied in lower case) and refuses an empty one before it asks
+      // the server.
+      const session = await TwoFactorService.completeChallenge(challengeId, token);
+      await startSession(session.user, session.token, session.refreshToken);
+    },
+    [startSession],
+  );
+
+  const adoptSession = useCallback(
+    async (session: LoginSession) => {
+      await startSession(session.user, session.token, session.refreshToken);
     },
     [startSession],
   );
@@ -943,6 +963,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     loginDemo,
     login,
     submitTwoFactorCode,
+    adoptSession,
     logout,
     loadChats,
     loadMessages,
