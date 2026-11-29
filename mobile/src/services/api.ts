@@ -552,10 +552,6 @@ class ApiService {
     return this.request<{ users: User[] }>('GET', '/users/search?q=' + encodeURIComponent(query));
   }
 
-  async updateProfile(body: { displayName?: string; username?: string; bio?: string; avatarUrl?: string }) {
-    return this.request<{ user: User }>('PUT', '/users/profile', body);
-  }
-
   getApiOrigin() {
     return API_BASE.replace(/\/api\/?$/, '');
   }

@@ -10,6 +10,7 @@ import { E2EEService, PLAINTEXT_MARKER } from '../services/e2ee';
 import OfflineStorageService from '../services/offlineStorage';
 import { resolveWsUrl } from '../services/endpoints';
 import { TwoFactorService } from '../services/twoFactor.service';
+import { ProfileService } from '../services/profile.service';
 
 function deriveMessageType(mimeType: string): MessageType {
   if (mimeType.startsWith('image/')) return 'IMAGE';
@@ -925,11 +926,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
       bio?: string;
       avatarUrl?: string;
     }) => {
-      const res = await api.updateProfile(body);
-      dispatch({ type: 'SET_USER', user: res.user, token: state.token || '' });
-      return res.user;
+      // The service checks the draft (the username's format, the bio's
+      // length) and refuses to report a save the server did not confirm, so
+      // the app's own state can never hold a profile that was not saved.
+      const user = await ProfileService.save(body, state.user);
+      dispatch({ type: 'SET_USER', user, token: state.token || '' });
+      return user;
     },
-    [state.token],
+    [state.token, state.user],
   );
 
   const markRead = useCallback(async (chatId: string) => {

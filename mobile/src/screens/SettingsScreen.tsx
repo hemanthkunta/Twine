@@ -1,11 +1,10 @@
-﻿import React, { useEffect, useState } from 'react';
+﻿import React, { useState } from 'react';
 import {
   View,
   Text,
   TouchableOpacity,
   StyleSheet,
   ScrollView,
-  TextInput,
   ActivityIndicator,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
@@ -13,20 +12,16 @@ import { File } from 'expo-file-system';
 import { useApp } from '../context/AppContext';
 import UserAvatar from '../components/UserAvatar';
 import TwoFactorSetupSheet from '../components/TwoFactorSetupSheet';
+import ProfileEditorSheet from '../components/ProfileEditorSheet';
 import api from '../services/api';
 
 export default function SettingsScreen() {
   const { state, logout, updateProfile } = useApp();
   const user = state.user;
-  const [displayName, setDisplayName] = useState(user?.display_name || '');
   const [uploading, setUploading] = useState(false);
-  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showTwoFactor, setShowTwoFactor] = useState(false);
-
-  useEffect(() => {
-    if (user?.display_name) setDisplayName(user.display_name);
-  }, [user?.display_name]);
+  const [showProfileEditor, setShowProfileEditor] = useState(false);
 
   const handleChangePhoto = async () => {
     if (uploading) return;
@@ -63,23 +58,13 @@ export default function SettingsScreen() {
     }
   };
 
-  const handleSaveName = async () => {
-    const trimmed = displayName.trim();
-    if (!trimmed) {
-      setError('Display name cannot be empty');
-      return;
-    }
-    if (trimmed === user?.display_name) return;
-
-    setSaving(true);
+  const handleSaveProfile = async (draft: {
+    displayName?: string;
+    username?: string;
+    bio?: string;
+  }) => {
     setError(null);
-    try {
-      await updateProfile({ displayName: trimmed });
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not update the display name');
-    } finally {
-      setSaving(false);
-    }
+    return updateProfile(draft);
   };
 
   return (
@@ -132,26 +117,19 @@ export default function SettingsScreen() {
           </View>
         )}
 
-        {/* Editable display name */}
+        {/* Profile */}
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Display Name</Text>
-          <TextInput
-            style={styles.input}
-            value={displayName}
-            onChangeText={setDisplayName}
-            placeholder="Your name"
-            placeholderTextColor="#5E7A8E"
-            maxLength={64}
-          />
+          <Text style={styles.sectionTitle}>Profile</Text>
           <TouchableOpacity
-            style={styles.saveBtn}
-            onPress={handleSaveName}
-            disabled={saving}>
-            {saving ? (
-              <ActivityIndicator color="#E8ECEF" size="small" />
-            ) : (
-              <Text style={styles.saveBtnText}>Save</Text>
-            )}
+            style={styles.securityRow}
+            onPress={() => setShowProfileEditor(true)}
+            testID="open-profile-editor">
+            <Text style={styles.securityLabel}>Display name, username and bio</Text>
+            <Text style={styles.securityHint}>
+              {user?.bio?.trim()
+                ? user.bio.trim()
+                : 'Add a username and a bio so people know who you are'}
+            </Text>
           </TouchableOpacity>
         </View>
 
@@ -196,6 +174,13 @@ export default function SettingsScreen() {
       <TwoFactorSetupSheet
         visible={showTwoFactor}
         onClose={() => setShowTwoFactor(false)}
+      />
+
+      <ProfileEditorSheet
+        visible={showProfileEditor}
+        user={user}
+        onClose={() => setShowProfileEditor(false)}
+        onSave={handleSaveProfile}
       />
     </View>
   );
