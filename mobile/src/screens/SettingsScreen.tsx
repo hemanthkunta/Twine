@@ -13,6 +13,8 @@ import { useApp } from '../context/AppContext';
 import UserAvatar from '../components/UserAvatar';
 import TwoFactorSetupSheet from '../components/TwoFactorSetupSheet';
 import ProfileEditorSheet from '../components/ProfileEditorSheet';
+import DeviceManagementSheet from '../components/DeviceManagementSheet';
+import BlockedContactsSheet from '../components/BlockedContactsSheet';
 import api from '../services/api';
 
 export default function SettingsScreen() {
@@ -22,6 +24,8 @@ export default function SettingsScreen() {
   const [error, setError] = useState<string | null>(null);
   const [showTwoFactor, setShowTwoFactor] = useState(false);
   const [showProfileEditor, setShowProfileEditor] = useState(false);
+  const [showDevices, setShowDevices] = useState(false);
+  const [showBlocked, setShowBlocked] = useState(false);
 
   const handleChangePhoto = async () => {
     if (uploading) return;
@@ -145,6 +149,29 @@ export default function SettingsScreen() {
               Set up, turn off or replace your backup codes
             </Text>
           </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.securityRow}
+            onPress={() => setShowDevices(true)}
+            testID="open-device-management">
+            <Text style={styles.securityLabel}>Devices and sessions</Text>
+            <Text style={styles.securityHint}>
+              Revoke an installation that holds your keys, or sign a client out
+            </Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* Privacy */}
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>Privacy</Text>
+          <TouchableOpacity
+            style={styles.securityRow}
+            onPress={() => setShowBlocked(true)}
+            testID="open-blocked-contacts">
+            <Text style={styles.securityLabel}>Blocked contacts</Text>
+            <Text style={styles.securityHint}>
+              People you blocked — blocking stops delivery on both sides
+            </Text>
+          </TouchableOpacity>
         </View>
 
         {/* Info */}
@@ -181,6 +208,23 @@ export default function SettingsScreen() {
         user={user}
         onClose={() => setShowProfileEditor(false)}
         onSave={handleSaveProfile}
+      />
+
+      <DeviceManagementSheet
+        visible={showDevices}
+        onClose={() => setShowDevices(false)}
+      />
+
+      <BlockedContactsSheet
+        visible={showBlocked}
+        knownContacts={state.chats
+          .filter((chat) => chat.type === 'DIRECT' && chat.peer_user)
+          .map((chat) => ({
+            id: chat.peer_user!.id,
+            name:
+              chat.peer_user!.display_name || chat.peer_user!.username || chat.peer_user!.id,
+          }))}
+        onClose={() => setShowBlocked(false)}
       />
     </View>
   );

@@ -526,13 +526,6 @@ class ApiService {
     });
   }
 
-  async createGroup(title: string, memberIds: string[]) {
-    return this.request<{ chat: Chat }>('POST', '/groups/create', {
-      title,
-      memberIds,
-    });
-  }
-
   // ── Messages ──────────────────────────────────────────────────────
   async getMessages(chatId: string, limit = 50, before?: string) {
     let path = '/chats/' + chatId + '/messages?limit=' + limit;

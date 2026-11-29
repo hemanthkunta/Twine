@@ -1,5 +1,5 @@
 ﻿import React, { createContext, useContext, useReducer, useCallback, ReactNode } from 'react';
-import { User, Chat, Message, MessageType, MediaKind, WsFrame, ReceiptStatus, WsMessageAck, WsReceiptUpdate, WsNewMessagePayload, LoginSession } from '../types';
+import { User, Chat, Message, MessageType, MediaKind, WsFrame, ReceiptStatus, WsMessageAck, WsReceiptUpdate, WsNewMessagePayload, LoginSession, Reaction } from '../types';
 import WebSocketService from '../services/ws';
 import api, { isSessionGoneError } from '../services/api';
 import * as ImagePicker from 'expo-image-picker';
@@ -11,6 +11,14 @@ import OfflineStorageService from '../services/offlineStorage';
 import { resolveWsUrl } from '../services/endpoints';
 import { TwoFactorService } from '../services/twoFactor.service';
 import { ProfileService } from '../services/profile.service';
+import { VoiceNoteService, type VoiceRecording } from '../services/voiceNote.service';
+import {
+  MessageActionsService,
+  applyMessageDeleted,
+  applyMessageEdited,
+  applyPinnedMessage,
+  applyReactionUpdate,
+} from '../services/messageActions.service';
 
 function deriveMessageType(mimeType: string): MessageType {
   if (mimeType.startsWith('image/')) return 'IMAGE';
@@ -173,6 +181,25 @@ interface AppContextType {
   sendMessage: (chatId: string, content: string, replyToId?: string) => Promise<void>;
   sendImageMessage: (chatId: string) => Promise<void>;
   sendMediaMessage: (chatId: string, kind: MediaKind) => Promise<void>;
+  /**
+   * Upload a recording and send it as a voice note.
+   *
+   * The recording itself is a real file (`expo-audio`); the message carries
+   * no text, so there is nothing to seal — the same rule every other
+   * attachment follows, in the phone and in the browser alike.
+   */
+  sendVoiceNote: (chatId: string, recording: VoiceRecording) => Promise<void>;
+  /**
+   * Add a reaction to a message — or remove it, if this account already
+   * used that emoji.
+   */
+  reactToMessage: (chatId: string, messageId: string, emoji: string) => void;
+  /** Replace the text of a message the account sent. */
+  editMessage: (chatId: string, messageId: string, content: string) => void;
+  /** Delete a message the account sent. */
+  deleteMessage: (chatId: string, messageId: string) => void;
+  /** Pin a message in the chat — or unpin it. */
+  pinMessage: (chatId: string, messageId: string, isPinned: boolean) => void;
   updateProfile: (body: {
     displayName?: string;
     username?: string;
@@ -182,7 +209,6 @@ interface AppContextType {
   sendTyping: (chatId: string, isTyping?: boolean) => void;
   markRead: (chatId: string) => Promise<void>;
   createDirectChat: (userId: string) => Promise<Chat>;
-  createGroup: (title: string, memberIds: string[]) => Promise<Chat>;
   clearE2eeError: () => void;
 }
 
@@ -431,8 +457,60 @@ export function AppProvider({ children }: { children: ReactNode }) {
         });
       });
 
-      ws.on('presence:update', (frame: WsFrame) => {
-        const { user_id, status } = frame.payload as {
+      // The four "act on a message" broadcasts. The server owns the truth
+      // in every case: the reaction set is replaced wholesale, the edited
+      // message replaces the old one, a deleted message disappears and the
+      // chat's pinned message is replaced.
+      ws.on('chat:reaction_updated', (frame: WsFrame) => {
+        const payload = frame.payload as {
+          message_id: string;
+          chat_id: string;
+          reactions: Reaction[] | Record<string, string[]>;
+        };
+        const current = stateRef.current.messages[payload.chat_id];
+        if (!current) return;
+        dispatch({
+          type: 'SET_MESSAGES',
+          chatId: payload.chat_id,
+          messages: applyReactionUpdate(current, payload.message_id, payload.reactions),
+        });
+      });
+
+      ws.on('chat:message_edited', (frame: WsFrame) => {
+        const payload = frame.payload as { message: Message; chat_id: string };
+        const current = stateRef.current.messages[payload.chat_id];
+        if (!current || !payload.message) return;
+        dispatch({
+          type: 'SET_MESSAGES',
+          chatId: payload.chat_id,
+          messages: applyMessageEdited(current, payload.message),
+        });
+      });
+
+      ws.on('chat:message_deleted', (frame: WsFrame) => {
+        const payload = frame.payload as { message_id: string; chat_id: string };
+        const current = stateRef.current.messages[payload.chat_id];
+        if (!current) return;
+        dispatch({
+          type: 'SET_MESSAGES',
+          chatId: payload.chat_id,
+          messages: applyMessageDeleted(current, payload.message_id),
+        });
+      });
+
+      ws.on('chat:message_pinned', (frame: WsFrame) => {
+        const payload = frame.payload as { chat_id: string; pinned_message: Message | null };
+        dispatch({
+          type: 'SET_CHATS',
+          chats: applyPinnedMessage(
+            stateRef.current.chats,
+            payload.chat_id,
+            payload.pinned_message,
+          ),
+        });
+      });
+
+      ws.on('presence:update', (frame: WsFrame) => {        const { user_id, status } = frame.payload as {
           user_id: string;
           status: 'online' | 'offline';
         };
@@ -919,6 +997,95 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [sendMediaMessage],
   );
 
+  /**
+   * Put a frame on the wire.
+   *
+   * The message actions service owns the shape of every frame; this is
+   * only the transport. The service refuses a frame that cannot succeed
+   * *before* anything leaves the device.
+   */
+  const sendFrame = useCallback((type: string, payload: unknown) => {
+    wsRef.current?.send(type, payload);
+  }, []);
+
+  /** Add a reaction — or remove it, if this account already used it. */
+  const reactToMessage = useCallback(
+    (chatId: string, messageId: string, emoji: string) => {
+      MessageActionsService.react(sendFrame, { messageId, chatId, emoji });
+    },
+    [sendFrame],
+  );
+
+  /** Replace the text of a message this account sent. */
+  const editMessage = useCallback(
+    (chatId: string, messageId: string, content: string) => {
+      MessageActionsService.edit(sendFrame, { messageId, chatId, content });
+    },
+    [sendFrame],
+  );
+
+  /** Delete a message this account sent. */
+  const deleteMessage = useCallback(
+    (chatId: string, messageId: string) => {
+      MessageActionsService.remove(sendFrame, { messageId, chatId });
+    },
+    [sendFrame],
+  );
+
+  /** Pin a message in the chat — or unpin it. */
+  const pinMessage = useCallback(
+    (chatId: string, messageId: string, isPinned: boolean) => {
+      MessageActionsService.pin(sendFrame, { messageId, chatId, isPinned });
+    },
+    [sendFrame],
+  );
+
+  /**
+   * Upload a recording and send it as a voice note.
+   *
+   * The flow is the attachment flow: upload the file, show the message at
+   * once, then send it over the socket. There is **no** sealing step: a
+   * voice note has no text body, and the media itself travels unencrypted
+   * — exactly as it does in the browser client.
+   */
+  const sendVoiceNote = useCallback(
+    async (chatId: string, recording: VoiceRecording) => {
+      const user = stateRef.current.user;
+      if (!user) return;
+
+      const uploaded = await VoiceNoteService.upload(recording);
+      const payload = VoiceNoteService.buildMessage(uploaded);
+
+      const tempId = 'temp_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
+      const optimisticMsg: Message = {
+        id: tempId,
+        chat_id: chatId,
+        sender_id: user.id,
+        type: 'VOICE',
+        content_text: '',
+        media_url: payload.media_url,
+        media_metadata: payload.media_metadata,
+        status: 'SENT',
+        is_deleted: false,
+        is_edited: false,
+        isSending: true,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      };
+      dispatch({ type: 'ADD_MESSAGE', chatId, message: optimisticMsg });
+
+      wsRef.current?.send('chat:send_message', {
+        temp_id: tempId,
+        chat_id: chatId,
+        type: 'VOICE',
+        content: '',
+        media_url: payload.media_url,
+        media_metadata: payload.media_metadata,
+      });
+    },
+    [],
+  );
+
   const updateProfile = useCallback(
     async (body: {
       displayName?: string;
@@ -950,12 +1117,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return res.chat;
   }, []);
 
-  const createGroup = useCallback(async (title: string, memberIds: string[]) => {
-    const res = await api.createGroup(title, memberIds);
-    dispatch({ type: 'ADD_CHAT', chat: res.chat });
-    return res.chat;
-  }, []);
-
   const clearE2eeError = useCallback(() => {
     dispatch({ type: 'SET_E2EE_ERROR', error: null });
   }, []);
@@ -974,11 +1135,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
     sendMessage: sendMessageAction,
     sendImageMessage,
     sendMediaMessage,
+    sendVoiceNote,
+    reactToMessage,
+    editMessage,
+    deleteMessage,
+    pinMessage,
     updateProfile,
     sendTyping,
     markRead,
     createDirectChat,
-    createGroup,
     clearE2eeError,
   };
 

@@ -1,25 +1,74 @@
 ﻿import React, { useEffect, useRef, useState } from 'react';
-import { View, FlatList, Text, TouchableOpacity, StyleSheet, KeyboardAvoidingView, Platform } from 'react-native';
-import { Chat, Message } from '../types';
+import {
+  View,
+  FlatList,
+  Text,
+  TouchableOpacity,
+  StyleSheet,
+  KeyboardAvoidingView,
+  Platform,
+} from 'react-native';
+import { Chat, Message, Poll } from '../types';
 import { useApp } from '../context/AppContext';
 import MessageBubble from '../components/MessageBubble';
 import MessageInput from '../components/MessageInput';
 import TypingIndicator from '../components/TypingIndicator';
 import UserAvatar from '../components/UserAvatar';
 import SafetyNumberModal from '../components/SafetyNumberModal';
+import PollComposer from '../components/PollComposer';
+import ScheduleMessageSheet from '../components/ScheduleMessageSheet';
+import ScheduledMessagesSheet from '../components/ScheduledMessagesSheet';
+import ForwardPickerModal from '../components/ForwardPickerModal';
+import ThreadView from '../components/ThreadView';
+import GroupMembersSheet from '../components/GroupMembersSheet';
+import ChatSettingsSheet from '../components/ChatSettingsSheet';
+import SearchScreen from '../components/SearchScreen';
+import { E2EEService } from '../services/e2ee';
+import OfflineStorageService from '../services/offlineStorage';
 
 interface Props {
   chat: Chat;
   onBack: () => void;
 }
 
+/** The chat kinds that have a member list and an administration behind it. */
+function isGroupLike(chat: Chat): boolean {
+  return chat.type === 'GROUP' || chat.type === 'SUPERGROUP' || chat.type === 'CHANNEL';
+}
+
 export default function ChatScreen({ chat, onBack }: Props) {
-  const { state, loadMessages, sendMessage, sendMediaMessage, sendTyping, markRead, clearE2eeError } = useApp();
+  const {
+    state,
+    dispatch,
+    loadMessages,
+    sendMessage,
+    sendMediaMessage,
+    sendVoiceNote,
+    sendTyping,
+    markRead,
+    clearE2eeError,
+    reactToMessage,
+    editMessage,
+    deleteMessage,
+    pinMessage,
+  } = useApp();
   const flatRef = useRef<FlatList>(null);
   const [showSafetyNumber, setShowSafetyNumber] = useState(false);
+  const [showSearch, setShowSearch] = useState(false);
+  const [showPollComposer, setShowPollComposer] = useState(false);
+  const [showSchedule, setShowSchedule] = useState(false);
+  const [showScheduled, setShowScheduled] = useState(false);
+  const [showMembers, setShowMembers] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
+  const [forwardTarget, setForwardTarget] = useState<Message | null>(null);
+  const [threadParent, setThreadParent] = useState<Message | null>(null);
+  const [replyTo, setReplyTo] = useState<Message | null>(null);
+
   const messages = state.messages[chat.id] || [];
   const typingUsers = state.typingUsers[chat.id] || [];
   const isOnline = chat.type === 'DIRECT' ? chat.peer_user?.is_online : undefined;
+  const currentUserId = state.user?.id ?? '';
+  const deviceId = state.e2eeDeviceId;
   /**
    * A safety number identifies a link between two *devices*, so the modal is
    * only available where that link exists: a direct chat with a peer that has
@@ -31,6 +80,12 @@ export default function ChatScreen({ chat, onBack }: Props) {
     !chat.is_saved_messages &&
     Boolean(chat.peer_user?.id) &&
     state.e2eeDeviceId > 0;
+  /**
+   * The browser gates the send path on what it can *seal*, not on the
+   * server's flag — the phone does the same, so both clients encrypt the
+   * same chats.
+   */
+  const encrypted = E2EEService.canSeal(chat);
 
   const title =
     chat.type === 'DIRECT'
@@ -49,13 +104,88 @@ export default function ChatScreen({ chat, onBack }: Props) {
     markRead(chat.id);
   }, [chat.id, loadMessages, markRead]);
 
-  const handleSend = (text: string) => {
-    void sendMessage(chat.id, text);
+  const handleSend = (text: string, replyToId?: string) => {
+    void sendMessage(chat.id, text, replyToId);
   };
 
+  /** A reply is an ordinary message that points at its parent. */
   const handleReply = (msg: Message) => {
-    // For a real app, show a reply bar above the input
+    setReplyTo(msg);
   };
+
+  const handleReact = (msg: Message, emoji: string) => {
+    reactToMessage(chat.id, msg.id, emoji);
+  };
+
+  const handleEdit = (msg: Message, content: string) => {
+    editMessage(chat.id, msg.id, content);
+  };
+
+  const handleDelete = (msg: Message) => {
+    deleteMessage(chat.id, msg.id);
+  };
+
+  const handlePin = (msg: Message, isPinned: boolean) => {
+    pinMessage(chat.id, msg.id, isPinned);
+  };
+
+  /**
+   * The poll's tallies changed — keep the bubble's copy in step.
+   *
+   * The server owns the counts; the card asks it and hands the answer back,
+   * so the phone never counts a vote itself.
+   */
+  const handlePollUpdated = (msg: Message, poll: Poll) => {
+    dispatch({
+      type: 'UPDATE_MESSAGE',
+      chatId: chat.id,
+      messageId: msg.id,
+      updates: { poll },
+    });
+  };
+
+  /**
+   * The server created the poll — put it in the conversation.
+   *
+   * The browser does the same: the poll route creates the message but does
+   * not broadcast it, so the creator shows it right away.
+   */
+  const handlePollCreated = (message: Message) => {
+    dispatch({ type: 'ADD_MESSAGE', chatId: chat.id, message });
+    void OfflineStorageService.saveMessageLocally(currentUserId, message);
+  };
+
+  /** The thread's reply is an ordinary message with `reply_to_id` set. */
+  const handleThreadReply = async (payload: {
+    replyToId: string;
+    content: string;
+  }) => {
+    await sendMessage(chat.id, payload.content, payload.replyToId);
+  };
+
+  if (showSearch) {
+    return (
+      <View style={styles.container}>
+        <View style={styles.searchHeader}>
+          <TouchableOpacity
+            onPress={() => setShowSearch(false)}
+            style={styles.backBtn}
+            testID="close-search"
+            accessibilityLabel="Close search">
+            <Text style={styles.backIcon}>←</Text>
+          </TouchableOpacity>
+        </View>
+        <SearchScreen
+          scopeChatId={chat.id}
+          onSelectResult={(message) => {
+            setShowSearch(false);
+            // The result is already in the conversation; nothing to open.
+            void message;
+          }}
+        />
+      </View>
+    );
+  }
 
   return (
     <KeyboardAvoidingView
@@ -88,6 +218,32 @@ export default function ChatScreen({ chat, onBack }: Props) {
             </Text>
           ) : null}
         </View>
+        <TouchableOpacity
+          onPress={() => setShowSearch(true)}
+          style={styles.headerBtn}
+          accessibilityRole="button"
+          accessibilityLabel="Search this conversation"
+          testID="open-chat-search">
+          <Text style={styles.headerIcon}>🔍</Text>
+        </TouchableOpacity>
+        {isGroupLike(chat) ? (
+          <TouchableOpacity
+            onPress={() => setShowMembers(true)}
+            style={styles.headerBtn}
+            accessibilityRole="button"
+            accessibilityLabel="Members"
+            testID="open-chat-members">
+            <Text style={styles.headerIcon}>👥</Text>
+          </TouchableOpacity>
+        ) : null}
+        <TouchableOpacity
+          onPress={() => setShowSettings(true)}
+          style={styles.headerBtn}
+          accessibilityRole="button"
+          accessibilityLabel="Chat settings"
+          testID="open-chat-settings">
+          <Text style={styles.headerIcon}>⚙</Text>
+        </TouchableOpacity>
         {canVerifySafetyNumber && (
           <TouchableOpacity
             onPress={() => setShowSafetyNumber(true)}
@@ -118,8 +274,17 @@ export default function ChatScreen({ chat, onBack }: Props) {
         renderItem={({ item }) => (
           <MessageBubble
             message={item}
-            isOwn={item.sender_id === state.user?.id}
+            isOwn={item.sender_id === currentUserId}
+            currentUserId={currentUserId}
             onReply={handleReply}
+            onReact={handleReact}
+            onEdit={handleEdit}
+            onDelete={handleDelete}
+            onPin={handlePin}
+            onForward={(msg) => setForwardTarget(msg)}
+            onThread={(msg) => setThreadParent(msg)}
+            onPollUpdated={handlePollUpdated}
+            encrypted={encrypted}
           />
         )}
         contentContainerStyle={styles.messageList}
@@ -143,6 +308,20 @@ export default function ChatScreen({ chat, onBack }: Props) {
       <MessageInput
         onSend={handleSend}
         onSendMedia={(kind) => sendMediaMessage(chat.id, kind)}
+        onSendVoiceNote={(recording) => sendVoiceNote(chat.id, recording)}
+        onCreatePoll={() => setShowPollComposer(true)}
+        onScheduleMessage={() => setShowSchedule(true)}
+        onShowScheduled={() => setShowScheduled(true)}
+        replyTo={
+          replyTo
+            ? {
+                id: replyTo.id,
+                senderName: replyTo.sender?.display_name,
+                preview: replyTo.content_text,
+              }
+            : null
+        }
+        onCancelReply={() => setReplyTo(null)}
         onTyping={(isTyping) => sendTyping(chat.id, isTyping)}
       />
 
@@ -155,6 +334,80 @@ export default function ChatScreen({ chat, onBack }: Props) {
           onClose={() => setShowSafetyNumber(false)}
         />
       )}
+
+      {showPollComposer ? (
+        <PollComposer
+          chatId={chat.id}
+          onClose={() => setShowPollComposer(false)}
+          onCreated={(message) => {
+            setShowPollComposer(false);
+            handlePollCreated(message);
+          }}
+        />
+      ) : null}
+
+      {showSchedule ? (
+        <ScheduleMessageSheet
+          chatId={chat.id}
+          chatTitle={title}
+          isE2ee={encrypted}
+          onClose={() => setShowSchedule(false)}
+          onScheduled={() => setShowSchedule(false)}
+        />
+      ) : null}
+
+      {showScheduled ? (
+        <ScheduledMessagesSheet
+          chatId={chat.id}
+          onClose={() => setShowScheduled(false)}
+        />
+      ) : null}
+
+      {forwardTarget ? (
+        <ForwardPickerModal
+          visible={!!forwardTarget}
+          message={forwardTarget}
+          sourceChat={chat}
+          chats={state.chats}
+          currentUserId={currentUserId}
+          deviceId={deviceId}
+          onClose={() => setForwardTarget(null)}
+          onForwarded={(targetChatIds, forwarded) => {
+            for (const message of forwarded) {
+              dispatch({ type: 'ADD_MESSAGE', chatId: message.chat_id, message });
+            }
+            void targetChatIds;
+            setForwardTarget(null);
+          }}
+        />
+      ) : null}
+
+      {threadParent ? (
+        <ThreadView
+          visible={!!threadParent}
+          parentMessage={threadParent}
+          chat={chat}
+          currentUserId={currentUserId}
+          deviceId={deviceId}
+          peerUserId={chat.peer_user?.id}
+          onClose={() => setThreadParent(null)}
+          onReply={handleThreadReply}
+        />
+      ) : null}
+
+      <GroupMembersSheet
+        visible={showMembers}
+        chat={chat}
+        currentUserId={currentUserId}
+        onClose={() => setShowMembers(false)}
+        onLeft={onBack}
+      />
+
+      <ChatSettingsSheet
+        visible={showSettings}
+        chat={chat}
+        onClose={() => setShowSettings(false)}
+      />
     </KeyboardAvoidingView>
   );
 }
@@ -174,6 +427,14 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: '#242F3D',
   },
+  searchHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 10,
+    paddingTop: 50,
+    paddingBottom: 8,
+    backgroundColor: '#17212B',
+  },
   backBtn: {
     paddingRight: 10,
     paddingVertical: 4,
@@ -181,6 +442,13 @@ const styles = StyleSheet.create({
   backIcon: {
     fontSize: 22,
     color: '#E8ECEF',
+  },
+  headerBtn: {
+    paddingHorizontal: 6,
+    paddingVertical: 4,
+  },
+  headerIcon: {
+    fontSize: 16,
   },
   headerInfo: {
     flex: 1,

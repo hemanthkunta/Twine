@@ -1,12 +1,42 @@
-﻿import React from 'react';
+﻿import React, { useState } from 'react';
 import { View, Text, TouchableOpacity, Image, StyleSheet } from 'react-native';
-import { Message } from '../types';
+import { Message, Poll } from '../types';
 import StatusTicks from './StatusTicks';
+import VoiceNotePlayer from './VoiceNotePlayer';
+import ReactionBar from './ReactionBar';
+import MessageActionMenu from './MessageActionMenu';
+import PollCard from './PollCard';
+import LinkPreviewCard from './LinkPreviewCard';
 
 interface Props {
   message: Message;
   isOwn: boolean;
+  /** The account that is looking at the message. */
+  currentUserId?: string;
   onReply?: (msg: Message) => void;
+  /** A reaction was added — or removed. */
+  onReact?: (msg: Message, emoji: string) => void;
+  /** The message was edited. */
+  onEdit?: (msg: Message, content: string) => void;
+  /** The message was deleted. */
+  onDelete?: (msg: Message) => void;
+  /** The message was pinned — or unpinned. */
+  onPin?: (msg: Message, isPinned: boolean) => void;
+  /** The message is to be forwarded. */
+  onForward?: (msg: Message) => void;
+  /** The side branch of the message is to be opened. */
+  onThread?: (msg: Message) => void;
+  /** A poll was voted in — the shell keeps the new counts. */
+  onPollUpdated?: (msg: Message, poll: Poll) => void;
+  /**
+   * The chat is end-to-end encrypted.
+   *
+   * The backend's edit frame carries a **plaintext** body, so editing a
+   * sealed message would hand that body to the server and destroy the
+   * ciphertext the recipient still needs. The phone refuses that, and says
+   * why in the action menu.
+   */
+  encrypted?: boolean;
 }
 
 const DEFAULT_WAVEFORM = [0.4, 0.7, 0.9, 0.5, 0.8, 0.4, 0.9, 0.6, 0.3, 0.7, 0.5, 0.8];
@@ -30,7 +60,21 @@ function formatFileSize(bytes?: number) {
   return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
 }
 
-export default function MessageBubble({ message, isOwn, onReply }: Props) {
+export default function MessageBubble({
+  message,
+  isOwn,
+  currentUserId,
+  onReply,
+  onReact,
+  onEdit,
+  onDelete,
+  onPin,
+  onForward,
+  onThread,
+  onPollUpdated,
+  encrypted,
+}: Props) {
+  const [menuOpen, setMenuOpen] = useState(false);
   const isSystem = message.type === 'SYSTEM';
   const bubbleBg = isOwn ? '#2B5278' : '#182533';
   const align = isOwn ? 'flex-end' : 'flex-start';
@@ -97,8 +141,19 @@ export default function MessageBubble({ message, isOwn, onReply }: Props) {
         );
       }
 
-      case 'AUDIO':
       case 'VOICE':
+        // A voice note is playable: the recorder captured a real file and
+        // the player fetches it when the note is tapped.
+        return (
+          <VoiceNotePlayer
+            url={message.media_url}
+            duration={meta?.duration}
+            waveform={meta?.waveform}
+            isOwn={isOwn}
+          />
+        );
+
+      case 'AUDIO':
         return (
           <View style={styles.audioRow}>
             <View style={styles.audioIcon}>
@@ -141,53 +196,103 @@ export default function MessageBubble({ message, isOwn, onReply }: Props) {
           </View>
         );
 
+      case 'POLL':
+        // A poll is interactive: the card votes through the server and
+        // hands the new counts back, so the bubble does not keep its own
+        // copy of the numbers.
+        if (!message.poll) return renderText();
+        return (
+          <View style={styles.pollWrap}>
+            <PollCard
+              poll={message.poll}
+              currentUserId={currentUserId ?? ''}
+              onPollUpdated={(poll) => onPollUpdated?.(message, poll)}
+            />
+          </View>
+        );
+
       default:
         return renderText();
     }
   };
 
   return (
-    <TouchableOpacity
-      onLongPress={() => onReply?.(message)}
-      activeOpacity={0.8}
-      style={[styles.container, { alignItems: align }]}>
-      <View style={[styles.bubble, { backgroundColor: bubbleBg }]}>
-        {/* Forwarded provenance header */}
-        {message.forwardedFrom && (
-          <View style={styles.forwardedHeader}>
-            <Text style={styles.forwardedIcon}>↪</Text>
-            <Text style={styles.forwardedText} numberOfLines={1}>
-              {message.forwardedFrom.senderName
-                ? 'Forwarded from ' + message.forwardedFrom.senderName
-                : 'Forwarded'}
-            </Text>
-          </View>
-        )}
-        {/* Reply preview */}
-        {message.reply_to_message_id && message.reply_to && (
-          <View style={styles.replyBar}>
-            <View style={styles.replyLine} />
-            <View style={styles.replyContent}>
-              <Text style={styles.replyName}>{message.reply_to.sender_name}</Text>
-              <Text style={styles.replyText} numberOfLines={1}>
-                {message.reply_to.content_text}
+    <View style={[styles.container, { alignItems: align }]}>
+      <TouchableOpacity
+        onLongPress={() => setMenuOpen(true)}
+        activeOpacity={0.8}>
+        <View style={[styles.bubble, { backgroundColor: bubbleBg }]}>
+          {/* Forwarded provenance header */}
+          {message.forwardedFrom && (
+            <View style={styles.forwardedHeader}>
+              <Text style={styles.forwardedIcon}>↪</Text>
+              <Text style={styles.forwardedText} numberOfLines={1}>
+                {message.forwardedFrom.senderName
+                  ? 'Forwarded from ' + message.forwardedFrom.senderName
+                  : 'Forwarded'}
               </Text>
             </View>
+          )}
+          {/* Reply preview */}
+          {message.reply_to_message_id && message.reply_to && (
+            <View style={styles.replyBar}>
+              <View style={styles.replyLine} />
+              <View style={styles.replyContent}>
+                <Text style={styles.replyName}>{message.reply_to.sender_name}</Text>
+                <Text style={styles.replyText} numberOfLines={1}>
+                  {message.reply_to.content_text}
+                </Text>
+              </View>
+            </View>
+          )}
+          {/* Media content */}
+          {renderContent()}
+          {/* The link preview — only what the server found, never invented */}
+          {message.linkPreview?.url ? (
+            <View style={styles.linkPreviewWrap}>
+              <LinkPreviewCard
+                url={message.linkPreview.url}
+                preview={message.linkPreview}
+              />
+            </View>
+          ) : null}
+          {/* Edited indicator */}
+          {message.is_edited && (
+            <Text style={styles.edited}>edited</Text>
+          )}
+          {/* Meta row: time + status ticks */}
+          <View style={styles.meta}>
+            <Text style={styles.time}>{formatTime(message.created_at)}</Text>
+            {isOwn && message.status && <StatusTicks status={message.status} size={11} />}
           </View>
-        )}
-        {/* Media content */}
-        {renderContent()}
-        {/* Edited indicator */}
-        {message.is_edited && (
-          <Text style={styles.edited}>edited</Text>
-        )}
-        {/* Meta row: time + status ticks */}
-        <View style={styles.meta}>
-          <Text style={styles.time}>{formatTime(message.created_at)}</Text>
-          {isOwn && message.status && <StatusTicks status={message.status} size={11} />}
         </View>
-      </View>
-    </TouchableOpacity>
+      </TouchableOpacity>
+
+      {/* The reactions under the bubble. The set belongs to the server —
+          a tap sends the frame and the broadcast brings the answer. */}
+      {!message.is_deleted ? (
+        <ReactionBar
+          reactions={message.reactions}
+          currentUserId={currentUserId ?? ''}
+          onToggle={(emoji) => onReact?.(message, emoji)}
+        />
+      ) : null}
+
+      <MessageActionMenu
+        visible={menuOpen}
+        message={message}
+        currentUserId={currentUserId ?? ''}
+        allowEdit={!encrypted}
+        onClose={() => setMenuOpen(false)}
+        onReact={(emoji) => onReact?.(message, emoji)}
+        onEdit={(content) => onEdit?.(message, content)}
+        onDelete={() => onDelete?.(message)}
+        onPin={(isPinned) => onPin?.(message, isPinned)}
+        onReply={onReply ? () => onReply(message) : undefined}
+        onForward={onForward ? () => onForward(message) : undefined}
+        onThread={onThread ? () => onThread(message) : undefined}
+      />
+    </View>
   );
 }
 
@@ -195,6 +300,12 @@ const styles = StyleSheet.create({
   container: {
     marginVertical: 2,
     marginHorizontal: 8,
+  },
+  pollWrap: {
+    minWidth: 220,
+  },
+  linkPreviewWrap: {
+    marginTop: 6,
   },
   bubble: {
     maxWidth: '78%',
