@@ -96,15 +96,36 @@ This file provides guidance to agents working with this Telegram-style real-time
 
 ## Known Issues
 
-- **Phases 1–2 are incomplete** (audited 2026-11-02). See TODO.md CORE-01 through CORE-10 and the current audit at the top of QA_REPORT.md; older completion claims are superseded.
-- Push delivery is a stub: fake client subscriptions, no provider dispatch, and no production offline-send integration (CORE-01).
-- Channel subscribers can post through forwarding; reproduced over HTTP (CORE-02).
-- Encrypted forwarding copies ciphertext without destination re-encryption; server FTS cannot search blank encrypted `content_text` (CORE-03/04).
-- `/uploads` is authenticated: ordinary in-chat media access passed live tests. Avatar retrieval returns 404 after successful upload/save; forwarded-media authorization checks only one referencing chat (CORE-05/06).
-- Inactive-chat receipt updates are ignored; group typing is not tracked per user and lacks receiver expiry (CORE-07/08).
-- Phone OTP backend/UI and Twilio/Vonage/webhook adapters exist. Real provider delivery remains unverified; OTP regression uses the test provider (CORE-09). **2FA (TOTP + backup codes) is implemented and verified — `npm --prefix backend run test:2fa` passes 31/31.**
-- E2EE integration is ongoing; encrypted browser interoperability and browser acceptance remain unverified in this audit (CORE-10).
-- Groups/channels admin incomplete
+> **This section used to be a stale copy of the 2026-11-02 audit.** It listed CORE-01 through CORE-10 as
+> open; they were all **fixed on 2026-11-10** and `TODO.md` carries the evidence. The bullets below are the
+> verified state as of 2026-11-29. Plan item P0.6.
+
+**CORE-01 … CORE-10 are fixed.** Verified in the code, not assumed:
+`ChatService.isAllowedToSend` guards message creation, forwarding, poll creation and the WebSocket send
+handler; `forwardMessage` demands *fresh per-destination* ciphertext and rejects a copied one;
+`searchMessages` excludes ciphertext rows; `serveMediaFile` authorises via upload ownership **plus**
+shared-chat membership and checks every eligible reference; push uses the real VAPID Web Push path.
+`npm --prefix backend run test:core` = 28 checks, `test:forward` = 12/12, `test:2fa` = 31/31.
+
+What is actually open:
+
+- **Real provider delivery is operational, not code.** Push reaches a real FCM/APNs endpoint only with
+  production credentials and a signed provider key; SMS reaches a handset only with live Twilio/Vonage
+  credentials. The code paths are real and exercised against a webhook/test provider.
+- **Server-side search cannot see encrypted text.** By design (CORE-04): the server stores ciphertext, so
+  FTS5 matches plaintext chats only. The UI says so. Client-side search over decrypted bodies is a future
+  enhancement, not a defect.
+- **The mobile client lags the browser.** Feature parity is being closed under `docs/APP_GAP_PLAN.md`
+  (Phase 3 security, Phase 5 parity). The mobile has no 2FA UI, no device/session management, no block,
+  no profile editing — the backend supports all of them.
+- **Calls need a custom dev build.** `react-native-webrtc` cannot run in Expo Go, so the phone shows an
+  honest "not available in Expo Go" state rather than a fake call screen.
+- **Groups/channels admin is incomplete** (member management, moderation). The backend's broadcast-only
+  posting policy *is* enforced.
+- **Media lives on local disk.** Uploads are authenticated and authorised, but there is no S3/CDN yet.
+- **E2EE group sender-key wraps are unsigned.** A malicious server can substitute a wrap under another
+  member's `sender_id` — see the banner in `senderKey.service.ts`. This is the one open cryptographic
+  weakness, and it is a property of the current protocol design, not a regression.
 
 ### Latest verification (2026-11-24)
 
