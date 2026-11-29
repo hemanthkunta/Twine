@@ -1,0 +1,180 @@
+# App gap plan — everything that is still missing
+
+**Status:** planned, not started. **Written:** 2026-11-29. **Scope approved:** everything (Phases 0–6).
+**Basis:** the backend's 82-route table vs the browser's REST surface vs the mobile's 27 endpoints, plus a
+component-by-component capability audit of both clients.
+
+This file is the working plan. Every item has an ID (`P0.3`, `P2.4`, `P5.7` …) so progress can be ticked off
+and referenced from commits, `TODO.md`, `QA_REPORT.md` and `TEST_RESULTS.md`.
+
+---
+
+## 0. Baseline as measured on 2026-11-29 (nothing changed in the tree)
+
+| Gate | Result |
+|---|---|
+| Backend `npm --prefix backend run test` | ✅ **78 checks** (schema 6 + security 11 + comprehensive 30 + 2FA 31) — but this runs only **4 of the 10** suites |
+| Backend, all ten suites | ✅ **185 checks** — default 78 + otp 24 + forward 12 + e2ee 8 + phase1 30 + sync 5 + **core 28** |
+| Mobile `npm --prefix mobile run test` | ✅ **102/102**, 16 suites |
+| Client `npm --prefix client run test:ci` | ❌ **red at baseline** — 2 of 3 vitest files fail at import |
+| Playwright agents | 67/67 as of 2026-11-26; to be re-run as the gate for every client edit |
+
+**The client failure is environmental and pre-existing**, not a product defect: Node ≥22 ships an experimental
+`localStorage` global (`ExperimentalWarning: localStorage is not available because --localstorage-file was not
+provided`) that shadows jsdom's, so `client/src/services/api.ts:74` (`localStorage.getItem` in a static
+initialiser) throws while the module is being imported. Fix = **P0.3**.
+
+---
+
+## 1. Corrections to the first audit (verified against the code, not assumed)
+
+| First audit claimed | Verified truth |
+|---|---|
+| `ApiService.getPublicKey()` → `GET /keys/:userId` is a "consuming prekey endpoint" trap | **Wrong — do not change it.** It is the *account-scoped P-256 identity* read that seals group sender keys (`GroupE2EEService.identityKeyOf` / `IdentityService.identityKeyOf`); both clients publish that key via `POST /keys/publish` (`E2EEService.ensureIdentityPublished`). The endpoint that spends a one-time prekey is `GET /keys/bundle/:userId`, not `/keys/:userId`. |
+| The six REST methods + `queryAICopilot` are dead | **Confirmed dead.** A repo-wide ripgrep finds zero call sites. The browser drives edits/deletes/reactions/pins over WS (`client/src/App.tsx` L778-817 → `chat:edit_message` / `chat:delete_message` / `chat:react` / `chat:pin_message`). |
+| `client/src/components/CallModal.tsx` is a dead fake | **Confirmed.** The live call UI is `WebRTCManager.tsx` (same `data-testid="call-modal"`, which the Playwright webrtc suite uses). |
+| The fabricated channel stats are a client-side problem | **Half wrong — the backend invents them too.** `backend/src/services/analytics.service.ts` hardcodes `subscriberCount: 2450`, `viewsLast24h: 1840`, `engagementRate: '8.4%'`, a sin-wave `viewsByHour`, and `views_count \|\| 42 / \|\| 120` fallbacks. The client's `'2,450' / '14.2k' / '8.4%'` are only the visible symptom. |
+| The mobile app fabricates data | **Wrong.** The mobile has no fabricated UI; every mock under `mobile/` is test scaffolding. The honesty work is browser + backend only. |
+| CORE-01…CORE-10 are open (as `AGENTS.md` "Known Issues" says) | **Wrong — they are fixed (2026-11-10).** Verified in code: `ChatService.isAllowedToSend` guards `createMessage` (L105), `forwardMessage` (L498), `createPoll` (L727) and the WS send handler (L62); `forwardMessage` demands *fresh per-destination* ciphertext (L503/L505/L517); `searchMessages` excludes ciphertext rows (L567); `serveMediaFile` authorises via upload ownership + shared-chat membership; push uses the real `web-push`/VAPID path (`push.service.ts` L142-173). `AGENTS.md`'s "Known Issues" is a **stale copy of the 2026-11-02 audit** and must be corrected (**P0.6**). |
+
+**What is genuinely still open** is therefore not the CORE list but: the real provider delivery of push/SMS
+(production credentials — operational, not code), the mobile feature parity, the browser's simulated features,
+and the fabricated analytics.
+
+---
+
+## Phase 0 — Foundations
+
+| ID | Item | Detail | Gate |
+|---|---|---|---|
+| P0.1 | Restart the three dev servers | backend `4000`, client `3000`, Metro `8081`; re-create `adb reverse tcp:4000` / `tcp:8081` if the phone is used | — |
+| P0.2 | Re-run the Playwright agent suite | prove the browser baseline (67/67) *before* touching `client/` | 67/67 |
+| P0.3 | **Repair the client vitest harness** | `client/tests/setup.ts`: pin `globalThis.localStorage` to jsdom's `window.localStorage` (Node ≥22's experimental global shadows it). No product code touched | client `test:ci` → 3/3 files green |
+| P0.4 | **Capability matrix** (one-off) | every one of the browser's 38 components → the backend route / WS frame it depends on → `real / simulated / dead`. Not yet audited: `StoriesBar`, `FederationBridgeModal`, `LoRaBridgeModal`, `AIAssistantBar`, `CallSummaryModal`, `LiveWallpaper`, `SettingsModal`, `TwoFactorModal` | matrix written into this file |
+| P0.5 | **Dead-endpoint guard** | a test that extracts every URL literal from `client/src/services/api.ts` + `mobile/src/services/api.ts` and asserts it exists in the backend's route table (or is explicitly declared a WS frame) | test is red against today's dead code, green after P1 |
+| P0.6 | **Correct `AGENTS.md`'s stale Known Issues** | the section reproduces the 2026-11-02 audit and contradicts `TODO.md` (which marks CORE-01…CORE-10 fixed with evidence). Replace it with the verified state | docs |
+
+**Commit:** `chore(test): repair the client vitest harness and add a dead-endpoint guard`
+
+---
+
+## Phase 1 — Delete the dead code *(client only, zero behaviour change)*
+
+| ID | Item | Detail |
+|---|---|---|
+| P1.1 | Remove six dead REST methods | `client/src/services/api.ts` L805-845 → `editMessage`, `deleteMessage`, `pinMessage`, `unpinMessage`, `addReaction`, `removeReaction`. Live path = WS frames (`client/src/App.tsx` L778-817) |
+| P1.2 | Remove the dead copilot method | `client/src/services/api.ts` L916-921 → `queryAICopilot` posts to `/ai/copilot`, which does not exist. The live copilot is the `@ai` mention → `backend/src/ws/handlers/messageHandler.ts` L144-185 |
+| P1.3 | Delete the dead call modal | `client/src/components/CallModal.tsx` (simulated connection after 1.5 s). The live UI is `WebRTCManager.tsx` |
+| P1.4 | **Keep** `ApiService.getPublicKey` | it is the account-scoped P-256 identity read that seals group sender keys (see §1) |
+
+**Gate:** client typecheck + vitest 3/3 + **Playwright 67/67**. No test assertion is touched.
+**Commit:** `chore(client): remove the dead REST/AI methods and the unused call modal`
+
+---
+
+## Phase 2 — Truthfulness *(the app must stop showing invented data)*
+
+| ID | Item | Detail |
+|---|---|---|
+| P2.1 | **Backend** analytics are real | `backend/src/services/analytics.service.ts`: `subscriberCount` from `chat_members`; views from real `views_count` (drop `\|\| 42`, `\|\| 120`); `viewsByHour` from real timestamps (drop the sin-wave); `engagementRate` from real reactions/views; `viewsLast24h` from real rows; unknown → `null` |
+| P2.2 | No invented fallbacks in the UI | `client/src/components/ChannelAdminDashboardModal.tsx` L64-94 → drop `'2,450' / '14.2k' / '8.4%'`, render `—` for `null` |
+| P2.3 | No fake device linking | `client/src/components/MultiDeviceLinkModal.tsx` L17-23 + L114 → remove "Simulate Secondary Device Scan"; show the real flow (the second device signs in and gets its own `install_id`) + the real pairing payload |
+| P2.4 | No fake QR scanner | `client/src/components/HistoryTransferModal.tsx` L269-271 → replace the `prompt()` "QR scan" with an explicit *paste-the-pairing-payload* field (the encoder is already covered by `client/tests/historyTransferQr.test.tsx`); no camera dependency, no fake scanner |
+| P2.5 | No fake moderation log | `client/src/components/AIModerationModal.tsx` L15 → `mockAuditLogs` replaced by real `/ai/moderate` data or an empty state |
+| P2.6 | The mesh/LoRa demo is labelled or removed | `client/src/services/mesh.ts`: stop injecting a fake nearby peer (`scanBluetoothLE` L120), stop faking LoRa pairing (`connectLoRaSerial` L155), stop implying a working relay (`relayPacket` L235 is a `console.log`); `MeshRadarModal` must say "experimental demo — no radio transport" or sit behind a dev flag |
+| P2.7 | The installer is named honestly | `client/src/components/AuthModal.tsx` L454 + `androidInstaller.service.ts` → "v3.0 APK" → "Install app" (it is a PWA install prompt); same for the "Offline Bluetooth mesh & push calls" CTA |
+| P2.8 | Everything the P0.4 matrix marks `simulated` | made real, labelled experimental, or removed. Includes `FederationBridgeModal` (`GET /federation/status` must tell the truth), `LoRaBridgeModal`, `StoriesBar` (**no story route exists in the backend at all**), `CallSummaryModal` (`/ai/call-summary`) |
+| P2.9 | Push is honest | the backend dispatch is real but provider delivery needs production credentials; no UI may claim "push enabled" beyond what the backend can do |
+
+**Gate:** Phase 1 gate + backend 185/185.
+**Commit:** `fix(app): stop presenting simulated and invented data as real`
+
+---
+
+## Phase 3 — Mobile security *(mobile + backend; browser untouched)*
+
+| ID | Item | Detail |
+|---|---|---|
+| P3.1 | **2FA** | mobile API client: `GET /auth/2fa/status`, `POST /auth/2fa/enable`, `POST /auth/2fa/verify`, `POST /auth/2fa/disable`, `POST /auth/2fa/backup-codes`; Settings UI: status badge → enrol (TOTP secret + QR + backup codes, shown once) → disable. The backend is done (31/31); this is UI, not crypto |
+| P3.2 | **Devices** | `GET /devices` + `DELETE /devices/:deviceId`; Settings lists "this device" + the others; revoke others; self-revoke blocked with a clear message (and the own-device 403 path handled) |
+| P3.3 | **Sessions** | `GET /users/sessions` + `POST /users/sessions/:id/revoke`; show active sessions, revoke remotely |
+| P3.4 | **Block / unblock** (security, not "feature") | `POST /users/:id/block|unblock`, `GET /users/blocked`; hide the chat and refuse sends |
+| P3.5 | **Profile** | `GET /auth/me` + `PUT /users/profile` + avatar upload |
+| P3.6 | Tests | one mobile check per API call and per UI action |
+
+**Gate:** mobile suite grows, `tsc --noEmit`, backend 185/185.
+**Commit:** `feat(mobile): 2FA, device and session management, and blocking`
+
+---
+
+## Phase 4 — Mobile E2EE gating parity
+
+| ID | Item | Detail |
+|---|---|---|
+| P4.1 | Same sealability rule as the browser | the mobile gates the send path on `chat.is_e2ee`; the browser on `E2EEService.isSealable()`. Port `isSealable()` to the mobile and use it in the send path. Affects only the seeded non-E2EE chat `chat_alice_bob_101`. Browser is read-only |
+
+**Gate:** mobile suite (new predicate check) + typecheck.
+**Commit:** `fix(mobile): gate the send path on the same sealability rule as the browser`
+
+---
+
+## Phase 5 — Mobile feature parity *(one commit per sub-tranche, in this order)*
+
+The backend capabilities all exist. What the mobile must do is **use** them — and honour the contracts the
+already-fixed CORE items impose (forwarding re-seals per destination; search is plaintext-only).
+
+| ID | Feature | Backend | Contract / caveat |
+|---|---|---|---|
+| P5.1 | **Search** | `GET /messages/search` | plaintext-only by design (`searchMessages` excludes ciphertext rows) → the UI must state the limit |
+| P5.2 | **Forward** | `POST /messages/forward` | the **client** decrypts locally and seals separately per destination; the server rejects a missing or reused payload (`message.service.ts` L503/L505/L517). `forwardedFrom` is already in the mobile types |
+| P5.3 | **Polls** | `POST /polls/create`, `POST /polls/vote` | the `Poll` type is already declared and never rendered |
+| P5.4 | **Threads** | `GET /threads/:parentMessageId` | reply UI + count badge |
+| P5.5 | **Scheduled messages** | `POST /chats/:id/schedule`, `GET /chats/:id/scheduled`, `DELETE /scheduled-messages/:id` | the server sweep already dispatches them |
+| P5.6 | **Disappearing timer** | `PUT /chats/:id/disappearing` | also honour `expires_at` in the mobile list |
+| P5.7 | **Clear history** | `POST /chats/:id/clear` | |
+| P5.8 | **Mute** | `POST /chats/:id/mute|unmute` | |
+| P5.9 | **Link previews** | `POST /links/preview` | the browser has `LinkPreview.tsx` |
+| P5.10 | **Voice notes** | `POST /media/upload` (+ `POST /ai/transcribe-voice` only if a provider is configured) | recorder + playback; the browser has `VoiceRecorder.tsx` |
+| P5.11 | **Reactions / edit / delete / pin** | WS `chat:react` / `chat:edit_message` / `chat:delete_message` / `chat:pin_message` | the mobile can only *send* today; it must also **render** reactions and pinned state (`Reaction`, `pinned_message` are already in the mobile types) |
+| P5.12 | **Push** | `GET /push/config`, `POST /push/subscribe`, `DELETE /push/subscribe` | the backend dispatch is real (VAPID Web Push) but provider delivery needs production credentials; the client half is what the mobile can ship |
+| P5.13 | **Group / channel admin** | group routes | known-incomplete; its own tranche |
+| P5.14 | **Calls** | WS call frames + `/turn-credentials` | **blocked in Expo Go** — `react-native-webrtc` needs a custom dev build. Deliver an honest "not available in Expo Go" state now; real calls require the dev-build track |
+| P5.15 | **Group creation / members** | `POST /groups/create`, `GET /chats/:id/members` | the mobile `NewChatModal` covers direct chats only |
+
+Each sub-tranche = mobile API client + `AppContext` action + UI + a service-level test (FakeServer) + a UI test
+where it earns one.
+
+---
+
+## Phase 6 — Verification, bookkeeping, docs
+
+| ID | Item | Detail |
+|---|---|---|
+| P6.1 | One command runs everything | `npm --prefix backend run test` currently runs **78 of the 185** checks. Add `test:core` (28) and the other suites to the default script, and document the real total |
+| P6.2 | Full gates | backend 185/185, mobile 102+, client typecheck + vitest 3/3, **Playwright 67/67**, `tsc --noEmit` for mobile + client |
+| P6.3 | On-device re-verification | vivo I2202, Expo Go SDK 57: every new mobile feature that works in Expo Go (2FA, devices, sessions, search, forward, polls, threads, scheduled, disappearing, clear, mute, block, link preview, voice note, reactions render). Calls and background push are excluded (no native module) and documented as such |
+| P6.4 | Docs | `QA_REPORT.md` (audit→fix mapping, the corrections, the new totals), `TEST_RESULTS.md`, `AGENTS.md` (incl. P0.6), `mobile/AGENTS.md`, `README.md`, `TODO.md` (CORE status + this plan's progress) |
+| P6.5 | Commits | one per phase / sub-tranche; the message is written to a temp file and applied with `git commit -F <file>`; docs last |
+
+---
+
+## Risk register
+
+- **Browser freeze** — Phases 1, 2 and the shared backend paths touch code the 67/67 Playwright suite depends on.
+  The suite is the gate; no assertion is ever weakened, and browser *behaviour* stays identical (only dead code,
+  labels, fallbacks and backend analytics change).
+- **P5.2 (forwarding)** is the riskiest mobile change: the per-destination re-seal is a client-side E2EE
+  obligation. It ships with its own check and a Playwright re-run.
+- **P5.14 (calls)** cannot be finished in Expo Go — it will be delivered as an honest capability gap plus a
+  dev-build task, never a fake screen.
+- **P5.1/P5.3…P5.11** each add mobile UI surface; the 102-check mobile suite must stay green and grow, never shrink.
+- **Ordering is strict:** P0.3 → P1 → P2 → P5.1 → P5.2 → the rest of P5 → P3 → P4 → P6.
+  Phases 3 and 4 are independent of Phase 5 and can be swapped in earlier if the security value is wanted first.
+
+---
+
+## Progress log
+
+| Date | Item | Result | Commit |
+|---|---|---|---|
+| 2026-11-29 | Plan written; baseline measured; audit corrected | backend 185/185 across 10 suites, mobile 102/102, client harness red (P0.3), Playwright pending (P0.2) | — |

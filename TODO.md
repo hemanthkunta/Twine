@@ -3,6 +3,11 @@
 Based on analysis against `telegram-like-app-blueprint.md` and QA_REPORT verification.  
 Use this checklist to track implementation progress.
 
+## App gap plan — 2026-11-29
+
+- **The remaining work is planned, itemised and tick-able in [`docs/APP_GAP_PLAN.md`](docs/APP_GAP_PLAN.md)** (Phases 0–6: foundations, dead code, truthfulness, mobile security, E2EE gating parity, mobile feature parity, verification/docs). Baseline measured the same day: backend **185 checks across 10 suites** (the default `npm test` runs only **78** of them), mobile **102/102**, client vitest **red at baseline** for an environmental reason (Node ≥22's experimental `localStorage` shadows jsdom's), Playwright **67/67** as of 2026-11-26.
+- **Correction to this file:** CORE-01…CORE-10 are **fixed** (2026-11-10) and were verified in code during that audit (`isAllowedToSend` guards create/forward/poll/WS-send; `forwardMessage` demands fresh per-destination ciphertext; `searchMessages` excludes ciphertext rows; `serveMediaFile` authorises via upload ownership + shared-chat membership; push uses the real VAPID Web Push path). The "Known Issues" section of `AGENTS.md` is a **stale copy of the 2026-11-02 audit** and is being corrected (plan item P0.6). What is still open is the mobile feature parity, the browser's simulated features, the fabricated channel analytics, and real push/SMS provider delivery (production credentials — operational, not code).
+
 ## Documentation sync — 2026-11-18
 
 - **2FA is implemented and verified**: TOTP enrollment, login challenge, five-attempt lockout, single-use backup codes, and disable flow. Backend routes in `backend/src/http/routes.ts` (`/auth/2fa/*`), UI in `client/src/components/TwoFactorModal.tsx`, suite `npm --prefix backend run test:2fa` (**31/31**).
