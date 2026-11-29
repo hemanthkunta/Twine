@@ -517,7 +517,15 @@ async function runTests() {
 
         // Test 5: Call Summary & Topic Suggestions
         const callSummary = AIService.generateCallSummary(150, 'Alice Walker');
-        assert(callSummary.keyDecisions.length > 0, 'Generated call decisions');
+        // Calls are not recorded, so the summary may only state the call
+        // metadata. It must not invent decisions or action items.
+        assert(
+            callSummary.durationFormatted === '2m 30s' &&
+                callSummary.summary.includes('Alice Walker') &&
+                callSummary.keyDecisions.length === 0 &&
+                callSummary.actionItems.length === 0,
+            'Call summary states the call metadata and invents nothing'
+        );
         const topics = AIService.suggestGroupTopics('Engineering Core', testMessages);
         assert(topics.suggestedTopics.length > 0, 'Suggested topic hashtags');
         results.push({
@@ -595,10 +603,19 @@ async function runTests() {
         });
 
         const fed = FederationBridgeService.getBridgeStatus();
+        // The bridge has no homeserver configured, so the status must say so.
+        // The old expectation ("enabled: true") pinned a claim the server could
+        // not back up.
         assert(
-            fed.enabled === true && fed.federationConnected === true,
-            'Matrix/XMPP Federation status query'
+            fed.enabled === false && fed.federationConnected === false,
+            'Matrix/XMPP Federation status reports the missing bridge'
         );
+        assert(
+            fed.syncedEventsCount === 0 && fed.homeserver === null,
+            'Federation status carries no fabricated endpoint or event count'
+        );
+        const relay = FederationBridgeService.relayToMatrix('general', 'Alice', 'hello');
+        assert(relay.success === false, 'Federation relay refuses without a homeserver');
         results.push({
             module: 'B8:Federation',
             testName: 'Matrix & XMPP Federation Bridge status',

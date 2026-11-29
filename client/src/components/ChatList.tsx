@@ -3,8 +3,6 @@ import { Search, Plus, Shield, LogOut, Users, Radio, Settings, Bot, Sparkles, Do
 import { Chat, User } from '../types/index';
 import { UserAvatar } from './UserAvatar';
 import { StatusTicks } from './StatusTicks';
-import { StoriesBar } from './StoriesBar';
-import { AndroidInstallerService } from '../services/androidInstaller.service';
 
 interface ChatListProps {
   currentUser: User;
@@ -166,9 +164,6 @@ export const ChatList: React.FC<ChatListProps> = ({
           ))}
         </div>
       </div>
-
-      {/* Telegram & Instagram Grade Stories Carousel */}
-      <StoriesBar currentUser={currentUser} />
 
       {/* Chat List Feed */}
       <div className="flex-1 overflow-y-auto min-h-0 divide-y divide-[rgba(255,255,255,0.02)] scrollbar-thin">

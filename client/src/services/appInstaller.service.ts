@@ -1,6 +1,12 @@
-// Android PWA Installation Service for Twine
+// Installing Twine on the device.
+//
+// What the browser actually offers here is a *web app* install: the
+// `beforeinstallprompt` event gives the page a prompt that adds the site to
+// the home screen and runs it as a standalone app. There is no APK download
+// and no native Android bundle behind this button — the service is named
+// after what it does, not after a package format it does not deliver.
 
-export class AndroidInstallerService {
+export class AppInstallerService {
   private static deferredPrompt: any = null;
   private static isInstalled = false;
 
@@ -8,16 +14,17 @@ export class AndroidInstallerService {
     window.addEventListener('beforeinstallprompt', (e: any) => {
       e.preventDefault();
       this.deferredPrompt = e;
-      console.log('📲 PWA Installation prompt ready.');
+      console.log('📲 App install prompt ready.');
     });
 
     window.addEventListener('appinstalled', () => {
       this.isInstalled = true;
       this.deferredPrompt = null;
-      console.log('🎉 Twine Web App installed on device!');
+      console.log('🎉 Twine installed on this device.');
     });
   }
 
+  /** Whether the browser has offered an install prompt we can still show. */
   static canInstall(): boolean {
     return !!this.deferredPrompt || !this.isInstalled;
   }
@@ -29,7 +36,7 @@ export class AndroidInstallerService {
       this.deferredPrompt = null;
       return outcome === 'accepted';
     } else {
-      console.log('ℹ️ PWA install prompt is not available or already installed.');
+      console.log('ℹ️ The install prompt is not available or the app is already installed.');
       return false;
     }
   }
@@ -44,4 +51,4 @@ export class AndroidInstallerService {
   }
 }
 
-AndroidInstallerService.init();
+AppInstallerService.init();

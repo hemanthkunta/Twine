@@ -1,10 +1,32 @@
-import { MeshPacket, MeshPeer, Message, LoRaDeviceConfig } from '../types/index';
+import { MeshPacket, MeshPeer, LoRaDeviceConfig } from '../types/index';
 import { offlineStorage } from './storage';
 import { CryptoService } from './crypto';
 import { wsClient } from './ws';
 
 type MeshPacketListener = (packet: MeshPacket) => void;
 type PeerUpdateListener = (peers: MeshPeer[]) => void;
+
+/**
+ * Whether a packet can actually reach another device.
+ *
+ * Twine has no BLE packet channel and no Meshtastic serial protocol. The
+ * browser APIs the service calls (Web Bluetooth, Web Serial) are real, and
+ * what they can prove is reported as-is — but a packet is never presented as
+ * having been relayed, and no peer is ever invented.
+ */
+export const MESH_TRANSPORT_AVAILABLE = false;
+
+/** What a Bluetooth LE scan really established. */
+export type MeshScanOutcome =
+    | { status: 'unsupported'; reason: string }
+    | { status: 'cancelled'; reason: string }
+    | { status: 'no-transport'; deviceName: string };
+
+/** What a serial pairing really established. */
+export type LoRaConnectOutcome =
+    | { status: 'unsupported'; reason: string }
+    | { status: 'cancelled'; reason: string }
+    | { status: 'port-open'; portName: string };
 
 class MeshTransportService {
   private peers: Map<string, MeshPeer> = new Map();
@@ -19,48 +41,6 @@ class MeshTransportService {
     txPower: 22,
     isConnected: false,
   };
-
-  constructor() {
-    this.initDefaultPeers();
-  }
-
-  private initDefaultPeers() {
-    // Initial known local radio/BLE mesh peers in range
-    const demoPeers: MeshPeer[] = [
-      {
-        id: 'peer_node_relay_alpha',
-        name: 'Relay Node Alpha (Rooftop LoRa)',
-        pubkey: '04c8f93...alpha_ecdh',
-        rssi: -62,
-        hops: 1,
-        last_seen: Date.now(),
-        transport: 'LORA_RADIO',
-        is_connected: true,
-      },
-      {
-        id: 'peer_ble_diana',
-        name: "Diana's Pixel 8 (Direct BLE)",
-        pubkey: '0499a21...diana_ecdh',
-        rssi: -74,
-        hops: 1,
-        last_seen: Date.now() - 15000,
-        transport: 'BLE',
-        is_connected: true,
-      },
-      {
-        id: 'peer_mesh_node_echo',
-        name: 'Echo Station (2-Hop Relay)',
-        pubkey: '0411b55...echo_ecdh',
-        rssi: -88,
-        hops: 2,
-        last_seen: Date.now() - 45000,
-        transport: 'WEBRTC_LOCAL',
-        is_connected: true,
-      },
-    ];
-
-    demoPeers.forEach((p) => this.peers.set(p.id, p));
-  }
 
   // Get currently active connected peers
   getPeers(): MeshPeer[] {
@@ -89,77 +69,78 @@ class MeshTransportService {
   }
 
   // --- Web Bluetooth LE Scanning ---
-  async scanBluetoothLE(): Promise<boolean> {
+  /**
+   * Ask the browser for a Bluetooth LE device.
+   *
+   * The browser can show its device picker, and the user can pick a device.
+   * What that proves is *not* that the device is a mesh peer: Twine has no
+   * BLE packet channel, so there is no way to exchange a message with it.
+   * The outcome says exactly what happened and no peer is invented.
+   */
+  async scanBluetoothLE(): Promise<MeshScanOutcome> {
     this.isScanning = true;
     try {
-      if ('bluetooth' in navigator) {
-        const device = await (navigator as any).bluetooth.requestDevice({
-          filters: [{ namePrefix: 'Aerogram' }, { services: ['battery_service', 0x180D] }],
-          optionalServices: [0x180D],
-        });
-
-        const newPeer: MeshPeer = {
-          id: device.id || `ble_${Date.now()}`,
-          name: device.name || 'Aerogram BLE Node',
-          pubkey: `04_${device.id}_ecdh`,
-          rssi: -58,
-          hops: 1,
-          last_seen: Date.now(),
-          transport: 'BLE',
-          is_connected: true,
+      if (!('bluetooth' in navigator)) {
+        this.isScanning = false;
+        return {
+          status: 'unsupported',
+          reason: 'This browser does not offer the Web Bluetooth API.',
         };
-
-        this.peers.set(newPeer.id, newPeer);
-        this.notifyPeers();
-        return true;
       }
-    } catch (e) {
-      console.warn('Web Bluetooth scanning completed or simulated fallback:', e);
-    }
 
-    // Add simulated nearby peer on trigger
-    const simPeer: MeshPeer = {
-      id: `ble_peer_${Date.now().toString().slice(-4)}`,
-      name: `Aerogram Mesh Node #${Math.floor(Math.random() * 900 + 100)}`,
-      pubkey: `04_${Math.random().toString(36).slice(2)}_ecdh`,
-      rssi: -55 - Math.floor(Math.random() * 25),
-      hops: 1,
-      last_seen: Date.now(),
-      transport: 'BLE',
-      is_connected: true,
-    };
-    this.peers.set(simPeer.id, simPeer);
-    this.notifyPeers();
-    this.isScanning = false;
-    return true;
+      const device = await (navigator as any).bluetooth.requestDevice({
+        filters: [{ namePrefix: 'Aerogram' }, { services: ['battery_service', 0x180D] }],
+        optionalServices: [0x180D],
+      });
+
+      this.isScanning = false;
+      return {
+        status: 'no-transport',
+        deviceName: device.name || 'Unnamed Bluetooth device',
+      };
+    } catch (e) {
+      this.isScanning = false;
+      return {
+        status: 'cancelled',
+        reason:
+          e instanceof Error ? e.message : 'The device picker was dismissed.',
+      };
+    }
   }
 
   // --- LoRa Web Serial Bridge Connector ---
-  async connectLoRaSerial(): Promise<boolean> {
+  /**
+   * Open a serial port for a LoRa board.
+   *
+   * Web Serial can open a real port, and the port stays open — that part is
+   * true. What is *not* true is that Twine speaks the Meshtastic packet
+   * protocol over it, so no message is ever exchanged through the port.
+   */
+  async connectLoRaSerial(): Promise<LoRaConnectOutcome> {
     try {
-      if ('serial' in navigator) {
-        const port = await (navigator as any).serial.requestPort();
-        await port.open({ baudRate: this.loraConfig.baudRate });
-        this.loraConfig = {
-          ...this.loraConfig,
-          portName: 'COM_PORT_MESHTASTIC_LORA',
-          isConnected: true,
+      if (!('serial' in navigator)) {
+        return {
+          status: 'unsupported',
+          reason: 'This browser does not offer the Web Serial API.',
         };
-        this.notifyPeers();
-        return true;
       }
-    } catch (e) {
-      console.warn('Web Serial pairing simulated fallback:', e);
-    }
 
-    // Simulated active radio pairing
-    this.loraConfig = {
-      ...this.loraConfig,
-      portName: 'Meshtastic T-Beam (SX1262 915MHz)',
-      isConnected: true,
-    };
-    this.notifyPeers();
-    return true;
+      const port = await (navigator as any).serial.requestPort();
+      await port.open({ baudRate: this.loraConfig.baudRate });
+      this.loraConfig = {
+        ...this.loraConfig,
+        portName: 'Serial port',
+        isConnected: true,
+      };
+      this.notifyPeers();
+      return { status: 'port-open', portName: 'Serial port' };
+    } catch (e) {
+      return {
+        status: 'cancelled',
+        reason:
+          e instanceof Error ? e.message : 'The port picker was dismissed.',
+      };
+    }
   }
 
   disconnectLoRa() {
@@ -232,9 +213,16 @@ class MeshTransportService {
     return true;
   }
 
+  /**
+   * Hand a packet to the radio.
+   *
+   * There is no radio transport, so the packet stays on this device. The
+   * log says so rather than pretending a neighbour received it.
+   */
   private relayPacket(packet: MeshPacket) {
-    // Forward over BLE GATT / LoRa UART to all active radio peers
-    console.log(`[Mesh Relay] Broadcasting packet ${packet.packet_id} (Hop: ${packet.hop_count}/${packet.max_hops}) to ${this.peers.size} peers`);
+    console.log(
+      `[Mesh] Packet ${packet.packet_id} (hop ${packet.hop_count}/${packet.max_hops}) was not relayed: no radio transport is implemented.`
+    );
   }
 
   // --- Auto-Flush Outbox Queue on Reconnect ---

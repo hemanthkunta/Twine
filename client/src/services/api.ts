@@ -892,7 +892,7 @@ export class ApiService {
         flagged: boolean;
         reason?: string;
         action: 'ALLOW' | 'WARN' | 'DELETE';
-        category?: string;
+        category?: 'SPAM' | 'TOXICITY' | 'PHISHING' | 'CLEAN';
     }> {
         return this.request('/ai/moderate', {
             method: 'POST',

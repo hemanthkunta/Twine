@@ -229,7 +229,12 @@ export class AIService {
   }
 
   /**
-   * WebRTC Live Call Auto-Transcription & Post-Call AI Summary
+   * Post-call summary.
+   *
+   * The call itself is not recorded, so there is no transcript to summarise
+   * and no decisions to report. What can be stated truthfully is what the
+   * call metadata says: who was on the call and how long it lasted. The
+   * decision and action lists are therefore empty rather than invented.
    */
   static generateCallSummary(callDurationSeconds: number, callerName: string): {
     title: string;
@@ -244,15 +249,9 @@ export class AIService {
 
     return {
       title: `Call with ${callerName} (${durationFormatted})`,
-      summary: `High-definition WebRTC voice/video session completed between participants. Reviewed system status, peer-to-peer security, and release timeline.`,
-      keyDecisions: [
-        'Confirmed zero packet drop across peer-to-peer WebRTC streams.',
-        'Agreed to keep Sender-Key forward secrecy enabled for all supergroups.',
-      ],
-      actionItems: [
-        'Deploy latest WebRTC TURN/STUN cluster update',
-        'Verify Bluetooth LE mesh relay in low-signal test environment',
-      ],
+      summary: `A peer-to-peer call with ${callerName} lasted ${durationFormatted}. Twine does not record or transcribe calls, so this summary contains the call metadata only.`,
+      keyDecisions: [],
+      actionItems: [],
       durationFormatted,
     };
   }

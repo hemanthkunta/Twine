@@ -112,6 +112,8 @@ export const HistoryTransferModal: React.FC<HistoryTransferModalProps> = ({ onCl
   
   const [loading, setLoading] = useState(false);
   const [qrStatus, setQrStatus] = useState<'idle' | 'ready' | 'error'>('idle');
+  const [pastedAuthPayload, setPastedAuthPayload] = useState('');
+  const [transferCodeCopied, setTransferCodeCopied] = useState(false);
   const qrCodeRef = useRef<HTMLCanvasElement>(null);
   const progressIntervalRef = useRef<NodeJS.Timeout | null>(null);
 
@@ -261,15 +263,17 @@ export const HistoryTransferModal: React.FC<HistoryTransferModalProps> = ({ onCl
 
   const handleDestScan = async () => {
     if (!currentUser) return;
-    
+
     setLoading(true);
     setTransferError(null);
-    
+
     try {
-      // Simulate QR code scan - in real app, use camera
-      const scannedData = prompt('Paste QR code data (JSON):');
-      if (!scannedData) throw new Error('No data scanned');
-      
+      // The authorization payload is read from the field below, not from a
+      // camera: the browser build has no QR scanner, and pretending it did
+      // would hide a step the user cannot actually perform.
+      const scannedData = pastedAuthPayload.trim();
+      if (!scannedData) throw new Error('Paste the transfer code from the source device first');
+
       const data = parseTransferAuthPayload(scannedData);
       
       if (data.destUserId && data.destUserId !== currentUser.id) {
@@ -685,8 +689,8 @@ const batch = {
             </div>
             <h3 className="text-sm font-bold text-white">Waiting for Authorization</h3>
             <p className="text-xs text-[#7f91a4] leading-relaxed">
-              Scan the QR code with your new device to authorize the history transfer.
-              The code expires in 10 minutes.
+              Scan the QR code with your new device, or copy the transfer code below and
+              paste it there. The code expires in 10 minutes.
             </p>
 
             <div className="flex flex-col sm:flex-row items-start gap-4 my-2 text-left">
@@ -716,6 +720,35 @@ const batch = {
                 <p className="text-[10px] text-[#7f91a4]">If the QR code cannot be scanned, enter these values on the destination device.</p>
               </div>
             </div>
+
+            {/* The same payload the QR code carries, as text, for the paste flow. */}
+            {qrPayload && (
+              <div className="space-y-1.5 text-left">
+                <div className="flex items-center justify-between">
+                  <p className="text-[10px] uppercase tracking-wide text-[#7f91a4]">
+                    Transfer code (copy this)
+                  </p>
+                  <button
+                    onClick={() => {
+                      void navigator.clipboard
+                        ?.writeText(qrPayload)
+                        .then(() => setTransferCodeCopied(true))
+                        .catch(() => setTransferCodeCopied(false));
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-[#1e2a38] hover:bg-[#28384b] text-white text-[10px] font-semibold border border-[rgba(255,255,255,0.08)]"
+                  >
+                    {transferCodeCopied ? 'Copied' : 'Copy'}
+                  </button>
+                </div>
+                <textarea
+                  readOnly
+                  value={qrPayload}
+                  rows={4}
+                  spellCheck={false}
+                  className="w-full px-3 py-2 bg-[#0f1822] border border-[rgba(255,255,255,0.08)] rounded-xl text-white text-[10px] font-mono focus:border-[#2f88ff] outline-none resize-y"
+                />
+              </div>
+            )}
 
             {qrStatus === 'error' && (
               <div className="p-3 bg-amber-500/20 border border-amber-500/30 rounded-lg text-amber-300 text-xs">
@@ -749,20 +782,30 @@ const batch = {
             <div className="p-2 rounded-xl bg-[#2f88ff]/15 border border-[#2f88ff]/30 text-[#2f88ff] w-fit mx-auto">
               <ScanLine className="w-6 h-6" />
             </div>
-            <h3 className="text-sm font-bold text-white">Scan QR Code</h3>
+            <h3 className="text-sm font-bold text-white">Paste the transfer code</h3>
             <p className="text-xs text-[#7f91a4] leading-relaxed">
-              Use your new device to scan the QR code displayed on your existing device.
-              This will authorize the history transfer.
+              The source device shows a QR code and the code behind it. This build has no
+              camera scanner, so copy that code on the source device and paste it here.
             </p>
-            
+
+            <textarea
+              value={pastedAuthPayload}
+              onChange={(e) => setPastedAuthPayload(e.target.value)}
+              rows={5}
+              spellCheck={false}
+              placeholder='{"type":"history_transfer_auth","version":1,…}'
+              className="w-full px-3 py-2 bg-[#0f1822] border border-[rgba(255,255,255,0.08)] rounded-xl text-white text-[11px] font-mono focus:border-[#2f88ff] outline-none resize-y text-left"
+            />
+
             <button
               onClick={handleDestScan}
-              className="w-full py-3 bg-gradient-to-r from-[#2f88ff] to-[#3fc5f0] hover:opacity-95 text-white font-semibold text-sm rounded-xl flex items-center justify-center space-x-2 shadow-lg shadow-[#2f88ff]/25 transition-all"
+              disabled={loading || !pastedAuthPayload.trim()}
+              className="w-full py-3 bg-gradient-to-r from-[#2f88ff] to-[#3fc5f0] hover:opacity-95 disabled:opacity-50 text-white font-semibold text-sm rounded-xl flex items-center justify-center space-x-2 shadow-lg shadow-[#2f88ff]/25 transition-all"
             >
               <ScanLine className="w-5 h-5" />
-              <span>Scan QR Code</span>
+              <span>{loading ? 'Checking the code…' : 'Continue with this code'}</span>
             </button>
-            
+
             <button onClick={() => { setStep('idle'); setRole(null); }} className="w-full py-2.5 bg-[#1e2a38] hover:bg-[#28384b] text-white font-semibold text-xs rounded-xl border border-[rgba(255,255,255,0.08)]">
               Cancel
             </button>

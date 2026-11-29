@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { UserCheck, Smartphone, Lock, User as UserIcon, X, Sparkles, Download, Check, KeyRound } from 'lucide-react';
 import { User } from '../types/index';
 import { ApiService } from '../services/api';
-import { AndroidInstallerService } from '../services/androidInstaller.service';
+import { AppInstallerService } from '../services/appInstaller.service';
 import { TwineGlowingLogo } from './TwineGlowingLogo';
 import { TwoFactorModal } from './TwoFactorModal';
 
@@ -152,7 +152,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess, onClose }) => {
 
   const handleInstallApp = async () => {
     setAppInstalled(true);
-    await AndroidInstallerService.promptInstall();
+    await AppInstallerService.promptInstall();
     setTimeout(() => setAppInstalled(false), 3000);
   };
 
@@ -440,7 +440,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess, onClose }) => {
             </form>
           )}
 
-          {/* Dedicated Download Mobile App / APK CTA on Login Screen */}
+          {/* Install the web app on this device */}
           <div className="pt-2 border-t border-[rgba(255,255,255,0.08)]">
             <div className="p-3 bg-gradient-to-r from-[#1a0a20] via-[#1b102b] to-[#0f111a] border border-[#ff007f]/30 rounded-2xl flex items-center justify-between shadow-md">
               <div className="flex items-center space-x-2.5 min-w-0 mr-2">
@@ -449,12 +449,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess, onClose }) => {
                 </div>
                 <div className="min-w-0">
                   <div className="text-xs font-bold text-white flex items-center space-x-1.5">
-                    <span className="truncate">Get Twine Android App</span>
+                    <span className="truncate">Install Twine</span>
                     <span className="px-1.5 py-0.2 bg-[#ff007f]/20 text-[#ff758c] text-[9px] font-mono rounded border border-[#ff007f]/30 font-semibold flex-shrink-0">
-                      v3.0 APK
+                      Web app
                     </span>
                   </div>
-                  <p className="text-[11px] text-[#7f91a4] truncate">Offline Bluetooth mesh & push calls</p>
+                  <p className="text-[11px] text-[#7f91a4] truncate">
+                    Add Twine to this device's home screen
+                  </p>
                 </div>
               </div>
 
@@ -471,7 +473,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess, onClose }) => {
                 ) : (
                   <>
                     <Download className="w-3.5 h-3.5" />
-                    <span>Download APK</span>
+                    <span>Install app</span>
                   </>
                 )}
               </button>

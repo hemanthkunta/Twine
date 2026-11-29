@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { Radio, X, Check, Cpu, Zap, Signal, Settings, Play, ShieldAlert, ArrowLeft } from 'lucide-react';
-import { meshService } from '../services/mesh';
+import { Radio, X, Cpu, AlertTriangle, ArrowLeft } from 'lucide-react';
+import { meshService, LoRaConnectOutcome } from '../services/mesh';
 import { LoRaDeviceConfig } from '../types/index';
 
 interface LoRaBridgeModalProps {
@@ -11,12 +11,15 @@ interface LoRaBridgeModalProps {
 export const LoRaBridgeModal: React.FC<LoRaBridgeModalProps> = ({ onClose, onBack }) => {
   const [config, setConfig] = useState<LoRaDeviceConfig>(meshService.getLoRaConfig());
   const [isConnecting, setIsConnecting] = useState(false);
+  const [outcome, setOutcome] = useState<LoRaConnectOutcome | null>(null);
   const [selectedFreq, setSelectedFreq] = useState(915.0);
   const [selectedBaud, setSelectedBaud] = useState(115200);
 
   const handleConnect = async () => {
     setIsConnecting(true);
-    await meshService.connectLoRaSerial();
+    setOutcome(null);
+    const result = await meshService.connectLoRaSerial();
+    setOutcome(result);
     setConfig(meshService.getLoRaConfig());
     setIsConnecting(false);
   };
@@ -24,6 +27,7 @@ export const LoRaBridgeModal: React.FC<LoRaBridgeModalProps> = ({ onClose, onBac
   const handleDisconnect = () => {
     meshService.disconnectLoRa();
     setConfig(meshService.getLoRaConfig());
+    setOutcome(null);
   };
 
   return (
@@ -65,6 +69,19 @@ export const LoRaBridgeModal: React.FC<LoRaBridgeModalProps> = ({ onClose, onBac
 
         {/* Body */}
         <div className="p-6 space-y-4">
+          {/* The honest state of the feature */}
+          <div className="p-3 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-200 flex items-start space-x-2">
+            <AlertTriangle className="w-4 h-4 text-amber-400 flex-shrink-0 mt-0.5" />
+            <div>
+              <div className="font-semibold text-amber-300">Experimental demo — no radio protocol</div>
+              <div className="text-amber-200/80 mt-0.5">
+                Web Serial can open a real serial port, and the button below does exactly
+                that. Twine does not yet speak the Meshtastic packet protocol, so no message
+                is exchanged through the port and no range figure can be claimed.
+              </div>
+            </div>
+          </div>
+
           {/* Hardware Connection Card */}
           <div className="p-4 rounded-2xl bg-[#0f1822] border border-[rgba(255,255,255,0.06)] flex items-center justify-between">
             <div className="flex items-center space-x-3">
@@ -76,7 +93,9 @@ export const LoRaBridgeModal: React.FC<LoRaBridgeModalProps> = ({ onClose, onBac
                   {config.isConnected ? config.portName : 'No LoRa Radio Connected'}
                 </div>
                 <div className="text-[10px] text-[#7f91a4]">
-                  {config.isConnected ? 'UART Web Serial Bridge Active • 22 dBm Tx' : 'Plug in Heltec V3, T-Beam, or RAK LoRa board'}
+                  {config.isConnected
+                    ? 'Serial port open — no Meshtastic protocol on it yet'
+                    : 'Plug in Heltec V3, T-Beam, or RAK LoRa board'}
                 </div>
               </div>
             </div>
@@ -94,10 +113,26 @@ export const LoRaBridgeModal: React.FC<LoRaBridgeModalProps> = ({ onClose, onBac
                 disabled={isConnecting}
                 className="px-4 py-2 bg-gradient-to-r from-amber-500 to-orange-500 hover:opacity-95 text-white font-bold text-xs rounded-xl shadow-lg shadow-amber-500/20 transition-all active:scale-95"
               >
-                {isConnecting ? 'Pairing...' : 'Pair via Serial'}
+                {isConnecting ? 'Opening port...' : 'Open serial port'}
               </button>
             )}
           </div>
+
+          {/* What the pairing really did */}
+          {outcome && (
+            <div className="p-3 rounded-2xl bg-[#0f1822] border border-[rgba(255,255,255,0.06)] text-[11px] text-[#7f91a4]">
+              {outcome.status === 'port-open' && (
+                <span>
+                  The serial port is open. Twine cannot send or receive Meshtastic packets
+                  over it yet.
+                </span>
+              )}
+              {outcome.status === 'unsupported' && <span>{outcome.reason}</span>}
+              {outcome.status === 'cancelled' && (
+                <span>No port was selected ({outcome.reason}).</span>
+              )}
+            </div>
+          )}
 
           {/* Configuration Parameters */}
           <div className="grid grid-cols-2 gap-3">
@@ -139,12 +174,12 @@ export const LoRaBridgeModal: React.FC<LoRaBridgeModalProps> = ({ onClose, onBac
               <span className="font-semibold text-[#3fc5f0]">LongFast (Primary)</span>
             </div>
             <div className="flex items-center justify-between">
-              <span className="text-[#7f91a4]">Estimated Range:</span>
-              <span className="font-semibold text-emerald-400">10 – 15 km Line-of-Sight</span>
+              <span className="text-[#7f91a4]">Range:</span>
+              <span className="font-semibold text-[#7f91a4]">Not measurable — no protocol</span>
             </div>
             <div className="flex items-center justify-between">
-              <span className="text-[#7f91a4]">E2EE ECDH Trust:</span>
-              <span className="font-semibold text-purple-400">Preserved Over LoRa</span>
+              <span className="text-[#7f91a4]">E2EE over LoRa:</span>
+              <span className="font-semibold text-[#7f91a4]">Not implemented</span>
             </div>
           </div>
         </div>

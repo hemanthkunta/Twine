@@ -440,7 +440,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {tab === 'notifications' && (
             <div className="space-y-4">
               <div className="p-3.5 rounded-2xl bg-[#0f1822] border border-[rgba(255,255,255,0.06)] text-xs text-[#7f91a4] leading-relaxed">
-                Configure push notifications for incoming private messages, calls, and mentions when offline or in the background. Permissions are requested only when enabled.
+                A push is sent when a message arrives for you while you are offline. The server
+                needs its VAPID keys configured for delivery to work, and nothing else is pushed
+                today — calls and mentions are not.
               </div>
 
               <div className="p-4 bg-[#0f1822] border border-[rgba(255,255,255,0.06)] rounded-2xl flex items-center justify-between">
@@ -452,7 +454,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <p className="text-xs font-bold text-white">Browser Push Notifications</p>
                     <p className="text-[11px] text-[#7f91a4]">
                       {pushRegistered
-                        ? 'Subscription registered for this browser.'
+                        ? 'Subscription registered for this browser. Delivery needs push credentials on the server.'
                         : pushPermission === 'denied'
                         ? 'Blocked in browser settings.'
                         : 'Not enabled — click to grant permission.'}

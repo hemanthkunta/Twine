@@ -1,25 +1,78 @@
-import React, { useState } from 'react';
-import { Smartphone, Laptop, QrCode, X, Check, ShieldCheck, RefreshCw, Key, ArrowLeft } from 'lucide-react';
-import { CryptoService } from '../services/crypto';
+import React, { useState, useEffect, useCallback } from 'react';
+import { Smartphone, Laptop, X, ShieldCheck, RefreshCw, Link2, Trash2, AlertTriangle } from 'lucide-react';
+import { ApiService } from '../services/api';
 
 interface MultiDeviceLinkModalProps {
   onClose: () => void;
   onBack?: () => void;
+  /** The device id this browser instance was given by the server. */
+  currentDeviceId?: number;
 }
 
-export const MultiDeviceLinkModal: React.FC<MultiDeviceLinkModalProps> = ({ onClose, onBack }) => {
-  const [pairingToken, setPairingToken] = useState<string>(
-    `aerogram_link_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
-  );
-  const [isLinking, setIsLinking] = useState(false);
-  const [linkedSuccess, setLinkedSuccess] = useState(false);
+interface LinkedDevice {
+  deviceId: number;
+  deviceName: string | null;
+  publicKey: string;
+  isRevoked: boolean;
+  installId: string | null;
+  createdAt: string;
+  lastSeenAt: string | null;
+}
 
-  const handleSimulateScan = () => {
-    setIsLinking(true);
-    setTimeout(() => {
-      setIsLinking(false);
-      setLinkedSuccess(true);
-    }, 1500);
+/**
+ * Linked devices of the signed-in account.
+ *
+ * A device is not linked by a pairing token — it is linked by signing in with
+ * the same account from another installation. The server then allocates that
+ * installation its own device id, and the installation publishes its own
+ * Signal identity key and pre-key bundle. Private keys never leave a device,
+ * so there is nothing to transfer and nothing to scan.
+ */
+export const MultiDeviceLinkModal: React.FC<MultiDeviceLinkModalProps> = ({
+  onClose,
+  onBack,
+  currentDeviceId,
+}) => {
+  const [devices, setDevices] = useState<LinkedDevice[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [revokingId, setRevokingId] = useState<number | null>(null);
+
+  const loadDevices = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const result = await ApiService.listDevices();
+      setDevices(result.devices ?? []);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'The device list could not be loaded.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadDevices();
+  }, [loadDevices]);
+
+  const handleRevoke = async (deviceId: number) => {
+    setRevokingId(deviceId);
+    setError(null);
+    try {
+      await ApiService.revokeDevice(deviceId);
+      await loadDevices();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'The device could not be revoked.');
+    } finally {
+      setRevokingId(null);
+    }
+  };
+
+  const formatDate = (value: string | null) => {
+    if (!value) return 'never';
+    const parsed = new Date(value);
+    if (Number.isNaN(parsed.getTime())) return 'unknown';
+    return parsed.toLocaleString();
   };
 
   return (
@@ -33,21 +86,12 @@ export const MultiDeviceLinkModal: React.FC<MultiDeviceLinkModalProps> = ({ onCl
         {/* Header */}
         <div className="p-4 px-6 bg-[#17212b] border-b border-[rgba(255,255,255,0.06)] flex items-center justify-between">
           <div className="flex items-center space-x-2.5">
-            {onBack && (
-              <button
-                onClick={onBack}
-                className="p-1.5 rounded-lg text-[#7f91a4] hover:text-white hover:bg-[#242f3d] mr-1"
-                title="Back to Settings"
-              >
-                <ArrowLeft className="w-5 h-5" />
-              </button>
-            )}
             <div className="p-2 rounded-xl bg-blue-500/15 border border-blue-500/30 text-blue-400">
               <Laptop className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="text-sm font-bold text-white">Link Secondary Device</h3>
-              <p className="text-[11px] text-[#7f91a4]">Multi-Device E2EE Key Synchronization</p>
+              <h3 className="text-sm font-bold text-white">Linked Devices</h3>
+              <p className="text-[11px] text-[#7f91a4]">Multi-Device E2EE Key Management</p>
             </div>
           </div>
 
@@ -60,60 +104,119 @@ export const MultiDeviceLinkModal: React.FC<MultiDeviceLinkModalProps> = ({ onCl
         </div>
 
         {/* Body */}
-        <div className="p-6 space-y-4 text-center">
-          {linkedSuccess ? (
-            <div className="py-8 space-y-3 flex flex-col items-center">
-              <div className="w-14 h-14 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center border border-emerald-500/30 shadow-lg">
-                <Check className="w-8 h-8" />
-              </div>
-              <h4 className="text-base font-bold text-white">New Device Linked Successfully!</h4>
-              <p className="text-xs text-[#7f91a4] max-w-xs">
-                Your ECDH identity keys have been securely synchronized with end-to-end forward secrecy.
-              </p>
+        <div className="p-6 space-y-4">
+          {/* How a device is actually linked */}
+          <div className="p-3 rounded-2xl bg-[#0f1822] border border-[rgba(255,255,255,0.06)] text-xs text-left space-y-1">
+            <div className="flex items-center space-x-2 text-white font-medium">
+              <ShieldCheck className="w-4 h-4 text-blue-400" />
+              <span>How a device is linked</span>
+            </div>
+            <p className="text-[11px] text-[#7f91a4] leading-relaxed">
+              Sign in with the same account on the other device. The server gives that
+              installation its own device id and it publishes its own Signal identity key and
+              pre-key bundle. Private keys never leave a device, so there is nothing to copy
+              across and no code to scan.
+            </p>
+          </div>
+
+          {/* The real device list */}
+          <div>
+            <div className="flex items-center justify-between mb-2">
+              <h4 className="text-xs font-bold text-[#7f91a4] uppercase tracking-wider">
+                Devices of this account
+              </h4>
               <button
-                onClick={onClose}
-                className="mt-4 px-6 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs rounded-xl shadow-lg"
+                onClick={loadDevices}
+                disabled={loading}
+                className="p-1.5 rounded-lg text-[#7f91a4] hover:text-white hover:bg-[#242f3d] disabled:opacity-50"
+                title="Reload the device list"
               >
-                Done
+                <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
               </button>
             </div>
-          ) : (
-            <>
-              <p className="text-xs text-[#7f91a4] leading-relaxed">
-                Scan this QR code from your secondary device (Tablet, Laptop, or Phone) to link it to your account without exposing private encryption keys.
-              </p>
 
-              {/* QR Code Container */}
-              <div className="flex justify-center my-3">
-                <div className="p-4 bg-white rounded-2xl shadow-xl flex flex-col items-center justify-center space-y-1">
-                  <div className="w-36 h-36 border-4 border-black p-2 flex flex-col items-center justify-center space-y-1">
-                    <QrCode className="w-24 h-24 text-black" />
-                    <span className="text-[8px] font-mono font-bold text-black truncate max-w-[120px]">
-                      {pairingToken}
-                    </span>
-                  </div>
-                </div>
+            {loading ? (
+              <div className="py-6 text-center text-xs text-[#7f91a4]">Loading devices…</div>
+            ) : devices.length === 0 ? (
+              <div className="py-6 text-center text-xs text-[#7f91a4]">
+                No devices are registered for this account yet.
               </div>
+            ) : (
+              <div className="space-y-2 max-h-64 overflow-y-auto">
+                {devices.map((device) => {
+                  const isCurrent = device.deviceId === currentDeviceId;
+                  return (
+                    <div
+                      key={device.deviceId}
+                      className="p-3 rounded-2xl bg-[#0f1822] border border-[rgba(255,255,255,0.06)] flex items-center justify-between gap-3"
+                    >
+                      <div className="flex items-center space-x-3 min-w-0">
+                        <div className="p-2 rounded-xl bg-[#17212b] text-blue-400 border border-[rgba(255,255,255,0.04)] flex-shrink-0">
+                          <Smartphone className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-white flex items-center space-x-1.5">
+                            <span className="truncate">
+                              {device.deviceName || 'Unnamed installation'}
+                            </span>
+                            {isCurrent && (
+                              <span className="px-1.5 py-0.2 rounded border border-emerald-500/30 bg-emerald-500/15 text-emerald-400 text-[9px] font-mono">
+                                THIS DEVICE
+                              </span>
+                            )}
+                            {device.isRevoked && (
+                              <span className="px-1.5 py-0.2 rounded border border-red-500/30 bg-red-500/15 text-red-300 text-[9px] font-mono">
+                                REVOKED
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[10px] text-[#7f91a4] mt-0.5">
+                            Device #{device.deviceId} · last seen {formatDate(device.lastSeenAt)}
+                          </div>
+                        </div>
+                      </div>
 
-              {/* Key Transfer Info */}
-              <div className="p-3 rounded-2xl bg-[#0f1822] border border-[rgba(255,255,255,0.06)] text-xs text-left space-y-1">
-                <div className="flex items-center space-x-2 text-white font-medium">
-                  <ShieldCheck className="w-4 h-4 text-blue-400" />
-                  <span>Double Ratchet Multi-Device Pairing</span>
-                </div>
-                <p className="text-[11px] text-[#7f91a4]">
-                  Session keys are encrypted with an ephemeral ECDH handshake before transfer.
-                </p>
+                      {!isCurrent && !device.isRevoked && (
+                        <button
+                          onClick={() => handleRevoke(device.deviceId)}
+                          disabled={revokingId === device.deviceId}
+                          className="px-2.5 py-1.5 rounded-xl bg-red-500/15 hover:bg-red-500/25 text-red-300 text-[10px] font-semibold border border-red-500/25 flex items-center space-x-1 flex-shrink-0 disabled:opacity-50"
+                          title="Revoke this device — it can no longer exchange messages"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          <span>{revokingId === device.deviceId ? 'Revoking…' : 'Revoke'}</span>
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
+            )}
+          </div>
 
-              <button
-                onClick={handleSimulateScan}
-                disabled={isLinking}
-                className="w-full py-2.5 bg-gradient-to-r from-blue-600 to-cyan-500 hover:opacity-95 text-white font-bold text-xs rounded-xl shadow-lg shadow-blue-600/25 transition-all"
-              >
-                {isLinking ? 'Authenticating Secondary Device...' : 'Simulate Secondary Device Scan'}
-              </button>
-            </>
+          {error && (
+            <div className="p-3 rounded-2xl bg-red-500/10 border border-red-500/30 text-[11px] text-red-200 flex items-start space-x-2">
+              <AlertTriangle className="w-4 h-4 text-red-400 flex-shrink-0 mt-0.5" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          <div className="p-3 rounded-2xl bg-[#0f1822] border border-[rgba(255,255,255,0.06)] text-[11px] text-[#7f91a4] flex items-start space-x-2">
+            <Link2 className="w-4 h-4 flex-shrink-0 mt-0.5" />
+            <span>
+              A revoked device keeps its id but is refused by the server: it can no longer
+              publish keys or open a message session. Re-linking that installation creates a
+              new device.
+            </span>
+          </div>
+
+          {onBack && (
+            <button
+              onClick={onBack}
+              className="w-full py-2.5 bg-[#1e2a38] hover:bg-[#28384b] text-white font-semibold text-xs rounded-xl border border-[rgba(255,255,255,0.08)]"
+            >
+              Back to Settings
+            </button>
           )}
         </div>
       </div>

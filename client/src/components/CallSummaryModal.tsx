@@ -1,5 +1,5 @@
 import React from 'react';
-import { Sparkles, X, Check, Phone, FileText, Clock, ShieldCheck } from 'lucide-react';
+import { Sparkles, X, Phone, Clock, Info } from 'lucide-react';
 
 interface CallSummaryModalProps {
   summaryData: {
@@ -12,7 +12,18 @@ interface CallSummaryModalProps {
   onClose: () => void;
 }
 
+/**
+ * The post-call summary.
+ *
+ * Twine does not record or transcribe calls, so the server can only state
+ * the call metadata. The decision and action lists are shown when the server
+ * sends them and are omitted when it sends none — a missing list is not
+ * padded with invented content.
+ */
 export const CallSummaryModal: React.FC<CallSummaryModalProps> = ({ summaryData, onClose }) => {
+  const hasDecisions = summaryData.keyDecisions?.length > 0;
+  const hasActions = summaryData.actionItems?.length > 0;
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
       <div className="w-full max-w-lg glass-modal rounded-3xl overflow-hidden shadow-2xl border border-[rgba(255,255,255,0.12)]">
@@ -24,7 +35,7 @@ export const CallSummaryModal: React.FC<CallSummaryModalProps> = ({ summaryData,
             </div>
             <div>
               <h3 className="text-sm font-bold text-white">{summaryData.title}</h3>
-              <p className="text-[11px] text-[#7f91a4]">AI Live Call Transcription & Summary</p>
+              <p className="text-[11px] text-[#7f91a4]">Call Summary</p>
             </div>
           </div>
 
@@ -42,32 +53,58 @@ export const CallSummaryModal: React.FC<CallSummaryModalProps> = ({ summaryData,
             {summaryData.summary}
           </div>
 
-          <div>
-            <h4 className="text-xs font-bold text-[#3fc5f0] uppercase tracking-wider mb-2">
-              Key Decisions Made
-            </h4>
-            <ul className="space-y-1.5">
-              {summaryData.keyDecisions.map((kd, idx) => (
-                <li key={idx} className="flex items-start space-x-2 text-xs text-white/80">
-                  <Check className="w-3.5 h-3.5 text-emerald-400 flex-shrink-0 mt-0.5" />
-                  <span>{kd}</span>
-                </li>
-              ))}
-            </ul>
+          <div className="flex items-center space-x-2 text-xs text-[#7f91a4]">
+            <Clock className="w-4 h-4" />
+            <span>Duration: {summaryData.durationFormatted}</span>
           </div>
 
-          <div>
-            <h4 className="text-xs font-bold text-amber-400 uppercase tracking-wider mb-2">
-              Action Items
-            </h4>
-            <ul className="space-y-1.5">
-              {summaryData.actionItems.map((ai, idx) => (
-                <li key={idx} className="flex items-start space-x-2 text-xs text-white/80">
-                  <span className="w-1.5 h-1.5 rounded-full bg-amber-400 mt-1.5 flex-shrink-0" />
-                  <span>{ai}</span>
-                </li>
-              ))}
-            </ul>
+          {hasDecisions && (
+            <div>
+              <h4 className="text-xs font-bold text-[#3fc5f0] uppercase tracking-wider mb-2">
+                Key Decisions Made
+              </h4>
+              <ul className="space-y-1.5">
+                {summaryData.keyDecisions.map((kd, idx) => (
+                  <li key={idx} className="flex items-start space-x-2 text-xs text-white/80">
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#3fc5f0] mt-1.5 flex-shrink-0" />
+                    <span>{kd}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {hasActions && (
+            <div>
+              <h4 className="text-xs font-bold text-amber-400 uppercase tracking-wider mb-2">
+                Action Items
+              </h4>
+              <ul className="space-y-1.5">
+                {summaryData.actionItems.map((ai, idx) => (
+                  <li key={idx} className="flex items-start space-x-2 text-xs text-white/80">
+                    <span className="w-1.5 h-1.5 rounded-full bg-amber-400 mt-1.5 flex-shrink-0" />
+                    <span>{ai}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {!hasDecisions && !hasActions && (
+            <div className="p-3 rounded-2xl bg-[#0f1822] border border-[rgba(255,255,255,0.06)] text-[11px] text-[#7f91a4] flex items-start space-x-2">
+              <Info className="w-4 h-4 flex-shrink-0 mt-0.5" />
+              <span>
+                No transcript was captured, so there are no decisions or action items to report.
+              </span>
+            </div>
+          )}
+
+          <div className="p-3 rounded-2xl bg-[#0f1822] border border-[rgba(255,255,255,0.06)] text-[11px] text-[#7f91a4] flex items-start space-x-2">
+            <Phone className="w-4 h-4 flex-shrink-0 mt-0.5" />
+            <span>
+              Calls are peer-to-peer and are not stored on the server, so this summary is
+              rebuilt from the call metadata alone.
+            </span>
           </div>
 
           <button

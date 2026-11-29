@@ -744,7 +744,10 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
                 );
             }, 10000);
         } else {
-            // 2b. Queue in offline outbox + broadcast via BLE / LoRa Mesh
+            // 2b. Queue the message for the server. The queue is the real
+            // offline behaviour — the server delivers it when it is back.
+            // The mesh relay below does not reach anyone: there is no radio
+            // transport, so the packet stays on this device.
             await offlineStorage.enqueueOutbox({
                 id: tempId,
                 chat_id: activeChatId,
@@ -758,7 +761,6 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
                 is_plaintext: isPlaintext,
             });
 
-            // Relay via P2P Mesh
             meshService.broadcastMessage(activeChatId, content, currentUser.display_name);
         }
 
@@ -1110,7 +1112,6 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
                                     )}
                                     isMuted={mutedChatIds.has(activeChat.id)}
                                     transportMode={transportMode}
-                                    meshPeerCount={meshService.getPeers().length}
                                     disappearingTimer={currentDisappearingTimer}
                                     suggestedTopics={suggestedTopics}
                                     onBackMobile={() => setMobileChatOpen(false)}
@@ -1401,6 +1402,7 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
 
 {showMultiDeviceModal && (
                   <MultiDeviceLinkModal
+                      currentDeviceId={currentDeviceId}
                       onClose={() => setShowMultiDeviceModal(false)}
                       onBack={() => {
                           setShowMultiDeviceModal(false);

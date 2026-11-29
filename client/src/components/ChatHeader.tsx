@@ -37,7 +37,6 @@ interface ChatHeaderProps {
   isBlocked?: boolean;
   isMuted?: boolean;
   transportMode?: TransportMode;
-  meshPeerCount?: number;
   disappearingTimer?: number;
   suggestedTopics?: string[];
   onBackMobile?: () => void;
@@ -64,7 +63,6 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
   isBlocked = false,
   isMuted = false,
   transportMode = 'CLOUD',
-  meshPeerCount = 3,
   disappearingTimer = 0,
   suggestedTopics = ['#WebRTC', '#Security', '#MeshRelay'],
   onBackMobile,
