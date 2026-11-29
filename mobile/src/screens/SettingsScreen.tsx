@@ -18,7 +18,7 @@ import BlockedContactsSheet from '../components/BlockedContactsSheet';
 import api from '../services/api';
 
 export default function SettingsScreen() {
-  const { state, logout, updateProfile } = useApp();
+  const { state, logout, updateProfile, unblockUser } = useApp();
   const user = state.user;
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -225,6 +225,12 @@ export default function SettingsScreen() {
               chat.peer_user!.display_name || chat.peer_user!.username || chat.peer_user!.id,
           }))}
         onClose={() => setShowBlocked(false)}
+        onUnblock={async (userId) => {
+          // The app context owns the request *and* the state: the chat list
+          // is read again, so the conversation comes back.
+          await unblockUser(userId);
+          return userId;
+        }}
       />
     </View>
   );

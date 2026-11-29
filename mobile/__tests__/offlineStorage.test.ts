@@ -336,4 +336,67 @@ describe('mobile offline cache', () => {
       expect(peekAsyncStorage(storageKey(ALICE, CHAT))).toBeNull();
     });
   });
+
+  /**
+   * The disappearing timer reaches the cache too.
+   *
+   * The server deletes an expired message, but the phone keeps a copy of
+   * every body it ever decrypted — and that copy has to disappear with the
+   * message. A body that outlives its message is a body the server does not
+   * have any more.
+   */
+  describe('a message that has disappeared', () => {
+    it('is not handed out any more', async () => {
+      await OfflineStorageService.saveMessageLocally(
+        ALICE,
+        message({
+          content_text: 'a secret',
+          expires_at: '2000-01-01 00:00:00',
+        }),
+      );
+
+      const cached = await OfflineStorageService.getLocalMessages(ALICE, CHAT);
+      expect(cached).toHaveLength(0);
+    });
+
+    it('keeps a message that has not expired yet', async () => {
+      await OfflineStorageService.saveMessageLocally(
+        ALICE,
+        message({
+          content_text: 'a secret',
+          expires_at: '2999-01-01 00:00:00',
+        }),
+      );
+
+      const cached = await OfflineStorageService.getLocalMessages(ALICE, CHAT);
+      expect(cached).toHaveLength(1);
+      expect(cached[0].content_text).toBe('a secret');
+    });
+
+    it('keeps a message without an expiry', async () => {
+      await OfflineStorageService.saveMessageLocally(
+        ALICE,
+        message({ content_text: 'a secret', expires_at: null }),
+      );
+
+      const cached = await OfflineStorageService.getLocalMessages(ALICE, CHAT);
+      expect(cached).toHaveLength(1);
+    });
+
+    it('is not found as a known body either', async () => {
+      await OfflineStorageService.saveMessageLocally(
+        ALICE,
+        message({
+          content_text: 'a secret',
+          expires_at: '2000-01-01 00:00:00',
+        }),
+      );
+
+      const known = await OfflineStorageService.findKnownBody(
+        ALICE,
+        message({ content_text: '', expires_at: '2000-01-01 00:00:00' }),
+      );
+      expect(known).toBeNull();
+    });
+  });
 });

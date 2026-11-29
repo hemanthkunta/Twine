@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Message } from '../types';
+import { messageHasExpired } from './messageExpiry';
 
 /**
  * The local copy of the conversations.
@@ -74,6 +75,8 @@ export interface CachedMessage {
   content_text: string;
   created_at: string;
   type?: Message['type'];
+  /** When the message disappears — the cache honours it too. */
+  expires_at?: string | null;
 }
 
 function isCachedMessage(value: unknown): value is CachedMessage {
@@ -196,7 +199,13 @@ export class OfflineStorageService {
     if (!userId || !chatId) return [];
     const list = await OfflineStorageService.load(userId, chatId);
     OfflineStorageService.markRead(OfflineStorageService.cacheKey(userId, chatId));
-    return list.slice().sort(byCreatedAt);
+    // A message that has reached its expiry is gone — the server has deleted
+    // it, and the copy this device kept must go with it. The cache entry
+    // itself is left alone: the row is dropped from the device on the next
+    // write, and a message that is read again from the server arrives with
+    // a fresh stamp.
+    const alive = list.filter((row) => !messageHasExpired(row));
+    return alive.slice().sort(byCreatedAt);
   }
 
   /**
@@ -223,6 +232,9 @@ export class OfflineStorageService {
     );
     if (!cached) return null;
     if (isPlaceholderBody(cached.content_text)) return null;
+    // A message that has reached its expiry is gone: the server deleted it,
+    // so its body must not be handed out any more.
+    if (messageHasExpired(cached)) return null;
     return cached.content_text;
   }
 
@@ -395,6 +407,7 @@ export class OfflineStorageService {
         content_text: incomingBody,
         created_at: message.created_at,
         type: message.type,
+        expires_at: message.expires_at ?? null,
       });
       OfflineStorageService.trim(list);
       return;
@@ -422,6 +435,7 @@ export class OfflineStorageService {
       content_text: body,
       created_at: message.created_at || existing.created_at,
       type: message.type ?? existing.type,
+      expires_at: message.expires_at ?? existing.expires_at ?? null,
     };
     OfflineStorageService.trim(list);
   }

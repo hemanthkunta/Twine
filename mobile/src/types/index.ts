@@ -112,6 +112,8 @@ export interface Message {
   media_url?: string;
   media_metadata?: MediaMetadata;
   thumbnail_url?: string;
+  /** When the message disappears (the chat's disappearing timer). */
+  expires_at?: string | null;
   reply_to_message_id?: string;
   reply_to?: MessageSummary;
   linkPreview?: LinkPreview;

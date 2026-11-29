@@ -22,6 +22,15 @@ interface Props {
   onClose: () => void;
   /** Called with the id the server confirmed as blocked. */
   onBlocked?: (userId: string) => void;
+  /**
+   * Performs the block.
+   *
+   * The default is `BlockService.block` — the sheet owns the request. A
+   * caller that has to keep its own state in step (the chat list has to
+   * lose the conversation) passes its own handler here; it must resolve with
+   * the id the server confirmed, and reject when the server refused.
+   */
+  onBlock?: (userId: string) => Promise<string>;
 }
 
 /**
@@ -45,6 +54,7 @@ export default function BlockContactSheet({
   selfUserId,
   onClose,
   onBlocked,
+  onBlock,
 }: Props) {
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -75,7 +85,9 @@ export default function BlockContactSheet({
     setError(null);
     setStatus(null);
     try {
-      const blocked = await BlockService.block(targetUserId, selfUserId);
+      const blocked = onBlock
+        ? await onBlock(targetUserId)
+        : await BlockService.block(targetUserId, selfUserId);
       setConfirming(false);
       onBlocked?.(blocked);
       setStatus('The contact was blocked.');

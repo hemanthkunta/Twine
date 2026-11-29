@@ -26,6 +26,15 @@ interface Props {
   onClose: () => void;
   /** Called with the id the server confirmed as unblocked. */
   onUnblocked?: (userId: string) => void;
+  /**
+   * Performs the unblock.
+   *
+   * The default is `BlockService.unblock` — the sheet owns the request. A
+   * caller that has to keep its own state in step (the chat list has to get
+   * the conversation back) passes its own handler here; it must resolve with
+   * the id the server confirmed, and reject when the server refused.
+   */
+  onUnblock?: (userId: string) => Promise<string>;
 }
 
 /**
@@ -41,6 +50,7 @@ export default function BlockedContactsSheet({
   knownContacts,
   onClose,
   onUnblocked,
+  onUnblock,
 }: Props) {
   const [blockedIds, setBlockedIds] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
@@ -86,7 +96,9 @@ export default function BlockedContactsSheet({
     setError(null);
     setStatus(null);
     try {
-      const unblocked = await BlockService.unblock(userId);
+      const unblocked = onUnblock
+        ? await onUnblock(userId)
+        : await BlockService.unblock(userId);
       // The list is read again rather than patched: the server owns it.
       await load();
       onUnblocked?.(unblocked);

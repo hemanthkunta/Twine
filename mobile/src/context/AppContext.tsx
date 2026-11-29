@@ -12,6 +12,8 @@ import { resolveWsUrl } from '../services/endpoints';
 import { TwoFactorService } from '../services/twoFactor.service';
 import { ProfileService } from '../services/profile.service';
 import { VoiceNoteService, type VoiceRecording } from '../services/voiceNote.service';
+import { BlockService } from '../services/block.service';
+import { filterExpiredMessages } from '../services/messageExpiry';
 import {
   MessageActionsService,
   applyMessageDeleted,
@@ -43,6 +45,14 @@ interface AppState {
   e2eeError: string | null;
   /** Why the session ended, shown on the sign-in screen. */
   authError: string | null;
+  /**
+   * The users this account has blocked.
+   *
+   * The conversations with them are hidden from the chat list and the phone
+   * refuses to send to them: blocking is symmetric, so the other side would
+   * not receive the message either.
+   */
+  blockedUserIds: string[];
 }
 
 const initialState: AppState = {
@@ -57,6 +67,7 @@ const initialState: AppState = {
   e2eeDeviceId: 0,
   e2eeError: null,
   authError: null,
+  blockedUserIds: [],
 };
 
 // ── Actions ──────────────────────────────────────────────────────────
@@ -76,7 +87,8 @@ type Action =
   | { type: 'CLEAR_TYPING'; chatId: string }
   | { type: 'SET_E2EE_DEVICE'; deviceId: number }
   | { type: 'SET_E2EE_ERROR'; error: string | null }
-  | { type: 'SET_AUTH_ERROR'; error: string | null };
+  | { type: 'SET_AUTH_ERROR'; error: string | null }
+  | { type: 'SET_BLOCKED_USER_IDS'; userIds: string[] };
 
 function reducer(state: AppState, action: Action): AppState {
   switch (action.type) {
@@ -147,6 +159,8 @@ function reducer(state: AppState, action: Action): AppState {
       return { ...state, e2eeError: action.error };
     case 'SET_AUTH_ERROR':
       return { ...state, authError: action.error };
+    case 'SET_BLOCKED_USER_IDS':
+      return { ...state, blockedUserIds: action.userIds };
     default:
       return state;
   }
@@ -209,6 +223,19 @@ interface AppContextType {
   sendTyping: (chatId: string, isTyping?: boolean) => void;
   markRead: (chatId: string) => Promise<void>;
   createDirectChat: (userId: string) => Promise<Chat>;
+  /**
+   * Block a contact.
+   *
+   * The conversation is hidden from the chat list — blocking is symmetric,
+   * so neither side could send anyway — and the phone refuses to send to
+   * the contact. The conversation itself is **not** deleted: it comes back
+   * when the contact is unblocked.
+   */
+  blockUser: (userId: string) => Promise<void>;
+  /**
+   * Unblock a contact and bring the conversation back.
+   */
+  unblockUser: (userId: string) => Promise<void>;
   clearE2eeError: () => void;
 }
 
@@ -236,6 +263,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // while the backend was unreachable never arrived.
   const chatsLoadedRef = React.useRef(false);
   const chatsLoadRef = React.useRef<Promise<void> | null>(null);
+
+  /**
+   * The blocked conversations this device knows about: chat id → peer id.
+   *
+   * A blocked conversation is **not** in the chat list, so the send path
+   * cannot look up the peer from it — a send to a blocked contact would be
+   * dropped without a word. This map keeps the link, so the refusal can
+   * name the reason: "you blocked this contact".
+   */
+  const blockedChatPeersRef = React.useRef<Map<string, string>>(new Map());
 
   // The account the session belongs to. The renewal callback needs it to
   // rewrite the stored session, and a renewal can happen before the reducer
@@ -647,7 +684,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
         // first, newest last — see `MessageService.getChatMessages`). Reversing
         // it here turned the conversation upside down: the newest message sat
         // at the top and the oldest at the bottom.
-        const messages = res.messages;
+        //
+        // A message that has reached its expiry is dropped: the server's
+        // sweep deletes it, and the phone must not keep showing a body the
+        // conversation has already lost.
+        const messages = filterExpiredMessages(res.messages);
         await decryptMessages(messages, chatId);
         dispatch({ type: 'SET_MESSAGES', chatId, messages });
       } catch (e) {
@@ -666,11 +707,30 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
     const run = (async () => {
       try {
+        // The blocked list comes first: a conversation with a blocked person
+        // must not be shown at all, so the filter has to be known before the
+        // list is rendered. A failure here is not fatal — the list is shown
+        // unfiltered and the server still refuses the delivery.
+        let blockedUserIds: string[] = stateRef.current.blockedUserIds;
+        try {
+          blockedUserIds = await BlockService.list();
+          dispatch({ type: 'SET_BLOCKED_USER_IDS', userIds: blockedUserIds });
+        } catch (err) {
+          console.warn('Could not load the blocked contacts:', err);
+        }
+        const blocked = new Set(blockedUserIds);
+
         const res = await api.getChats();
+        const visibleChats = res.chats.filter((chat) => {
+          const hidden =
+            chat.type === 'DIRECT' && chat.peer_user && blocked.has(chat.peer_user.id);
+          if (hidden) blockedChatPeersRef.current.set(chat.id, chat.peer_user!.id);
+          return !hidden;
+        });
         // The list is shown first: the previews below need the network (a peer
         // whose key this device does not know yet), and the conversation list
         // must not wait for that.
-        dispatch({ type: 'SET_CHATS', chats: res.chats });
+        dispatch({ type: 'SET_CHATS', chats: visibleChats });
 
         // A sealed message has an empty `content_text`, so the chat list shows
         // a blank preview for every encrypted conversation. The preview *is*
@@ -686,7 +746,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (!owner || !e2eeDeviceId) return;
 
         await Promise.all(
-          res.chats.map(async (chat) => {
+          visibleChats.map(async (chat) => {
             const last = chat.last_message;
             if (!last || last.content_text || !last.ciphertext_payload) return;
             await E2EEService.decryptIncoming(
@@ -703,7 +763,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           }),
         );
 
-        dispatch({ type: 'SET_CHATS', chats: res.chats });
+        dispatch({ type: 'SET_CHATS', chats: visibleChats });
         chatsLoadedRef.current = true;
       } catch (e) {
         // The list could not be fetched. A socket that connects later has to
@@ -827,7 +887,32 @@ export function AppProvider({ children }: { children: ReactNode }) {
     async (chatId: string, content: string, replyToId?: string) => {
       const user = stateRef.current.user;
       const chat = chatFor(chatId);
-      if (!user || !chat) return;
+      if (!user) return;
+
+      // A blocked conversation is refused before the body is sealed: blocking
+      // is symmetric, so the other side would not receive the message either.
+      // The conversation is not deleted — it comes back when the contact is
+      // unblocked.
+      //
+      // A blocked conversation is **not** in the chat list, so the peer is
+      // looked up in the map of the blocked chats; otherwise the send would
+      // be dropped without a word.
+      const blockedPeerId =
+        chat?.type === 'DIRECT' && chat.peer_user
+          ? chat.peer_user.id
+          : blockedChatPeersRef.current.get(chatId) ?? null;
+      if (
+        blockedPeerId &&
+        stateRef.current.blockedUserIds.includes(blockedPeerId)
+      ) {
+        dispatch({
+          type: 'SET_E2EE_ERROR',
+          error: 'Message not sent: you blocked this contact.',
+        });
+        return;
+      }
+
+      if (!chat) return;
 
       // Seal the body before anything leaves the device. An E2EE chat that
       // cannot be sealed fails closed: the plaintext is never sent.
@@ -1041,6 +1126,57 @@ export function AppProvider({ children }: { children: ReactNode }) {
   );
 
   /**
+   * Block a contact.
+   *
+   * The server confirms the block (`{ success, blocked_user_id }`); only
+   * then does the conversation leave the chat list. A refused request leaves
+   * everything as it was — the sheet shows the error.
+   */
+  const blockUser = useCallback(async (userId: string): Promise<void> => {
+    const selfUserId = stateRef.current.user?.id ?? null;
+    const blocked = await BlockService.block(userId, selfUserId);
+
+    const current = stateRef.current.blockedUserIds;
+    if (!current.includes(blocked)) {
+      dispatch({ type: 'SET_BLOCKED_USER_IDS', userIds: [...current, blocked] });
+    }
+    // The conversation is remembered as blocked, so a send that is still on
+    // its way is refused with the reason instead of being dropped.
+    for (const chat of stateRef.current.chats) {
+      if (chat.type === 'DIRECT' && chat.peer_user?.id === blocked) {
+        blockedChatPeersRef.current.set(chat.id, blocked);
+      }
+    }
+    dispatch({
+      type: 'SET_CHATS',
+      chats: stateRef.current.chats.filter(
+        (chat) => !(chat.type === 'DIRECT' && chat.peer_user?.id === blocked),
+      ),
+    });
+  }, []);
+
+  /**
+   * Unblock a contact.
+   *
+   * The conversation comes back: the chat list is read again, because the
+   * blocked chat was filtered out of it and is not in memory any more.
+   */
+  const unblockUser = useCallback(
+    async (userId: string): Promise<void> => {
+      const unblocked = await BlockService.unblock(userId);
+      dispatch({
+        type: 'SET_BLOCKED_USER_IDS',
+        userIds: stateRef.current.blockedUserIds.filter((id) => id !== unblocked),
+      });
+      for (const [chatId, peerId] of Array.from(blockedChatPeersRef.current.entries())) {
+        if (peerId === unblocked) blockedChatPeersRef.current.delete(chatId);
+      }
+      await loadChats();
+    },
+    [loadChats],
+  );
+
+  /**
    * Upload a recording and send it as a voice note.
    *
    * The flow is the attachment flow: upload the file, show the message at
@@ -1144,6 +1280,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     sendTyping,
     markRead,
     createDirectChat,
+    blockUser,
+    unblockUser,
     clearE2eeError,
   };
 

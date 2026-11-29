@@ -23,6 +23,7 @@ import ThreadView from '../components/ThreadView';
 import GroupMembersSheet from '../components/GroupMembersSheet';
 import ChatSettingsSheet from '../components/ChatSettingsSheet';
 import SearchScreen from '../components/SearchScreen';
+import BlockContactSheet from '../components/BlockContactSheet';
 import { E2EEService } from '../services/e2ee';
 import OfflineStorageService from '../services/offlineStorage';
 
@@ -51,6 +52,7 @@ export default function ChatScreen({ chat, onBack }: Props) {
     editMessage,
     deleteMessage,
     pinMessage,
+    blockUser,
   } = useApp();
   const flatRef = useRef<FlatList>(null);
   const [showSafetyNumber, setShowSafetyNumber] = useState(false);
@@ -63,6 +65,7 @@ export default function ChatScreen({ chat, onBack }: Props) {
   const [forwardTarget, setForwardTarget] = useState<Message | null>(null);
   const [threadParent, setThreadParent] = useState<Message | null>(null);
   const [replyTo, setReplyTo] = useState<Message | null>(null);
+  const [showBlockContact, setShowBlockContact] = useState(false);
 
   const messages = state.messages[chat.id] || [];
   const typingUsers = state.typingUsers[chat.id] || [];
@@ -254,6 +257,22 @@ export default function ChatScreen({ chat, onBack }: Props) {
             <Text style={styles.safetyIcon}>🛡</Text>
           </TouchableOpacity>
         )}
+        {/*
+          Blocking is a *person* action, so it is only offered for a direct
+          chat. The sheet explains what it does before anything is sent; the
+          conversation is hidden afterwards and comes back when the contact is
+          unblocked.
+        */}
+        {chat.type === 'DIRECT' && chat.peer_user?.id ? (
+          <TouchableOpacity
+            onPress={() => setShowBlockContact(true)}
+            style={styles.headerBtn}
+            accessibilityRole="button"
+            accessibilityLabel="Block contact"
+            testID="open-block-contact">
+            <Text style={styles.headerIcon}>🚫</Text>
+          </TouchableOpacity>
+        ) : null}
       </View>
 
       {/* Encryption failure notice */}
@@ -408,6 +427,30 @@ export default function ChatScreen({ chat, onBack }: Props) {
         chat={chat}
         onClose={() => setShowSettings(false)}
       />
+
+      {showBlockContact && chat.peer_user?.id ? (
+        <BlockContactSheet
+          visible={showBlockContact}
+          targetUserId={chat.peer_user.id}
+          targetUserName={chat.peer_user.display_name || chat.peer_user.username}
+          selfUserId={state.user?.id ?? null}
+          onClose={() => setShowBlockContact(false)}
+          onBlock={async (userId) => {
+            // The app context owns the request *and* the state: the chat
+            // list loses the conversation and the blocked list knows about
+            // it, so the next send is refused too.
+            await blockUser(userId);
+            return userId;
+          }}
+          onBlocked={() => {
+            setShowBlockContact(false);
+            // The conversation leaves the chat list — the server refuses the
+            // delivery in both directions, so there is nothing left to talk
+            // about here.
+            onBack();
+          }}
+        />
+      ) : null}
     </KeyboardAvoidingView>
   );
 }
