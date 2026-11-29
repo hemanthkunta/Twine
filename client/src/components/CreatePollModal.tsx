@@ -42,8 +42,29 @@ export const CreatePollModal: React.FC<CreatePollModalProps> = ({ chatId, onClos
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const validOptions = options.map((o) => o.trim()).filter(Boolean);
+    // The server receives the *filtered* options, so the correct option has
+    // to be named by its position in that list. The index the UI holds is a
+    // position in the unfiltered list, and the two are not the same once an
+    // option in the middle was emptied: with ['A', '', 'C'] the answer 'C'
+    // sits at index 2 of the editor and index 1 of the payload. Sending the
+    // editor's index marked the wrong option — or none at all.
+    const validOptions: string[] = [];
+    const editorIndexOf: number[] = [];
+    options.forEach((option, editorIndex) => {
+      const trimmed = option.trim();
+      if (trimmed) {
+        validOptions.push(trimmed);
+        editorIndexOf.push(editorIndex);
+      }
+    });
     if (!question.trim() || validOptions.length < 2) return;
+
+    const payloadIndex = isQuiz ? editorIndexOf.indexOf(correctOptionIdx) : -1;
+    if (isQuiz && payloadIndex < 0) {
+      // The marked answer was an empty option — there is nothing to mark.
+      console.error('The quiz answer was removed; not creating the poll.');
+      return;
+    }
 
     setLoading(true);
     try {
@@ -53,7 +74,7 @@ export const CreatePollModal: React.FC<CreatePollModalProps> = ({ chatId, onClos
         options: validOptions,
         isAnonymous,
         isQuiz,
-        correctOptionIndex: isQuiz ? correctOptionIdx : undefined,
+        correctOptionIndex: isQuiz ? payloadIndex : undefined,
         explanation: isQuiz ? explanation.trim() : undefined,
       });
 

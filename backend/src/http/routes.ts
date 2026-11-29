@@ -1014,8 +1014,16 @@ router.post('/ai/suggest-topics', authMiddleware, async (req: Request, res: Resp
 // 8. Polls & Quizzes
 router.post('/polls/create', authMiddleware, async (req: Request, res: Response) => {
     const userId = (req as any).user.id;
-    const { chatId, question, options, isAnonymous, isQuiz, correctOptionId, explanation } =
-        req.body;
+    const {
+        chatId,
+        question,
+        options,
+        isAnonymous,
+        isQuiz,
+        correctOptionId,
+        correctOptionIndex,
+        explanation,
+    } = req.body;
 
     if (!chatId || !question || !options || options.length < 2) {
         res.status(400).json({
@@ -1031,6 +1039,30 @@ router.post('/polls/create', authMiddleware, async (req: Request, res: Response)
         return;
     }
 
+    // A quiz has to name its answer. An index outside the option list would
+    // resolve to nothing and the poll would be published as a quiz with no
+    // correct option — a question that cannot be answered correctly. Say no
+    // instead of publishing one.
+    if (isQuiz) {
+        if (typeof correctOptionIndex === 'number') {
+            if (
+                !Number.isInteger(correctOptionIndex) ||
+                correctOptionIndex < 0 ||
+                correctOptionIndex >= options.length
+            ) {
+                res.status(400).json({
+                    error: `correctOptionIndex must point at one of the ${options.length} options`,
+                });
+                return;
+            }
+        } else if (!correctOptionId) {
+            res.status(400).json({
+                error: 'A quiz needs a correct option: send correctOptionIndex or correctOptionId',
+            });
+            return;
+        }
+    }
+
     try {
         const message = await MessageService.createPoll({
             chatId,
@@ -1040,6 +1072,14 @@ router.post('/polls/create', authMiddleware, async (req: Request, res: Response)
             isAnonymous,
             isQuiz,
             correctOptionId,
+            // The option ids are minted by the server, so a client cannot name
+            // the correct option of a poll that does not exist yet — it can
+            // only say *which* option it means. The route used to drop the
+            // index on the floor, which meant every quiz was created with no
+            // correct answer at all. `MessageService.createPoll` resolves the
+            // index against the generated ids.
+            correctOptionIndex:
+                typeof correctOptionIndex === 'number' ? correctOptionIndex : undefined,
             explanation,
         });
 
