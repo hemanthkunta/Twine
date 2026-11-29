@@ -39,6 +39,11 @@ module.exports = {
     '^expo-crypto$': '<rootDir>/test/mocks/expo-crypto.ts',
     '^@react-native-async-storage/async-storage$':
       '<rootDir>/test/mocks/async-storage.ts',
+    // The microphone and the file system cannot exist on a test machine.
+    // The stand-ins keep the real contracts (see `test/mocks/`), so the
+    // recorder and the player behave as they do on a phone.
+    '^expo-audio$': '<rootDir>/test/mocks/expo-audio.ts',
+    '^expo-file-system$': '<rootDir>/test/mocks/expo-file-system.ts',
   },
   testMatch: ['<rootDir>/__tests__/**/*.test.ts?(x)'],
   collectCoverageFrom: ['src/**/*.{ts,tsx}', '!src/**/*.d.ts'],
