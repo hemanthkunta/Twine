@@ -786,64 +786,6 @@ export class ApiService {
         });
     }
 
-    static async sendMessage(params: {
-        chatId: string;
-        content: string;
-        type?: string;
-        mediaUrl?: string;
-        mediaName?: string;
-        mediaSize?: number;
-        replyToId?: string;
-        waveform?: number[];
-    }): Promise<{ message: Message }> {
-        return this.request('/messages', {
-            method: 'POST',
-            body: JSON.stringify(params),
-        });
-    }
-
-    static async editMessage(messageId: string, content: string): Promise<{ message: Message }> {
-        return this.request(`/messages/${messageId}`, {
-            method: 'PUT',
-            body: JSON.stringify({ content }),
-        });
-    }
-
-    static async deleteMessage(messageId: string): Promise<void> {
-        return this.request(`/messages/${messageId}`, {
-            method: 'DELETE',
-        });
-    }
-
-    static async pinMessage(messageId: string): Promise<{ message: Message }> {
-        return this.request(`/messages/${messageId}/pin`, {
-            method: 'POST',
-        });
-    }
-
-    static async unpinMessage(messageId: string): Promise<{ message: Message }> {
-        return this.request(`/messages/${messageId}/unpin`, {
-            method: 'POST',
-        });
-    }
-
-    static async getPinnedMessages(chatId: string): Promise<{ messages: Message[] }> {
-        return this.request(`/chats/${chatId}/pinned`);
-    }
-
-    static async addReaction(messageId: string, emoji: string): Promise<void> {
-        return this.request(`/messages/${messageId}/reactions`, {
-            method: 'POST',
-            body: JSON.stringify({ emoji }),
-        });
-    }
-
-    static async removeReaction(messageId: string, emoji: string): Promise<void> {
-        return this.request(`/messages/${messageId}/reactions/${encodeURIComponent(emoji)}`, {
-            method: 'DELETE',
-        });
-    }
-
     static async searchUsers(query: string): Promise<{ users: UserSummary[] }> {
         return this.request(`/users/search?q=${encodeURIComponent(query)}`);
     }
@@ -910,13 +852,6 @@ export class ApiService {
         return this.request('/ai/translate', {
             method: 'POST',
             body: JSON.stringify({ text, targetLang }),
-        });
-    }
-
-    static async queryAICopilot(prompt: string, context?: any): Promise<{ reply: string }> {
-        return this.request('/ai/copilot', {
-            method: 'POST',
-            body: JSON.stringify({ prompt, context }),
         });
     }
 
