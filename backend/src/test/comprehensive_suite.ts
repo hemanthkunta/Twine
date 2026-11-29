@@ -539,8 +539,55 @@ async function runTests() {
     // -------------------------------------------------------------
     console.log('▶ Testing Module B8: Analytics, Federation & Push...');
     try {
-        const analytics = ChannelAnalyticsService.getChannelAnalytics('c1', 'Official Channel', []);
-        assert(analytics.subscriberCount > 0, 'Subscriber metrics computed');
+        // The analytics must describe the channel that is really there, so
+        // the audit builds a channel with a known member and a known post
+        // and checks the numbers the server computes from it — not a
+        // hardcoded figure.
+        const analyticsChatId = `chat_analytics_audit_${Date.now()}`;
+        db.prepare(
+            "INSERT INTO chats(id,type,title,description,creator_id,is_e2ee) VALUES(?,?,?,?,?,0)"
+        ).run(
+            analyticsChatId,
+            'CHANNEL',
+            'Analytics Audit Channel',
+            'Channel used by the analytics audit',
+            'usr_alice_001'
+        );
+        db.prepare(
+            "INSERT INTO chat_members(id,chat_id,user_id,role) VALUES(?,?,?,'OWNER')"
+        ).run(`cm_analytics_audit_${Date.now()}`, analyticsChatId, 'usr_alice_001');
+
+        await MessageService.createMessage({
+            chatId: analyticsChatId,
+            senderId: 'usr_alice_001',
+            contentText: 'Analytics audit post',
+            type: 'TEXT',
+        });
+
+        const analytics = await ChannelAnalyticsService.getChannelAnalytics(
+            analyticsChatId,
+            'Analytics Audit Channel'
+        );
+        assert(
+            analytics.subscriberCount === 1,
+            'Subscriber count is the real member count, not a hardcoded figure'
+        );
+        assert(
+            analytics.channelTitle === 'Analytics Audit Channel',
+            'The analytics carry the channel\'s real title'
+        );
+        assert(
+            analytics.totalViews === 0,
+            'A channel whose posts nobody has read has no views'
+        );
+        assert(
+            analytics.messageCount === 1,
+            'The analytics count the channel\'s real posts'
+        );
+        assert(
+            analytics.engagementRate === 0,
+            'The engagement rate is computed from the channel\'s real posts'
+        );
         results.push({
             module: 'B8:Analytics',
             testName: 'Broadcast Channel Analytics calculation',

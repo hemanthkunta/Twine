@@ -217,11 +217,23 @@ export interface MatrixBridgeStatus {
     lastSyncTime: string;
 }
 
+/**
+ * The channel dashboard's numbers.
+ *
+ * Every value is computed by the server from the channel's own data. A
+ * value the server could not compute is `null` — the dashboard shows a dash
+ * rather than an invented figure.
+ */
 export interface ChannelAnalytics {
+    channelTitle: string;
     subscriberCount: number;
     totalViews: number;
+    /** The views of the posts published in the last 24 hours. */
     viewsLast24h: number;
-    engagementRate: string;
+    /** Reactions per 100 posts; null when the channel has no posts. */
+    engagementRate: number | null;
+    messageCount: number;
+    totalReactions: number;
     topPosts: { id: string; text: string; views: number; reactions: number }[];
     viewsByHour: { hour: string; views: number }[];
 }

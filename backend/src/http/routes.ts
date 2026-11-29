@@ -548,7 +548,7 @@ router.get('/chats/:id/messages', authMiddleware, async (req: Request, res: Resp
     res.json({ messages });
 });
 
-router.post('/chats/:id/read-all', authMiddleware, (req: Request, res: Response) => {
+router.post('/chats/:id/read-all', authMiddleware, async (req: Request, res: Response) => {
     const userId = (req as any).user.id;
     const chatId = req.params.id;
 
@@ -560,6 +560,12 @@ router.post('/chats/:id/read-all', authMiddleware, (req: Request, res: Response)
     }
 
     const readMessageIds = MessageService.markChatMessagesAsRead(chatId, userId);
+
+    // A read is a view. The message ids are the ones this member had not
+    // read before, so a post is counted once per reader.
+    if (readMessageIds.length > 0) {
+        await MessageService.incrementViewsBatch(readMessageIds);
+    }
 
     // Immediately notify every connected member that these messages
     // have been read by this user.
@@ -1119,9 +1125,17 @@ router.get('/channels/:chatId/analytics', authMiddleware, async (req: Request, r
         return;
     }
 
-    const messages = await MessageService.getChatMessages(chatId, 50);
+    // The dashboard shows the channel's own title, not a placeholder.
+    const chat = await ChatService.getChatById(chatId, userId);
+    const channelTitle = chat?.title ?? 'Channel';
 
-    const analytics = ChannelAnalyticsService.getChannelAnalytics(chatId, 'Channel', messages);
+    // The analytics are computed from the channel's own data — its members,
+    // its posts, its reactions and the real view counters. Nothing is
+    // invented and nothing is guessed.
+    const analytics = await ChannelAnalyticsService.getChannelAnalytics(
+        chatId,
+        channelTitle
+    );
 
     res.json(analytics);
 });

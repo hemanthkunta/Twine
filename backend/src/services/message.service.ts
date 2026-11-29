@@ -946,6 +946,18 @@ export class MessageService {
         return await RedisService.getInstance().incrementViews(messageId);
     }
 
+    /**
+     * Raise the view counter of many messages at once.
+     *
+     * A read is a view: a member who has read a post has seen it. The
+     * counters are per message, so a post's view count is the number of
+     * members who have read it.
+     */
+    static async incrementViewsBatch(messageIds: string[]): Promise<number> {
+        if (messageIds.length === 0) return 0;
+        return await RedisService.getInstance().incrementViewsBatch(messageIds);
+    }
+
     static async getViews(messageId: string): Promise<number> {
         return await RedisService.getInstance().getViews(messageId);
     }
@@ -1307,10 +1319,11 @@ export class MessageService {
             }
         }
 
-        // Get views from Redis
-        const views =
-            (ctx ? ctx.views.get(row.id) ?? 0 : await RedisService.getInstance().getViews(row.id)) ||
-            128;
+        // Get views from Redis. A post nobody has read has no views: the
+        // counter starts at zero and is only raised by a real read.
+        const views = ctx
+            ? ctx.views.get(row.id) ?? 0
+            : await RedisService.getInstance().getViews(row.id);
 
         return {
             id: row.id,

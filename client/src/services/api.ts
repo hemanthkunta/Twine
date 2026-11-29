@@ -1,4 +1,4 @@
-﻿import { User, UserSummary, Chat, Message, UserSession } from '../types/index';
+﻿import { User, UserSummary, Chat, Message, UserSession, ChannelAnalytics } from '../types/index';
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL?.replace(/\/$/, '') || '/api';
 
@@ -959,7 +959,7 @@ export class ApiService {
         return this.request(`/threads/${parentMessageId}`);
     }
 
-    static async getChannelAnalytics(chatId: string): Promise<any> {
+    static async getChannelAnalytics(chatId: string): Promise<ChannelAnalytics> {
         return this.request(`/channels/${chatId}/analytics`);
     }
 

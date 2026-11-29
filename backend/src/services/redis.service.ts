@@ -157,6 +157,49 @@ export class RedisService {
         return updated;
     }
 
+    /**
+     * Raise the view counter of many messages in one round trip.
+     *
+     * Reading a chat can mark dozens of messages as read at once; a pipeline
+     * keeps that to a single request instead of one request per message.
+     *
+     * Returns the sum of the counters after the increment.
+     */
+    async incrementViewsBatch(messageIds: string[]): Promise<number> {
+        if (messageIds.length === 0) return 0;
+
+        if (this.isConnected && this.redis) {
+            try {
+                const pipeline = this.redis.pipeline();
+                for (const id of messageIds) {
+                    pipeline.incr(`views:${id}`);
+                }
+                const results = await pipeline.exec();
+                let total = 0;
+                for (const entry of results ?? []) {
+                    const [error, value] = entry;
+                    if (!error && typeof value === 'number') total += value;
+                }
+                return total;
+            } catch (err) {
+                console.warn(
+                    'Failed to increment views in Redis, using fallback:',
+                    err instanceof Error ? err.message : String(err)
+                );
+                this.isConnected = false;
+            }
+        }
+
+        // Fallback to in-memory storage
+        let total = 0;
+        for (const id of messageIds) {
+            const updated = (this.fallbackViews.get(id) || 0) + 1;
+            this.fallbackViews.set(id, updated);
+            total += updated;
+        }
+        return total;
+    }
+
     async getViews(messageId: string): Promise<number> {
         if (this.isConnected && this.redis) {
             try {
