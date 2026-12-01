@@ -29,7 +29,7 @@ interface MessageInputProps {
         mediaUrl?: string,
         mediaType?: any,
         mediaMetadata?: any
-    ) => void;
+    ) => boolean | Promise<boolean>;
     onEditSubmit: (messageId: string, newText: string) => void;
     /** Queue the current draft for future server-side delivery. */
     onScheduleMessage?: (text: string, scheduledAtIso: string, replyToId?: string) => void;
@@ -118,20 +118,44 @@ export const MessageInput: React.FC<MessageInputProps> = ({
         typingTimeoutRef.current = setTimeout(() => onTyping(false), 2000);
     };
 
-    const handleSend = () => {
+    const handleSend = async () => {
         const trimmed = text.trim();
         if (!trimmed) return;
+
+        // The user stopped typing: the text is on its way. The stop is
+        // announced at once, not after the send has finished — the peer must
+        // not keep the typing badge up while the client is still sealing.
+        onTyping(false);
 
         if (editingMessage) {
             onEditSubmit(editingMessage.id, trimmed);
             onClearEdit();
-        } else {
-            onSendMessage(trimmed, replyToMessage?.id);
-            onClearReply();
+            setText('');
+            setShowEmojiPicker(false);
+            setShowAttachMenu(false);
+            return;
         }
 
+        // The composer is emptied only once the message was actually handed
+        // over. A send that fails — the peer has not published its keys, the
+        // network is down, the message was refused — keeps the text, so the
+        // user can retry instead of discovering that their message vanished.
+        let accepted: boolean;
+        try {
+            accepted = await onSendMessage(trimmed, replyToMessage?.id);
+        } catch (err) {
+            console.error('Sending the message failed:', err);
+            accepted = false;
+        }
+
+        if (accepted === false) {
+            // Put the text back so nothing is lost.
+            setText(trimmed);
+            return;
+        }
+
+        onClearReply();
         setText('');
-        onTyping(false);
         setShowEmojiPicker(false);
         setShowAttachMenu(false);
     };
@@ -140,7 +164,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
         // Enter sends; Shift+Enter inserts a line break.
         if (e.key === 'Enter' && !e.shiftKey) {
             e.preventDefault();
-            handleSend();
+            void handleSend();
         }
     };
 
@@ -189,12 +213,20 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                 throw new Error('Server did not return a media URL.');
             }
 
-            onSendMessage('', replyToMessage?.id, res.media.url, 'VOICE', {
+            // The send is awaited: the send path can fail (the peer has not
+            // published its keys, the socket is down) and a fire-and-forget
+            // call would turn that failure into an unhandled rejection.
+            const accepted = await onSendMessage('', replyToMessage?.id, res.media.url, 'VOICE', {
                 duration,
                 waveform,
                 mime_type: cleanMimeType,
                 file_name: fileName,
             });
+
+            if (accepted === false) {
+                console.warn('The voice note was not accepted by the send path.');
+                return;
+            }
 
             onClearReply();
         } catch (err) {
@@ -241,11 +273,23 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                             ? ''
                             : `📎 Shared file: ${file.name} (${Math.round(file.size / 1024)} KB)`;
 
-                    onSendMessage(contentText, replyToMessage?.id, res.media.url, mediaType, {
-                        file_name: file.name,
-                        size: file.size,
-                        mime_type: file.type,
-                    });
+                    // Awaited for the same reason as the voice note: a
+                    // rejected send must not become an unhandled rejection.
+                    const accepted = await onSendMessage(
+                        contentText,
+                        replyToMessage?.id,
+                        res.media.url,
+                        mediaType,
+                        {
+                            file_name: file.name,
+                            size: file.size,
+                            mime_type: file.type,
+                        }
+                    );
+
+                    if (accepted === false) {
+                        console.warn('The attachment was not accepted by the send path.');
+                    }
 
                     setIsUploading(false);
 
@@ -463,7 +507,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                         )}
                         {text.trim() ? (
                             <button
-                                onClick={handleSend}
+                                onClick={() => void handleSend()}
                                 className="p-2.5 bg-[#2f88ff] hover:bg-[#2575dc] text-white rounded-xl shadow-md shadow-[#2f88ff]/30 transition-transform active:scale-95 flex-shrink-0"
                                 title={editingMessage ? 'Save Edit' : 'Send Message (Enter)'}
                             >

@@ -108,10 +108,32 @@ export class TestAgent {
    */
   private consoleLogs: string[] = [];
 
+  /**
+   * Unhandled promise rejections of this agent.
+   *
+   * Playwright's `pageerror` event only fires for *uncaught exceptions*, not
+   * for a rejected promise nobody awaits. The client runs its send path
+   * fire-and-forget (`onSendMessage` is not awaited by the composer), so a
+   * rejection inside it — a failed local-cache write, for instance — never
+   * reaches the console as an error and the message is simply lost. Without
+   * this the harness can only report "the bubble never appeared".
+   */
+  private rejections: string[] = [];
+
   constructor(page: Page, context: BrowserContext, name: string) {
     this.page = page;
     this.context = context;
     this.name = name;
+    // The listener has to be installed before the first navigation.
+    void this.page.addInitScript(() => {
+        (window as any).__agentRejections = [] as string[];
+        window.addEventListener('unhandledrejection', (event) => {
+            const reason = (event as PromiseRejectionEvent).reason;
+            const text = `${reason?.message ?? String(reason)}\n${reason?.stack ?? ''}`;
+            (window as any).__agentRejections.push(text);
+            console.error(`[unhandledrejection] ${text}`);
+        });
+    });
     this.page.on('dialog', async (dialog) => {
       this.dialogs.push(dialog.message());
       if (this.dialogs.length > 20) this.dialogs.shift();
@@ -141,6 +163,18 @@ export class TestAgent {
   recentConsole(filter?: string): string[] {
     if (!filter) return [...this.consoleLogs];
     return this.consoleLogs.filter((line) => line.includes(filter));
+  }
+
+  /**
+   * The unhandled promise rejections this agent's page saw.
+   *
+   * Read from the page itself: the listener is installed by an init script,
+   * so it survives a reload and catches rejections from every document.
+   */
+  async unhandledRejections(): Promise<string[]> {
+    return this.page
+      .evaluate(() => ((window as any).__agentRejections ?? []) as string[])
+      .catch(() => []);
   }
 
   /**
@@ -330,6 +364,15 @@ export class TestAgent {
       // Without it the report only says "Failed to encrypt message", which
       // names the symptom but not the device or the libsignal error behind it.
       const e2eeLogs = this.recentConsole('[E2EE]').slice(-15);
+      // The recent console output as a whole: a send can also die in the
+      // moderation check, the local-cache write or the WebSocket handshake,
+      // and those do not carry the `[E2EE]` marker.
+      const recentLogs = this.recentConsole()
+        .filter((line) => !line.includes('[vite]') && !line.includes('React DevTools'))
+        .slice(-20);
+      // A rejected promise inside the fire-and-forget send path never reaches
+      // `pageerror`, so it is read from the page directly.
+      const rejections = (await this.unhandledRejections()).slice(-5);
       throw new Error(
         `sendMessage("${text}") never produced its own message bubble` +
           (dialog ? ` — the app reported: ${dialog}` : '') +
@@ -338,9 +381,37 @@ export class TestAgent {
             : '') +
           (e2eeLogs.length
             ? ` — client console ([E2EE] lines):\n${e2eeLogs.join('\n')}`
+            : '') +
+          (rejections.length
+            ? ` — unhandled promise rejections:\n${rejections.join('\n---\n')}`
+            : '') +
+          (recentLogs.length
+            ? ` — recent client console:\n${recentLogs.join('\n')}`
             : '')
       );
     }
+  }
+
+  /**
+   * Wait until the conversation pane shows the expected conversation.
+   *
+   * The composer alone is not a readiness signal: it is already on screen
+   * for the chat that was open before, and the click that switches the chat
+   * only re-renders afterwards. A send that fires in that window lands in a
+   * pane that is still loading the previous conversation — the message goes
+   * to the wrong chat, or into one whose key material is not ready yet. The
+   * header carries the name of the chat that is actually open, so it is the
+   * signal that says "this conversation is the one you asked for".
+   */
+  async waitForConversationHeader(name: string, timeout = 15000) {
+    await this.page.waitForFunction(
+      (expected) => {
+        const header = document.querySelector('header h2');
+        return header?.textContent?.trim() === expected;
+      },
+      name,
+      { timeout }
+    );
   }
 
   async selectChat(contactName: string) {
@@ -356,10 +427,11 @@ export class TestAgent {
       await existingChat.waitFor({ state: 'visible', timeout: 8000 });
       await existingChat.click({ timeout: 15000 });
       await this.page.waitForSelector(SELECTORS.composer, { timeout: 15000 });
-      return;
     } catch {
       await this.startDirectChat(contactName);
+      return;
     }
+    await this.waitForConversationHeader(contactName);
   }
 
   async selectGroup(groupName: string) {
@@ -371,6 +443,7 @@ export class TestAgent {
     await group.waitFor({ state: 'visible', timeout: 25000 });
     await group.click({ timeout: 15000 });
     await this.page.waitForSelector(SELECTORS.composer, { timeout: 15000 });
+    await this.waitForConversationHeader(groupName);
   }
 
   async startDirectChat(displayName: string) {
@@ -386,6 +459,7 @@ export class TestAgent {
     await search.fill(displayName);
     await modal.locator('button').filter({ hasText: displayName }).first().click({ timeout: 15000 });
     await this.page.waitForSelector(SELECTORS.composer, { timeout: 15000 });
+    await this.waitForConversationHeader(displayName);
   }
 
   async waitForMessage(text: string, timeout = 20000) {

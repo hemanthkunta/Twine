@@ -84,6 +84,13 @@ export function App() {
     ]);
     const [mobileChatOpen, setMobileChatOpen] = useState<boolean>(false);
     const [mobileTab, setMobileTab] = useState<'chats' | 'calls' | 'mesh' | 'settings'>('chats');
+    /**
+     * Set when the session could not be restored because the server could not
+     * be reached. The stored token is kept — the session is probably still
+     * valid, the transport was not — so the user gets a retry instead of a
+     * sign-in form.
+     */
+    const [bootError, setBootError] = useState<string | null>(null);
 
     // Modals
     const [showAuthModal, setShowAuthModal] = useState(false);
@@ -201,57 +208,69 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
         }
     }, [currentUser]);
 
-    // 1. Initial Load: Check token & load demo users
+    /**
+     * Restore the signed-in session from the stored token.
+     *
+     * Two failure modes have to be told apart, because they need opposite
+     * answers:
+     *
+     * - The **server answered** — the error carries an HTTP status. The
+     *   credentials were rejected, so the session is over and the stored
+     *   token is cleared.
+     * - The **transport failed** — no status: the server is down, the request
+     *   timed out, the network dropped. The token may still be perfectly
+     *   valid, so it is kept and the user gets a retry instead of a sign-in
+     *   form. A backend restart must not sign everybody out.
+     */
+    const restoreSession = useCallback(async () => {
+        const token = ApiService.getToken();
+        if (!token) {
+            setCurrentUser(null);
+            setShowAuthModal(true);
+            return;
+        }
+
+        setBootError(null);
+        try {
+            const meRes = await ApiService.getMe();
+            const deviceId = await resolveDeviceId(meRes.user.id);
+            setCurrentUser(meRes.user);
+            wsClient.connect(meRes.user.id, deviceId);
+        } catch (err: any) {
+            if (!err || typeof err.status !== 'number') {
+                console.warn(
+                    '[Auth] Could not reach the server — the stored session is kept.',
+                    err
+                );
+                setBootError(
+                    'Could not reach the server. Your session is saved — retry when the connection is back.'
+                );
+                return;
+            }
+            ApiService.setToken(null, null);
+            setCurrentUser(null);
+            setShowAuthModal(true);
+        }
+    }, [resolveDeviceId]);
+
+    // 1. Initial Load: restore the session, and load the demo directory.
     useEffect(() => {
         ThemeService.init();
         document.title = 'Twine — Couple & Friends Messenger';
 
+        // The demo directory is a development convenience — `GET /auth/demo-users`
+        // answers 403 in production — so its failure must never gate the
+        // session restore. It used to: the restore was chained onto the demo
+        // request, so every production reload skipped the signed-in path,
+        // burned the rotating refresh token and landed on the sign-in modal
+        // with a perfectly valid session.
         ApiService.getDemoUsers()
-            .then((res) => {
-                setDemoUsers(res.users);
-                const token = ApiService.getToken();
-                if (token) {
-                    ApiService.getMe()
-                        .then(async (meRes) => {
-                            const deviceId = await resolveDeviceId(meRes.user.id);
-                            setCurrentUser(meRes.user);
-                            wsClient.connect(meRes.user.id, deviceId);
-                        })
-.catch(async () => {
-                        const refreshed = await ApiService.refreshSession();
-                        if (refreshed) {
-                            try {
-                                const meRes = await ApiService.getMe();
-                                const deviceId = await resolveDeviceId(meRes.user.id);
-                                setCurrentUser(meRes.user);
-                                wsClient.connect(meRes.user.id, deviceId);
-                                return;
-                            } catch {}
-                        }
-                        ApiService.setToken(null, null);
-                        setCurrentUser(null);
-                        setShowAuthModal(true);
-                    });
-                } else {
-                    setCurrentUser(null);
-                    setShowAuthModal(true);
-                }
-            })
-            .catch(async (err) => {
-                console.error(err);
-                const refreshed = await ApiService.refreshSession();
-                if (refreshed) {
-                    try {
-                        const meRes = await ApiService.getMe();
-                        const deviceId = await resolveDeviceId(meRes.user.id);
-                        setCurrentUser(meRes.user);
-                        wsClient.connect(meRes.user.id, deviceId);
-                        return;
-                    } catch {}
-                }
-                setCurrentUser(null);
-                setShowAuthModal(true);
+            .then((res) => setDemoUsers(res.users))
+            .catch(() => {
+                // Production disables the demo directory — nothing to show.
             });
+
+        void restoreSession();
 
         // Network Online / Offline Detection
         const handleOnline = () => {
@@ -633,14 +652,21 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
         refreshChats,
     });
 
+    /**
+     * Send a message.
+     *
+     * @returns `true` when the message was handed over (sent or queued),
+     * `false` when it was refused. The composer keeps the text on `false`, so
+     * a message that could not be sealed or cached is never silently lost.
+     */
     const handleSendMessage = async (
         content: string,
         replyToId?: string,
         mediaUrl?: string,
         mediaType: any = 'TEXT',
         mediaMetadata?: any
-    ) => {
-        if (!activeChatId || !currentUser) return;
+    ): Promise<boolean> => {
+        if (!activeChatId || !currentUser) return false;
 
         // AI Moderation check for sensitive text (safely wrapped)
         if (content && !E2EEService.canSeal(activeChat)) {
@@ -648,7 +674,7 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
                 const mod = await ApiService.moderateContent(content);
                 if (mod && mod.flagged && mod.action === 'DELETE') {
                     alert(`❌ Message blocked by AI Moderation: ${mod.reason}`);
-                    return;
+                    return false;
                 }
             } catch (e) {
                 console.warn('AI moderation check skipped (offline/error):', e);
@@ -665,7 +691,7 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
         } catch (err) {
             console.error('E2EE sealing failed, aborting send:', err);
             alert(`❌ Message not sent: ${err instanceof Error ? err.message : 'Encryption failed'}`);
-            return;
+            return false;
         }
 
         const isPlaintext = sealed === '__PLAINTEXT__';
@@ -707,7 +733,15 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
         };
 
         // 1. Immediately persist to local IndexedDB
-        await offlineStorage.saveMessageLocally(optimisticMessage);
+        //
+        // A local-cache failure must not cost the message: the cache is a
+        // convenience, the send is not. The bubble is rendered and the
+        // message is sent either way, and the failure is reported.
+        try {
+            await offlineStorage.saveMessageLocally(optimisticMessage);
+        } catch (err) {
+            console.warn('Could not write the message to the local cache:', err);
+        }
         setMessages((prev) => [...prev, optimisticMessage]);
         sounds.playSent();
 
@@ -748,18 +782,25 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
             // offline behaviour — the server delivers it when it is back.
             // The mesh relay below does not reach anyone: there is no radio
             // transport, so the packet stays on this device.
-            await offlineStorage.enqueueOutbox({
-                id: tempId,
-                chat_id: activeChatId,
-                content,
-                type: mediaType,
-                reply_to_id: replyToId,
-                media_url: mediaUrl,
-                media_metadata: mediaMetadata,
-                created_at: optimisticMessage.created_at,
-                ciphertext_payload: isPlaintext ? undefined : sealed,
-                is_plaintext: isPlaintext,
-            });
+            try {
+                await offlineStorage.enqueueOutbox({
+                    id: tempId,
+                    chat_id: activeChatId,
+                    content,
+                    type: mediaType,
+                    reply_to_id: replyToId,
+                    media_url: mediaUrl,
+                    media_metadata: mediaMetadata,
+                    created_at: optimisticMessage.created_at,
+                    ciphertext_payload: isPlaintext ? undefined : sealed,
+                    is_plaintext: isPlaintext,
+                });
+            } catch (err) {
+                // The message is already on screen. The outbox is what makes
+                // it survive a reload while offline, so a failure here is
+                // worth reporting — but it does not undo the send.
+                console.warn('Could not queue the message for later delivery:', err);
+            }
 
             meshService.broadcastMessage(activeChatId, content, currentUser.display_name);
         }
@@ -775,6 +816,7 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
                     : c
             )
         );
+        return true;
     };
 
     const handleEditSubmit = (messageId: string, newText: string) => {
@@ -1263,19 +1305,38 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
                         <div className="mb-6 flex justify-center animate-pulse">
                             <TwineGlowingLogo size="xl" />
                         </div>
-                        <h3 className="text-2xl font-black text-white mb-2 bg-gradient-to-r from-[#ff007f] via-[#ff758c] to-[#b829ea] bg-clip-text text-transparent">
-                            Twine Messenger
-                        </h3>
-                        <p className="text-xs text-[#7f91a4] mb-6">
-                            Private real-time messenger. Please sign in to access your
-                            conversations.
-                        </p>
-                        <button
-                            onClick={() => setShowAuthModal(true)}
-                            className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-[#ff007f] to-[#b829ea] text-white text-xs font-bold shadow-lg shadow-[#ff007f]/30 hover:opacity-95"
-                        >
-                            Sign In / Select Account
-                        </button>
+                        {bootError ? (
+                            <>
+                                <h3 className="text-2xl font-black text-white mb-2 bg-gradient-to-r from-[#ff007f] via-[#ff758c] to-[#b829ea] bg-clip-text text-transparent">
+                                    Connection lost
+                                </h3>
+                                <p className="text-xs text-[#7f91a4] mb-6 max-w-md leading-relaxed">
+                                    {bootError}
+                                </p>
+                                <button
+                                    onClick={() => void restoreSession()}
+                                    className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-[#ff007f] to-[#b829ea] text-white text-xs font-bold shadow-lg shadow-[#ff007f]/30 hover:opacity-95"
+                                >
+                                    Retry
+                                </button>
+                            </>
+                        ) : (
+                            <>
+                                <h3 className="text-2xl font-black text-white mb-2 bg-gradient-to-r from-[#ff007f] via-[#ff758c] to-[#b829ea] bg-clip-text text-transparent">
+                                    Twine Messenger
+                                </h3>
+                                <p className="text-xs text-[#7f91a4] mb-6">
+                                    Private real-time messenger. Please sign in to access your
+                                    conversations.
+                                </p>
+                                <button
+                                    onClick={() => setShowAuthModal(true)}
+                                    className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-[#ff007f] to-[#b829ea] text-white text-xs font-bold shadow-lg shadow-[#ff007f]/30 hover:opacity-95"
+                                >
+                                    Sign In / Select Account
+                                </button>
+                            </>
+                        )}
                     </div>
                 )}
             </div>

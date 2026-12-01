@@ -70,10 +70,20 @@ export interface ScheduledMessage {
     created_at: string;
 }
 
+/**
+ * Why a token refresh ended the way it did.
+ *
+ * The distinction matters: a *rejected* refresh means the server refused the
+ * credentials and the session is over, while an *unreachable* server means
+ * nobody could say anything about the credentials at all. Treating the second
+ * like the first signs the user out over a network blip.
+ */
+type RefreshOutcome = 'refreshed' | 'rejected' | 'unreachable' | 'no-token';
+
 export class ApiService {
     private static token: string | null = localStorage.getItem('auth_token');
     private static refreshToken: string | null = localStorage.getItem('refresh_token');
-    private static refreshPromise: Promise<boolean> | null = null;
+    private static refreshPromise: Promise<RefreshOutcome> | null = null;
     private static autoRefreshTimer: any = null;
 
     static init() {
@@ -206,14 +216,27 @@ export class ApiService {
                 const isAuthFailure = res.status === 401 || res.status === 419;
 
                 if (isAuthFailure && !isAuthEndpoint && !isRetry) {
-                    const refreshed = await this.refreshSession();
-                    if (refreshed) {
+                    const outcome = await this.refreshSessionDetailed();
+                    if (outcome === 'refreshed') {
                         return this.request<T>(endpoint, options, true);
-                    } else {
-                        console.warn('Silent refresh failed. Session expired on:', endpoint);
-                        this.setToken(null, null);
-                        window.dispatchEvent(new CustomEvent('auth:unauthorized'));
                     }
+                    if (outcome === 'unreachable') {
+                        // The server could not be reached, so it never said the
+                        // credentials were bad. The token is kept: the session
+                        // is probably still valid, the transport was not. The
+                        // failure is reported as a transport failure (no HTTP
+                        // status), so the caller can offer a retry instead of
+                        // a sign-in form.
+                        console.warn(
+                            `Could not reach the server while renewing the session for ${endpoint}. The session is kept.`
+                        );
+                        throw new Error(
+                            `Could not reach the server while renewing the session (${endpoint})`
+                        );
+                    }
+                    console.warn('Silent refresh failed. Session expired on:', endpoint);
+                    this.setToken(null, null);
+                    window.dispatchEvent(new CustomEvent('auth:unauthorized'));
                 } else if (isAuthFailure && !isAuthEndpoint && isRetry) {
                     this.setToken(null, null);
                     window.dispatchEvent(new CustomEvent('auth:unauthorized'));
@@ -242,9 +265,26 @@ export class ApiService {
         }
     }
 
+    /**
+     * Renew the access token.
+     *
+     * @returns `true` when a new token was obtained. The reason a renewal
+     * failed is available through {@link refreshSessionDetailed}.
+     */
     static async refreshSession(): Promise<boolean> {
+        return (await this.refreshSessionDetailed()) === 'refreshed';
+    }
+
+    /**
+     * Renew the access token and report *why* it failed.
+     *
+     * A renewal that never reached the server ('unreachable') must not be
+     * treated like a renewal the server refused ('rejected'): the first is a
+     * network problem, the second is the end of the session.
+     */
+    private static async refreshSessionDetailed(): Promise<RefreshOutcome> {
         const rToken = this.getRefreshToken();
-        if (!rToken) return false;
+        if (!rToken) return 'no-token';
 
         if (this.refreshPromise) {
             return this.refreshPromise;
@@ -263,17 +303,20 @@ export class ApiService {
                 clearTimeout(timeoutId);
 
                 if (!res.ok) {
-                    return false;
+                    // The server answered and refused the refresh token.
+                    return 'rejected';
                 }
 
                 const data = parseAuthRefreshResponse(await res.json());
                 if (data) {
                     this.setToken(data.accessToken, data.refreshToken || rToken);
-                    return true;
+                    return 'refreshed';
                 }
-                return false;
+                // The server answered with something this client cannot use.
+                return 'rejected';
             } catch {
-                return false;
+                // The server could not be reached at all.
+                return 'unreachable';
             } finally {
                 this.refreshPromise = null;
             }

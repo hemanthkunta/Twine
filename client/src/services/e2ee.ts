@@ -6,6 +6,7 @@ import { PeerDeviceGoneError, SignalClientService } from './signalClient';
 import { SignalProtocolAddress } from 'libsignal-protocol-typescript';
 import { SignalProtocolStore } from './signalStore';
 import { offlineStorage } from './storage';
+import { openWithRetry } from './openRetry';
 import { Chat, Message, MessageType } from '../types/index';
 
 /**
@@ -86,20 +87,21 @@ export class PeerKeysNotPublishedError extends Error {
 // Store scheduled tasks for cleanup on logout
 const scheduledTasks = new Map<string, { rotationCleanup: () => void; replenishCleanup: () => void }>();
 
-// Queue for messages waiting for peer keys
-interface QueuedMessage {
-    text: string;
-    chat: Chat | null | undefined;
-    myUserId: string;
-    myDeviceId: number;
-    peerUserId: string;
-    peerDeviceId: number;
-    timestamp: number;
-    resolve: (envelope: string) => void;
-    reject: (error: Error) => void;
-}
+/**
+ * How long a send waits for a peer that has not published its pre-key bundle
+ * yet.
+ *
+ * The wait has to be bounded. An unbounded wait never settles, so the send
+ * path never learns that the seal did not happen: the message is neither
+ * rendered, nor sent, nor reported — it simply disappears, and the user
+ * believes it was sent. Thirty seconds is long enough for a peer that is
+ * still publishing its keys and short enough that a genuine failure surfaces
+ * while the user is still looking at the composer.
+ */
+const PEER_KEYS_WAIT_TIMEOUT_MS = 30_000;
 
-const pendingKeyQueue = new Map<string, QueuedMessage[]>();
+/** How often the peer's bundle is re-read while waiting for it. */
+const PEER_KEYS_POLL_INTERVAL_MS = 2_000;
 
 /**
  * A body that could not be opened is rendered as a bracketed placeholder. The
@@ -250,12 +252,18 @@ export class E2EEService {
      * Seal an outgoing body for a direct or group chat.
      * @returns the envelope (base64), or '__PLAINTEXT__' when this chat cannot be sealed.
      * @throws if encryption fails for an E2EE-eligible chat (fail-closed).
+     *
+     * The call always settles: a peer that has not published its keys yet is
+     * waited for, but only for a bounded time (see
+     * {@link PEER_KEYS_WAIT_TIMEOUT_MS}). A seal that never settles loses the
+     * message silently.
      */
     static async sealForChat(
         text: string,
         chat: Chat | null | undefined,
         myUserId: string,
-        myDeviceId: number
+        myDeviceId: number,
+        options?: { allowPeerKeyWait?: boolean }
     ): Promise<string> {
         if (!text) {
             throw new Error('Empty message cannot be sealed');
@@ -404,28 +412,104 @@ export class E2EEService {
             // Return multi-device envelope
             return btoa(JSON.stringify({ type: 'multi_device', senderDeviceId: myDeviceId, envelopes }));
         } catch (err: any) {
-            // If peer keys not published, queue the message for retry
+            // The peer has not published its pre-key bundle yet. That is a
+            // legitimate transient state — the peer may still be coming
+            // online — so the message waits for it, but only for a bounded
+            // time.
+            //
+            // It used to be parked in a queue that nothing ever drained: the
+            // promise never settled, the send path never learned that the
+            // seal did not happen, and the message was silently lost — no
+            // bubble, no error, no report. A wait that cannot end is a lost
+            // message.
             if (err instanceof PeerKeysNotPublishedError) {
-                return new Promise<string>((resolve, reject) => {
-                    const queueKey = `${err.peerUserId}:${err.peerDeviceId}`;
-                    const queue = pendingKeyQueue.get(queueKey) || [];
-                    queue.push({
-                        text,
-                        chat,
-                        myUserId,
-                        myDeviceId,
-                        peerUserId: err.peerUserId,
-                        peerDeviceId: err.peerDeviceId,
-                        timestamp: Date.now(),
-                        resolve,
-                        reject
-                    });
-                    pendingKeyQueue.set(queueKey, queue);
-                    console.log(`[E2EE] Queued message for ${queueKey} (peer keys not published)`);
-                });
+                if (options?.allowPeerKeyWait === false) {
+                    console.error('E2EE: Signal sealing failed', err);
+                    throw new Error(
+                        'The recipient has not published encryption keys yet — message not sent'
+                    );
+                }
+                console.warn(
+                    `[E2EE] waiting up to ${Math.round(PEER_KEYS_WAIT_TIMEOUT_MS / 1000)}s for the keys of peer device ${err.peerDeviceId}`
+                );
+                return await E2EEService.sealWhenPeerKeysAppear(
+                    err,
+                    text,
+                    chat,
+                    myUserId,
+                    myDeviceId
+                );
             }
             console.error('E2EE: Signal sealing failed', err);
             throw new Error('Failed to encrypt message');
+        }
+    }
+
+    /**
+     * Wait for a peer that has not published its keys yet, then seal.
+     *
+     * The peer's bundle is re-read every couple of seconds until it appears
+     * or the deadline passes. When it appears the seal is retried, and when
+     * the deadline passes the send fails with a message the user can act on —
+     * never with a promise that never settles.
+     */
+    private static async sealWhenPeerKeysAppear(
+        missing: PeerKeysNotPublishedError,
+        text: string,
+        chat: Chat | null | undefined,
+        myUserId: string,
+        myDeviceId: number
+    ): Promise<string> {
+        const deadline = Date.now() + PEER_KEYS_WAIT_TIMEOUT_MS;
+
+        for (;;) {
+            const remaining = deadline - Date.now();
+            if (remaining <= 0) {
+                throw new Error(
+                    'The recipient has not published encryption keys yet — message not sent'
+                );
+            }
+
+            await new Promise((resolve) =>
+                setTimeout(resolve, Math.min(PEER_KEYS_POLL_INTERVAL_MS, remaining))
+            );
+
+            try {
+                // A single bundle read is enough to tell whether the peer is
+                // ready; the session is built as a side effect.
+                await SignalClientService.ensureSession(
+                    myUserId,
+                    myDeviceId,
+                    missing.peerUserId,
+                    missing.peerDeviceId
+                );
+            } catch (err: any) {
+                if (err instanceof PeerKeysNotPublishedError) {
+                    // Still not published — keep waiting.
+                    continue;
+                }
+                if (err instanceof PeerDeviceGoneError) {
+                    // The device was evicted from the account. The seal skips
+                    // it and produces an envelope for the devices that are
+                    // still there, so there is nothing to wait for.
+                    return E2EEService.sealForChat(text, chat, myUserId, myDeviceId, {
+                        allowPeerKeyWait: false,
+                    });
+                }
+                // Any other failure (the network is down, the directory is
+                // unreachable) may still clear up, so the wait continues.
+                console.warn(
+                    `[E2EE] could not reach the keys of peer device ${missing.peerDeviceId}: ${err?.message ?? err}`
+                );
+                continue;
+            }
+
+            // The keys are there now: seal for real. The wait is not allowed
+            // to start again, so a peer that keeps losing its bundle fails
+            // instead of looping.
+            return E2EEService.sealForChat(text, chat, myUserId, myDeviceId, {
+                allowPeerKeyWait: false,
+            });
         }
     }
 
@@ -682,21 +766,32 @@ export class E2EEService {
                 return;
             }
 
-            message.content_text = await SignalClientService.decrypt(
-                myUserId,
-                myDeviceId,
-                remoteAddress,
-                currentPayload,
-                // The body and the ratchet that spends this message's key
-                // become durable *together*. Otherwise a page that dies in
-                // between leaves a ratchet that moved past a message whose
-                // body was never stored — and a Signal message key is
-                // single-use, so that body could never be read again.
-                async (plaintext) => {
-                    message.content_text = plaintext;
-                    return (txn: IDBTransaction) =>
-                        offlineStorage.writeMessageInTransaction(txn, message);
-                }
+            // A plain message can arrive before the pre-key message that
+            // establishes the session: the two travel as separate frames and
+            // the identity lookup in front of the open is asynchronous, so
+            // the order they reach the cipher is not the order they were
+            // sent. The cipher then reports an opaque error for a message
+            // that opens perfectly well once the session exists — so the
+            // open is retried, briefly and only while the failure says
+            // "not yet". The wait happens outside the session queue, so the
+            // pre-key message waiting behind it is still processed.
+            message.content_text = await openWithRetry(() =>
+                SignalClientService.decrypt(
+                    myUserId,
+                    myDeviceId,
+                    remoteAddress,
+                    currentPayload,
+                    // The body and the ratchet that spends this message's key
+                    // become durable *together*. Otherwise a page that dies in
+                    // between leaves a ratchet that moved past a message whose
+                    // body was never stored — and a Signal message key is
+                    // single-use, so that body could never be read again.
+                    async (plaintext) => {
+                        message.content_text = plaintext;
+                        return (txn: IDBTransaction) =>
+                            offlineStorage.writeMessageInTransaction(txn, message);
+                    }
+                )
             );
         } catch (err) {
             // Stale session, tampered ciphertext, or a peer whose Signal identity

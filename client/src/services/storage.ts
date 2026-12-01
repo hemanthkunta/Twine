@@ -47,6 +47,16 @@ function isPlaceholderBody(text: unknown): boolean {
  */
 export type DurableWrite = (txn: IDBTransaction) => void;
 
+/**
+ * The local offline cache.
+ *
+ * Every transaction in this class settles on all three outcomes:
+ * `complete` (resolve), `error` (reject) and `abort` (reject). The third one
+ * matters: an aborted IndexedDB transaction fires neither `complete` nor
+ * `error`, so a promise that only listened for the first two never settles.
+ * A caller that awaits such a promise — the send path, for instance — waits
+ * forever and the message is lost without a word.
+ */
 class OfflineStorageService {
   private dbPromise: Promise<IDBDatabase> | null = null;
 
@@ -226,6 +236,7 @@ class OfflineStorageService {
       this.writeMessage(store, message);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
     });
   }
 
@@ -264,10 +275,9 @@ class OfflineStorageService {
       }
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
-      tx.onabort = () => reject(tx.error ?? new Error('Transaction aborted'));
+      tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
     });
   }
-
   async acknowledgeMessage(tempId: string, id: string, status: Message['status'], createdAt: string): Promise<void> {
     const db = await this.getDB();
     return new Promise((resolve, reject) => {
@@ -282,6 +292,7 @@ class OfflineStorageService {
       };
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
     });
   }
 
@@ -293,6 +304,7 @@ class OfflineStorageService {
       messages.forEach((m) => this.writeMessage(store, m));
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
     });
   }
 
@@ -334,6 +346,7 @@ class OfflineStorageService {
       };
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
     });
   }
 
@@ -357,6 +370,7 @@ class OfflineStorageService {
       store.put(item);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
     });
   }
 
@@ -383,6 +397,7 @@ class OfflineStorageService {
       store.delete(tempId);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
     });
   }
 
@@ -406,6 +421,7 @@ class OfflineStorageService {
       store.put(packet);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
     });
   }
 
@@ -418,6 +434,7 @@ class OfflineStorageService {
       store.put({ id, ...data });
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
     });
   }
 
@@ -449,6 +466,7 @@ class OfflineStorageService {
       tx.objectStore('sender_keys').put(record);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
     });
   }
 
@@ -500,6 +518,7 @@ class OfflineStorageService {
       tx.objectStore('signed_pre_keys').clear();
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
     });
   }
 
@@ -569,6 +588,7 @@ class OfflineStorageService {
 
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
     });
   }
 
@@ -610,6 +630,7 @@ class OfflineStorageService {
       });
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
     });
   }
 
@@ -693,6 +714,7 @@ class OfflineStorageService {
       store.delete(transferId);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
     });
   }
 
@@ -712,6 +734,7 @@ class OfflineStorageService {
       
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
     });
   }
 
@@ -739,6 +762,7 @@ class OfflineStorageService {
       
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
     });
   }
 
