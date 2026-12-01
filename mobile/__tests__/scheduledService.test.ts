@@ -118,17 +118,24 @@ describe('mobile scheduled message service', () => {
   it('trims the text and sends it as a UTC timestamp', async () => {
     server.reply('POST', `/chats/${CHAT}/schedule`, 200, { scheduled: scheduled() });
 
+    // A local timestamp *without* a zone, in the future — the server would
+    // read it in *its* timezone, so the client normalises it to UTC first.
+    // The date is relative on purpose: a hard-coded one turns into a test
+    // that fails on the day it names.
+    const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    const localStamp =
+      `${tomorrow.getFullYear()}-${String(tomorrow.getMonth() + 1).padStart(2, '0')}-` +
+      `${String(tomorrow.getDate()).padStart(2, '0')}T09:00:00`;
+
     await ScheduledMessageService.schedule({
       chatId: CHAT,
       content: '  Deploy at noon?  ',
-      // A local timestamp without a zone: the server would read it in *its*
-      // timezone, so the client normalises it to UTC first.
-      scheduledAt: '2026-12-01T09:00:00',
+      scheduledAt: localStamp,
     });
 
     const body = server.requestsFor('POST', `/chats/${CHAT}/schedule`)[0].body;
     expect(body.content).toBe('Deploy at noon?');
-    expect(body.scheduledAt).toBe(new Date('2026-12-01T09:00:00').toISOString());
+    expect(body.scheduledAt).toBe(new Date(localStamp).toISOString());
   });
 
   it('refuses a message whose time is in the past without asking the server', async () => {

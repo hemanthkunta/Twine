@@ -365,12 +365,23 @@ export class SignalClientService {
     const pending = this.pendingSessions.get(flightKey);
     if (pending) return pending;
 
-    const run = this.ensureSessionOnce(
-      userId,
-      deviceId,
-      remoteUserId,
-      remoteDeviceId,
-      remoteAddress,
+    // The handshake writes the *whole* session record, so it must not run
+    // while a ratchet operation for the same peer link is in flight. Two
+    // writers on one record mean one of them is lost: the peer's first
+    // message then arrives against a session whose state does not match the
+    // one that was sealed, and the cipher reports it as an opaque error.
+    // The queue is the same one the ratchet operations use, so the handshake
+    // and the ratchet take turns on one record.
+    const run = this.queueSessionOp(
+      flightKey,
+      () =>
+        this.ensureSessionOnce(
+          userId,
+          deviceId,
+          remoteUserId,
+          remoteDeviceId,
+          remoteAddress,
+        ),
     ).finally(() => this.pendingSessions.delete(flightKey));
     this.pendingSessions.set(flightKey, run);
     return run;

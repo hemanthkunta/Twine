@@ -6,6 +6,7 @@ import { IdentityService } from './identity';
 import OfflineStorageService from './offlineStorage';
 import { PeerDeviceGoneError, SignalClientService } from './signalClient';
 import { DeviceService } from './device';
+import { openWithRetry } from './openRetry';
 import { Chat, Message } from '../types';
 
 /**
@@ -617,22 +618,33 @@ export class E2EEService {
         return;
       }
 
-      message.content_text = await SignalClientService.decrypt(
-        myUserId,
-        myDeviceId,
-        remoteAddress,
-        currentPayload,
-        // The body has to be taken *before* the ratchet that spends this
-        // message's key becomes durable. Otherwise an app that dies in
-        // between leaves a ratchet that moved past a message whose body was
-        // never shown — and a Signal message key is single-use, so that body
-        // could never be read again.
-        async (plaintext) => {
-          message.content_text = plaintext;
-          // The body is kept in the local cache for the same reason: it is
-          // the only copy that survives a restart.
-          await OfflineStorageService.saveMessageLocally(myUserId, message);
-        },
+      // A plain message can arrive before the pre-key message that
+      // establishes the session: the two travel as separate frames and the
+      // identity lookup in front of the open is asynchronous, so the order
+      // they reach the cipher is not the order they were sent. The crypto
+      // backend then reports an opaque error for a message that opens
+      // perfectly well once the session exists — so the open is retried,
+      // briefly and only while the failure says "not yet". The wait happens
+      // outside the session queue, so the pre-key message waiting behind it
+      // is still processed.
+      message.content_text = await openWithRetry(() =>
+        SignalClientService.decrypt(
+          myUserId,
+          myDeviceId,
+          remoteAddress,
+          currentPayload,
+          // The body has to be taken *before* the ratchet that spends this
+          // message's key becomes durable. Otherwise an app that dies in
+          // between leaves a ratchet that moved past a message whose body
+          // was never shown — and a Signal message key is single-use, so
+          // that body could never be read again.
+          async (plaintext) => {
+            message.content_text = plaintext;
+            // The body is kept in the local cache for the same reason: it is
+            // the only copy that survives a restart.
+            await OfflineStorageService.saveMessageLocally(myUserId, message);
+          },
+        ),
       );
     } catch (err: any) {
       // Stale session, tampered ciphertext, or rotated identity key.
