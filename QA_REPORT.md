@@ -714,7 +714,8 @@ checks**, after the on-device work (the section after that) to **72/72
 checks**, and after the code review of those changes (the section after that)
 to **102/102 checks** — and to **525/525 across 52 suites** after the
 2026-11-29 app-gap wave (see [App-gap audit and
-remediation](#app-gap-audit-and-remediation--2026-11-29)).
+remediation](#app-gap-audit-and-remediation--2026-11-29)), and to **528/528
+across 53 suites** after the 2026-12-01 open-race work.
 
 | Area | What is verified |
 |------|------------------|
@@ -871,8 +872,8 @@ are listed in the order they were found and fixed.
 | 11 | **A refused WebSocket handshake was retried about once a second, forever.** The reconnect backoff was reset in `onopen` — as soon as the TCP connection was *accepted* — so a server that **refused** the handshake restarted the delay at its shortest value on every attempt. The browser client resets the counter only on `auth:ack`; the mobile client did not | The backend log during the device run: a burst of `[WebSocket] CLOSED user=unauthenticated code=4001` — the server refusing the handshake over and over, about once a second | The backoff is now reset **only** when the server acknowledges the handshake (`auth:ack`), so a refusal backs off like any other failure (1.5 s → 2.25 s → 3.4 s → …, capped at 30 s — the browser's exact schedule). The close code and the reason are logged (`[WS] closed: code=4001 reason=Unauthorized`), so a refusal is diagnosable on the device instead of showing up as a bare "WebSocket error". The socket URL is derived from the API base URL as well, so the REST calls and the socket cannot end up on different hosts — on a phone `localhost` is the phone itself |
 
 **Verified result: 102/102 mobile checks** (`npm --prefix mobile run test`) —
-*that day's figure; the suite is 525/525 across 52 suites after the 2026-11-29
-app-gap wave* —
+*that day's figure; the suite is 528/528 across 53 suites after the 2026-11-29
+app-gap wave and the 2026-12-01 open-race work* —
 `npx tsc --noEmit -p mobile` exits 0. The new checks cover the polyfill
 (including that it does not touch the other encodings), the session renewal
 (renew + retry, one shared renewal, a refused refresh ends the session, a
