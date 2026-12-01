@@ -44,6 +44,9 @@ services:
       # Optional managed TURN provider, an alternative to self-hosted coturn.
       - METERED_API_KEY=${METERED_API_KEY:-}
       - METERED_APP_NAME=${METERED_APP_NAME:-}
+      # Demo accounts (Alice/Bob/Charlie/Diana, password "password123").
+      # Off by default in production; set to true only for a public demo.
+      - SEED_DEMO_USERS=${SEED_DEMO_USERS:-false}
     depends_on:
       redis:
         condition: service_healthy

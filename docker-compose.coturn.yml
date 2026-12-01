@@ -1,0 +1,59 @@
+# Self-hosted TURN server (coturn) for WebRTC calls.
+#
+# ⚠️ This file is NOT auto-loaded by Docker Compose. Compose only auto-loads
+# `docker-compose.override.yml`, and an override that pins a development TURN
+# secret would silently leak into a production stack. Keep the name explicit
+# and include the file on purpose:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.coturn.yml up -d
+#
+# It shares the TURN_SHARED_SECRET with the backend, so the time-limited
+# credentials the server generates are the ones coturn accepts.
+#
+# TURN_URLS is deliberately NOT set here. The server hands TURN_URLS to the
+# *browser*, so it has to name an address the browser can reach — not the
+# `coturn` hostname, which only resolves inside this network. Set it in `.env`
+# to your public address, e.g. `turn:turn.example.com:3478`, and point the DNS
+# name at this host.
+#
+# The default TURN_COTURN_EXTRA_ARGS disables TLS/DTLS, which is fine for a
+# LAN or a single trusted host. For a public deployment either terminate TLS
+# in front of coturn or use a managed TURN provider (METERED_API_KEY) instead.
+
+services:
+  coturn:
+    image: coturn/coturn:latest
+    container_name: twine-coturn
+    ports:
+      - "3478:3478/tcp"
+      - "3478:3478/udp"
+      - "5349:5349/tcp"
+      - "5349:5349/udp"
+      - "49152-65535:49152-65535/udp"
+    environment:
+      - TURN_SHARED_SECRET=${TURN_SHARED_SECRET:?TURN_SHARED_SECRET must be configured}
+      - REALM=${TURN_REALM:-localhost}
+    command: >
+      -a
+      -v
+      -L 0.0.0.0
+      -p 3478
+      -P 5349
+      --lt-cred-mech
+      --use-auth-secret
+      --static-auth-secret=${TURN_SHARED_SECRET:?TURN_SHARED_SECRET must be configured}
+      --realm=${TURN_REALM:-localhost}
+      --min-port=49152
+      --max-port=65535
+      ${TURN_COTURN_EXTRA_ARGS:---no-tls --no-dtls}
+    restart: unless-stopped
+
+  # Give the backend the same secret coturn verifies, and start coturn first.
+  # TURN_URLS stays as the operator configured it — it must be reachable from
+  # the browser, not from inside this network.
+  aether-app:
+    environment:
+      - TURN_SHARED_SECRET=${TURN_SHARED_SECRET:?TURN_SHARED_SECRET must be configured}
+    depends_on:
+      coturn:
+        condition: service_started

@@ -2,8 +2,17 @@ node_modules
 npm-debug.log
 .git
 .gitignore
+# Local environment files must never reach the image.
+# `.env` alone only matches the file at the context root — Docker matches
+# .dockerignore patterns against the whole relative path, so a nested
+# `client/.env` or `backend/.env` would still be copied into the build
+# context and baked into the image. `**/.env` catches every depth.
 .env
 .env.local
+**/.env
+**/.env.local
+**/.env.*.local
+*.zip
 *.db
 *.db-journal
 *.db-wal

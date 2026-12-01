@@ -24,6 +24,7 @@
     "test:agents:sync": "node run-agent-tests.js multi-device-sync",
     "test:agents:parallel": "node run-agent-tests.js parallel-runner",
     "test:agents:all": "node run-agent-tests.js all",
+    "verify:deploy": "node scripts/verify-deploy-config.mjs && node scripts/verify-production-seed.mjs",
     "sync": "node scripts/sync.mjs"
   },
   "devDependencies": {

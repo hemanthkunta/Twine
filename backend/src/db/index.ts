@@ -423,9 +423,23 @@ export function initDatabase(): void {
  */
 function seedInitialData(db: DatabaseSync): void {
     const countRow = db.prepare('SELECT COUNT(*) as count FROM users').get() as { count: number };
+    const isProduction = config.isProduction;
+
+    // The four demo accounts share one known password ("password123"). They are
+    // a development convenience — the browser's one-click switcher uses them —
+    // so a production deployment must not get them unless an operator asks for
+    // them explicitly with SEED_DEMO_USERS=true.
+    const seedDemoUsers = process.env.SEED_DEMO_USERS
+        ? ['1', 'true', 'yes', 'on'].includes(process.env.SEED_DEMO_USERS.trim().toLowerCase())
+        : !isProduction;
+
     const defaultPasswordHash = bcrypt.hashSync('password123', 12);
 
-    // 1. Seed Bot if not exists
+    // 1. Seed Bot if not exists.
+    //    The bot is a system account: it answers the `@ai` mention and it is
+    //    never signed into. In production it gets NO password at all, so the
+    //    login route rejects it ("Password authentication is not configured
+    //    for this account") instead of accepting a known password.
     const aiBot = db.prepare('SELECT id FROM users WHERE id = ?').get('usr_ai_bot') as { id: string } | undefined;
     if (!aiBot) {
         db.prepare(
@@ -440,8 +454,34 @@ function seedInitialData(db: DatabaseSync): void {
             'Aether AI Assistant 🤖',
             'Your built-in AI copilot for summaries, translations, smart replies, and instant search.',
             'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=150',
-            defaultPasswordHash
+            isProduction ? null : defaultPasswordHash
         );
+    } else if (isProduction) {
+        // A database seeded before this rule existed still carries the demo
+        // password hash on the bot. Remove it.
+        db.prepare('UPDATE users SET password_hash = NULL WHERE id = ? AND password_hash IS NOT NULL').run('usr_ai_bot');
+    }
+
+    if (!seedDemoUsers) {
+        // Never silently leave four known-password accounts in a production
+        // database. Report them; do not delete them — they may be real data
+        // that an operator renamed.
+        const demoAccounts = db
+            .prepare(
+                `SELECT username FROM users
+                 WHERE id IN ('usr_alice_001','usr_bob_002','usr_charlie_003','usr_diana_004')`
+            )
+            .all() as { username: string }[];
+        if (demoAccounts.length > 0) {
+            logger.warn(
+                '⚠️ Demo accounts are present in this database (%s). They all share the password "password123" — delete or rename them before exposing this deployment.',
+                demoAccounts.map((a) => a.username).join(', ')
+            );
+        }
+        logger.info(
+            '🔒 Demo accounts skipped (SEED_DEMO_USERS is off). Register the first account with POST /auth/register.'
+        );
+        return;
     }
 
     const demoUsers = [
@@ -539,7 +579,11 @@ function seedInitialData(db: DatabaseSync): void {
         'Hey Alice! Twine messenger is live and running. Real-time WebSockets, WebRTC, and E2EE are ready to test! 🚀'
     );
 
-    logger.info('✅ Seeding complete: 2 accounts ready (Alice & Bob).');
+    logger.info(
+        `✅ Seeding complete: ${demoUsers.length} demo accounts ready (${demoUsers
+            .map((u) => u.username)
+            .join(', ')}) plus the pre-seeded Alice & Bob chat.`
+    );
 }
 
 // Close all connections in the pool on process exit
