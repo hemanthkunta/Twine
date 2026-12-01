@@ -5,7 +5,7 @@ Read the exact versioned docs at https://docs.expo.dev/versions/v57.0.0/ before 
 ## Tests
 
 ```bash
-npm test          # jest-expo suite (525 checks) — no simulator, no device
+npm test          # jest-expo suite (528 checks) — no simulator, no device
 npx tsc --noEmit # typecheck (includes __tests__/ and test/)
 ```
 
@@ -177,3 +177,29 @@ below are the ones that are easy to break:
 - `computeSafetyNumber()` in `src/services/crypto.ts` must stay byte-identical
   to the browser's number: sort the two identity keys by their **hex**
   representation, concatenate, SHA-256, then 12 groups of 5 digits.
+
+## The open race (fixed 2026-12-01, both clients)
+
+- A Signal session is established by a **pre-key message** (type 3); a plain
+  message (type 1) can only be opened afterwards. The two travel as separate
+  frames and the socket dispatches them without awaiting the handler, so the
+  two opens can reach the cipher in either order. When the plain message wins,
+  libsignal reports an opaque error (`aes/pcks5: wrong padding` on the phone,
+  `OperationError` in the browser) for a body that opens perfectly once the
+  session exists.
+- `src/services/openRetry.ts` retries the open on a bounded schedule
+  (200/400/800/1000/1000 ms). The wait is **outside** the session queue, so the
+  pre-key message waiting behind it is still processed. A spent message key
+  (`MessageCounterError`, "counter was repeated", "message key not found") is
+  **never** retried — that body is gone for good.
+- `SignalClientService.ensureSession` must run through `queueSessionOp`, the
+  same per-peer queue as the ratchet operations: the X3DH handshake rewrites the
+  whole session record, so running it outside that queue loses an update.
+- `__tests__/earlyPlainMessage.test.ts` runs the real Signal stack through the
+  exact failing order — a plain message that arrives before the pre-key
+  message — and shows the same ciphertext failing once and opening on the
+  retry. Keep it: it is the regression test for the race.
+- A test timestamp must never be "the day the test was written" — the
+  scheduled-message service refuses a time in the past, so a fixed date
+  expires the suite. `__tests__/scheduledService.test.ts` uses a relative
+  tomorrow.

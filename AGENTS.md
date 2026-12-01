@@ -26,7 +26,7 @@ This file provides guidance to agents working with this Telegram-style real-time
 
 ### Mobile (from `mobile/`)
 - `npm run dev` — Expo dev server
-- `npm test` — jest-expo suite (525 checks) — no simulator, no device
+- `npm test` — jest-expo suite (528 checks) — no simulator, no device
 - `npx tsc --noEmit` — typecheck (includes `__tests__/` and `test/`)
 
 ### Root
@@ -36,12 +36,13 @@ This file provides guidance to agents working with this Telegram-style real-time
 - `npm run test:mobile` — mobile jest-expo suite
 - `npm run test:e2e` — Playwright tests
 - `npm run test:agents:<suite>` — agent test runner (`auth`, `direct`, `group`, `webrtc`, `presence`, `sync`, `parallel`, `all`)
+- `npm run verify:deploy` — deployment-configuration gate (32 file-level checks + 4 production-seed scenarios, **no Docker needed**)
 - `npm run sync` — runs `scripts/sync.mjs`
 
 ## Architecture Gotchas
 
 - **Backend entry**: `backend/src/server.ts` — sets up Express + WS on port 4000
-- **Database**: SQLite (not PostgreSQL despite `schema.sql` name). `backend/src/db/index.ts` runs migrations + seeds demo users (Alice/Bob/Charlie/Diana, password `password123`)
+- **Database**: SQLite (not PostgreSQL despite `schema.sql` name). `backend/src/db/index.ts` runs migrations + seeds demo users (Alice/Bob/Charlie/Diana, password `password123`) — **outside production only**; in production the demo accounts are skipped unless `SEED_DEMO_USERS=true`, and the AI bot is seeded with **no password** (so it can never be signed into)
 - **WS protocol**: `backend/src/types/protocol.ts` — sequenced frames (`seq`, `type`, `payload`, `correlation_id`, `timestamp`)
 - **E2EE**: Signal Protocol via `libsignal-protocol-typescript`. Keys never leave client; server stores only public halves in `identity_keys`, `signed_prekeys`, `one_time_prekeys`. Group sender keys in `group_sender_keys` are **opaque wraps** — server cannot read group messages.
 - **Scheduled messages**: `scheduled_messages` table + 15s sweep in `server.ts` dispatches via normal send path
@@ -57,7 +58,7 @@ This file provides guidance to agents working with this Telegram-style real-time
 - **Playwright tests** in `tests/agents/` — need `npx playwright install` first
 - **Agent test runner**: `node run-agent-tests.js <suite>` from root; suites: `auth`, `direct`, `group`, `webrtc`, `presence`, `sync`, `parallel`, `all`
 - **Mobile tests** (`mobile/`, jest-expo) need no device — but Jest's CommonJS runtime cannot evaluate a native `import()`, and the app imports libsignal lazily. `mobile/test/babel/dynamicImportToRequire.js` rewrites `import()` into `require()` for the test build only (Metro, which builds the app, is untouched). The Expo runtime's `TextDecoder` only knows `utf-8`, and `curve25519-ts` decodes a `utf-16le` table while its module body runs — so the **app** ships a polyfill (`mobile/src/services/textDecoderPolyfill.ts`) and the test setup restores Node's decoder behind a UTF-8-only stand-in (`mobile/test/helpers/utf8OnlyTextDecoder.ts`), which proves the app's polyfill is what makes it work.
-- **Demo users**: Alice/Bob/Charlie/Diana seeded on startup; use 1-click switcher in AuthModal
+- **Demo users**: Alice/Bob/Charlie/Diana seeded on startup (development only — see *Environment*); use 1-click switcher in AuthModal
 - **Two tabs required** for real-time testing (incognito or separate windows)
 
 ## Environment
@@ -68,7 +69,16 @@ This file provides guidance to agents working with this Telegram-style real-time
 - Client: `http://localhost:3000`
 - Health: `http://localhost:4000/api/health`
 
-## Recent Changes (Uncommitted)
+## Deployment
+
+- **Docker is not installed on this machine.** The Compose stack was never started here — validate the deployment path with `npm run verify:deploy` (32 file-level checks + 4 production-seed scenarios) and run `docker compose up -d --build` on the host.
+- **Never create a file named `docker-compose.override.yml`.** Docker Compose auto-loads that name, so an override silently becomes part of every stack. The self-hosted TURN service is `docker-compose.coturn.yml` and is included explicitly: `docker compose -f docker-compose.yml -f docker-compose.coturn.yml up -d`.
+- **`TURN_SHARED_SECRET` must be one secret shared by the backend and coturn.** The server signs the time-limited credentials it hands out; coturn verifies them with the same value.
+- **Production refuses to start without `JWT_SECRET` (≥32 chars), `TURN_SHARED_SECRET` (≥16) and `TURN_URLS`.** `CORS_ORIGIN` should name the public origin; `SMS_PROVIDER` and the VAPID trio decide whether OTP and push work.
+- **The demo accounts are not seeded in production.** `SEED_DEMO_USERS=true` is the explicit opt-in for a public demo; a database that already holds them is reported in the startup log by name.
+- **`.dockerignore` excludes `**/.env`** — a local `client/.env` (which pins `VITE_WS_URL=localhost:4000`) would otherwise be baked into the production bundle by `COPY client/ ./` and break the browser's WebSocket on the cloud host.
+
+## Recent Changes
 
 - **Sender keys**: `SenderKeyService` — stores opaque wrapped keys per (sender, recipient). **SECURITY WARNING**: wraps are unsigned — malicious server can substitute wraps under another member's `sender_id`. See `senderKey.service.ts` banner.
 - **Legacy table drop**: `dropLegacyTables()` in `db/index.ts` gated by `DROP_LEGACY_TABLES=1` — logs row count, refuses auto-drop without env var
@@ -87,6 +97,13 @@ This file provides guidance to agents working with this Telegram-style real-time
 - **Group sender keys are re-read on a failed decrypt**: the receiver's provisioning run snapshots the published chains when it starts, so a chain published a moment later was missed — and the decrypt path's "fetch and retry" used to hit the single-flight guard and get that same stale run back, leaving the bubble stuck on "[Encrypted message — key unavailable]". `GroupE2EEService.refreshPeerKeys` re-reads the published chains (shared per chat), and `openGroupMessageWithRetry` provisions once and then retries with a bounded back-off
 - **An emptied composer stops typing immediately**: `MessageInput.tsx` used to announce "typing" on *every* input event — including the one that empties the composer — and only sent the stop when the two-second idle timer expired. The peer's badge then outlived the text (up to its six-second expiry). Only a non-empty composer announces typing now; clearing or sending announces the stop at once. The mobile composer sends `is_typing: false` the same way
 - **The Signal device id is per installation, not per account**: every browser profile of an account used to share device id `1`, so a second login republished the signed prekey and the one-time prekey pool of the first and peers failed to decrypt with an opaque `OperationError`. The server now allocates the id (`POST /devices` with an `installId`, `MAX_DEVICES_PER_USER` with least-recently-seen eviction that never drops a live device), `signed_prekeys` / `one_time_prekeys` are scoped to `(user, device)`, and `devices.install_id` lets a returning installation keep its id across reloads. The client publishes only genuine one-time prekeys with collision-free ids from a monotonic counter (the base prekey is no longer served as an OPK), reuses existing key material instead of regenerating 100 prekeys per publish, and reads a peer's identity from the non-consuming `GET /keys/identity/:userId/:deviceId` — the bundle endpoint spent one of the peer's one-time prekeys on every identity read and drained the pool
+- **The peer-key wait is bounded** (`client/src/services/e2ee.ts`): the old `pendingKeyQueue` was a dead queue — nothing ever drained it, so a seal for a peer that had not published its pre-key bundle left the promise pending forever and the message was **lost without a trace** (no bubble, no error, no report, and the composer's text was already gone). `sealWhenPeerKeysAppear` now waits up to 30 s, re-reading the peer's bundle every 2 s, and always settles — with the envelope, or with a refusal the user can act on
+- **An aborted IndexedDB transaction now rejects** (`client/src/services/storage.ts`): an aborted transaction fires neither `complete` nor `error`, so a promise that listened for only those never settled and the send path waited forever. All 16 transactions settle on `abort` as well
+- **The send path reports what happened**: `handleSendMessage` returns `Promise<boolean>`; `MessageInput.tsx` keeps the text when the send was refused (so it can be retried) and awaits the voice-note and attachment sends. A failed local-cache write is a convenience failure, not a reason to drop the message
+- **The session restore is transport-aware** (`client/src/App.tsx`, `client/src/services/api.ts`): the demo directory is fetched independently of the restore (in production `GET /auth/demo-users` answers 403, which used to skip the signed-in path on every reload), a **server rejection** (an HTTP status) ends the session while a **transport failure** (no status) keeps it and shows "Connection lost" + Retry, and `ApiService.refreshSession` reports `refreshed` / `rejected` / `unreachable` / `no-token` so a network blip during the renewal no longer signs the user out
+- **An inbound open is retried while the session is not there yet** (`client/src/services/openRetry.ts`, `mobile/src/services/openRetry.ts`): a plain message (type 1) can reach the cipher *before* the pre-key message (type 3) that establishes the session — the socket hands a frame to its handler without waiting, and the identity lookup in front of the open is asynchronous, so the two opens reach the cipher in whatever order their lookups finish. The cipher then reports an opaque error (`OperationError` in the browser, a padding error on the phone) for a message that opens perfectly well once the session exists. The open is retried on a bounded schedule (200/400/800/1000/1000 ms) with the wait **outside** the session queue, so the pre-key message waiting behind it is still processed. A spent message key is never retried — that body is gone for good
+- **The X3DH handshake takes its turn in the session queue** (`client/src/services/signalClient.ts`, `mobile/src/services/signalClient.ts`): `ensureSession` writes the *whole* session record, and it used to run outside the queue that serialises the ratchet operations for a peer link, so a handshake and a ratchet operation could write the same record and one of them was lost. It is now queued with them
+- **The mobile suite's dates must not expire**: `mobile/__tests__/scheduledService.test.ts` once named `2026-12-01T09:00:00` and began failing on that very day (the service refuses a time in the past). A timestamp in a test is relative or far in the future — never the day the test was written
 
 ## TypeScript Notes
 
@@ -162,11 +179,11 @@ What is actually open:
 
 ### Verification snapshot (2026-11-28)
 
-- **The mobile client now has runtime verification.** `npm --prefix mobile run test` runs a `jest-expo` suite (the preset Expo ships for SDK 57) with **102/102 checks green** — no emulator, no device, no Detox build. *(That day's figure; the current count is 525/525 across 52 suites — see "App-gap wave verification (2026-11-29)" below.)* The native modules are replaced by in-memory stand-ins that keep the real contracts (`expo-secure-store` → a Map, `expo-crypto` → Node's CSPRNG, AsyncStorage → an in-memory Map); the Signal protocol, the keystore semantics and the API client are the real code.
+- **The mobile client now has runtime verification.** `npm --prefix mobile run test` runs a `jest-expo` suite (the preset Expo ships for SDK 57) with **102/102 checks green** — no emulator, no device, no Detox build. *(That day's figure; the current count is 528/528 across 53 suites — see "App-gap wave verification (2026-11-29)" below.)* The native modules are replaced by in-memory stand-ins that keep the real contracts (`expo-secure-store` → a Map, `expo-crypto` → Node's CSPRNG, AsyncStorage → an in-memory Map); the Signal protocol, the keystore semantics and the API client are the real code.
 - What the suite pins down: the Signal store keeps **one identity per installation** and **one trust pin per device link** (a changed key on one device is refused while the account's other device keeps its own pin); `deferDurableWrites` holds the ratchet and the spent one-time pre-key back until the body has been taken, and `discardDeferredWrites` leaves the key unspent; the base pre-key can never be removed as a one-time key; pre-key ids never repeat; the device registry uses the **server-assigned** id, drops a stale id on `409 DEVICE_CONFLICT` without losing the installation's key material, and comes back as a **new installation** on `403 DEVICE_REVOKED`.
 - The suite also runs a **real Signal round trip** (Alice → Bob, encrypt → decrypt) through `libsignal-protocol-typescript` against the mobile store, plus the torn-write case: a body that cannot be persisted leaves the message key unspent, so the same ciphertext can still be opened afterwards.
 - A mutation check confirmed the suite is not vacuous: making `discardDeferredWrites()` commit the held-back writes (the original defect) fails **3** of the checks.
-- The suite passes **3× in a row (102/102, zero retries)**. `npx tsc --noEmit -p mobile` exits 0 and covers `mobile/__tests__/` and `mobile/test/`. It was **40/40** when this section was written and grew to **72/72** with the on-device work below (session renewal, session persistence, session resume, the rotated refresh token, the durable body cache, the `TextDecoder` polyfill) and to **102/102** with the code review below (the session epoch, the WebSocket backoff, the endpoint resolution and the offline-cache races). *(It is 525/525 today — see the app-gap wave section below.)*
+- The suite passes **3× in a row (102/102, zero retries)**. `npx tsc --noEmit -p mobile` exits 0 and covers `mobile/__tests__/` and `mobile/test/`. It was **40/40** when this section was written and grew to **72/72** with the on-device work below (session renewal, session persistence, session resume, the rotated refresh token, the durable body cache, the `TextDecoder` polyfill) and to **102/102** with the code review below (the session epoch, the WebSocket backoff, the endpoint resolution and the offline-cache races). *(It is 528/528 today — see the app-gap wave section below.)*
 
 ### Mobile safety-number verification (2026-11-28)
 
@@ -203,7 +220,7 @@ What is actually open:
 - The **message history was reversed** as well: `AppContext.loadMessages` called `res.messages.reverse()`, but the server already returns oldest → newest.
 - **Mobile vs browser:** the mobile gates the send path on `chat.is_e2ee` (the server's flag), the browser on `E2EEService.isSealable()`. In the seeded demo only `chat_alice_bob_101` is not an E2EE chat, so the two clients differ there. **The browser was left alone** — its 67/67 agent suite depends on it. *(Superseded on 2026-11-29: the phone now uses the browser's rule — see "App-gap plan" below.)*
 - **Placeholders are not all failures:** `[Encrypted message — local history unavailable]` means the message was sealed to *another installation* of the account (this device has no envelope for it); `[Encrypted message — key unavailable]` is a group message whose sender chain is not published to this device yet.
-- The mobile suite is now **102/102** (was 40 before this task) and `npx tsc --noEmit -p mobile` exits 0. *(That day's figure; it is 525/525 today.)*
+- The mobile suite is now **102/102** (was 40 before this task) and `npx tsc --noEmit -p mobile` exits 0. *(That day's figure; it is 528/528 today.)*
 - **Still open:** the run used **Expo Go**, not a release build; media upload, WebRTC calls, the group sender-key exchange and the safety-number sheet were not driven on the device.
 
 ### App-gap wave verification (2026-11-29)
@@ -217,10 +234,11 @@ weakened: no assertion was relaxed and no browser behaviour changed.
   24 more checks and is **not** in the default chain (224 across 11 suites with it). The default
   script used to run only 78 of the checks — it now runs every suite.
 - **Mobile: 525/525 across 52 suites** (`npm --prefix mobile run test`). The count grew from
-  102/102 across 32 suites; it must never shrink back.
+  102/102 across 32 suites; it must never shrink back. *(That day's figure; it is 528/528 across
+  53 suites now — see "Cloud and send-path verification (2026-12-01)" below.)*
 - **Browser: `npx tsc --noEmit -p client` exits 0 and the vitest suite is 8/8** across 3 files.
   It was red at the baseline of the wave (Node ≥22's experimental `localStorage` shadows jsdom's);
-  the harness fix is `552080f`.
+  the harness fix is `552080f`. *(That day's figure; it is 16/16 across 4 files now.)*
 - **Playwright agent E2E: 67/67 across the nine suites — 0 failed, 0 flaky** (15.0 min,
   `--retries=1`, no retry consumed). The gate was re-run for this wave. Its *first* run that day
   failed exactly one test — the stress test *"long-running conversation persistence"* — because the
@@ -234,6 +252,11 @@ weakened: no assertion was relaxed and no browser behaviour changed.
   backend, delete the file, start it again — it re-seeds the demo users). The old file was backed up
   to `%TEMP%\opencode\messaging.db.bak-<timestamp>`. Do not run the backend test suite while the
   dev server is up: it locks the SQLite file and the server dies with `database is locked`.
+- **CPU-contention gotcha:** run the **mobile Jest suite on its own**. Run concurrently with the
+  client vitest suite (or anything else heavy), three component-render suites hit Jest's 5-second
+  timeout (`searchScreen`, `deviceManagementSheet`, `scheduledMessagesSheet`) and the suite reports
+  3 failures that vanish when it is run alone — 528/528. Same discipline as the Playwright flake:
+  re-run the failing test in isolation before touching product code.
 - `npm --prefix backend run build` exits 0; `npx tsc --noEmit -p mobile` exits 0.
 - **What landed.** Phase 1 deleted the dead browser code and added a **route-contract guard**
   (`backend/src/test/route_contract.test.ts`) that fails when a client calls a route the backend
@@ -273,6 +296,47 @@ weakened: no assertion was relaxed and no browser behaviour changed.
   conversation, send, receive, restart, outage, reconnect and token renewal; the features added
   after it are covered by the 525-check suite but were **not** driven on the real phone in this wave.
   Calls and background push need a custom dev build.
+
+### Cloud and send-path verification (2026-12-01)
+
+Three separate things happened on 2026-12-01: a **cloud-deployment audit** (the repository was
+about to be hosted on a public server), a **browser send-path audit** (the Playwright gate had
+turned up a lost message), and an **encrypted-message open race** (the last flaky test). Each is
+written up in `QA_REPORT.md`; the numbers are below.
+
+- **Deployment gate: `npm run verify:deploy` — 32 file-level checks + 4 production-seed scenarios,
+  0 failed.** No Docker needed: it reads the same compose files, Dockerfile and ignore rules the
+  daemon would, and exercises the seed behaviour in a child process. Both halves are
+  mutation-checked (a deliberate defect in either one fails the gate).
+- **Backend: 200/200** across the ten suites of the default chain (224 with OTP); `npm --prefix
+  backend run build` exits 0.
+- **Mobile: 528/528 across 53 suites**; `npx tsc --noEmit -p mobile` exits 0.
+- **Browser: vitest 16/16 across 4 files**; `npx tsc --noEmit -p client` exits 0.
+- **Playwright agent E2E: 67/67 across the nine suites — 0 failed, 0 flaky**, against a fresh
+  database, `--retries=1` and **no retry consumed**. The isolated reproduction of the previously
+  flaky test (`parallel-runner.test.ts --repeat-each=3 --retries=0`) is **39/39**.
+- **The cloud fixes.** `docker-compose.override.yml` → `docker-compose.coturn.yml` (Compose
+  auto-loads the override name, and the old file pinned a *development* TURN secret, a realm of
+  `localhost` and `--no-tls`); the demo accounts are seeded only outside production or on an
+  explicit `SEED_DEMO_USERS=true`, and the AI bot gets no password in production; `.dockerignore`
+  excludes every `.env` at every depth (Docker matches the ignore pattern against the whole
+  relative path, so a local `client/.env` pinning `VITE_WS_URL=localhost:4000` was being baked
+  into the production bundle).
+- **The send-path fixes.** The peer-key wait is bounded (30 s, re-reading the bundle every 2 s) and
+  always settles; an aborted IndexedDB transaction now rejects; the send path returns
+  `Promise<boolean>` and the composer keeps the text when the send was refused; the session restore
+  tells a **server rejection** (an HTTP status) from a **transport failure** (no status) and keeps
+  the session through a network blip.
+- **The open-race fix.** A plain message (type 1) can reach the cipher before the pre-key message
+  (type 3) that establishes the session; the open is retried on a bounded schedule
+  (200/400/800/1000/1000 ms) with the wait outside the session queue, and `ensureSession` now takes
+  its turn in that same queue. Regression tests: `mobile/__tests__/earlyPlainMessage.test.ts` (the
+  real Signal stack through the exact failing order) and `client/tests/openRetry.test.ts`.
+- **Still open** — operational, not code: the stack has never been *started* (Docker is not
+  installed here), so the image build and the Redis wiring are unverified; a production deployment
+  needs a reverse proxy for TLS, real SMS credentials and a TURN server; the mobile gaps listed
+  above are unchanged; the Docker stack needs one smoke test on the target host (`/api/health`
+  before a domain points at it).
 
 ### Verification snapshot (2026-11-02)
 

@@ -1,6 +1,6 @@
 # Test Results & Progress Tracking
 
-**Last Updated:** 2026-11-29
+**Last Updated:** 2026-12-01
 **Project:** Twine/Aether Messaging Platform
 
 ---
@@ -21,14 +21,15 @@
 | `npm run test:poll` | ✅ PASS | 13 | 0 | 2026-11-29 |
 | `npm run test:chat-admin` | ✅ PASS | 40 | 0 | 2026-11-29 |
 | `npm run test:route-contract` | ✅ PASS | 12 | 0 | 2026-11-29 |
-| **Default chain total** | ✅ PASS | **200** | **0** | 2026-11-29 |
+| **Default chain total** | ✅ PASS | **200** | **0** | 2026-12-01 |
 | `npm run test:otp` — *not in the default chain* | ✅ PASS | 24 | 0 | 2026-11-29 |
 | `npm run test:e2ee` — *not in the default chain* | ✅ PASS | 8 | 0 | 2026-11-26 |
 | `npm run test:phase1` — *not in the default chain, needs a live backend* | ✅ PASS | 30 | 0 | 2026-11-26 |
 | `npm run test:sync` — *not in the default chain, needs Redis* | ✅ PASS | 5 | 0 | 2026-11-26 |
-| `npm --prefix mobile run test` (jest-expo, 52 suites) | ✅ PASS | 525 | 0 | 2026-11-29 |
-| `npm --prefix client run test:ci` (vitest, 3 files) | ✅ PASS | 8 | 0 | 2026-11-29 |
-| `npx playwright test tests/agents --project=chromium` (nine suites) | ✅ PASS | 67 | 0 | 2026-11-29 |
+| `npm --prefix mobile run test` (jest-expo, 53 suites) | ✅ PASS | 528 | 0 | 2026-12-01 |
+| `npm --prefix client run test:ci` (vitest, 4 files) | ✅ PASS | 16 | 0 | 2026-12-01 |
+| `npx playwright test tests/agents --project=chromium` (nine suites) | ✅ PASS | 67 | 0 | 2026-12-01 |
+| `npm run verify:deploy` (deployment configuration, no Docker) | ✅ PASS | 36 | 0 | 2026-12-01 |
 | Mobile on-device run (real phone, Expo Go SDK 57) | ✅ PASS | 1 flow | 0 | 2026-11-28 |
 
 **Total backend automated checks (default chain):** **200 passing** across ten suites.
@@ -36,8 +37,8 @@
 separate command and is deliberately not part of the default chain, so the two
 figures are never conflated.
 
-**Mobile client checks:** 525/525 across 52 suites (see
-[Mobile client runtime verification](#-mobile-client-runtime-verification-jest-expo-525-checks-across-52-suites)
+**Mobile client checks:** 528/528 across 53 suites (see
+[Mobile client runtime verification](#-mobile-client-runtime-verification-jest-expo-528-checks-across-53-suites)
 below). The mobile client was typecheck-only until this suite was added — the
 parity fixes it mirrors were never executed, only compiled. The app was also
 run on a **real Android phone** on 2026-11-28 — see
@@ -48,13 +49,13 @@ forwarding, chat settings, link previews, voice notes, message actions, group
 and channel administration) are covered by the suite but were **not** driven on
 the phone in that wave.
 
-**Browser vitest:** 8/8 across 3 files (`npm --prefix client run test:ci`). The
+**Browser vitest:** 16/16 across 4 files (`npm --prefix client run test:ci`). The
 harness itself was red before the app-gap wave — Node ≥22 ships an experimental
 `localStorage` global that shadows jsdom's, so the module import threw. Fixed in
 `552080f` (plan item P0.3); no product code was touched.
 
 **Playwright agent E2E:** 67/67 green across all nine suites (see
-[Browser Agent E2E](#-browser-agent-e2e-playwright-67-tests) below). The earlier
+[Browser Agent E2E](#browser-agent-e2e-playwright-67-tests) below). The earlier
 "failing" status was caused by real product defects, which are now fixed — not by
 test flakiness. The two group-E2EE flakes (a message stuck on "[Encrypted
 message — key unavailable]" although the sender's chain *was* published) were
@@ -71,7 +72,19 @@ installation. The browser's behaviour was **not** changed by the 2026-11-29 wave
 last verified figure — now re-verified on 2026-11-29 against a **fresh**
 database. The wave's *first* run that day failed one stress test, and the cause
 was the accumulated development database (451 chats), not the wave: see
-[Browser Agent E2E](#-browser-agent-e2e-playwright-67-tests).
+[Browser Agent E2E](#browser-agent-e2e-playwright-67-tests).
+
+The **last** flake of 2026-12-01 was a different defect: *"connection resilience —
+rapid reconnect simulation"* failed once in three runs with an opaque
+`OperationError`, and the message was never opened. A plain Signal message can
+reach the cipher before the pre-key message that establishes the session, because
+the socket dispatches a frame to its handler without waiting for it. The open is
+now retried on a bounded schedule (200/400/800/1000/1000 ms) with the wait
+outside the session queue, and `ensureSession` takes its turn in that same queue
+(the X3DH handshake rewrites the whole session record). The isolated reproduction
+is **39/39 with `--retries=0`** and the full gate is green with no retry
+consumed. See `QA_REPORT.md` §
+[Encrypted-message open race — 2026-12-01](#encrypted-message-open-race--2026-12-01).
 
 *Sync test passes with Redis running on 6379
 
@@ -89,11 +102,12 @@ npm --prefix backend run test:otp
 # Backend build
 npm --prefix backend run build
 
-# Mobile: 525 checks across 52 suites — no device, no emulator
+# Mobile: 528 checks across 53 suites — no device, no emulator
 npm --prefix mobile run test
 npx tsc --noEmit -p mobile
 
-# Browser: vitest (8 checks across 3 files) — test:ci also runs both typechecks
+# Browser: vitest (16 checks across 4 files) plus both typechecks
+# (test:ci = typecheck && typecheck:tests && test:realtime)
 npm --prefix client run test:ci
 npx tsc --noEmit -p client
 
@@ -105,7 +119,35 @@ npx tsc --noEmit -p client
 # QA_REPORT.md § "Playwright agent E2E — 2026-11-29".
 npm run dev            # terminal 1
 npx playwright test tests/agents --project=chromium
+
+# Deployment configuration — no Docker needed.
+#   32 file-level checks (Compose files, Dockerfile, .dockerignore) plus
+#   4 runtime checks (what the server actually seeds into a production
+#   database). See QA_REPORT.md § "Cloud-deployment audit — 2026-12-01".
+npm run verify:deploy
 ```
+
+---
+
+## ☁️ Deployment configuration gate
+
+`npm run verify:deploy` runs two scripts that need **no Docker** — Docker is not
+installed on the development machine, so the facts that decide whether a cloud
+deployment is safe are checked without starting a container.
+
+| Script | What it checks | Result (2026-12-01) |
+|---|---|---|
+| `scripts/verify-deploy-config.mjs` | Parses `docker-compose.yml` and `docker-compose.coturn.yml` and reads the `Dockerfile` / `.dockerignore`: no auto-loaded `docker-compose.override.yml`, the three required variables (`JWT_SECRET`, `TURN_SHARED_SECRET`, `TURN_URLS`), the optional ones forwarded, one shared TURN secret, no literal secret anywhere, `**/.env` excluded from the build context, the image runs as `node` and has a health check | **32 checks, 0 failed** |
+| `scripts/verify-production-seed.mjs` | Starts the real backend against four throwaway databases and inspects the rows: production without the opt-in (no demo accounts, no chat, bot without a password), production with `SEED_DEMO_USERS=true` (demo accounts present), a production database that already holds them (a named warning), and development (unchanged — the demo accounts and the demo chat) | **4 scenarios, all correct** |
+
+Both scripts are mutation-checked: renaming the coturn file back to
+`docker-compose.override.yml` makes the first one fail, and the second one
+reports the pre-existing demo accounts by name.
+
+> **The Compose stack itself was never started.** The image build, the container
+> start-up and the Redis wiring are unverified on this machine — Docker is not
+> installed here. Run `docker compose up -d --build` on the host and check
+> `/api/health` before pointing a domain at it.
 
 ---
 
@@ -113,11 +155,15 @@ npx playwright test tests/agents --project=chromium
 
 Two numbers in this file are floors, not observations:
 
-- **The mobile suite must never shrink below 525 checks.** It was 102 checks across
-  32 suites before the 2026-11-29 app-gap wave and is 525 checks across 52 suites
-  now. A change that drops checks has to be argued in this file and in
-  `QA_REPORT.md` — a suite that loses checks quietly is a regression that reads
-  like a green run.
+- **The mobile suite must never shrink below 528 checks.** It was 102 checks across
+  16 test files before the 2026-11-29 app-gap wave and is 528 checks across 53
+  test files now. (The root `AGENTS.md` says "102/102 across 32 suites" for the
+  earlier figure — the file count does not support it: at the last commit before
+  the wave (`f046868`) `mobile/__tests__/` held 16 test files and 102 checks; the
+  number 32 is the count of `describe` blocks in a mid-wave tree. The check count
+  was never in doubt.) A change that drops checks has to be argued in this file
+  and in `QA_REPORT.md` — a suite that loses checks quietly is a regression that
+  reads like a green run.
 - **The backend default chain must never drop a suite.**
   `npm --prefix backend run test` runs all ten suites (200 checks). Before the
   wave it ran four of them (78 checks), so a suite could be green and still never
@@ -218,15 +264,29 @@ VAPID_SUBJECT=mailto:admin@example.com
 
 ---
 
-## 📱 Mobile client runtime verification (jest-expo, 525 checks across 52 suites)
+## 📱 Mobile client runtime verification (jest-expo, 528 checks across 53 suites)
 
-**Last run: 2026-11-29 — 525 passed / 0 failed** (`npm --prefix mobile run test`).
+**Last run: 2026-12-01 — 528 passed / 0 failed** (`npm --prefix mobile run test`).
+
+> **Run the mobile suite on its own.** Three component-render suites
+> (`searchScreen`, `deviceManagementSheet`, `scheduledMessagesSheet`) hit Jest's
+> 5-second timeout when the suite runs concurrently with the client vitest suite
+> or any other CPU-heavy work, and the suite then reports **3 failures that are
+> not product defects**. Run alone it is **528/528**. Re-run a failing test in
+> isolation before you touch product code — the same rule that applies to the
+> Playwright flake.
 
 **History of this suite.** It was added on 2026-11-28 and passed **102 checks
-across 32 suites**, three consecutive runs, zero retries (~8 s per run). The
-2026-11-29 app-gap wave grew it to **525 checks across 52 suites**. The count
-must never shrink again — see the
-[count-monotonicity rule](#-count-monotonicity-rule).
+across 16 test files**, three consecutive runs, zero retries (~8 s per run). The
+2026-11-29 app-gap wave grew it to **525 checks across 52 test files**: 36 new
+files with 419 checks, plus four more checks in `offlineStorage.test.ts`
+(17 → 21, for the disappearing-timer rule). The 2026-12-01 work grew it again to
+**528 checks across 53 files**: `earlyPlainMessage.test.ts` (3 checks — the
+plain-message-before-pre-key-message race, through the real Signal stack), and a
+**date-dependent test** in `scheduledService.test.ts` that had begun failing on
+the very day it was written (it named `2026-12-01T09:00:00`, and the service
+refuses a time in the past — the timestamp is relative now). The count must never
+shrink again — see the [count-monotonicity rule](#-count-monotonicity-rule).
 
 The mobile client was typecheck-only until this suite: the parity fixes it
 mirrors (per-installation device id, per-device-link trust, deferred ratchet
@@ -256,10 +316,12 @@ The API client is exercised against a fake backend (`mobile/test/helpers/fakeSer
 that intercepts `fetch`, so request building, the `ApiError` mapping (status +
 code) and response parsing are all real code paths.
 
-**Suite inventory — 52 files, 525 checks.** The first 16 suites are the ones
-added with the runtime-verification work on 2026-11-28 (102 checks); the other
-36 arrived with the 2026-11-29 app-gap wave (419 checks). No file is skipped or
-focused — there is not one `.only` or `.skip` in `mobile/__tests__/`.
+**Suite inventory — 53 files, 528 checks.** The first 16 suites are the ones
+added with the runtime-verification work on 2026-11-28 (102 checks then, 106
+today — `offlineStorage.test.ts` gained four checks for the disappearing-timer
+rule); 36 arrived with the 2026-11-29 app-gap wave (419 checks) and one with the
+2026-12-01 open-race work (3 checks). No file is skipped or focused — there is
+not one `.only` or `.skip` in `mobile/__tests__/`.
 
 | Suite | File | Checks | Covers |
 |-------|------|--------|--------|
@@ -279,7 +341,7 @@ focused — there is not one `.only` or `.skip` in `mobile/__tests__/`.
 | Session lifecycle | `mobile/__tests__/sessionLifecycle.test.ts` | 7 | A renewal that finishes after a sign-out **does not restore** the session; a stale renewal **does not overwrite** the credentials of a new account; a refusal that belongs to an old session does not tear down the new one; a refused refresh token of the current session does; only **401 and 419** end a session (a 403 or a 404 do not); a sign-out **ends the session on the server**, and it does not renew on the way out |
 | WebSocket backoff | `mobile/__tests__/wsBackoff.test.ts` | 8 | The backoff **grows** after a refused handshake (`4001`) and after a TCP failure, on the browser's schedule (`1000 * 1.5^attempts`, capped at 30 s); it is reset **only** on `auth:ack`; the close code and the reason are logged (and the token is not); a **sign-out during the token await cancels** the reconnect — no socket is opened and no session is reported as expired; a temporary failure keeps retrying |
 | Endpoints | `mobile/__tests__/endpoints.test.ts` | 5 | The socket URL is derived from the API base URL (`http` → `ws`, `https` → `wss`, the `/api` suffix is dropped); an explicit `EXPO_PUBLIC_WS_URL` wins; the default is `ws://localhost:4000/ws` |
-| **Subtotal — 2026-11-28 suites** | **16 files** | **106** | |
+| **Subtotal — the 16 pre-wave suites** | **16 files** | **106** *(102 on 2026-11-28)* | |
 
 **The 36 suites added by the 2026-11-29 app-gap wave (419 checks):**
 
@@ -322,7 +384,9 @@ focused — there is not one `.only` or `.skip` in `mobile/__tests__/`.
 | Push service | `mobile/__tests__/pushService.test.ts` | 10 | The server configuration is read and a server without a VAPID key is reported as "no key"; a device is subscribed and an incomplete subscription is refused; a subscription the server did not confirm is not reported as done; a subscription is removed and an empty endpoint is refused; the server's own message is surfaced; push is **not** promised in a build that cannot deliver it and is reported as available only when the build can |
 | Capability notices | `mobile/__tests__/capabilityNotices.test.tsx` | 6 | The call notice says why calls cannot be placed and how to fix it, names the WebRTC frames the browser client uses, can be closed, and a call is refused in a build that cannot place one and allowed in a build that can; the push notice says why push cannot be delivered **without promising it** |
 | **Subtotal — 2026-11-29 suites** | **36 files** | **419** | |
-| **Total** | **52 files** | **525** | |
+| **The suite added on 2026-12-01 (the open race):** | | | |
+| Early plain message | `mobile/__tests__/earlyPlainMessage.test.ts` | 3 | The **real Signal stack** through the exact failing order: a plain message (type 1) that arrives **before** the pre-key message (type 3) fails once and **opens on the retry** — the same ciphertext, not a mock; a message whose key was already spent is **never** retried; and both sides can start a session at the same moment and still read each other |
+| **Total** | **53 files** | **528** | |
 
 **The suite is not vacuous.** A mutation check made `discardDeferredWrites()`
 commit the held-back writes — the original defect, where the ratchet advanced
@@ -348,9 +412,9 @@ pin the behaviour down.
   blocking, profile editing, search, polls, threads, scheduled messages,
   forwarding, chat settings, link previews, voice notes, message actions
   (react/edit/delete/pin), group administration and channel creation are covered
-  by the 525-check suite **only** — none of them was exercised on the real
-  phone. See the "What was not done" section in `QA_REPORT.md` §
-  [App-gap audit and remediation — 2026-11-29](#app-gap-audit-and-remediation--2026-11-29).
+  by the mobile Jest suite **only** — none of them was exercised on the real
+  phone. See the "What was not done, and why" section of `QA_REPORT.md` §
+  "App-gap audit and remediation — 2026-11-29".
 
 ---
 
@@ -450,22 +514,41 @@ so one session per user runs at a time and the assertions stay deterministic.
 Each browser context is a separate *installation* and therefore a separate
 Signal device — see defect 26 below.
 
-**Last full run: 2026-11-29 (app-gap wave) and 2026-11-26 — 67 passed / 0 failed /
-0 flaky.** The 2026-11-29 run took 15.0 min
-(`npx playwright test tests/agents --project=chromium --reporter=list
---retries=1`); the suite was run with `--retries=1` and **no retry was
-consumed**.
+**Last full run: 2026-12-01 — 67 passed / 0 failed / 0 flaky.** The final 2026-12-01 run
+took **12.8 min** (`npx playwright test tests/agents --project=chromium
+--reporter=list --retries=1`) against a **fresh** database, with `--retries=1` and
+**no retry consumed**. The 2026-11-29 (app-gap wave) and 2026-11-26 runs were also
+67/67; the 2026-11-29 run took 15.0 min.
 
-The wave's first run was **66 passed / 1 failed** — the stress test
-*"long-running conversation persistence"* timed out. The cause was **not** the
-wave: the long-lived development database had accumulated **451 chats** (381 of
-them Alice's, mostly `SUPERGROUP` rows created by the suite's own group-creation
-stress test on earlier runs), and the browser client loads the **whole** chat
-list (`ApiService.getChats()` pages through every page until `has_more` is
-false) and re-renders it on every incoming message. The same test passed in
-**17.4 s** against a fresh database. The investigation is in `QA_REPORT.md` §
-"Playwright agent E2E — 2026-11-29"; the product-level consequence is recorded
-in `docs/CAPABILITY_MATRIX.md` § "The honest gaps".
+The 2026-12-01 runs were preceded by a full-day audit of the **send path**, because
+the previous run had produced **66 passed / 1 flaky**: the stress test *"message
+storm — all agents send to all"* timed out at 39.9 s on its first attempt and
+passed on the retry. The cause was a **product defect**, not the harness — the
+seal for a peer that had not published its pre-key bundle was parked in a queue
+that nothing ever drained, so the promise never settled and the message was
+**lost without a trace** (no bubble, no error, no report, and the composer's text
+was already gone). The wait is now bounded (30 s, re-reading the peer's bundle
+every 2 s) and always settles — with the envelope, or with a refusal the user can
+act on. Four more findings were fixed in the same pass: an aborted IndexedDB
+transaction never settled its promise, the composer gave up its text before the
+send resolved, the session restore was chained onto a request that answers 403 in
+production (so every reload looked like a sign-out), and the seed summary claimed
+two accounts while creating four. See `QA_REPORT.md` §
+[Browser send-path audit — 2026-12-01](#browser-send-path-audit--2026-12-01).
+
+One test was still flaky after that pass — *"connection resilience — rapid reconnect
+simulation"* failed once in three runs with an opaque `OperationError`, and the
+message was never opened. The cause was a **race between two messages**: a plain
+message (type 1) can reach the cipher before the pre-key message (type 3) that
+establishes the session, because the socket dispatches a frame to its handler
+without waiting for the handler. The open is now retried on a bounded schedule
+(200/400/800/1000/1000 ms) with the wait outside the session queue, and
+`ensureSession` takes its turn in that same queue (the X3DH handshake rewrites the
+whole session record, so running it outside the queue lost an update). The
+isolated reproduction is **39/39** with `--retries=0`
+(`parallel-runner.test.ts --repeat-each=3 --retries=0`, 7.2 min), and the full
+gate above is green with no retry consumed. See `QA_REPORT.md` §
+[Encrypted-message open race — 2026-12-01](#encrypted-message-open-race--2026-12-01).
 
 > **Run the agent gate against a fresh `backend/messaging.db`.** Stop the
 > backend, delete the file, start it again (it re-seeds the demo users), then
@@ -519,6 +602,14 @@ in `docs/CAPABILITY_MATRIX.md` § "The honest gaps".
 | 30 | The decrypt path ran with a **fabricated device id**: `resolveDeviceId` fell back to `1` when the id could not be resolved, and the chat-open effect did not depend on the resolved id, so the history could be opened with the default id. The envelope of a sealed message is addressed to the installation's real device id, so the lookup failed with `"[No envelope for this device]"` — and, per defect 29, that placeholder could destroy the body the cache already held | There is no fallback id any more. The id the server confirmed is authoritative (`DeviceService.getResolvedDeviceId`), the decrypt path corrects a stale id before it looks up the envelope, and the chat-open effect depends on the resolved id so it re-runs once the id is known. The mobile client got the same correction |
 | 31 | The seal path read the peer's device list from a **5-second cache**, so a snapshot could name a device that had just gone away while the device the recipient was actually using was missing from it. The message was then sealed for the wrong device and arrived with no envelope the recipient could open | The seal path reads the device list **fresh** (the list carries live presence) and seals for the connected devices *and* for the most recently seen one — the installation that is about to come online. The browser and mobile clients are at parity |
 | 32 | The ratchet was advanced **before** the decrypted body was durable, so an interrupted decrypt lost the body permanently. libsignal spends a single-use message key by persisting the advanced ratchet (`session-cipher.js` → `storage.storeSession(...)`) and only *then* hands the plaintext back; a reload between the two writes left a ratchet that had moved past a message whose body was never stored. Every later attempt failed with `MessageCounterError: Message key not found. The counter was repeated or the key was not filled.` — this was the last 1-in-3 flake in the full suite (the E2EE reload test) | The ratchet and the body are now committed **atomically**: the store buffers the session/prekey writes, the body is persisted first, and one IndexedDB transaction (`signal_sessions` + `pre_keys` + `messages`, or `sender_keys` + `messages` for groups) makes both durable together. A failed commit discards the buffer, so the key stays unspent and the message can be opened again. Encrypt and decrypt are also serialised per peer device, because one session record holds both chains. The browser and mobile clients are at parity |
+| 33 | **A message could be lost without a trace.** The seal for a peer that had not published its pre-key bundle was parked in a queue that nothing ever drained, so the promise never settled and the send path never learned that the seal had not happened. The server *had* received the message — the client had simply never sent it, and never said so | The wait is now **bounded**: 30 s, re-reading the peer's bundle every 2 s, and it always settles — with the envelope, or with a refusal the user can act on (*"The recipient has not published encryption keys yet — message not sent"*) |
+| 34 | **An aborted IndexedDB transaction fired neither `complete` nor `error`**, so the promise around it never settled. All 16 transactions in the offline cache had the hole | Every transaction now settles on all three outcomes — `complete` (resolve), `error` (reject), `abort` (reject). The send path also treats a local-cache failure as what it is and sends the message anyway |
+| 35 | **The composer emptied itself before the send had resolved**, so a refused send (moderation, a failed seal) took the text with it | The send path returns whether the message was handed over (`Promise<boolean>`); the composer keeps the text when it was not, so a failed message can be retried. The voice-note and attachment paths await the same result |
+| 36 | **The session restore was chained onto the demo-directory request.** In production `GET /auth/demo-users` answers 403, so every reload skipped the signed-in path, burned the rotating refresh token and landed on the sign-in modal with a valid session. The silent token refresh had the same flaw: a network blip was treated like a rejected credential | The demo directory is fetched independently, and a **server rejection** (an HTTP status) is told apart from a **transport failure** (no status): a rejection ends the session, a transport failure keeps it and shows a *"Connection lost"* screen with a **Retry** button. The token refresh reports one of four outcomes — `refreshed`, `rejected`, `unreachable`, `no-token` |
+| 37 | **The seed summary contradicted the database** — `Seeding complete: 2 accounts ready (Alice & Bob)` while four accounts were created | The summary names the accounts it created, and `scripts/verify-production-seed.mjs` fails if the log does not mention Alice, Bob, Charlie and Diana (mutation-checked) |
+| 38 | **A plain message could reach the cipher before the pre-key message that establishes the session.** A Signal session is created by a *pre-key message* (type 3); a plain message (type 1) can only be opened afterwards. The two travel as separate frames, and neither client opens them in a guaranteed order — the socket hands a frame to its handler without waiting, and the identity lookup in front of the open is asynchronous. The cipher then reports an opaque error (`OperationError` in the browser, a padding error on the phone) for a message that opens perfectly well once the session exists | The open is now **retried while the failure says "not yet"** (`openWithRetry`, in both clients): a bounded schedule (200/400/800/1000/1000 ms) with the wait **outside** the session queue, so the pre-key message waiting behind it is still processed. A spent message key is never retried |
+| 39 | **The X3DH handshake wrote the whole session record outside the queue that serialises the ratchet operations**, so a handshake and a ratchet operation for the same peer link could write the same record and one of the two writes was lost — a lost update, not a protocol bug | `ensureSession` now takes its turn in the same per-peer queue as the ratchet operations, in the browser and on the phone |
+| 40 | **The mobile suite had a date-dependent test** — `scheduledService.test.ts` named `2026-12-01T09:00:00`, and the service refuses a time in the past, so the test began failing on that very day | The timestamp is relative now, so it cannot expire. A red suite with no product defect behind it is exactly what hides the next real one |
 
 **Chat-list performance** — live development database, 142 chats for Alice:
 
@@ -669,7 +760,7 @@ same order as the unpaged list.
 | Mobile push | **NOT BUILT** | `expo-notifications` is absent and Expo Go delivers no remote push on Android; the backend also needs VAPID keys |
 | Mobile calls | **NEEDS A CUSTOM BUILD** | `react-native-webrtc` cannot run in Expo Go; the app shows an honest "not available in Expo Go" notice instead of a call screen |
 | Mobile OTP sign-in | **NOT BUILT** | The backend serves the OTP flow; the phone has no OTP screen |
-| Mobile features added 2026-11-29 on a real phone | **NOT VERIFIED ON DEVICE** | Covered by the 525-check suite only — the on-device run of 2026-11-28 predates the wave |
+| Mobile features added 2026-11-29 on a real phone | **NOT VERIFIED ON DEVICE** | Covered by the mobile Jest suite only — the on-device run of 2026-11-28 predates the wave |
 | Client-side search over encrypted bodies | **NOT BUILT** | By design: the server stores ciphertext, so FTS5 matches plaintext chats only |
 | History paging past the newest 50 messages | **NOT BUILT** | Neither client pages deeper than the newest 50 messages |
 
@@ -690,7 +781,7 @@ same order as the unpaged list.
 
 ### Medium Term
 - [ ] Real Twilio/Vonage integration (optional - free webhook works)
-- [~] Mobile client (Expo) testing — **service layer now covered** (525/525 across 52 suites, jest-expo), including the "Mark as Verified" safety-number flow, the 2026-11-29 app-gap features, and the app was **run on a real Android phone** (2026-11-28); media upload and WebRTC calls were not driven on the device, and neither were the features added after that run
+- [~] Mobile client (Expo) testing — **service layer now covered** (528/528 across 53 suites, jest-expo), including the "Mark as Verified" safety-number flow, the 2026-11-29 app-gap features, and the app was **run on a real Android phone** (2026-11-28); media upload and WebRTC calls were not driven on the device, and neither were the features added after that run
 - [ ] Group calls (SFU)
 - [ ] Bot API platform
 
@@ -707,7 +798,9 @@ same order as the unpaged list.
 | `backend/src/test/*.test.ts` | Backend test suites |
 | `tests/agents/e2ee-incognito.test.ts` | E2EE incognito browser test |
 | `docs/FREE_SMS_SETUP.md` | Free SMS/OTP documentation |
-| `docker-compose.override.yml` | Docker Compose override for TURN |
+| `docker-compose.coturn.yml` | Optional self-hosted TURN (coturn) service — included explicitly, never auto-loaded |
+| `scripts/verify-deploy-config.mjs` | Deployment-configuration gate (32 checks, no Docker needed) |
+| `scripts/verify-production-seed.mjs` | What the server seeds into a production database (4 scenarios) |
 | `package.json` | Root scripts (dev:webhook added) |
 
 ---
@@ -725,10 +818,10 @@ npm --prefix backend run test:otp
 cd backend && npm run dev      # Terminal 1
 cd backend && npm run test:phase1  # Terminal 2
 
-# Mobile client suite (no device, no emulator — 525 checks across 52 suites)
+# Mobile client suite (no device, no emulator — 528 checks across 53 suites)
 npm run test:mobile
 
-# Browser client suite (vitest — 8 checks across 3 files)
+# Browser client suite (vitest — 16 checks across 4 files)
 npm --prefix client run test:ci
 
 # Browser agent E2E (67 checks across nine suites — needs the backend and Vite running)

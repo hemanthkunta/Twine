@@ -85,7 +85,7 @@ A full-stack, cloud-first messaging platform architecture inspired by Telegram w
 | **Free SMS/OTP** | **Adapters ready** | Webhook + devCode verified; real provider delivery unverified |
 | **TURN/WebRTC Config** | **Configured** | coturn compose + credential endpoint ready; not load-tested |
 | **Extensibility (Phase 4)** | **In Progress** | Bot API, AI, federation planned |
-| **Mobile Platform** | **Feature parity reached** | Expo/React Native app, **525/525 checks** (jest-expo), **run on a real Android phone**, and now carrying the browser's feature set: 2FA, devices/sessions, blocking, profile editing, search, polls, threads, scheduled messages, forwarding, disappearing timers, clear history, mute, link previews, voice notes, reactions, edit/delete/pin, group & channel administration, channel creation |
+| **Mobile Platform** | **Feature parity reached** | Expo/React Native app, **528/528 checks** (jest-expo), **run on a real Android phone**, and now carrying the browser's feature set: 2FA, devices/sessions, blocking, profile editing, search, polls, threads, scheduled messages, forwarding, disappearing timers, clear history, mute, link previews, voice notes, reactions, edit/delete/pin, group & channel administration, channel creation |
 | **Enterprise (Phase 5)** | **Planned** | Org controls, compliance, plugins |
 
 **Test Results: 200/200 backend checks in the default chain** (224 with the OTP
@@ -106,8 +106,8 @@ suite) — verified 2026-11-29; Playwright agent E2E **67/67** the same day
 | **Total (default chain)** | **200** | **200** |
 | otp (not in the default chain) | 24 | 24 |
 
-**Mobile client: 525/525 checks passing across 52 suites** (`npm run test:mobile`,
-jest-expo, verified 2026-11-29) — the service layer, including a real Signal
+**Mobile client: 528/528 checks passing across 53 suites** (`npm run test:mobile`,
+jest-expo, verified 2026-12-01) — the service layer, including a real Signal
 round trip, plus the whole feature set above. No emulator or device is needed
 for the suite. The app was additionally **run on a real Android phone**
 (vivo I2202, Expo Go SDK 57): login → chat list → conversation → send → receive
@@ -193,14 +193,14 @@ messagingproject/
 │   │   │   └── e2eeGroup.service.ts    # Sender keys for group chats
 │   │   ├── components/                 # ChatListItem, MessageBubble, MessageInput, …
 │   │   └── screens/                    # Login, ChatList, Chat, Settings
-│   ├── __tests__/                      # jest-expo suite (525 checks)
+│   ├── __tests__/                      # jest-expo suite (528 checks)
 │   ├── test/mocks/                     # In-memory expo-secure-store / expo-crypto / AsyncStorage
 │   └── package.json
 │
 ├── docs/
 │   └── FREE_SMS_SETUP.md              # Complete free SMS documentation
 │
-├── docker-compose.override.yml         # TURN server (coturn) config
+├── docker-compose.coturn.yml            # Optional self-hosted TURN server (coturn)
 ├── docker-compose.yml
 ├── webhook-server.mjs                  # Free SMS webhook server
 └── package.json                        # Root scripts (dev:webhook added)
@@ -274,8 +274,22 @@ npx playwright test tests/agents --project=chromium
 
 When Docker is available, run the coturn server for WebRTC behind NAT:
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.override.yml up -d coturn
+docker compose -f docker-compose.yml -f docker-compose.coturn.yml up -d
 ```
+
+The file is named `docker-compose.coturn.yml` and **not**
+`docker-compose.override.yml` on purpose: Compose auto-loads an override file,
+so an override that pinned a development TURN secret would silently leak into
+a production stack. Include it explicitly instead. It reads the same
+`TURN_SHARED_SECRET` as the backend, so the credentials the server generates
+are the ones coturn accepts; `TURN_REALM` sets the realm and
+`TURN_COTURN_EXTRA_ARGS` can enable TLS.
+
+> **`TURN_URLS` must name an address the *browser* can reach.** The server
+> hands it to the browser, so `turn:coturn:3478` (a Docker-internal hostname)
+> would never work. Point a DNS name at the host and set
+> `TURN_URLS=turn:turn.example.com:3478` in `.env`. The coturn file does not
+> override it.
 
 The backend will automatically serve TURN credentials to clients via `/api/turn-credentials`.
 
@@ -319,6 +333,24 @@ already sets them to `/app/data` and `/app/uploads`).
 > accounts — Alice, Bob, Charlie and Diana (password `password123`) plus the
 > built-in "Aether AI Assistant". Change those passwords or delete the accounts
 > before exposing the server.
+
+**In a production deployment those demo accounts are not created at all.** The
+server seeds them only when it is not in production mode, or when
+`SEED_DEMO_USERS=true` is set explicitly (for a deliberate public demo). The
+built-in AI bot is always seeded, but in production it has **no password** and
+cannot be signed into. Register the first real account with
+`POST /api/auth/register`.
+
+**Local `.env` files never reach the image.** The build context excludes
+`.env` at every depth (`.dockerignore` has `**/.env`), so a `client/.env` with
+a local `VITE_WS_URL` or a `backend/.env` with real credentials cannot be baked
+into the image. The browser client falls back to the origin it was served from,
+so the production bundle talks to the same host that serves it.
+
+> **The client and the API are served from one host.** The image serves the
+> built browser client and `/api` from the same Express process, so put a
+> reverse proxy (nginx, Caddy, Traefik) in front of port 4000 and terminate
+> TLS there. The WebSocket endpoint is `/ws` on the same host.
 
 ---
 
@@ -375,4 +407,4 @@ The UI shows per-message encryption badges (encrypted vs. unencrypted) because:
 
 **Repository:** https://github.com/hemanthkunta/Twine
 
-All changes pushed to `main` branch. The latest work closes the app-gap audit: 200 passing backend checks in the default chain, a 525-check mobile suite with full feature parity, free SMS setup, 2FA, E2EE incognito tests, and TURN configuration. Real SMS/provider delivery is still pending.
+The latest work closes the app-gap audit, hardens the deployment for a public host and fixes three real browser/mobile defects found by the test gates: 200 passing backend checks in the default chain, a 528-check mobile suite with full feature parity, free SMS setup, 2FA, E2EE incognito tests, and TURN configuration. Real SMS/provider delivery is still pending.

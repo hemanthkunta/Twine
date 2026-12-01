@@ -201,6 +201,24 @@ Rows are sorted alphabetically by feature name inside each section.
   member's `sender_id`, and the client cannot detect it. The blocker is that the wrap is not signed
   by the sender's identity key — the format would have to change before a client could verify it.
 
+- **A message to a peer that has not published its pre-key bundle is refused after 30 seconds.** The
+  browser client waits for the peer's bundle (re-reading it every 2 s) and then fails the send with
+  *"The recipient has not published encryption keys yet — message not sent"*. The wait is deliberately
+  bounded: the alternative was a promise that never settled, and the message was **lost without a
+  trace** (no bubble, no error, no report, and the composer's text was already gone). The blocker is
+  that a peer has to publish its keys before it can be written to; the client's own keys are published
+  at connect, so this only affects a peer that never completed a handshake.
+
+- **A message that arrives before its Signal session exists is retried for a bounded window (~3.4 s),
+  and not beyond.** A plain message (type 1) can only be opened after the pre-key message (type 3)
+  that establishes the session, and the two travel as separate frames — the socket hands a frame to
+  its handler without waiting, so the two opens can reach the cipher in either order. The open is
+  now retried (200/400/800/1000/1000 ms) with the wait outside the session queue, so the pre-key
+  message waiting behind it is still processed. If the session still has not arrived when the
+  schedule is exhausted, the bubble stays *"[Unable to decrypt this message]"*. The blocker is that
+  there is no durable "the session is late" signal — the server could acknowledge a session before
+  delivering the first plain message, or the client could queue the body until the session exists.
+
 - **"Views in the last 24 hours" means "views of posts published in the last 24 hours".** The view
   counter is a plain Redis integer with no timestamp, so the server cannot say *when* a post was
   viewed; `analytics.service.ts` documents this and buckets by the hour the post was published. The
@@ -215,3 +233,20 @@ Rows are sorted alphabetically by feature name inside each section.
   extra groups for one user, and **passes in 17 s** against a fresh one. A production account with
   hundreds of conversations will feel the same. The blocker is a lazily loaded chat list in the
   browser client (the server already pages; the client simply asks for all of it).
+
+- **The Docker stack has never been started.** The `Dockerfile` and the Compose files are correct by
+  inspection and by the deployment-configuration gate (`npm run verify:deploy` — 32 file-level checks
+  plus 4 production-seed scenarios), but **Docker is not installed on the development machine**, so the
+  image build, the container start-up and the Redis wiring are unverified. The deployment path was
+  audited and four real defects were fixed (an auto-loaded `docker-compose.override.yml` that pinned a
+  development TURN secret, the demo accounts being seeded into production, the AI bot having a
+  password, and local `.env` files entering the build context) — see `QA_REPORT.md` §
+  "Cloud-deployment audit — 2026-12-01". The blocker is that the stack has to be started once on the
+  target host and `/api/health` checked before a domain points at it.
+
+- **A production deployment needs a reverse proxy, real SMS credentials and a TURN server.** The image
+  serves the browser client, `/api` and `/ws` from one Express process, so TLS belongs in front of it
+  (nginx/Caddy/Traefik). `SMS_PROVIDER` (Twilio/Vonage/webhook) and the VAPID trio are optional in the
+  sense that the server starts without them, but OTP and push do not work without them. A TURN server
+  is needed for calls behind NAT: a managed provider (`METERED_API_KEY`) or the bundled coturn,
+  included explicitly with `docker compose -f docker-compose.yml -f docker-compose.coturn.yml up -d`.
