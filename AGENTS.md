@@ -134,9 +134,13 @@ What is actually open:
 - **Server-side search cannot see encrypted text.** By design (CORE-04): the server stores ciphertext, so
   FTS5 matches plaintext chats only. The UI says so. Client-side search over decrypted bodies is a future
   enhancement, not a defect.
-- **The mobile client lags the browser.** Feature parity is being closed under `docs/APP_GAP_PLAN.md`
-  (Phase 3 security, Phase 5 parity). The mobile has no 2FA UI, no device/session management, no block,
-  no profile editing — the backend supports all of them.
+- **The mobile's parity wave is done; its remaining gaps are capability gaps, not missing screens.**
+  `docs/APP_GAP_PLAN.md` Phases 0–6 closed the browser-to-phone differences on 2026-11-29 — the phone
+  now has the 2FA UI, device/session management, blocking and profile editing, plus the fifteen
+  Phase 5 parity items. What is genuinely still missing on the phone is **capability**, not UI: file
+  attachments (`expo-document-picker` absent), push (`expo-notifications` absent, and Expo Go
+  delivers no remote push on Android), calls (need a custom dev build with `react-native-webrtc`),
+  OTP sign-in, and any AI surface.
 - **Calls need a custom dev build.** `react-native-webrtc` cannot run in Expo Go, so the phone shows an
   honest "not available in Expo Go" state rather than a fake call screen.
 - **Groups/channels admin is partly done** (member management landed in the browser on 2026-12-02; moderation
