@@ -125,7 +125,7 @@ Rows are sorted alphabetically by feature name inside each section.
 | --- | --- | --- | --- | --- |
 | Health, readiness and metrics | yes | n/a | n/a | `GET /health`, `GET /ready`, `GET /metrics`. |
 | History transfer between devices | yes | yes | no | Eight routes: `POST /history-transfer/initiate`, `POST /history-transfer/authorize`, `POST /history-transfer/complete/:transferId`, `POST /history-transfer/cancel/:transferId`, `POST /history-transfer/batch/:transferId`, `POST /history-transfer/ack/:transferId`, plus `GET /history-transfer/status/:transferId` and `GET /history-transfer/list`. The browser drives the whole flow in `HistoryTransferModal`, which now **pastes and copies a payload** instead of pretending to scan a device — the pairing step is manual. The mobile client does not implement it. |
-| Federation / Matrix bridge | partial | partial | no | `GET /federation/status` is served by `FederationBridgeService.getBridgeStatus()`, which returns **hardcoded** values (`enabled: true`, a fixed synced-event count). No bridge exists and no event is actually synced. The browser's `FederationBridgeModal` now renders the server's answer instead of a local fiction — the **modal** is honest, the **service** is still hardcoded. The mobile client has no federation UI. |
+| Federation / Matrix bridge | partial | partial | no | `GET /federation/status` is served by `FederationBridgeService.getBridgeStatus()`, which reports **the truth**: `enabled: false`, `federationConnected: false`, `syncedEventsCount: 0`, `lastSyncTime: null` and a note saying no homeserver or gateway is configured. No bridge exists and no event is actually synced — but nothing claims otherwise any more. `relayToMatrix` stays as the seam a real bridge would implement and returns `{ success: false, reason: ... }` with a warning, not a fake success. The browser's `FederationBridgeModal` renders the server's answer, and the mobile client has no federation UI. |
 | Live wallpaper / cosmetic animations | n/a | yes | no | Purely local to the browser: `LiveWallpaper` renders CSS-animated particles from `wallpaper.service` and stores the choice in `localStorage`. Nothing about it touches the server. |
 | Mesh / BLE / LoRa transport | no | no | no | There is **no backend route** for mesh transport. `client/src/services/mesh.ts` declares `MESH_TRANSPORT_AVAILABLE = false`: the Web Bluetooth and Web Serial prompts are real, but the service invents no peers, `relayPacket` logs that "no radio transport is implemented", and the packet never leaves the tab. The radar modal reports the real scan outcome (`unsupported`, `cancelled`, `no-transport`) instead of a fake device, and the mesh and LoRa modals carry an experimental banner. The mobile client has no mesh code. |
 | Multi-device QR pairing | no | no | no | No pairing route exists on the server, and there is no QR scan any more — the browser's `MultiDeviceLinkModal` now lists the **real** devices instead of simulating a scan (locally generated token, 1.5-second timer, fake success screen). Real device linking happens implicitly through `POST /devices` and `install_id`, not through this dialog. |
@@ -169,10 +169,11 @@ Rows are sorted alphabetically by feature name inside each section.
   `POST /ai/call-summary` return canned text, and `POST /ai/moderate` is regex matching. The blocker
   is that no model provider is wired in at all.
 
-- **The federation bridge is a hardcoded status page.** `GET /federation/status` returns
-  `enabled: true` and a fixed event count from `FederationBridgeService`, with no bridge process
-  and no event sync behind it. The browser modal is honest now; the service is not. The blocker is
-  that no protocol adapter (Matrix or otherwise) has been implemented.
+- **The federation bridge is a status page, and it says so.** `GET /federation/status` answers
+  `enabled: false`, `federationConnected: false`, `syncedEventsCount: 0` and `lastSyncTime: null`,
+  with a note naming the protocols the bridge is *planned* for. `relayToMatrix` returns
+  `{ success: false, reason: ... }` and logs the drop. The browser modal renders that answer
+  verbatim. The blocker is unchanged: no protocol adapter (Matrix or otherwise) has been implemented.
 
 - **Mesh and LoRa transport do not move a byte.** The browser service says so outright
   (`MESH_TRANSPORT_AVAILABLE = false`), the radar modal reports the real scan outcome instead of a

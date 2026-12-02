@@ -96,7 +96,7 @@ A full-stack, cloud-first messaging platform architecture inspired by Telegram w
 | **Sync & Multi-Device** | **100%** | 5/5 cross-platform sync tests (requires Redis) |
 | **Free SMS/OTP** | **Adapters ready** | Webhook + devCode verified; real provider delivery unverified |
 | **TURN/WebRTC Config** | **Configured** | coturn compose + credential endpoint ready; not load-tested |
-| **Extensibility (Phase 4)** | **Partial** | AI routes exist but are keyword/rule matching, not a model; federation is a hardcoded status page with no bridge; mesh/LoRa transport moves no bytes |
+| **Extensibility (Phase 4)** | **Partial** | AI routes exist but are keyword/rule matching, not a model; federation reports `enabled: false` — no bridge is configured and none is claimed; mesh/LoRa transport moves no bytes |
 | **Mobile Platform** | **Messaging-feature parity** | Expo/React Native app, **528/528 checks** (jest-expo), **run on a real Android phone**, now carrying the browser's messaging surface: 2FA, devices/sessions, blocking, profile editing, search, polls, threads, scheduled messages, forwarding, disappearing timers, clear history, mute, link previews, voice notes, reactions, edit/delete/pin, group & channel administration, channel creation. The phone still has **no** file attachments, push, calls, SMS sign-in or AI surface — see the known limits below |
 | **Cloud Deployment** | **Configured, not started** | `Dockerfile` + Compose + Redis + volumes; the config passes `npm run verify:deploy` (32 file-level checks + 4 production-seed scenarios). The image has **never been built** — Docker is not installed on the development machine |
 | **Enterprise (Phase 5)** | **Planned** | Org controls, compliance, plugins |

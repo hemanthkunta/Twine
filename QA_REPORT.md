@@ -191,8 +191,11 @@ It is split below into what exists but is limited, and what was never built.
   plaintext, and a sealed chat has none.
 - **Every AI endpoint is keyword/rule matching, not a model.** The copilot, the moderation verdict and the
   call summary are rules over the text.
-- **The federation bridge status is still hardcoded server-side.** The browser now renders the server's
-  answer honestly, but the server has no real federation to report.
+- **The federation bridge does not exist.** The server has no bridge to report: `GET /federation/status`
+  answers `enabled: false`, `federationConnected: false`, `syncedEventsCount: 0` and `lastSyncTime: null`,
+  with a note naming the protocols the bridge is planned for, and `relayToMatrix` returns
+  `{ success: false, reason: ... }` with a warning. The browser renders that answer verbatim. Nothing is
+  hardcoded any more — the feature is simply absent, and says so.
 - **The mesh/LoRa demo moves no byte.** `MESH_TRANSPORT_AVAILABLE = false`; the modals are labelled
   experimental. There is no radio transport.
 - **There is no story feature server-side.** The fake stories bar was deleted rather than wired to a
