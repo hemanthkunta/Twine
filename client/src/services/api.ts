@@ -1,4 +1,13 @@
-﻿import { User, UserSummary, Chat, Message, UserSession, ChannelAnalytics } from '../types/index';
+﻿import {
+    User,
+    UserSummary,
+    Chat,
+    ChatMember,
+    Message,
+    UserSession,
+    ChannelAnalytics,
+    UserRole,
+} from '../types/index';
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL?.replace(/\/$/, '') || '/api';
 
@@ -562,8 +571,65 @@ export class ApiService {
         });
     }
 
-    static async getChatMembers(chatId: string): Promise<{ members: any[] }> {
+    static async getChatMembers(chatId: string): Promise<{ members: ChatMember[] }> {
         return this.request(`/chats/${chatId}/members`);
+    }
+
+    // --- Group / channel administration ---
+    //
+    // The backend owns the rules (`backend/src/services/chatAdmin.service.ts`):
+    // an owner or an admin may add, remove and re-role members; an admin may
+    // not touch another admin or the owner; only the owner hands over the
+    // ownership; nobody removes themselves (leaving is its own action); the
+    // owner cannot leave before handing the ownership over.
+    //
+    // The browser used to *read* the member list and nothing else, so
+    // "manage the members of a group" was a gap here while the phone and the
+    // backend both had it. These four calls close it.
+
+    /** Add people to a group or a channel. */
+    static async addChatMembers(
+        chatId: string,
+        userIds: string[]
+    ): Promise<{ members: ChatMember[] }> {
+        return this.request(`/chats/${chatId}/members`, {
+            method: 'POST',
+            body: JSON.stringify({ userIds }),
+        });
+    }
+
+    /** Remove somebody from a group or a channel. */
+    static async removeChatMember(
+        chatId: string,
+        userId: string
+    ): Promise<{ success: boolean }> {
+        return this.request(`/chats/${chatId}/members/${encodeURIComponent(userId)}`, {
+            method: 'DELETE',
+        });
+    }
+
+    /**
+     * Change somebody's role.
+     *
+     * `OWNER` is the hand-over: the previous owner becomes an admin, so the
+     * chat is never left without one.
+     */
+    static async setChatMemberRole(
+        chatId: string,
+        userId: string,
+        role: UserRole
+    ): Promise<{ members: ChatMember[] }> {
+        return this.request(`/chats/${chatId}/members/${encodeURIComponent(userId)}`, {
+            method: 'PUT',
+            body: JSON.stringify({ role }),
+        });
+    }
+
+    /** Leave a group or a channel. */
+    static async leaveChat(chatId: string): Promise<{ success: boolean }> {
+        return this.request(`/chats/${chatId}/leave`, {
+            method: 'POST',
+        });
     }
 
     // --- E2EE public key directory ---

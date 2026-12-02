@@ -104,6 +104,8 @@ This file provides guidance to agents working with this Telegram-style real-time
 - **An inbound open is retried while the session is not there yet** (`client/src/services/openRetry.ts`, `mobile/src/services/openRetry.ts`): a plain message (type 1) can reach the cipher *before* the pre-key message (type 3) that establishes the session — the socket hands a frame to its handler without waiting, and the identity lookup in front of the open is asynchronous, so the two opens reach the cipher in whatever order their lookups finish. The cipher then reports an opaque error (`OperationError` in the browser, a padding error on the phone) for a message that opens perfectly well once the session exists. The open is retried on a bounded schedule (200/400/800/1000/1000 ms) with the wait **outside** the session queue, so the pre-key message waiting behind it is still processed. A spent message key is never retried — that body is gone for good
 - **The X3DH handshake takes its turn in the session queue** (`client/src/services/signalClient.ts`, `mobile/src/services/signalClient.ts`): `ensureSession` writes the *whole* session record, and it used to run outside the queue that serialises the ratchet operations for a peer link, so a handshake and a ratchet operation could write the same record and one of them was lost. It is now queued with them
 - **The mobile suite's dates must not expire**: `mobile/__tests__/scheduledService.test.ts` once named `2026-12-01T09:00:00` and began failing on that very day (the service refuses a time in the past). A timestamp in a test is relative or far in the future — never the day the test was written
+- **Browser group member management**: `client/src/components/GroupMembersModal.tsx` — the browser can now list, add, promote, demote and remove group/channel members and leave a group. The rules are the backend's (`backend/src/services/chatAdmin.service.ts`); the client only refuses locally what the server would refuse anyway, and the server's refusal message is shown verbatim. The five routes (`POST /chats/:id/members`, `DELETE /chats/:id/members/:userId`, `PUT /chats/:id/members/:userId`, `POST /chats/:id/leave`) already existed — the browser was the only client that never called them
+- **The agent harness dismisses confirmation dialogs by default**: `tests/agents/base.ts` answers a `window.confirm` with `dismiss` unless the test calls `alice.acceptDialogs()`. An automated check must not confirm something it did not mean to; the member administration asks before it removes somebody or hands the ownership over, so that test switches the mode first
 
 ## TypeScript Notes
 
@@ -137,8 +139,12 @@ What is actually open:
   no profile editing — the backend supports all of them.
 - **Calls need a custom dev build.** `react-native-webrtc` cannot run in Expo Go, so the phone shows an
   honest "not available in Expo Go" state rather than a fake call screen.
-- **Groups/channels admin is incomplete** (member management, moderation). The backend's broadcast-only
-  posting policy *is* enforced.
+- **Groups/channels admin is partly done** (member management landed in the browser on 2026-12-02; moderation
+  is still missing). The backend's broadcast-only posting policy *is* enforced.
+- **A removed member keeps a stale chat-list entry** until the chat list is refetched. The server tells the
+  *remaining* members about a member-list change (`chat:updated` with the new list); it does not tell a
+  member who was removed, and the browser keeps the conversation in their sidebar. Fixing it needs a protocol
+  change both clients understand, so it is recorded rather than half-fixed.
 - **Media lives on local disk.** Uploads are authenticated and authorised, but there is no S3/CDN yet.
 - **E2EE group sender-key wraps are unsigned.** A malicious server can substitute a wrap under another
   member's `sender_id` — see the banner in `senderKey.service.ts`. This is the one open cryptographic
@@ -173,7 +179,7 @@ What is actually open:
 - **The seal path reads the peer's device list fresh** (the cached 5 s snapshot could name a device that had just gone away while the device the recipient was using was missing from it) and seals for the connected devices **and** the most recently seen one. Mirrored in `mobile/src`.
 - **The ratchet and the decrypted body are now committed atomically.** A Signal message key is single-use, and libsignal spends it by persisting the advanced ratchet (`session-cipher.js` → `storage.storeSession(...)`) *before* the plaintext reaches the caller — so a reload between the ratchet write and the body write left a ratchet that had moved past a message whose body was never stored. That body was unrecoverable (`MessageCounterError: Message key not found …` on every later attempt). The store now buffers the session/prekey writes, the body is persisted first, and one IndexedDB transaction (`signal_sessions` + `pre_keys` + `messages`, or `sender_keys` + `messages` for groups) makes both durable together; a failed commit discards the buffer so the key stays unspent. Encrypt and decrypt are also serialised per peer device (`queueSessionOp`), because one session record holds both chains. Mirrored in `mobile/src`. The reload test (`multi-device-sync`) now passes **3× in a row (18/18, zero retries used)**.
 - Backend: **157/157** (`npm --prefix backend run test` → schema 6/6, security 11/11, comprehensive 30/30, 2FA 31/31; plus otp 24/24, forward 12/12, e2ee 8/8, phase1 30/30, sync 5/5). `npm --prefix backend run build` exit 0; `npx tsc --noEmit -p client` and `-p mobile` exit 0. *(That day's figure — the current count is 200/200 in the default chain, 224 with OTP; see "App-gap wave verification (2026-11-29)" below.)*
-- **Playwright agent E2E is green: 67/67 across all nine suites — 0 failed, 0 flaky** (`npx playwright test tests/agents --project=chromium --reporter=list --retries=1`, 16.7 min, `_allagents14.out`). The run was allowed one retry and **consumed none**.
+- **Playwright agent E2E is green: 67/67 across all nine suites — 0 failed, 0 flaky** (`npx playwright test tests/agents --project=chromium --reporter=list --retries=1`, 16.7 min, `_allagents14.out`). The run was allowed one retry and **consumed none**. *(That day's figure; it is 69/69 now — see "Browser member management and dead-file cleanup (2026-12-02)" below.)*
 - The reload repro (`tests/agents/debug_reload.spec.ts`, run with `_reload.config.ts` because `playwright.config.ts` ignores `debug_*.spec.ts`) passes: Bob decrypts the post-reload message.
 - **Dev-server gotcha:** Vite's watcher does not always pick up a *newly created* source file (`client/src/services/device.ts` was added while the dev server was running). The served module was then stale and the app threw `DeviceService.getResolvedDeviceId is not a function` on every chat-list decrypt, which emptied the chat list and made every agent suite fail at the composer selector. Restart `npm run dev` after adding a new module; if a freshly-written method is "missing" in the browser, suspect a stale Vite module graph before hunting a product bug.
 
@@ -238,9 +244,10 @@ weakened: no assertion was relaxed and no browser behaviour changed.
   53 suites now — see "Cloud and send-path verification (2026-12-01)" below.)*
 - **Browser: `npx tsc --noEmit -p client` exits 0 and the vitest suite is 8/8** across 3 files.
   It was red at the baseline of the wave (Node ≥22's experimental `localStorage` shadows jsdom's);
-  the harness fix is `552080f`. *(That day's figure; it is 16/16 across 4 files now.)*
+  the harness fix is `552080f`. *(That day's figure; it is 26/26 across 5 files now.)*
 - **Playwright agent E2E: 67/67 across the nine suites — 0 failed, 0 flaky** (15.0 min,
-  `--retries=1`, no retry consumed). The gate was re-run for this wave. Its *first* run that day
+  `--retries=1`, no retry consumed). The gate was re-run for this wave. *(That day's figure; it is
+  69/69 now — see "Browser member management and dead-file cleanup (2026-12-02)" below.)* Its *first* run that day
   failed exactly one test — the stress test *"long-running conversation persistence"* — because the
   **long-lived development database** had accumulated 381 chats for one user (the suite's own
   group-creation stress test creates them on every run) and the browser client loads the whole chat
@@ -311,7 +318,8 @@ written up in `QA_REPORT.md`; the numbers are below.
 - **Backend: 200/200** across the ten suites of the default chain (224 with OTP); `npm --prefix
   backend run build` exits 0.
 - **Mobile: 528/528 across 53 suites**; `npx tsc --noEmit -p mobile` exits 0.
-- **Browser: vitest 16/16 across 4 files**; `npx tsc --noEmit -p client` exits 0.
+- **Browser: vitest 16/16 across 4 files**; `npx tsc --noEmit -p client` exits 0. *(That day's
+  figure; it is 26/26 across 5 files now.)*
 - **Playwright agent E2E: 67/67 across the nine suites — 0 failed, 0 flaky**, against a fresh
   database, `--retries=1` and **no retry consumed**. The isolated reproduction of the previously
   flaky test (`parallel-runner.test.ts --repeat-each=3 --retries=0`) is **39/39**.
@@ -337,6 +345,55 @@ written up in `QA_REPORT.md`; the numbers are below.
   needs a reverse proxy for TLS, real SMS credentials and a TURN server; the mobile gaps listed
   above are unchanged; the Docker stack needs one smoke test on the target host (`/api/health`
   before a domain points at it).
+
+### Browser member management and dead-file cleanup (2026-12-02)
+
+Two separate pieces of work: the browser got the group member administration the backend
+already had, and the tree got the dead files out of it. Both are written up in
+`QA_REPORT.md` § "Browser group member management — 2026-12-02".
+
+- **The browser could not administer a group at all.** The backend has served the four
+  member routes since `3ea0a2a` and the phone has driven them since then; the browser had
+  exactly one member call (`getChatMembers`, used to provision the group sender keys) and no
+  UI. It now has `client/src/components/GroupMembersModal.tsx` — list, add, promote, demote,
+  remove, hand the ownership over, leave — behind the header's *Members & Administration*
+  button. The rules are the backend's (`backend/src/services/chatAdmin.service.ts`); the
+  client refuses locally only what the server would refuse anyway, and the server's reason is
+  shown verbatim. **No backend behaviour changed** — the browser was brought *up to* the
+  backend, not the other way round.
+- **A stale count after a removal.** The modal reported the member count from its own state,
+  which is the count *before* the removal; the removal route answers `{ success: true }` and no
+  list. The reload that follows it now returns the fresh list and the count comes from there.
+- **A roster change reaches the other members.** The backend already broadcast `chat:updated`
+  with the whole roster after every administration action, but the browser's handler returned
+  early when the TTL field was absent — so the member count was frozen for everybody but the
+  person who made the change. It is applied now (`client/src/hooks/useRealtimeSubscriptions.ts`).
+- **The screenshot banner stopped overclaiming.** It said a screenshot had been *detected*; the
+  browser only ever sees the `PrintScreen` keypress — it cannot know whether the OS took a
+  screenshot or a recording is running, and it never tells the peer or the server. It is now a
+  **local reminder** and says so.
+- **Dead files removed** (each one's deadness verified first): `backend/src/services/channel.service.ts`,
+  seven `*.backup` / `*.backup2` source copies, `backend/src/http/uploads_route.txt`,
+  `dashboard/index.html.backup`, `test-image.png`, `.kilo-agent-writetest.txt` and
+  `webhook-server.js`. `webhook-server.mjs` is the live file (`npm run dev:webhook` points at
+  it) — the `.js` stays ignored, the `.gitignore` entry for it was removed, and a `*.backup*`
+  rule was added. `graphify-out/`, `output/` and `gui-test-screenshots/` are declared scratch,
+  so they were `git rm --cached`'d and left on disk.
+- **Gates:** backend **200/200** across the ten suites of the default chain (224 with OTP) and
+  `npm --prefix backend run build` exit 0; client vitest **26/26 across 5 files** and
+  `npx tsc --noEmit -p client` exit 0; the route-contract guard **12/12**; mobile
+  **528/528 across 53 suites**; Playwright agent E2E **69/69 across the nine suites — 0 failed,
+  0 flaky** (10.8 min, against a fresh database, `--retries=1` and **no retry consumed**).
+- **The harness dismisses confirmation dialogs by default** (`tests/agents/base.ts`). An
+  automated check must not confirm something it did not mean to; the member administration asks
+  before it removes somebody or hands the ownership over, so that test calls
+  `alice.acceptDialogs()` first.
+- **Still open:** a member who is *removed* keeps a stale entry in their own chat list until it
+  is refetched — the server tells the **remaining** members about a roster change, not the one
+  who was removed. Fixing it needs a protocol change both clients understand, so it is recorded
+  in `docs/CAPABILITY_MATRIX.md` § "The honest gaps" rather than half-fixed. The phone still has
+  **no `chat:updated` handler**, so a roster changed by somebody else does not update the
+  phone's chat list until the next fetch.
 
 ### Verification snapshot (2026-11-02)
 

@@ -120,6 +120,16 @@ export class TestAgent {
    */
   private rejections: string[] = [];
 
+  /**
+   * What the harness does with a `window.confirm` the app raises.
+   *
+   * `dismiss` is the default: an automated check must not confirm something
+   * it did not mean to. A test that exercises the confirmation itself (the
+   * member administration asks before it removes somebody) switches to
+   * `accept` with `acceptDialogs()`.
+   */
+  private dialogMode: 'dismiss' | 'accept' = 'dismiss';
+
   constructor(page: Page, context: BrowserContext, name: string) {
     this.page = page;
     this.context = context;
@@ -138,7 +148,16 @@ export class TestAgent {
       this.dialogs.push(dialog.message());
       if (this.dialogs.length > 20) this.dialogs.shift();
       try {
-        await dialog.dismiss();
+        // The app asks before it does anything irreversible (removing a
+        // member, handing over the ownership, clearing a history). The
+        // default is to *dismiss* — an automated check must not confirm
+        // something it did not mean to. A test that exercises the
+        // confirmation itself calls `acceptDialogs()` first.
+        if (this.dialogMode === 'accept') {
+          await dialog.accept();
+        } else {
+          await dialog.dismiss();
+        }
       } catch {
         // Already handled.
       }
@@ -221,6 +240,22 @@ export class TestAgent {
   /** The most recent dialog text, if any. */
   protected lastDialog(): string | undefined {
     return this.dialogs[this.dialogs.length - 1];
+  }
+
+  /**
+   * Confirm the app's `window.confirm` dialogs instead of dismissing them.
+   *
+   * The harness dismisses them by default, so a test that has to *approve* an
+   * action (the member administration asks before it removes somebody or
+   * hands the ownership over) calls this first.
+   */
+  acceptDialogs() {
+    this.dialogMode = 'accept';
+  }
+
+  /** Go back to dismissing the app's confirmation dialogs. */
+  dismissDialogs() {
+    this.dialogMode = 'dismiss';
   }
 
   /**

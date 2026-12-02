@@ -159,6 +159,33 @@ below are the ones that are easy to break:
   Expo Go, so the phone shows an honest "not available in Expo Go" state
   (`services/calls.service.ts`) — never a fake call screen.
 
+## Group member administration (the browser got it 2026-12-02)
+
+The backend has always had the member routes; the phone's
+`GroupMembersSheet.tsx` has always called them. The **browser** was the only
+client that never did — it now does, and the rules are the server's
+(`backend/src/services/chatAdmin.service.ts`), not a second set of client
+rules.
+
+- **The phone still has no `chat:updated` handler.** The server broadcasts
+  `chat:updated` with the new member list after every administration action
+  (`broadcastMembersUpdated`, `backend/src/http/routes.ts`). The browser
+  applies it to the chat list's `member_count`
+  (`client/src/hooks/useRealtimeSubscriptions.ts`); the phone does not, so a
+  member list changed by *someone else* does not update the phone's chat
+  list until the next fetch. That is a parity gap, not a defect in the sheet:
+  the sheet reports what **this** client changed, and it is correct.
+- **The server has the last word.** The client refuses locally only what the
+  server would refuse anyway (a member cannot promote themselves, cannot
+  remove the owner, cannot remove themselves — leaving is its own action).
+  Everything else is sent, and a refusal is shown with the server's own
+  message.
+- **A removed member keeps a stale chat-list entry** until the chat list is
+  refetched. The server tells the *remaining* members about a member-list
+  change; it does not tell a member who was removed. Fixing it needs a
+  protocol change both clients understand, so it is recorded in
+  `docs/CAPABILITY_MATRIX.md` § "The honest gaps" rather than half-fixed.
+
 ## Trust model
 
 - The trust pin is keyed by **device link** (`userId:deviceId:peerUserId:peerDeviceId`),

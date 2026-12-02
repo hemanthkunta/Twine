@@ -1,12 +1,15 @@
 # QA_REPORT — Twine / "Aether" Messaging Platform
 
-**Status as of 2026-12-01:** the **app-gap audit is fully remediated** — Phases 0–6 of
+**Status as of 2026-12-02:** the **app-gap audit is fully remediated** — Phases 0–6 of
 `docs/APP_GAP_PLAN.md` are implemented, covering the backend's fabricated analytics, the browser's
 simulated features and the mobile client's feature parity and security gaps (see [App-gap audit and
 remediation](#app-gap-audit-and-remediation--2026-11-29)). The gates: backend **200/200** across the
 ten suites of the default chain (224 with OTP), mobile **528/528 across 53 suites**, client vitest
-**16/16** across 4 files and three typechecks/builds exit 0. The Playwright agent E2E run finished
-**67 passed / 0 failed / 0 flaky** across the nine suites. The work of 2026-12-01 was the
+**26/26** across 5 files and three typechecks/builds exit 0. The Playwright agent E2E run finished
+**69 passed / 0 failed / 0 flaky** across the nine suites. The work of 2026-12-02 was the
+**browser group member management** (see [Browser group member management](#browser-group-member-management--2026-12-02))
+— the desktop client had the four administration routes on the server and never called them — plus a
+screenshot-banner relabel and a dead-file sweep. The work of 2026-12-01 was the
 **cloud-deployment audit** (see [Cloud-deployment audit](#cloud-deployment-audit--2026-12-01)), the
 **browser send-path audit** (see [Browser send-path audit](#browser-send-path-audit--2026-12-01)) and
 the **encrypted-message open race** (see [Encrypted-message open race](#encrypted-message-open-race--2026-12-01)).
@@ -418,6 +421,83 @@ The finding was **not** taken from the flake: the failing ordering was reproduce
 in a unit test first, on the phone's client, where the whole Signal stack runs in-process. The
 browser and the phone share the library and the protocol; what differed was the orchestration
 around it — the order the two opens reached the cipher.
+
+---
+
+## Browser group member management — 2026-12-02
+
+The browser client could **read** a group's member list and nothing else. The backend had served the
+four administration routes since `3ea0a2a`, and the phone had a sheet that drove them, but the
+desktop client never called them: "add somebody to my group", "remove somebody" and "make somebody
+an admin" were impossible in the browser. The routes were not missing and the rules were not
+missing — the client was.
+
+### The finding
+
+- **BM-01 — the browser had no administration UI.** `client/src/services/api.ts` had exactly one
+  member call, `getChatMembers`, and its only caller was `client/src/services/e2eeGroup.service.ts`
+  (to provision the group sender keys). The four administration routes
+  (`POST /chats/:id/members`, `DELETE /chats/:id/members/:userId`,
+  `PUT /chats/:id/members/:userId`, `POST /chats/:id/leave`) had **no browser caller at all**, so
+  the route-contract guard had nothing to say about them.
+- **BM-02 — the browser ignored the roster in the `chat:updated` broadcast.** The backend's
+  `broadcastMembersUpdated` sends the whole roster with every administration action, but the
+  browser's handler returned early when `disappearing_ttl_seconds` was absent — so the member
+  count in the chat list was frozen at whatever the last page load said, for everybody but the
+  person who made the change.
+- **BM-03 (found while fixing BM-01) — a stale count after a removal.** The first implementation of
+  the modal reported the member count to the caller from the component's *state*, which is the count
+  **before** the removal. The removal route answers `{ success: true }` and no list, so the count
+  has to come from the reload that follows it. Fixed by making the reload return the fresh list.
+
+### The fixes
+
+- **BM-01** — `client/src/services/api.ts` gained the four missing calls (`addChatMembers`,
+  `removeChatMember`, `setChatMemberRole`, `leaveChat`), and `getChatMembers` was retyped from
+  `{ members: any[] }` to `{ members: ChatMember[] }` (the only previous caller reads
+  `m.user_id`, which the typed shape keeps). The new UI is
+  `client/src/components/GroupMembersModal.tsx`: it lists the roster with the roles, promotes and
+  demotes, removes, hands the ownership over and leaves, and it adds people through the existing
+  `GET /users/search` picker. It is reached from the header (*Members & Administration* — a
+  desktop quick action and a menu entry) and it is **open to every member**: an ordinary member
+  sees the roster and the *Leave chat* action, and nothing else.
+  The component refuses locally exactly what the server would refuse — an admin may not touch
+  another admin or the owner, only the owner hands the ownership over (and then becomes an admin
+  himself), the owner cannot be removed, demoted or leave, and nobody removes themselves through
+  the removal route. The server has the last word, and its reason is shown verbatim
+  (`ApiService.request` carries the status and the code, so the backend's own message reaches the
+  user instead of a generic failure).
+- **BM-02** — `client/src/hooks/useRealtimeSubscriptions.ts` now reads the `members` payload of
+  `chat:updated` and updates `member_count` in the chat list, so the header count follows a roster
+  change for the *other* members, live, without a reload. The TTL frame (which carries only
+  `disappearing_ttl_seconds`) is still handled, and the two payloads no longer overwrite each
+  other.
+- **BM-03** — the member reload returns the fresh list and the count is reported from it.
+
+No backend behaviour changed: the routes, the rules and the 40 checks in
+`backend/src/test/chat_admin.test.ts` are exactly as they were. The browser was brought *up to*
+the backend, not the other way round, and the phone's behaviour is untouched.
+
+### How it was verified
+
+| Check | Result |
+|---|---|
+| `client/tests/groupMembers.test.tsx` — the modal against a mocked API (10 checks) | the roster is listed with the roles; an ordinary member gets no administration buttons but does get *Leave chat*; the owner gets them and is told why he cannot leave; an admin cannot touch another admin; promote, ownership hand-over, remove, add and leave each call the right route; the server's refusal is shown verbatim |
+| `npx playwright test tests/agents --project=chromium` — two new checks in `tests/agents/group-messaging.test.ts` | the owner promotes, removes and adds a member against the live server, and a roster change reaches another member's header without a reload |
+| `npm --prefix client run test:ci` (vitest) | **26/26** across 5 files |
+| `npm --prefix backend run test` | **200/200** across the ten suites of the default chain |
+| `npm --prefix backend run build` / `npx tsc --noEmit -p client` | exit 0 / exit 0 |
+| The full Playwright agent gate (`tests/agents --project=chromium --retries=1`) on a fresh database | **69 passed / 0 failed / 0 flaky** |
+
+### What is still open
+
+- **A removed member's client keeps the chat until it reloads.** `broadcastMembersUpdated` reaches
+  the *remaining* members; the removed user is not on that list any more, so their client is never
+  told. The chat stays in their list and the header keeps the old count until the next reload.
+  Nothing leaks — the server refuses the message and the history — but the list entry is stale.
+  The protocol has no "you were removed" frame, and both clients would have to handle one; that is
+  a protocol change, not a client fix, so it was left alone and recorded in
+  `docs/CAPABILITY_MATRIX.md` § "The honest gaps".
 
 ---
 

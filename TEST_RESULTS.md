@@ -1,6 +1,6 @@
 # Test Results & Progress Tracking
 
-**Last Updated:** 2026-12-01
+**Last Updated:** 2026-12-02
 **Project:** Twine/Aether Messaging Platform
 
 ---
@@ -27,8 +27,8 @@
 | `npm run test:phase1` — *not in the default chain, needs a live backend* | ✅ PASS | 30 | 0 | 2026-11-26 |
 | `npm run test:sync` — *not in the default chain, needs Redis* | ✅ PASS | 5 | 0 | 2026-11-26 |
 | `npm --prefix mobile run test` (jest-expo, 53 suites) | ✅ PASS | 528 | 0 | 2026-12-01 |
-| `npm --prefix client run test:ci` (vitest, 4 files) | ✅ PASS | 16 | 0 | 2026-12-01 |
-| `npx playwright test tests/agents --project=chromium` (nine suites) | ✅ PASS | 67 | 0 | 2026-12-01 |
+| `npm --prefix client run test:ci` (vitest, 5 files) | ✅ PASS | 26 | 0 | 2026-12-02 |
+| `npx playwright test tests/agents --project=chromium` (nine suites) | ✅ PASS | 69 | 0 | 2026-12-02 |
 | `npm run verify:deploy` (deployment configuration, no Docker) | ✅ PASS | 36 | 0 | 2026-12-01 |
 | Mobile on-device run (real phone, Expo Go SDK 57) | ✅ PASS | 1 flow | 0 | 2026-11-28 |
 
@@ -49,13 +49,16 @@ forwarding, chat settings, link previews, voice notes, message actions, group
 and channel administration) are covered by the suite but were **not** driven on
 the phone in that wave.
 
-**Browser vitest:** 16/16 across 4 files (`npm --prefix client run test:ci`). The
+**Browser vitest:** 26/26 across 5 files (`npm --prefix client run test:ci`). The
 harness itself was red before the app-gap wave — Node ≥22 ships an experimental
 `localStorage` global that shadows jsdom's, so the module import threw. Fixed in
-`552080f` (plan item P0.3); no product code was touched.
+`552080f` (plan item P0.3); no product code was touched. The fifth file is
+`client/tests/groupMembers.test.tsx` — the browser's group member management
+(10 checks: the roster, the roles, who may act on whom, and every route the
+modal calls). It was added on 2026-12-02 with the feature it covers.
 
-**Playwright agent E2E:** 67/67 green across all nine suites (see
-[Browser Agent E2E](#browser-agent-e2e-playwright-67-tests) below). The earlier
+**Playwright agent E2E:** 69/69 green across all nine suites (see
+[Browser Agent E2E](#browser-agent-e2e-playwright-69-tests) below). The earlier
 "failing" status was caused by real product defects, which are now fixed — not by
 test flakiness. The two group-E2EE flakes (a message stuck on "[Encrypted
 message — key unavailable]" although the sender's chain *was* published) were
@@ -68,11 +71,17 @@ Alice→Bob messages — was the deeper defect #26 below: every browser profile 
 an account shared one Signal device id, so linking a second installation
 invalidated the first one's sessions. The Signal device id is now per
 installation. The browser's behaviour was **not** changed by the 2026-11-29 wave
-(only dead code, labels, fallbacks and backend analytics), so 67/67 stands as the
+(only dead code, labels, fallbacks and backend analytics), so 67/67 stood as the
 last verified figure — now re-verified on 2026-11-29 against a **fresh**
 database. The wave's *first* run that day failed one stress test, and the cause
 was the accumulated development database (451 chats), not the wave: see
-[Browser Agent E2E](#browser-agent-e2e-playwright-67-tests).
+[Browser Agent E2E](#browser-agent-e2e-playwright-69-tests).
+
+The gate grew on **2026-12-02**, when the browser's group member management
+landed: two checks were added to `tests/agents/group-messaging.test.ts` — the
+owner promotes, removes and adds a member against the live server, and a roster
+change reaches another member's header without a reload. 67 + 2 = **69**, and
+the whole gate is green again on a fresh database.
 
 The **last** flake of 2026-12-01 was a different defect: *"connection resilience —
 rapid reconnect simulation"* failed once in three runs with an opaque
@@ -106,12 +115,12 @@ npm --prefix backend run build
 npm --prefix mobile run test
 npx tsc --noEmit -p mobile
 
-# Browser: vitest (16 checks across 4 files) plus both typechecks
+# Browser: vitest (26 checks across 5 files) plus both typechecks
 # (test:ci = typecheck && typecheck:tests && test:realtime)
 npm --prefix client run test:ci
 npx tsc --noEmit -p client
 
-# Browser: the Playwright agent gate — 67 checks across nine suites.
+# Browser: the Playwright agent gate — 69 checks across nine suites.
 # Needs the backend on :4000 and the Vite client on :3000 running first.
 # IMPORTANT: run it against a FRESH backend/messaging.db — a long-lived dev
 # database accumulates hundreds of groups and the browser client loads the
@@ -506,7 +515,7 @@ code review of the committed changes found"):
 
 ## 🌐 Browser Testing Progress
 
-### Browser Agent E2E (Playwright, 67 tests)
+### Browser Agent E2E (Playwright, 69 tests)
 
 All nine agent suites pass against the live backend (`localhost:4000`) and Vite
 client (`localhost:3000`), run serialized (`workers: 1`, `fullyParallel: false`)
@@ -514,11 +523,17 @@ so one session per user runs at a time and the assertions stay deterministic.
 Each browser context is a separate *installation* and therefore a separate
 Signal device — see defect 26 below.
 
-**Last full run: 2026-12-01 — 67 passed / 0 failed / 0 flaky.** The final 2026-12-01 run
-took **12.8 min** (`npx playwright test tests/agents --project=chromium
+**Last full run: 2026-12-02 — 69 passed / 0 failed / 0 flaky.** The 2026-12-02 run
+took **10.8 min** (`npx playwright test tests/agents --project=chromium
 --reporter=list --retries=1`) against a **fresh** database, with `--retries=1` and
-**no retry consumed**. The 2026-11-29 (app-gap wave) and 2026-11-26 runs were also
-67/67; the 2026-11-29 run took 15.0 min.
+**no retry consumed**. The 2026-12-01, 2026-11-29 (app-gap wave) and 2026-11-26
+runs were also green; the last three of them were 67/67, the 2026-12-01 run took
+12.8 min and the 2026-11-29 run took 15.0 min.
+
+The two extra checks (67 → 69) came with the **browser group member management**
+on 2026-12-02 and live in `tests/agents/group-messaging.test.ts`: the owner
+promotes, removes and adds a member against the live server, and a roster change
+reaches another member's header without a reload.
 
 The 2026-12-01 runs were preceded by a full-day audit of the **send path**, because
 the previous run had produced **66 passed / 1 flaky**: the stress test *"message
@@ -746,7 +761,7 @@ same order as the unpaged list.
 | Issue | Status | Notes |
 |-------|--------|-------|
 | Redis unavailable | **FIXED** | Redis installed & running on 6379; sync test passes |
-| Playwright E2E | **FIXED** | 67/67 agent tests green; the failures were product defects (rate-limit storm, prekey reuse, publish race, message-order bugs, shared Signal device slot), now listed above |
+| Playwright E2E | **FIXED** | 69/69 agent tests green; the failures were product defects (rate-limit storm, prekey reuse, publish race, message-order bugs, shared Signal device slot), now listed above |
 | Multi-server fan-out | Untested | Requires Redis cluster |
 | Real SMS delivery | Not verified | Needs Twilio/Vonage credentials |
 | Real Web Push delivery | Not verified | Subagent testing |
@@ -763,6 +778,8 @@ same order as the unpaged list.
 | Mobile features added 2026-11-29 on a real phone | **NOT VERIFIED ON DEVICE** | Covered by the mobile Jest suite only — the on-device run of 2026-11-28 predates the wave |
 | Client-side search over encrypted bodies | **NOT BUILT** | By design: the server stores ciphertext, so FTS5 matches plaintext chats only |
 | History paging past the newest 50 messages | **NOT BUILT** | Neither client pages deeper than the newest 50 messages |
+| Browser group member management | **COMPLETE** | The browser drives the four administration routes from `client/src/components/GroupMembersModal.tsx`, the `chat:updated` roster keeps the member count live, and the rules are the backend's — 10 vitest checks plus 2 Playwright checks |
+| A removed member's client keeps the chat | **OPEN** | The roster broadcast reaches the remaining members only, so the removed user's list entry survives until their next reload; the server refuses the message and the history, so nothing leaks — but the protocol has no "you were removed" frame |
 
 ---
 
@@ -794,9 +811,11 @@ same order as the unpaged list.
 | `.env` | Root environment config |
 | `backend/.env` | Backend-specific config |
 | `webhook-server.mjs` | Local SMS webhook receiver |
-| `test-image.png` | Test media file |
 | `backend/src/test/*.test.ts` | Backend test suites |
 | `tests/agents/e2ee-incognito.test.ts` | E2EE incognito browser test |
+| `tests/agents/group-messaging.test.ts` | Group messaging + the browser's member administration |
+| `client/src/components/GroupMembersModal.tsx` | The browser's group member administration |
+| `client/tests/groupMembers.test.tsx` | The browser's member administration checks (10) |
 | `docs/FREE_SMS_SETUP.md` | Free SMS/OTP documentation |
 | `docker-compose.coturn.yml` | Optional self-hosted TURN (coturn) service — included explicitly, never auto-loaded |
 | `scripts/verify-deploy-config.mjs` | Deployment-configuration gate (32 checks, no Docker needed) |
@@ -821,10 +840,10 @@ cd backend && npm run test:phase1  # Terminal 2
 # Mobile client suite (no device, no emulator — 528 checks across 53 suites)
 npm run test:mobile
 
-# Browser client suite (vitest — 16 checks across 4 files)
+# Browser client suite (vitest — 26 checks across 5 files)
 npm --prefix client run test:ci
 
-# Browser agent E2E (67 checks across nine suites — needs the backend and Vite running)
+# Browser agent E2E (69 checks across nine suites — needs the backend and Vite running)
 npm run dev            # Terminal 1
 npx playwright test tests/agents --project=chromium
 

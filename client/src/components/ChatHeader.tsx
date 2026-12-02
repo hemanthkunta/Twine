@@ -47,6 +47,7 @@ interface ChatHeaderProps {
   onOpenDisappearingTimer: () => void;
   onOpenScheduled?: () => void;
   onOpenHistoryTransfer: () => void;
+  onOpenMembers?: () => void;
   onOpenAIModeration?: () => void;
   onOpenCreatePoll?: () => void;
   onOpenChannelDashboard?: () => void;
@@ -72,6 +73,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
   onOpenSafetyNumber,
   onOpenDisappearingTimer,
   onOpenScheduled,
+  onOpenMembers,
   onOpenAIModeration,
   onOpenCreatePoll,
   onOpenChannelDashboard,
@@ -229,6 +231,16 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
       {/* Right: Actions */}
       <div className="flex items-center space-x-0.5 sm:space-x-1 text-[#7f91a4] flex-shrink-0">
         {/* Desktop Quick Actions */}
+        {(isGroup || isChannel) && onOpenMembers && (
+          <button
+            onClick={onOpenMembers}
+            className="hidden lg:flex p-2 rounded-xl hover:text-[#3fc5f0] hover:bg-[#202b36] transition-all"
+            title="Members & Administration"
+          >
+            <Users className="w-4 h-4" />
+          </button>
+        )}
+
         {(isGroup || isChannel) && onOpenCreatePoll && (
           <button
             onClick={onOpenCreatePoll}
@@ -591,7 +603,18 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
                 </button>
               )}
 
-              {/* 8. Group/Channel Actions */}
+              {/* 8. Members & administration (groups and channels) */}
+              {(isGroup || isChannel) && onOpenMembers && (
+                <button
+                  onClick={() => { onOpenMembers(); setShowMoreMenu(false); }}
+                  className="w-full flex items-center space-x-2.5 px-3 py-2 text-xs text-white hover:bg-[#2b5278] rounded-xl transition-colors text-left"
+                >
+                  <Users className="w-4 h-4 text-[#3fc5f0] flex-shrink-0" />
+                  <span>Members & Administration</span>
+                </button>
+              )}
+
+              {/* 9. Group/Channel Actions */}
               {(isGroup || isChannel) && onOpenCreatePoll && (
                 <button
                   onClick={() => { onOpenCreatePoll(); setShowMoreMenu(false); }}

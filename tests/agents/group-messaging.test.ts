@@ -181,4 +181,110 @@ test.describe('Group Messaging Tests', () => {
       }
     }
   });
+
+  // ── Group member management (browser) ────────────────────────────────
+  //
+  // The backend served the administration routes and the phone had a sheet
+  // for them, but the browser could only read the member list. These two
+  // checks drive the browser's own modal against the live server: the first
+  // one proves the owner's actions work end to end, the second one proves
+  // the change reaches the other members over the socket.
+
+  /** The member-management modal, scoped by its title. */
+  function membersModal(page: import('@playwright/test').Page) {
+    return page.locator('div.fixed.inset-0.z-50').filter({ hasText: 'Group members' }).first();
+  }
+
+  test('the owner can promote, remove and add members in the browser', async ({ browser }) => {
+    const [alice] = await createTestAgents(browser, 1, ['alice']);
+
+    try {
+      await alice.navigateToApp();
+      await alice.login('alice');
+      await alice.waitForWebSocketConnection();
+
+      const groupName = `Admin Group ${Date.now()}`;
+      await alice.createGroup(groupName, ['Bob Vance', 'Charlie Smith']);
+
+      // The administration is behind the header's member button.
+      await alice['page'].click('button[title="Members & Administration"]', { timeout: 15000 });
+      const modal = membersModal(alice['page']);
+      await modal.waitFor({ state: 'visible', timeout: 15000 });
+
+      // Everybody is listed, with the roles the server gave them.
+      await expect(modal.locator('[data-member-id="usr_alice_001"]')).toBeVisible();
+      await expect(modal.locator('[data-member-id="usr_bob_002"]')).toBeVisible();
+      await expect(modal.locator('[data-member-id="usr_charlie_003"]')).toBeVisible();
+      await expect(modal.getByText('3 people')).toBeVisible();
+
+      // Promote Charlie.
+      await modal
+        .locator('[data-member-id="usr_charlie_003"] button[title="Make an admin"]')
+        .click();
+      await expect(
+        modal.locator('[data-member-id="usr_charlie_003"]').getByText('Admin', { exact: true })
+      ).toBeVisible();
+
+      // Remove Bob (the app asks first, so the harness has to confirm).
+      alice.acceptDialogs();
+      await modal
+        .locator('[data-member-id="usr_bob_002"] button[title="Remove from the chat"]')
+        .click();
+      await expect(modal.locator('[data-member-id="usr_bob_002"]')).toHaveCount(0);
+      await expect(modal.getByText('2 people')).toBeVisible();
+
+      // Add Diana back.
+      await modal.getByRole('button', { name: 'Add people' }).click();
+      await modal.getByPlaceholder('Search for a person').fill('Diana');
+      await modal.getByRole('button', { name: 'Search' }).click();
+      await modal.locator('[data-user-id="usr_diana_004"]').click();
+      await modal.getByRole('button', { name: 'Add 1 person' }).click();
+      await expect(modal.locator('[data-member-id="usr_diana_004"]')).toBeVisible();
+      await expect(modal.getByText('3 people')).toBeVisible();
+    } finally {
+      await alice.close();
+    }
+  });
+
+  test('a member list change reaches the other members', async ({ browser }) => {
+    const agents = await createTestAgents(browser, 2, ['alice', 'charlie']);
+    const [alice, charlie] = agents;
+
+    try {
+      for (const agent of agents) {
+        await agent.navigateToApp();
+      }
+      await alice.login('alice');
+      await charlie.login('charlie');
+      await Promise.all(agents.map(a => a.waitForWebSocketConnection()));
+
+      const groupName = `Broadcast Group ${Date.now()}`;
+      await alice.createGroup(groupName, ['Bob Vance', 'Charlie Smith']);
+      await charlie.selectGroup(groupName);
+
+      // Charlie's header counts the members of the open group. The chat
+      // header is the one inside <main> — the app shell has another <header>
+      // above the sidebar, so `header` alone would match that one.
+      await expect(charlie['page'].locator('main header').getByText('3 members')).toBeVisible();
+
+      // Alice removes Bob; the other members learn about it over the socket.
+      await alice['page'].click('button[title="Members & Administration"]', { timeout: 15000 });
+      const modal = membersModal(alice['page']);
+      await modal.waitFor({ state: 'visible', timeout: 15000 });
+      alice.acceptDialogs();
+      await modal
+        .locator('[data-member-id="usr_bob_002"] button[title="Remove from the chat"]')
+        .click();
+      await expect(modal.locator('[data-member-id="usr_bob_002"]')).toHaveCount(0);
+
+      // Charlie's header drops to the new count without a reload.
+      await expect(charlie['page'].locator('main header').getByText('2 members')).toBeVisible({
+        timeout: 20000,
+      });
+    } finally {
+      for (const agent of agents) {
+        await agent.close();
+      }
+    }
+  });
 });

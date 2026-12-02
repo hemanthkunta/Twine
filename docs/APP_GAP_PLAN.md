@@ -4,7 +4,8 @@
 **Scope approved:** everything (Phases 0–6).
 **Basis:** the backend's 82-route table vs the browser's REST surface vs the mobile's 27 endpoints, plus a
 component-by-component capability audit of both clients. (The backend serves **86 routes** now — the four
-member-management routes of Phase 5 were added after this plan was written.)
+member-management routes of Phase 5 were added after this plan was written. The **browser** only called them
+from 2026-12-02; before that it had no member administration at all.)
 
 This file is the plan and its record. Every item has an ID (`P0.3`, `P2.4`, `P5.7` …) so progress can be ticked off
 and referenced from commits, `TODO.md`, `QA_REPORT.md` and `TEST_RESULTS.md`. The **progress log at the
@@ -210,3 +211,7 @@ where it earns one.
 | 2026-12-01 | **Browser send path** | the peer-key wait is bounded and always settles; an aborted IndexedDB transaction rejects; the send path returns `Promise<boolean>` and the composer keeps the text on a refusal; the session restore tells a server rejection from a transport failure | — |
 | 2026-12-01 | **The encrypted-message open race** | a plain message that reaches the cipher before its pre-key message is retried on a bounded schedule (200/400/800/1000/1000 ms), with the wait outside the session queue; `ensureSession` now takes its turn in that same queue. Regression tests: `mobile/__tests__/earlyPlainMessage.test.ts` and `client/tests/openRetry.test.ts` | — |
 | 2026-12-01 | **Final gates** | backend **200/200** (224 with OTP), mobile **528/528 across 53 suites**, client vitest **16/16 across 4 files**, Playwright **67/67 — 0 failed, 0 flaky** and the isolated reproduction of the previously flaky test **39/39 with `--retries=0`**, all three typechecks and the backend build exit 0, `npm run verify:deploy` **32 + 4, 0 failed** | — |
+| 2026-12-02 | **Browser group member administration** | the browser gets the member management the backend already had (add / promote / demote / remove / leave) — `client/src/components/GroupMembersModal.tsx`, the five API methods in `client/src/services/api.ts`, the header's *Members & Administration* button, and `chat:updated` applied to the chat list's `member_count`. The rules are the server's; the server's refusal message is shown verbatim | — |
+| 2026-12-02 | **The screenshot banner stops overclaiming** | it said a screenshot had been *detected*; the browser only sees the `PrintScreen` keypress — it cannot know whether the OS took a screenshot or a recording is running, and it never tells the peer or the server. It is now a **local reminder** and says so | — |
+| 2026-12-02 | **Dead-file cleanup** | `backend/src/services/channel.service.ts`, seven `*.backup` / `*.backup2` source copies, `backend/src/http/uploads_route.txt`, `dashboard/index.html.backup`, `test-image.png`, `.kilo-agent-writetest.txt` and `webhook-server.js` deleted (each one's deadness verified first); `graphify-out/`, `output/` and `gui-test-screenshots/` untracked with `git rm --cached` and left on disk | — |
+| 2026-12-02 | **Final gates** | backend **200/200** (224 with OTP), mobile **528/528 across 53 suites**, client vitest **26/26 across 5 files**, Playwright **69/69 — 0 failed, 0 flaky** against a fresh database, the route-contract guard **12/12**, `npx tsc --noEmit -p client` exits 0 | — |

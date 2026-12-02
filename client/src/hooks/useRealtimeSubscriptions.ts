@@ -214,17 +214,33 @@ export function useRealtimeSubscriptions({
             }
         );
 
-        // D2. Chat Updated (e.g. disappearing timer changed by any member)
+        // D2. Chat Updated (e.g. disappearing timer changed by any member,
+        //     or the member list of a group changed by an admin).
+        //
+        // The backend sends the whole member list when the administration
+        // routes run (`broadcastMembersUpdated`), so the count in the chat
+        // list can be kept in step without refetching every chat.
         const unsubChatUpdated = wsClient.on(
             'chat:updated',
-            (payload: { chat_id: string; disappearing_ttl_seconds?: number }) => {
-                if (typeof payload.disappearing_ttl_seconds !== 'number') return;
+            (payload: {
+                chat_id: string;
+                disappearing_ttl_seconds?: number;
+                members?: Array<{ user_id: string }>;
+            }) => {
+                const hasTtl = typeof payload.disappearing_ttl_seconds === 'number';
+                const members = Array.isArray(payload.members) ? payload.members : null;
+                if (!hasTtl && !members) return;
                 setChats((prev) =>
-                    prev.map((c) =>
-                        c.id === payload.chat_id
-                            ? { ...c, disappearing_ttl_seconds: payload.disappearing_ttl_seconds }
-                            : c
-                    )
+                    prev.map((c) => {
+                        if (c.id !== payload.chat_id) return c;
+                        return {
+                            ...c,
+                            ...(hasTtl
+                                ? { disappearing_ttl_seconds: payload.disappearing_ttl_seconds }
+                                : {}),
+                            ...(members ? { member_count: members.length } : {}),
+                        };
+                    })
                 );
             }
         );

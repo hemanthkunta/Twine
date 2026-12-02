@@ -16,6 +16,12 @@ verified state.
 mobile features plus mobile security — and the backend additionally exposes the four
 member-management routes. The header carries the date; the rows do not.
 
+**One row was re-verified on 2026-12-02:** *Member management (add/remove/leave)*. The browser
+client now has the administration UI as well (it had the routes but never called them), so the row
+is `yes` on all three columns. The dead `backend/src/services/channel.service.ts` — the second,
+never-imported implementation of the channel rules — was deleted in the same pass; the live rules
+are in `backend/src/services/chatAdmin.service.ts` and `backend/src/services/chat.service.ts`.
+
 ## How to read it
 
 Each cell is one of four values:
@@ -73,7 +79,7 @@ Rows are sorted alphabetically by feature name inside each section.
 | Direct chats | yes | yes | yes | `POST /chats/direct`. The browser opens it from `NewChatModal`; the mobile client opens it from its own `NewChatModal`. |
 | Group chats | yes | yes | yes | `POST /groups/create` with `type: 'GROUP'`/`'SUPERGROUP'`. Both clients have a create-group flow. |
 | Group member list | yes | yes | yes | `GET /chats/:id/members`. The browser reads it through `ApiService.getChatMembers`; the mobile client reads it to provision group sender keys and renders it in `mobile/src/components/GroupMembersSheet.tsx`. |
-| Member management (add/remove/leave) | yes | no | yes | Four routes: `POST /chats/:id/members`, `DELETE /chats/:id/members/:userId`, `PUT /chats/:id/members/:userId`, `POST /chats/:id/leave` — backed by `backend/src/services/chatAdmin.service.ts` and covered by 40 checks. One rule set for `GROUP`/`SUPERGROUP`/`CHANNEL`: the owner or an admin may add, remove and re-role; an admin may not touch another admin or the owner; only the owner hands over ownership (the previous owner becomes an admin); the owner cannot be removed or demoted; nobody removes themselves through the removal route. A roster change is broadcast as `chat:updated`. The browser has no UI for it; the mobile client does (`mobile/src/services/groupAdmin.service.ts` + `GroupMembersSheet.tsx`). `backend/src/services/channel.service.ts` is now **entirely unreferenced** — nothing imports it, so it is dead code. |
+| Member management (add/remove/leave) | yes | yes | yes | Four routes: `POST /chats/:id/members`, `DELETE /chats/:id/members/:userId`, `PUT /chats/:id/members/:userId`, `POST /chats/:id/leave` — backed by `backend/src/services/chatAdmin.service.ts` and covered by 40 checks. One rule set for `GROUP`/`SUPERGROUP`/`CHANNEL`: the owner or an admin may add, remove and re-role; an admin may not touch another admin or the owner; only the owner hands over ownership (the previous owner becomes an admin); the owner cannot be removed or demoted; nobody removes themselves through the removal route. A roster change is broadcast as `chat:updated`. The **browser** drives it from `client/src/components/GroupMembersModal.tsx` (behind the header's *Members & Administration* button): it lists the roster with the roles, promotes and demotes, removes, hands the ownership over and leaves, and it refuses locally exactly what the server would refuse — the server has the last word and its reason is shown verbatim. The **phone** does the same in `mobile/src/services/groupAdmin.service.ts` + `GroupMembersSheet.tsx`. The browser also keeps the member count in the chat list honest: the `chat:updated` broadcast carries the whole roster, and `client/src/hooks/useRealtimeSubscriptions.ts` applies it, so the header count changes for the other members without a reload. |
 | Pinned-message read | partial | n/a | n/a | `GroupService.getPinnedMessage` exists but is not exposed by a route; both clients learn the pinned message from the `chat:message_pinned` WebSocket frame instead. |
 
 ## Security and identity
@@ -200,6 +206,15 @@ Rows are sorted alphabetically by feature name inside each section.
 - **Group sender-key wraps are unsigned.** A malicious server can substitute a wrap under another
   member's `sender_id`, and the client cannot detect it. The blocker is that the wrap is not signed
   by the sender's identity key — the format would have to change before a client could verify it.
+
+- **A removed member's client keeps the chat until it reloads.** `broadcastMembersUpdated`
+  (`backend/src/http/routes.ts`) sends the new roster to the **remaining** members — the removed
+  user is no longer on that list, so their client is never told. Their chat list keeps the group
+  until the next reload and their header keeps the old member count. Nothing leaks: the server
+  refuses a message from a non-member (`ChatService.isAllowedToSend` requires a membership row) and
+  the history route refuses it too, so this is a stale list entry rather than a hole. The blocker is
+  that a removal emits no frame to the user who was removed — the protocol has no "you were
+  removed" event, and both clients would need to handle it.
 
 - **A message to a peer that has not published its pre-key bundle is refused after 30 seconds.** The
   browser client waits for the peer's bundle (re-reading it every 2 s) and then fails the send with

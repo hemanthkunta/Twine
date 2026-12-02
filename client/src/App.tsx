@@ -59,6 +59,7 @@ import { CreatePollModal } from './components/CreatePollModal';
 import { ThreadModal } from './components/ThreadModal';
 import { ChannelAdminDashboardModal } from './components/ChannelAdminDashboardModal';
 import { FederationBridgeModal } from './components/FederationBridgeModal';
+import { GroupMembersModal } from './components/GroupMembersModal';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { TwineGlowingLogo } from './components/TwineGlowingLogo';
 import { useGlobalKeydown } from './hooks/useGlobalKeydown';
@@ -109,6 +110,7 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
       const [showCreatePollModal, setShowCreatePollModal] = useState(false);
       const [showChannelDashboardModal, setShowChannelDashboardModal] = useState(false);
       const [showFederationModal, setShowFederationModal] = useState(false);
+      const [showGroupMembersModal, setShowGroupMembersModal] = useState(false);
       const [threadParentMessage, setThreadParentMessage] = useState<Message | null>(null);
       const [forwardingMessage, setForwardingMessage] = useState<Message | null>(null);
       const [callSummaryData, setCallSummaryData] = useState<any | null>(null);
@@ -374,6 +376,8 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
                 setShowChannelDashboardModal(false);
             } else if (showFederationModal) {
                 setShowFederationModal(false);
+            } else if (showGroupMembersModal) {
+                setShowGroupMembersModal(false);
             } else if (showSafetyNumberModal) {
                 setShowSafetyNumberModal(false);
             } else if (showDisappearingModal) {
@@ -1172,6 +1176,7 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
                                     onOpenSafetyNumber={() => setShowSafetyNumberModal(true)}
                                     onOpenDisappearingTimer={() => setShowDisappearingModal(true)}
                                     onOpenScheduled={() => setShowScheduledModal(true)}
+                                    onOpenMembers={() => setShowGroupMembersModal(true)}
                                     onOpenAIModeration={() => setShowAIModerationModal(true)}
                                     onOpenCreatePoll={() => setShowCreatePollModal(true)}
                                     onOpenHistoryTransfer={() => setShowHistoryTransferModal(true)}
@@ -1535,6 +1540,32 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
 
             {showFederationModal && (
                 <FederationBridgeModal onClose={() => setShowFederationModal(false)} />
+            )}
+
+            {showGroupMembersModal && activeChat && currentUser && (
+                <GroupMembersModal
+                    chat={activeChat}
+                    currentUserId={currentUser.id}
+                    onClose={() => setShowGroupMembersModal(false)}
+                    onMembersChanged={(memberCount) => {
+                        setChats((prev) =>
+                            prev.map((chat) =>
+                                chat.id === activeChat.id
+                                    ? { ...chat, member_count: memberCount }
+                                    : chat
+                            )
+                        );
+                    }}
+                    onLeft={() => {
+                        // Leaving is not a deletion: the chat stays in the
+                        // server's list for the other members, but this account
+                        // is no longer in it, so it must disappear here.
+                        setChats((prev) => prev.filter((chat) => chat.id !== activeChat.id));
+                        setActiveChatId(null);
+                        setMessages([]);
+                        setMobileChatOpen(false);
+                    }}
+                />
             )}
 
             {threadParentMessage && currentUser && (
