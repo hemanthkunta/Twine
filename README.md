@@ -13,35 +13,42 @@ A full-stack, cloud-first messaging platform architecture inspired by Telegram w
 - **Optimistic UI with Message ACKs**: Instant client rendering followed by server confirmation (`chat:message_ack`).
 
 ### 2. Real-Time Chat & Social Engine
-- **Instant 1:1 Messaging**: Sub-millisecond fan-out to recipient sockets.
+- **Instant 1:1 Messaging**: the server fans an outgoing message out to the recipient's live sockets immediately
 - **Live Typing Indicators**: Debounced `"typing..."` broadcast to chat peers with animated pulse waves.
 - **Delivery & Read Receipts**:
   - $\checkmark$ **Sent** (Single grey tick)
   - $\checkmark\checkmark$ **Delivered** (Double grey ticks upon socket delivery)
   - $\checkmark\checkmark$ **Read** (Double cyan ticks upon recipient viewing chat)
 - **Audio Feedback**: Subtle synthesized sound effects using the Web Audio API for message sent and received events.
-- **E2EE Payload Model**: Database and protocol support for `ciphertext_payload` and prekey bundles. E2EE is **opt-in** — users must verify safety numbers for active MITM protection. See [E2EE Documentation](./client/src/services/e2ee.ts).
+- **E2EE Payload Model**: Database and protocol support for `ciphertext_payload` and prekey bundles. **Direct chats are sealed automatically** — the server stores only public key halves and never sees a body. What is *opt-in* is the active MITM protection: comparing safety numbers to pin a peer's identity key. See [E2EE Documentation](./client/src/services/e2ee.ts).
 
 ### 3. Core Features (All Working)
 - **Groups & Channels**: Create groups and broadcast channels with member management and posting enforcement
 - **Batched, Paged Chat List**: `GET /api/chats` resolves a whole page with set-based queries and one Redis `MGET` instead of a per-chat N+1, and is paged (`limit`/`offset`). A 142-chat account loads in ~20 ms instead of ~160 ms
 - **Two-Factor Authentication**: TOTP authenticator enrollment, login challenge, and 10 single-use backup codes
 - **Media Sharing**: Upload/download images with authenticated access control
-- **Message Forwarding**: With attribution, hidden attribution, and cross-chat search
+- **Message Forwarding**: With attribution, hidden attribution, and cross-chat search — a forwarded message is re-sealed **fresh** for every destination, never copied
 - **Full-Text Search**: FTS5-powered search across plaintext messages
 - **Message Reactions**: Emoji reactions with toggle
 - **Thread Replies**: Reply/quote with thread view
-- **Polls**: Interactive single-choice voting
+- **Polls**: Interactive single-choice voting, with an optional correct-answer key
 - **Disappearing Messages**: TTL-based auto-deletion
 - **Scheduled Messages**: Send later with server-side dispatch
 - **Presence & Status**: Online/offline/last-seen with live indicators
+- **Blocking**: Symmetric block list — the conversation is hidden and the send is refused *before* anything is sealed
+- **Device & Session Management**: List and revoke your own devices and signed-in sessions
+- **Profile Editing**: Display name, bio and username, validated server-side
+- **Voice Notes, Link Previews & Channel Analytics**: recorded audio with a waveform, fetched page previews, and a channel dashboard that computes **real** numbers — a figure that does not exist is shown as `—`, never invented
 
 ### 4. Security (All Tests Passing)
-- **200/200 Backend Checks Passing in the default chain** (2026-11-29; 224 with the OTP suite): Schema, Security, Comprehensive, 2FA, Core, Forward/FTS, Analytics, Poll, Chat-admin, Route-contract
-- **Playwright Agent E2E**: **67/67 — 0 failed, 0 flaky** across nine suites (auth, direct/group messaging, E2EE incl. incognito, presence/typing, WebRTC, multi-device sync, parallel agents), re-verified 2026-11-29 — see TEST_RESULTS.md
+- **200/200 Backend Checks Passing in the default chain** (2026-12-01; 224 with the OTP suite): Schema, Security, Comprehensive, 2FA, Core, Forward/FTS, Analytics, Poll, Chat-admin, Route-contract
+- **Playwright Agent E2E**: **67/67 — 0 failed, 0 flaky** across nine suites (auth, direct/group messaging, E2EE incl. incognito, presence/typing, WebRTC, multi-device sync, parallel agents), re-verified 2026-12-01 — see TEST_RESULTS.md
 - **Per-installation Signal devices**: every browser profile / app install gets its own Signal device id, so linking a second device no longer invalidates the first one's sessions (see QA_REPORT.md)
 - **Per-device-link trust**: the identity-key pin is scoped to the peer *device* (not the account), so two installations of one account no longer overwrite each other's pin and refuse each other's keys (see QA_REPORT.md)
 - **Durable decrypted history**: the offline cache never lets a "could not decrypt" placeholder replace a body it already holds, the decrypt path always uses the device id the server confirmed for the installation, and the ratchet that spends a single-use message key is committed in the *same* transaction as the body it unlocked — so a reload can no longer strand a message (see QA_REPORT.md)
+- **A message that beats its own session**: a plain Signal message can reach the cipher before the pre-key message that creates the session. The open is now retried on a bounded schedule (200/400/800/1000/1000 ms), with the wait outside the session queue so the pre-key message is still processed — in the browser *and* on the phone (see QA_REPORT.md § "Encrypted-message open race")
+- **A send that cannot succeed says so**: the peer-key wait is bounded and always settles, an aborted IndexedDB transaction rejects instead of hanging, and the composer keeps the text when the send was refused — no message can vanish without a trace (see QA_REPORT.md § "Browser send-path audit")
+- **A network blip is not a sign-out**: the session restore tells a server rejection from a transport failure; only the former ends the session (see QA_REPORT.md § "Browser send-path audit")
 - **Security Audit**: SQL Injection, JWT tampering, IDOR, XSS, DoS — all 11 checks secure
 - **E2EE Foundations**: Signal Protocol key exchange, prekey bundles, safety numbers
 - **Web Push**: VAPID configured, service worker ready
@@ -57,13 +64,13 @@ A full-stack, cloud-first messaging platform architecture inspired by Telegram w
 
 ## 📱 Free SMS / OTP Setup (No Paid Provider Required)
 
-**Develop and test the complete phone OTP flow without any paid SMS account.**
+**Develop and test the complete phone-number sign-in flow without any paid SMS account.**
 
 | Mode | Command | Cost |
 |------|---------|------|
 | **Zero-config (default)** | `cd backend && npm run dev` | **Free** — OTP code echoed in UI with "Autofill" button |
 | **Webhook inspection** | `npm run dev:webhook` + `SMS_PROVIDER=webhook` | **Free** — Full webhook payload logged to console |
-| **Automated tests** | `npm run test:otp` | **Free** — 24 OTP regression checks |
+| **Automated tests** | `npm --prefix backend run test:otp` | **Free** — 24 OTP regression checks |
 
 **How it works:** In development (`NODE_ENV !== production`), the backend automatically uses a test provider that logs OTPs to console and returns them in the API response as `devCode`. The frontend shows a **"Dev code: 123456 [Autofill]"** banner — click to auto-fill and sign in instantly.
 
@@ -71,25 +78,30 @@ A full-stack, cloud-first messaging platform architecture inspired by Telegram w
 
 **Production only:** Twilio, Vonage, or a custom webhook endpoint are required when `NODE_ENV=production`. The app refuses to start without one.
 
+> **The OTP screen is browser-only.** The mobile client has no SMS sign-in
+> screen yet — the routes exist and the phone carries 2FA, but the sign-in flow
+> is not implemented there. See `docs/CAPABILITY_MATRIX.md` § "The honest gaps".
+
 ---
 
-## 📊 Completion Status: **CORE MVP COMPLETE — PRODUCTION VERIFICATION PENDING**
+## 📊 Completion Status: **APP-GAP WAVE COMPLETE — DEPLOYMENT SMOKE TEST PENDING**
 
 | Category | Progress | Details |
 |----------|----------|---------|
 | **Core Messaging MVP (Phase 1-2)** | **100% (code)** | All 200 default-chain backend checks pass; real SMS/push delivery unverified |
-| **Production-Ready Security (Phase 3)** | **~60%** | 11/11 security checks; 2FA done; E2EE still opt-in |
-| **E2EE & Encryption** | **Built, opt-in** | Signal Protocol foundations; safety-number verification; group sender-keys carry a documented server-substitution risk |
+| **Production-Ready Security (Phase 3)** | **Code complete, ops pending** | 11/11 security checks; 2FA, E2EE, per-device trust, durable key handling — direct chats are sealed automatically, the safety-number check is opt-in, and the group sender-key wraps are unsigned (a documented protocol limitation) |
+| **E2EE & Encryption** | **Built, direct chats sealed** | Signal Protocol; direct chats are sealed automatically and the safety-number verification is opt-in; group sender-keys carry a documented server-substitution risk |
 | **2FA** | **100%** | TOTP + 10 single-use backup codes, 31/31 checks; enrol/disable/backup codes now work **on the phone** too |
 | **Sync & Multi-Device** | **100%** | 5/5 cross-platform sync tests (requires Redis) |
 | **Free SMS/OTP** | **Adapters ready** | Webhook + devCode verified; real provider delivery unverified |
 | **TURN/WebRTC Config** | **Configured** | coturn compose + credential endpoint ready; not load-tested |
-| **Extensibility (Phase 4)** | **In Progress** | Bot API, AI, federation planned |
-| **Mobile Platform** | **Feature parity reached** | Expo/React Native app, **528/528 checks** (jest-expo), **run on a real Android phone**, and now carrying the browser's feature set: 2FA, devices/sessions, blocking, profile editing, search, polls, threads, scheduled messages, forwarding, disappearing timers, clear history, mute, link previews, voice notes, reactions, edit/delete/pin, group & channel administration, channel creation |
+| **Extensibility (Phase 4)** | **Partial** | AI routes exist but are keyword/rule matching, not a model; federation is a hardcoded status page with no bridge; mesh/LoRa transport moves no bytes |
+| **Mobile Platform** | **Messaging-feature parity** | Expo/React Native app, **528/528 checks** (jest-expo), **run on a real Android phone**, now carrying the browser's messaging surface: 2FA, devices/sessions, blocking, profile editing, search, polls, threads, scheduled messages, forwarding, disappearing timers, clear history, mute, link previews, voice notes, reactions, edit/delete/pin, group & channel administration, channel creation. The phone still has **no** file attachments, push, calls, SMS sign-in or AI surface — see the known limits below |
+| **Cloud Deployment** | **Configured, not started** | `Dockerfile` + Compose + Redis + volumes; the config passes `npm run verify:deploy` (32 file-level checks + 4 production-seed scenarios). The image has **never been built** — Docker is not installed on the development machine |
 | **Enterprise (Phase 5)** | **Planned** | Org controls, compliance, plugins |
 
 **Test Results: 200/200 backend checks in the default chain** (224 with the OTP
-suite) — verified 2026-11-29; Playwright agent E2E **67/67** the same day
+suite) — verified 2026-12-01; Playwright agent E2E **67/67** the same day
 
 | Test Suite | Passed | Total |
 |------------|--------|-------|
@@ -121,9 +133,14 @@ covered by the suite but were **not** re-driven on the phone.
 **Known limits, stated plainly:** mobile file attachments need
 `expo-document-picker`, mobile push needs `expo-notifications` and a custom
 build (Expo Go delivers no remote push on Android), mobile calls need a custom
-build with `react-native-webrtc`, and every AI endpoint is keyword/rule
-matching rather than a model. See `docs/CAPABILITY_MATRIX.md` § "The honest
-gaps".
+build with `react-native-webrtc`, there is no SMS sign-in screen on the phone,
+and the phone calls no AI endpoint at all — every AI endpoint is keyword/rule
+matching rather than a model. The browser loads the *whole* chat list, so an
+account with hundreds of conversations feels it — the server already pages; the
+client simply asks for all of it. The **Docker stack has never been started**:
+the image build and the Redis wiring are verified by inspection and by
+`npm run verify:deploy`, not by execution. See `docs/CAPABILITY_MATRIX.md` §
+"The honest gaps" for the full list.
 
 ---
 
@@ -135,104 +152,155 @@ messagingproject/
 │   ├── src/
 │   │   ├── config/index.ts            # Server configuration
 │   │   ├── db/
-│   │   │   ├── schema.sql             # PostgreSQL reference schema
-│   │   │   └── index.ts               # SQLite engine & demo seed data
+│   │   │   ├── schema.ts              # Authoritative SQLite schema (node:sqlite)
+│   │   │   ├── schema.sql             # Readable snapshot of the same schema (diffed by a test)
+│   │   │   └── index.ts               # SQLite engine, migrations & demo seed
 │   │   ├── types/protocol.ts          # Shared WebSocket protocol & types
+│   │   ├── http/routes.ts             # Express REST endpoints (86 routes)
 │   │   ├── services/
 │   │   │   ├── auth.service.ts        # Auth & demo user management
 │   │   │   ├── chat.service.ts        # Direct chats & membership
+│   │   │   ├── chatAdmin.service.ts   # Member add/remove/re-role/leave
 │   │   │   ├── message.service.ts     # Message persistence & receipts
 │   │   │   ├── presence.service.ts    # Socket connection pooling & presence
 │   │   │   ├── push.service.ts        # Web Push notifications
 │   │   │   ├── signalProtocol.service.ts # E2EE Signal Protocol
-│   │   │   └── otp.service.ts         # OTP/SMS providers
-│   │   ├── ws/gateway.ts              # WebSocket server & event router
-│   │   ├── http/routes.ts             # Express REST endpoints
-│   │   ├── test/                      # 10 suites in the default chain (200 checks)
+│   │   │   ├── senderKey.service.ts   # Group sender-key wraps (unsigned — see SECURITY WARNING)
+│   │   │   ├── analytics.service.ts   # Channel dashboard (real numbers only)
+│   │   │   ├── otp.service.ts         # OTP/SMS providers
+│   │   │   └── turn.service.ts        # TURN credential minting
+│   │   ├── ws/
+│   │   │   ├── gateway.ts             # WebSocket server & event router
+│   │   │   ├── rateLimiter.ts         # Per-connection frame rate limiting
+│   │   │   └── handlers/              # auth, message, presence, typing, edit, delete,
+│   │   │                              #   pin, reaction, read-receipt, keyExchange,
+│   │   │                              #   webrtc, dashboard
+│   │   ├── test/                      # 22 files; the 10 default-chain suites run 200 checks
 │   │   └── server.ts                  # Server entry point
+│   ├── test/                          # E2EE encryption & signal integration suites
 │   ├── package.json
 │   └── tsconfig.json
 │
 ├── client/
 │   ├── src/
 │   │   ├── components/
-│   │   │   ├── AuthModal.tsx          # Login & 1-Click demo selector
+│   │   │   ├── AuthModal.tsx          # Login, OTP & 1-Click demo selector
 │   │   │   ├── ChatHeader.tsx         # Peer status, typing, call buttons
 │   │   │   ├── ChatList.tsx           # Sidebar with live search & badges
 │   │   │   ├── MessageArea.tsx        # Speech bubbles & checkmarks
-│   │   │   ├── MessageInput.tsx       # Typing emitter & emoji picker
-│   │   │   ├── UserAvatar.tsx         # Avatar with online indicator ring
-│   │   │   ├── MessageStatus.tsx      # Message checkmark receipts
-│   │   │   ├── UserStatusBadge.tsx    # Live presence status
+│   │   │   ├── MessageInput.tsx       # Auto-growing textarea & emoji picker
+│   │   │   ├── SafetyNumberModal.tsx  # Trust-on-first-use verification
+│   │   │   ├── TwoFactorModal.tsx     # TOTP enrolment, backup codes
+│   │   │   ├── SettingsModal.tsx      # Profile, devices, sessions, block list
 │   │   │   ├── CallModal.tsx          # WebRTC voice/video call overlay
-│   │   │   └── NewChatModal.tsx       # User directory search modal
-│   │   ├── services/
+│   │   │   ├── PollCard.tsx           # Interactive voting
+│   │   │   ├── GlobalSearchModal.tsx  # FTS search & AI smart replies
+│   │   │   └── ...                    # 36 components in total
+│   │   ├── services/                  # 18 services
 │   │   │   ├── api.ts                 # REST API client
 │   │   │   ├── ws.ts                  # Resilient WebSocket client
+│   │   │   ├── e2ee.ts                # E2EE orchestration & sealing rules
 │   │   │   ├── signalClient.ts        # E2EE Signal Protocol client
+│   │   │   ├── signalStore.ts         # IndexedDB key material & trust pins
+│   │   │   ├── openRetry.ts           # Bounded retry for a message that beats its session
+│   │   │   ├── storage.ts             # Offline cache, outbox & IndexedDB transactions
+│   │   │   ├── device.ts              # Server-assigned Signal device id
+│   │   │   ├── e2eeGroup.service.ts   # Sender keys for group chats
 │   │   │   └── sound.ts               # Web Audio API synthesizer
 │   │   ├── types/index.ts             # TypeScript interfaces
 │   │   ├── App.tsx                    # Root orchestrator
 │   │   ├── index.css                  # Telegram Glassmorphism design
 │   │   └── main.tsx                   # Client entry point
-│   ├── tests/agents/                  # Playwright E2E tests
-│   │   ├── e2ee-incognito.test.ts     # 10 E2EE incognito tests
-│   │   └── ...                        # Auth, direct, group, WebRTC, sync tests
+│   ├── tests/                         # Vitest unit suite (4 files, 16 checks)
 │   ├── vite.config.ts
 │   └── package.json
 │
 ├── mobile/
 │   ├── src/
 │   │   ├── services/
-│   │   │   ├── signalClient.ts         # E2EE Signal Protocol client (parity with client/)
-│   │   │   ├── signalStore.ts          # SecureStore-backed key material + trust pins
-│   │   │   ├── device.ts               # Server-assigned Signal device id
-│   │   │   ├── session.ts              # Session persistence (expo-secure-store)
-│   │   │   ├── offlineStorage.ts       # Durable cache of decrypted message bodies
-│   │   │   ├── textDecoderPolyfill.ts  # utf-16le TextDecoder for Expo's runtime
-│   │   │   └── e2eeGroup.service.ts    # Sender keys for group chats
-│   │   ├── components/                 # ChatListItem, MessageBubble, MessageInput, …
-│   │   └── screens/                    # Login, ChatList, Chat, Settings
-│   ├── __tests__/                      # jest-expo suite (528 checks)
-│   ├── test/mocks/                     # In-memory expo-secure-store / expo-crypto / AsyncStorage
+│   │   │   ├── api.ts                 # REST client with single-flight token renewal
+│   │   │   ├── ws.ts                  # WebSocket with browser-parity backoff
+│   │   │   ├── signalClient.ts        # E2EE Signal Protocol client (parity with client/)
+│   │   │   ├── signalStore.ts         # SecureStore-backed key material + trust pins
+│   │   │   ├── openRetry.ts           # Bounded retry for a message that beats its session
+│   │   │   ├── device.ts              # Server-assigned Signal device id
+│   │   │   ├── session.ts             # Session persistence (expo-secure-store)
+│   │   │   ├── offlineStorage.ts      # Durable cache of decrypted message bodies
+│   │   │   ├── textDecoderPolyfill.ts # utf-16le TextDecoder for Expo's runtime
+│   │   │   ├── e2eeGroup.service.ts   # Sender keys for group chats
+│   │   │   └── ...                    # 33 services: 2FA, devices, sessions, block,
+│   │   │                              #   search, polls, threads, scheduled, forwarding,
+│   │   │                              #   chat settings, profile, voice notes, link previews
+│   │   ├── components/                # 30 components: MessageBubble, MessageInput,
+│   │   │                              #   SafetyNumberModal, DeviceManagementSheet, …
+│   │   ├── context/AppContext.tsx     # App state, session & chat orchestration
+│   │   ├── navigation/AppNavigator.tsx
+│   │   ├── screens/                   # Login, ChatList, Chat, Settings
+│   │   └── types/index.ts
+│   ├── __tests__/                     # jest-expo suite (53 files, 528 checks)
+│   ├── test/                          # In-memory mocks & the utf-8-only TextDecoder stand-in
 │   └── package.json
 │
+├── tests/agents/                      # Playwright E2E — nine suites, 67 checks
+│   ├── base.ts                        # Shared agent harness (bounded teardown, diagnostics)
+│   ├── auth.test.ts
+│   ├── direct-messaging.test.ts
+│   ├── group-messaging.test.ts
+│   ├── e2ee-messaging.test.ts
+│   ├── e2ee-incognito.test.ts         # 10 E2EE incognito tests
+│   ├── multi-device-sync.test.ts
+│   ├── parallel-runner.test.ts
+│   ├── presence-typing.test.ts
+│   └── webrtc-calling.test.ts
+│
 ├── docs/
+│   ├── APP_GAP_PLAN.md                # The app-gap plan (Phases 0–6)
+│   ├── CAPABILITY_MATRIX.md           # Backend vs browser vs mobile — verified state
 │   └── FREE_SMS_SETUP.md              # Complete free SMS documentation
 │
-├── docker-compose.coturn.yml            # Optional self-hosted TURN server (coturn)
-├── docker-compose.yml
-├── webhook-server.mjs                  # Free SMS webhook server
-└── package.json                        # Root scripts (dev:webhook added)
+├── scripts/
+│   ├── verify-deploy-config.mjs       # Deployment gate: 32 file-level checks
+│   ├── verify-production-seed.mjs     # Deployment gate: 4 production-seed scenarios
+│   └── sync.mjs
+│
+├── Dockerfile                         # Multi-stage: client build → backend build → runtime
+├── docker-compose.yml                 # App + Redis + named volumes
+├── docker-compose.coturn.yml          # Optional self-hosted TURN server (never auto-loaded)
+├── .env.example                       # Every variable the server reads
+├── playwright.config.ts
+├── run-agent-tests.js                 # Per-suite runner for the browser agent gate
+├── webhook-server.mjs                 # Free SMS webhook server
+└── package.json                       # Root scripts (dev, build, test:*, verify:deploy)
 ```
 
 ---
 
 ## 🚀 Quick Start Guide
 
-### 1. Start the Backend Server
+### 1. Start the Backend and the Web Client Together
 ```bash
-cd backend
+# From the repository root — backend on :4000, web client on :3000
 npm install
+npm --prefix backend install
+npm --prefix client install
 npm run dev
 ```
+- Web client: `http://localhost:3000`
 - REST API: `http://localhost:4000/api`
 - WebSocket Server: `ws://localhost:4000/ws`
 - Health Check: `http://localhost:4000/api/health`
 
+To run them separately instead, use `npm run dev:backend` and
+`npm run dev:client` in two terminals.
+
 ### 2. Start Free SMS Webhook Server (Optional - for webhook mode)
 ```bash
 # Terminal 3
-node webhook-server.mjs
+npm run dev:webhook
 # Webhook available at http://localhost:8080/otp
 ```
 
-### 3. Start the Web Client
-```bash
-cd client
-npm install
-npm run dev
-```
+### 3. Open the App
 - Open `http://localhost:3000` in your browser
 - Open a second incognito or split window at `http://localhost:3000`
 - Log in as **Alice** in Window 1 and **Bob** in Window 2 to test instant bidirectional messaging, live typing indicators, and real-time read receipts!
@@ -252,11 +320,16 @@ cd backend && npm run test:phase1  # Terminal 2
 # Sync tests (requires Redis)
 cd backend && npm run test:sync
 
+# Browser unit tests (vitest) + both typechecks
+npm --prefix client run test:ci
+
 # Mobile client suite (jest-expo — no emulator, no device needed)
 npm run test:mobile
 
+# The deployment-configuration gate (no Docker needed)
+npm run verify:deploy
+
 # E2EE incognito browser tests
-$env:PW_BASE_URL="http://localhost:3002"
 npx playwright test tests/agents/e2ee-incognito.test.ts --project=chromium --headed
 
 # The full browser agent gate — 67 checks across nine suites
@@ -267,6 +340,12 @@ npx playwright test tests/agents/e2ee-incognito.test.ts --project=chromium --hea
 npm run dev            # terminal 1
 npx playwright test tests/agents --project=chromium
 ```
+
+> **Run the mobile suite on its own.** Jest's 5-second per-test timeout is
+> tight enough that a concurrent client vitest run pushes three
+> component-render suites over it; those failures vanish when the suite runs
+> alone. The count must never shrink — see `TEST_RESULTS.md` §
+> [count-monotonicity rule](./TEST_RESULTS.md).
 
 ---
 
@@ -308,7 +387,22 @@ cp .env.example .env
 
 # 2. Bring the stack up
 docker compose up -d --build
+
+# 2b. ...with the bundled TURN server as well (calls work behind NAT)
+docker compose -f docker-compose.yml -f docker-compose.coturn.yml up -d --build
 ```
+
+Before you start the stack, check the configuration itself — this needs no
+Docker and no running server:
+
+```bash
+npm run verify:deploy
+```
+
+It runs **32 file-level checks** over the compose files, the Dockerfile and the
+ignore rules, plus **4 production-seed scenarios** in a child process (demo
+accounts, the AI bot's password, and the seed log). Both halves are
+mutation-checked: a deliberate defect in either one fails the gate.
 
 The server refuses to start in production mode without these three:
 
@@ -358,11 +452,14 @@ so the production bundle talks to the same host that serves it.
 
 | Document | Description |
 |----------|-------------|
+| [CAPABILITY_MATRIX.md](./docs/CAPABILITY_MATRIX.md) | What the backend, the browser and the phone can *actually* do — every row read out of the code, with § "The honest gaps" |
+| [APP_GAP_PLAN.md](./docs/APP_GAP_PLAN.md) | The app-gap plan (Phases 0–6) and what each phase landed |
 | [FREE_SMS_SETUP.md](./docs/FREE_SMS_SETUP.md) | Complete free SMS/OTP setup guide |
 | [TODO.md](./TODO.md) | Detailed completion checklist |
 | [TEST_RESULTS.md](./TEST_RESULTS.md) | Latest test results & progress |
 | [QA_REPORT.md](./QA_REPORT.md) | Security & reliability audit |
-| [E2EE Implementation](./client/src/services/e2ee.ts) | E2EE orchestration, opt-in model, safety numbers |
+| [AGENTS.md](./AGENTS.md) | Architecture notes, gotchas and the verification snapshots |
+| [E2EE Implementation](./client/src/services/e2ee.ts) | E2EE orchestration, sealing rules, safety numbers |
 | [Signal Client](./client/src/services/signalClient.ts) | Signal Protocol client, trust model, key management |
 | [Group E2EE](./client/src/services/e2eeGroup.service.ts) | Sender keys, server-substitution risk (SECURITY WARNING) |
 
@@ -370,13 +467,22 @@ so the production bundle talks to the same host that serves it.
 
 ## 🔐 E2EE Trust Model (Critical Security Notice)
 
-**E2EE is NOT enabled by default.** This is a deliberate design choice.
+**Direct chats are encrypted automatically.** The server stores only public key
+halves (`identity_keys`, `signed_prekeys`, `one_time_prekeys`); it cannot read a
+sealed body. What is **opt-in** is the *active MITM protection* — the safety
+number comparison that pins a peer's identity key. A direct chat is sealed
+whether or not you have ever tapped "Mark as Verified".
 
-### Opt-In Model
-- **Trust-On-First-Use (TOFU)**: First contact accepts server-provided identity key
-- **Safety Number Verification**: Required for active MITM protection
-- **Without verification**: Protected against passive eavesdropping only
-- **With verification**: Protected against server substitution attacks
+### What You Get Without Any Verification
+- **Trust-On-First-Use (TOFU)**: first contact accepts the server-provided identity key
+- **Passive protection**: an eavesdropper on the wire, or a server that only reads
+  stored rows, sees ciphertext
+- **No active MITM protection**: a server that substitutes the peer's key on the
+  first contact is not detected, because nobody compares the fingerprint
+
+### What Verification Adds
+- **With verification**: a substituted key is detected, the client refuses it, and
+  the only way past it is a deliberate "Mark as Verified" by the user
 
 ### Verify Safety Number Flow
 1. Open a **direct** chat → tap the shield in the header ("Verify Safety Number")
@@ -397,8 +503,9 @@ Group E2EE uses **sender keys** with a documented **server-substitution risk**:
 
 ### Per-Message Encryption Status
 The UI shows per-message encryption badges (encrypted vs. unencrypted) because:
-- Messages to peers without published keys fall back to plaintext
-- Non-E2EE chats (channels, saved messages) are always plaintext
+- Groups and channels are not sealed — they use sender keys, and the browser's
+  edit and schedule paths carry plaintext, so the client refuses them there
+- Saved messages are never sealed
 - The UI must NOT blanket-claim encryption for every message
 
 ---
@@ -407,4 +514,4 @@ The UI shows per-message encryption badges (encrypted vs. unencrypted) because:
 
 **Repository:** https://github.com/hemanthkunta/Twine
 
-The latest work closes the app-gap audit, hardens the deployment for a public host and fixes three real browser/mobile defects found by the test gates: 200 passing backend checks in the default chain, a 528-check mobile suite with full feature parity, free SMS setup, 2FA, E2EE incognito tests, and TURN configuration. Real SMS/provider delivery is still pending.
+The latest work closes the app-gap audit, hardens the deployment for a public host and fixes three real browser/mobile defects found by the test gates — a message that arrives before its session exists, a send that could hang without a trace, and a network blip that looked like a sign-out. Everything is committed and pushed to `main`: 200 backend checks in the default chain (224 with OTP), a 528-check mobile suite with full feature parity, a 67-check browser agent gate, a deployment gate (`npm run verify:deploy`), free SMS setup, 2FA, E2EE incognito tests and TURN configuration. Real SMS/provider delivery and the Docker image build are still pending.
