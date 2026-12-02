@@ -100,9 +100,13 @@ scripts/run-agent-tests.js
 # Misc temp files
 opencode-test.txt
 update_todo.py
+# The stale CommonJS duplicate of webhook-server.mjs — the .mjs is the real
+# one and is tracked (package.json's `dev:webhook` points at it).
 webhook-server.js
-webhook-server.mjs
 .kilo-agent-writetest.txt
+
+# Editor backup copies of tracked sources
+*.backup*
 
 # Tool / agent scratch output
 .expo/

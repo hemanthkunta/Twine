@@ -58,10 +58,9 @@ export class ChatAdminError extends Error {
  * The group / channel administration rules.
  *
  * The backend already had the *operations* (`GroupService.addMember`,
- * `removeMember`) and a channel-specific guard
- * (`ChannelService.assertChannelAdmin`), but **no route** exposed them — the
- * browser and the phone had nothing to call, which is why the feature was
- * listed as "known-incomplete".
+ * `removeMember`), but **no route** exposed them — the browser and the phone
+ * had nothing to call, which is why the feature was listed as
+ * "known-incomplete".
  *
  * The rules this service enforces, for every chat type (`GROUP`,
  * `SUPERGROUP`, `CHANNEL`):

@@ -2,10 +2,9 @@
  * A group has to be administrable.
  *
  * The backend already had the *operations* — `GroupService.addMembers`,
- * `removeMember` — and a channel-specific guard in `ChannelService`, but no
- * **route** exposed them. The browser and the phone had nothing to call, so
- * "add somebody to my group", "remove somebody" and "make somebody an admin"
- * were gaps on both clients.
+ * `removeMember` — but no **route** exposed them. The browser and the phone
+ * had nothing to call, so "add somebody to my group", "remove somebody" and
+ * "make somebody an admin" were gaps on both clients.
  *
  * These checks drive the real routes over HTTP and pin down the rules:
  *

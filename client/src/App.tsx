@@ -399,8 +399,14 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
     });
 
     const triggerScreenshotWarning = () => {
+        // Honest about what this can actually see: the browser sees the
+        // *keypress*, nothing more. It cannot detect a screenshot taken by
+        // the OS (Windows Snipping Tool, a phone camera, a second monitor)
+        // and it cannot detect screen recording at all — and the recipient is
+        // never told. The old copy claimed a "detected" attempt in a
+        // "confidential chat", which the code cannot back up.
         setScreenshotAlert(
-            '⚠️ Screenshot / Screen recording attempt detected in confidential chat.'
+            '⚠️ Print Screen was pressed — a local reminder only. The browser cannot detect a screenshot taken another way, and the recipient is not notified.'
         );
         sounds.playReceived();
         setTimeout(() => setScreenshotAlert(null), 4500);
