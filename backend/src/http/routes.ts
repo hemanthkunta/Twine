@@ -633,13 +633,32 @@ router.get('/chats/:id/messages', authMiddleware, async (req: Request, res: Resp
 
     const limit = Math.min(Math.max(parseInt((req.query.limit as string) || '50', 10), 1), 100);
 
+    // `cursor` is the exact paging token: it carries the ordering key
+    // (`created_at` **and** `rowid`) so a page break can never skip or repeat
+    // a message. `before` is the older, lossy cursor (a bare `created_at`) and
+    // is still accepted for callers that send it.
+    const cursor = req.query.cursor as string | undefined;
     const before = req.query.before as string | undefined;
 
-    // `getChatMessages` is async: without the await, res.json() would serialise a
-    // pending Promise as `{}` and the client would render an empty chat.
-    const messages = await MessageService.getChatMessages(chatId, limit, before, userId);
-
-    res.json({ messages });
+    try {
+        const page = await MessageService.getChatMessagesPage(chatId, limit, {
+            cursor,
+            before,
+            viewerId: userId,
+        });
+        res.json({
+            messages: page.messages,
+            has_more: page.hasMore,
+            next_cursor: page.nextCursor,
+        });
+    } catch (err) {
+        // A cursor that cannot be read is the client's mistake, not a server
+        // failure: answering with the newest page would leave it re-reading
+        // the messages it already has.
+        res.status(400).json({
+            error: err instanceof Error ? err.message : 'Invalid cursor',
+        });
+    }
 });
 
 router.post('/chats/:id/read-all', authMiddleware, async (req: Request, res: Response) => {

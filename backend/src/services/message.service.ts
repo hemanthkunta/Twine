@@ -44,6 +44,24 @@ interface MessageRowWithSender extends RawMessageRow {
     sender_name: string;
     sender_avatar: string | null;
     sender_is_bot: number;
+    /** SQLite's insertion order — the tie-break behind `created_at`. */
+    rowid?: number;
+}
+
+/**
+ * One page of a chat's history.
+ *
+ * `nextCursor` is an **opaque** token the client hands back to ask for the
+ * page before this one. It is opaque on purpose: it encodes the ordering key
+ * the server actually sorts by, and a client that understands it could build
+ * a broken one.
+ */
+export interface MessagePage {
+    messages: Message[];
+    /** Is there anything older than the last message of this page? */
+    hasMore: boolean;
+    /** The cursor for the next (older) page, or `null` at the start of a chat. */
+    nextCursor: string | null;
 }
 
 /**
@@ -264,6 +282,122 @@ export class MessageService {
             messages.push(await this.formatMessageRow(r));
         }
         return messages;
+    }
+
+    /**
+     * Encode an ordering key as an opaque cursor.
+     *
+     * The key is `(created_at, rowid)`. `created_at` alone is not enough:
+     * `messages.created_at` is `datetime('now')` — **second** resolution — so a
+     * chat that sent three messages in the same second has three rows with the
+     * same `created_at`. The server orders by `created_at DESC, rowid DESC`,
+     * so a cursor carrying only `created_at` would either repeat those rows
+     * forever or skip them outright. The rowid is the tie-break, so it travels
+     * with the cursor.
+     */
+    private static encodeCursor(createdAt: string, rowid: number): string {
+        return Buffer.from(`${createdAt}|${rowid}`, 'utf8').toString('base64url');
+    }
+
+    /**
+     * Read a cursor back.
+     *
+     * A cursor that cannot be read is an error, not a silent "start from the
+     * newest page": the client asked for the page *before* the one it has, and
+     * answering with the newest page would leave it stuck, re-reading the
+     * messages it already has.
+     */
+    private static decodeCursor(cursor: string): { createdAt: string; rowid: number } {
+        let raw: string;
+        try {
+            raw = Buffer.from(cursor, 'base64url').toString('utf8');
+        } catch {
+            throw new Error('Invalid message cursor');
+        }
+        const separator = raw.lastIndexOf('|');
+        const rowid = Number.parseInt(raw.slice(separator + 1), 10);
+        const createdAt = separator > 0 ? raw.slice(0, separator) : '';
+        if (!createdAt || !Number.isFinite(rowid)) {
+            throw new Error('Invalid message cursor');
+        }
+        return { createdAt, rowid };
+    }
+
+    /**
+     * One page of a chat's history, oldest → newest, with a cursor for the
+     * page before it.
+     *
+     * This is the paging counterpart of `getChatMessages`, which keeps
+     * returning the newest N messages and is used by the AI routes and the
+     * chat-list preview.
+     *
+     * `options.cursor` is the exact cursor (`created_at` **and** `rowid`).
+     * `options.before` is the legacy cursor — a bare `created_at` — which
+     * cannot page exactly, because `created_at` has second resolution: a chat
+     * that sent three messages in the same second has three rows with the same
+     * stamp, and a `created_at`-only comparison skips or repeats them. It is
+     * kept for callers that still send it; the clients use `cursor`.
+     */
+    static async getChatMessagesPage(
+        chatId: string,
+        limit = 50,
+        options: { cursor?: string | null; before?: string | null; viewerId?: string } = {}
+    ): Promise<MessagePage> {
+        const decoded = options.cursor ? this.decodeCursor(options.cursor) : null;
+
+        let query = `
+      SELECT m.rowid AS rowid, m.*, u.username as sender_username, u.display_name as sender_name, u.avatar_url as sender_avatar, u.is_bot as sender_is_bot
+      FROM messages m
+      JOIN users u ON m.sender_id = u.id
+      WHERE m.chat_id = ? AND m.is_deleted = 0
+      -- Belt-and-braces: the sweep hard-deletes expired messages, but a
+      -- request can race it, so expired rows must never be served.
+      AND (m.expires_at IS NULL OR m.expires_at > datetime('now'))
+    `;
+        const params: (string | number)[] = [chatId];
+
+        // Hide messages this member cleared from their own history.
+        if (options.viewerId) {
+            query += ` AND ${ChatService.NOT_CLEARED_PREDICATE}`;
+            params.push(options.viewerId);
+        }
+
+        if (decoded) {
+            // The composite comparison: strictly older, or the same second but
+            // an earlier insertion. `created_at < ? OR (created_at = ? AND
+            // rowid < ?)` is what keeps same-second messages reachable.
+            query += ` AND (m.created_at < ? OR (m.created_at = ? AND m.rowid < ?))`;
+            params.push(decoded.createdAt, decoded.createdAt, decoded.rowid);
+        } else if (options.before) {
+            query += ` AND m.created_at < ?`;
+            params.push(options.before);
+        }
+
+        // One row more than asked for, so `hasMore` is a fact and not a guess.
+        query += ` ORDER BY m.created_at DESC, m.rowid DESC LIMIT ?`;
+        params.push(limit + 1);
+
+        const rows = BaseService.query<MessageRowWithSender>(query, params);
+        const hasMore = rows.length > limit;
+        if (hasMore) rows.pop();
+
+        // The cursor points at the oldest row of the page the client holds, so
+        // the next request returns the page *before* it. There is no cursor at
+        // the end of the chat: `has_more` is false, so there is no older page
+        // to ask for.
+        const oldest = rows.length > 0 ? rows[rows.length - 1] : null;
+        const nextCursor =
+            hasMore && oldest && oldest.rowid !== undefined
+                ? this.encodeCursor(oldest.created_at, oldest.rowid)
+                : null;
+
+        rows.reverse();
+
+        const messages: Message[] = [];
+        for (const r of rows) {
+            messages.push(await this.formatMessageRow(r));
+        }
+        return { messages, hasMore, nextCursor };
     }
 
     static async editMessage(

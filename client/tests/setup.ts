@@ -72,6 +72,24 @@ if (typeof globalThis.indexedDB === 'undefined') {
     });
 }
 
+// jsdom implements neither `scrollIntoView` nor `scrollTo`, and both are
+// called by the chat pane when it renders or when it restores the viewport
+// after an older page of history is prepended. Without the stub the effect
+// throws and the check fails for a reason that has nothing to do with the
+// behaviour under test.
+if (typeof Element !== 'undefined') {
+    if (!Element.prototype.scrollIntoView) {
+        Element.prototype.scrollIntoView = function scrollIntoView() {
+            // The viewport does not exist in jsdom; there is nothing to move.
+        };
+    }
+    if (!Element.prototype.scrollTo) {
+        Element.prototype.scrollTo = function scrollTo() {
+            // As above.
+        };
+    }
+}
+
 // The hook keeps a typing-expiry interval alive between checks; reset the
 // document between tests so one check cannot leak listeners into the next.
 beforeEach(() => {

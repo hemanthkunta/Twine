@@ -65,6 +65,14 @@ import { TwineGlowingLogo } from './components/TwineGlowingLogo';
 import { useGlobalKeydown } from './hooks/useGlobalKeydown';
 import { useRealtimeSubscriptions } from './hooks/useRealtimeSubscriptions';
 
+/**
+ * How many messages one page of a chat's history holds.
+ *
+ * The server caps a page at 100. 50 keeps the first paint light while leaving
+ * the next page a scroll away.
+ */
+const HISTORY_PAGE_SIZE = 50;
+
 export function App() {
     const [currentUser, setCurrentUser] = useState<User | null>(null);
     const [currentDeviceId, setCurrentDeviceId] = useState<number>(1);
@@ -72,6 +80,15 @@ export function App() {
     const [chats, setChats] = useState<Chat[]>([]);
     const [activeChatId, setActiveChatId] = useState<string | null>(null);
     const [messages, setMessages] = useState<Message[]>([]);
+    // Paging back through a chat's history.
+    //
+    // The server hands out an opaque cursor for the page *before* the one the
+    // client holds; `historyCursor` is that token and `hasOlderMessages` says
+    // whether there is such a page at all. Without them the pane stopped at
+    // the newest 50 messages and the rest of a busy chat was unreachable.
+    const [historyCursor, setHistoryCursor] = useState<string | null>(null);
+    const [hasOlderMessages, setHasOlderMessages] = useState(false);
+    const [loadingOlderMessages, setLoadingOlderMessages] = useState(false);
     const [replyToMessage, setReplyToMessage] = useState<Message | null>(null);
     const [editingMessage, setEditingMessage] = useState<Message | null>(null);
     const [smartReplies, setSmartReplies] = useState<string[]>([]);
@@ -476,8 +493,14 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
         if (!activeChatId || !currentUser) {
             setMessages([]);
             setSmartReplies([]);
+            setHistoryCursor(null);
+            setHasOlderMessages(false);
             return;
         }
+        // The paging cursor belongs to the chat that is open now; a different
+        // chat has a different history.
+        setHistoryCursor(null);
+        setHasOlderMessages(false);
         // Load disappearing timer for chat: the server-side TTL (enforced on
         // all devices) takes precedence over the per-device local timer.
         const serverTtl = activeChatObjRef.current?.disappearing_ttl_seconds;
@@ -534,7 +557,7 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
             }
         });
 
-        ApiService.getMessages(activeChatId)
+        ApiService.getMessagePage(activeChatId, HISTORY_PAGE_SIZE)
             .then(async (res) => {
                 // Sealed group history can only be opened once the senders' chains
                 // have been ingested; wait for that instead of rendering placeholders.
@@ -542,6 +565,11 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
 
                 // Start with the server's current messages and preserve pending queued messages
                 let loadedMessages = res.messages;
+
+                // Remember where the *next* (older) page starts. The cursor is
+                // opaque and belongs to this chat only.
+                setHistoryCursor(res.next_cursor ?? null);
+                setHasOlderMessages(res.has_more === true);
 
                 // Sealed messages arrive with an empty content_text: the server
                 // holds ciphertext only. Open them before rendering, including
@@ -640,6 +668,67 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
                 setTransportMode('MESH');
             });
     }, [activeChatId, currentUser, currentDeviceId]);
+
+    /**
+     * Load the page of history *before* the one the pane holds.
+     *
+     * The cursor is the server's opaque token for "the page before this one";
+     * it is handed back verbatim. The page is **prepended**: it holds older
+     * messages, and they belong above the ones already on screen.
+     */
+    const loadOlderMessages = useCallback(async (): Promise<void> => {
+        if (!activeChatId || !currentUser) return;
+        if (!historyCursor || loadingOlderMessages) return;
+
+        setLoadingOlderMessages(true);
+        try {
+            const res = await ApiService.getMessagePage(
+                activeChatId,
+                HISTORY_PAGE_SIZE,
+                historyCursor
+            );
+            if (res.messages.length === 0) {
+                setHasOlderMessages(false);
+                return;
+            }
+
+            const deviceId = DeviceService.getResolvedDeviceId(currentUser.id) ?? currentDeviceId;
+            const openChat = activeChatObjRef.current;
+            // Sealed messages arrive as ciphertext; open them like the first
+            // page does, or the older history would render as placeholders.
+            await E2EEService.decryptAll(
+                res.messages,
+                currentUser.id,
+                deviceId,
+                activeChatPeerRef.current,
+                openChat
+            );
+
+            const older = res.messages;
+            setMessages((prev) => {
+                // A response that lands after the user switched chats must not
+                // be mixed into the newly-opened conversation.
+                if (activeChatRef.current !== activeChatId) return prev;
+
+                const known = new Set(prev.map((m) => m.id));
+                const fresh = older.filter((m) => !known.has(m.id));
+                if (fresh.length === 0) return prev;
+                return [...fresh, ...prev].sort((a, b) =>
+                    a.created_at === b.created_at
+                        ? a.id.localeCompare(b.id)
+                        : a.created_at.localeCompare(b.created_at)
+                );
+            });
+
+            setHistoryCursor(res.next_cursor ?? null);
+            setHasOlderMessages(res.has_more === true);
+        } catch (err) {
+            console.warn('Failed to load older messages:', err);
+            throw err;
+        } finally {
+            setLoadingOlderMessages(false);
+        }
+    }, [activeChatId, currentUser, currentDeviceId, historyCursor, loadingOlderMessages]);
 
     // 4. Setup WebSocket Event Subscriptions
     // Extracted to hooks/useRealtimeSubscriptions so the realtime layer stands on
@@ -1224,6 +1313,9 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
                                     onPin={handlePin}
                                     onForward={(msg) => setForwardingMessage(msg)}
                                     onOpenThread={(msg) => setThreadParentMessage(msg)}
+                                    onLoadOlder={loadOlderMessages}
+                                    hasOlder={hasOlderMessages}
+                                    loadingOlder={loadingOlderMessages}
                                 />
 
                                 {/* AI Assistant Smart Replies & Summarize Bar */}

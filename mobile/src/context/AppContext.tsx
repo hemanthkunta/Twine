@@ -22,6 +22,14 @@ import {
   applyReactionUpdate,
 } from '../services/messageActions.service';
 
+/**
+ * How many messages one page of a chat's history holds.
+ *
+ * The server caps a page at 100. 50 keeps the first paint light while leaving
+ * the next page a scroll away.
+ */
+const HISTORY_PAGE_SIZE = 50;
+
 function deriveMessageType(mimeType: string): MessageType {
   if (mimeType.startsWith('image/')) return 'IMAGE';
   if (mimeType.startsWith('video/')) return 'VIDEO';
@@ -53,6 +61,17 @@ interface AppState {
    * not receive the message either.
    */
   blockedUserIds: string[];
+  /**
+   * Paging back through a chat's history.
+   *
+   * The server hands out an opaque cursor for the page *before* the one the
+   * phone holds. `historyCursor` is that token and `hasOlderMessages` says
+   * whether such a page exists at all — without them the conversation stopped
+   * at the newest 50 messages.
+   */
+  historyCursor: Record<string, string | null>;
+  hasOlderMessages: Record<string, boolean>;
+  loadingOlderMessages: Record<string, boolean>;
 }
 
 const initialState: AppState = {
@@ -68,6 +87,9 @@ const initialState: AppState = {
   e2eeError: null,
   authError: null,
   blockedUserIds: [],
+  historyCursor: {},
+  hasOlderMessages: {},
+  loadingOlderMessages: {},
 };
 
 // ── Actions ──────────────────────────────────────────────────────────
@@ -88,7 +110,10 @@ type Action =
   | { type: 'SET_E2EE_DEVICE'; deviceId: number }
   | { type: 'SET_E2EE_ERROR'; error: string | null }
   | { type: 'SET_AUTH_ERROR'; error: string | null }
-  | { type: 'SET_BLOCKED_USER_IDS'; userIds: string[] };
+  | { type: 'SET_BLOCKED_USER_IDS'; userIds: string[] }
+  | { type: 'SET_HISTORY_PAGE'; chatId: string; cursor: string | null; hasMore: boolean }
+  | { type: 'SET_LOADING_OLDER'; chatId: string; loading: boolean }
+  | { type: 'PREPEND_MESSAGES'; chatId: string; messages: Message[] };
 
 function reducer(state: AppState, action: Action): AppState {
   switch (action.type) {
@@ -110,6 +135,35 @@ function reducer(state: AppState, action: Action): AppState {
       return { ...state, activeChatId: action.chatId };
     case 'SET_MESSAGES':
       return { ...state, messages: { ...state.messages, [action.chatId]: action.messages } };
+    case 'SET_HISTORY_PAGE':
+      return {
+        ...state,
+        historyCursor: { ...state.historyCursor, [action.chatId]: action.cursor },
+        hasOlderMessages: { ...state.hasOlderMessages, [action.chatId]: action.hasMore },
+      };
+    case 'SET_LOADING_OLDER':
+      return {
+        ...state,
+        loadingOlderMessages: {
+          ...state.loadingOlderMessages,
+          [action.chatId]: action.loading,
+        },
+      };
+    case 'PREPEND_MESSAGES': {
+      const existing = state.messages[action.chatId] || [];
+      const known = new Set(existing.map((m) => m.id));
+      const fresh = action.messages.filter((m) => !known.has(m.id));
+      if (fresh.length === 0) return state;
+      // The older page belongs **above** the messages already on screen.
+      const merged = [...fresh, ...existing].sort((a, b) => {
+        if (a.created_at === b.created_at) return a.id.localeCompare(b.id);
+        return a.created_at.localeCompare(b.created_at);
+      });
+      return {
+        ...state,
+        messages: { ...state.messages, [action.chatId]: merged },
+      };
+    }
     case 'ADD_MESSAGE': {
       const existing = state.messages[action.chatId] || [];
       // Avoid duplicates
@@ -192,6 +246,17 @@ interface AppContextType {
   logout: () => void;
   loadChats: () => Promise<void>;
   loadMessages: (chatId: string) => Promise<void>;
+  /**
+   * Load the page of history before the one on screen.
+   *
+   * The older page is prepended, and the caller is expected to keep the
+   * viewport where it was — the conversation grows *upwards*.
+   */
+  loadOlderMessages: (chatId: string) => Promise<void>;
+  /** Is there a page before the one on screen? */
+  hasOlderMessages: (chatId: string) => boolean;
+  /** Is that page being fetched right now? */
+  loadingOlderMessages: (chatId: string) => boolean;
   sendMessage: (chatId: string, content: string, replyToId?: string) => Promise<void>;
   sendImageMessage: (chatId: string) => Promise<void>;
   sendMediaMessage: (chatId: string, kind: MediaKind) => Promise<void>;
@@ -679,7 +744,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const loadMessages = useCallback(
     async (chatId: string) => {
       try {
-        const res = await api.getMessages(chatId);
+        const res = await api.getMessagePage(chatId, HISTORY_PAGE_SIZE);
         // The server already returns the page in chronological order (oldest
         // first, newest last — see `MessageService.getChatMessages`). Reversing
         // it here turned the conversation upside down: the newest message sat
@@ -691,8 +756,55 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const messages = filterExpiredMessages(res.messages);
         await decryptMessages(messages, chatId);
         dispatch({ type: 'SET_MESSAGES', chatId, messages });
+        // Remember where the page *before* this one starts, so the older
+        // history is reachable.
+        dispatch({
+          type: 'SET_HISTORY_PAGE',
+          chatId,
+          cursor: res.next_cursor ?? null,
+          hasMore: res.has_more === true,
+        });
       } catch (e) {
         console.warn('Failed to load messages:', e);
+      }
+    },
+    [decryptMessages],
+  );
+
+  /**
+   * Load the page of history *before* the one the phone holds.
+   *
+   * The cursor is the server's opaque token for "the page before this one";
+   * it is handed back verbatim. The page is **prepended**: it holds older
+   * messages, and they belong above the ones already on screen.
+   */
+  const loadOlderMessages = useCallback(
+    async (chatId: string): Promise<void> => {
+      const cursor = stateRef.current.historyCursor[chatId];
+      if (!cursor) return;
+      if (stateRef.current.loadingOlderMessages[chatId]) return;
+
+      dispatch({ type: 'SET_LOADING_OLDER', chatId, loading: true });
+      try {
+        const res = await api.getMessagePage(chatId, HISTORY_PAGE_SIZE, cursor);
+        if (!res.messages || res.messages.length === 0) {
+          dispatch({ type: 'SET_HISTORY_PAGE', chatId, cursor: null, hasMore: false });
+          return;
+        }
+
+        const older = filterExpiredMessages(res.messages);
+        await decryptMessages(older, chatId);
+        dispatch({ type: 'PREPEND_MESSAGES', chatId, messages: older });
+        dispatch({
+          type: 'SET_HISTORY_PAGE',
+          chatId,
+          cursor: res.next_cursor ?? null,
+          hasMore: res.has_more === true,
+        });
+      } catch (e) {
+        console.warn('Failed to load older messages:', e);
+      } finally {
+        dispatch({ type: 'SET_LOADING_OLDER', chatId, loading: false });
       }
     },
     [decryptMessages],
@@ -1268,6 +1380,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     logout,
     loadChats,
     loadMessages,
+    loadOlderMessages,
+    hasOlderMessages: (chatId: string) => state.hasOlderMessages[chatId] === true,
+    loadingOlderMessages: (chatId: string) => state.loadingOlderMessages[chatId] === true,
     sendMessage: sendMessageAction,
     sendImageMessage,
     sendMediaMessage,

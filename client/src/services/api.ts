@@ -712,6 +712,26 @@ export class ApiService {
         return this.request(`/chats/${chatId}/messages?limit=${limit}`);
     }
 
+    /**
+     * One page of a chat's history, oldest → newest.
+     *
+     * `cursor` is the opaque token the server handed out with the previous
+     * page. It is passed back verbatim — the client must not build one, because
+     * the token encodes the server's real ordering key (`created_at` **and**
+     * the rowid tie-break), and a client-built cursor would skip messages that
+     * share a second.
+     */
+    static async getMessagePage(
+        chatId: string,
+        limit = 50,
+        cursor?: string | null
+    ): Promise<{ messages: Message[]; has_more: boolean; next_cursor: string | null }> {
+        const query = cursor
+            ? `/chats/${chatId}/messages?limit=${limit}&cursor=${encodeURIComponent(cursor)}`
+            : `/chats/${chatId}/messages?limit=${limit}`;
+        return this.request(query);
+    }
+
     static async forwardMessage(
         messageId: string,
         targetChatIds: string[],

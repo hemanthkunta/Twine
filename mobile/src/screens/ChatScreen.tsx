@@ -1,4 +1,4 @@
-﻿import React, { useEffect, useRef, useState } from 'react';
+﻿import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   View,
   FlatList,
@@ -42,6 +42,9 @@ export default function ChatScreen({ chat, onBack }: Props) {
     state,
     dispatch,
     loadMessages,
+    loadOlderMessages,
+    hasOlderMessages,
+    loadingOlderMessages,
     sendMessage,
     sendMediaMessage,
     sendVoiceNote,
@@ -55,6 +58,15 @@ export default function ChatScreen({ chat, onBack }: Props) {
     blockUser,
   } = useApp();
   const flatRef = useRef<FlatList>(null);
+  /**
+   * Where the viewport was before an older page was fetched, so the view can
+   * be put back where the reader left it once the page is prepended.
+   */
+  const olderAnchorRef = useRef<{ offset: number; height: number } | null>(null);
+  /** Set while an older page is on its way, so the list is not yanked to the end. */
+  const prependingOlderRef = useRef(false);
+  /** True while an older page is being fetched. A ref, not the context flag. */
+  const loadingOlderRef = useRef(false);
   const [showSafetyNumber, setShowSafetyNumber] = useState(false);
   const [showSearch, setShowSearch] = useState(false);
   const [showPollComposer, setShowPollComposer] = useState(false);
@@ -106,6 +118,38 @@ export default function ChatScreen({ chat, onBack }: Props) {
     // Mark messages as read when opening chat
     markRead(chat.id);
   }, [chat.id, loadMessages, markRead]);
+
+  /** The current scroll offset, so the viewport can be restored after a prepend. */
+  const scrollOffsetRef = useRef(0);
+  /** The height of the list content, so the growth can be measured. */
+  const contentHeightRef = useRef(0);
+
+  /**
+   * Ask for the page of history before the one on screen.
+   *
+   * The scroll position is remembered first: prepending older messages makes
+   * the list taller, and without an anchor the reader would be thrown to the
+   * newest message — which is exactly the one they were reading a moment ago.
+   */
+  const requestOlder = useCallback(async () => {
+    if (!hasOlderMessages(chat.id)) return;
+    // The guard is a ref, not the context flag: the context only learns that
+    // a page is on its way after it re-renders, and two taps in the same tick
+    // would both slip through.
+    if (loadingOlderRef.current || loadingOlderMessages(chat.id)) return;
+
+    loadingOlderRef.current = true;
+    olderAnchorRef.current = {
+      offset: scrollOffsetRef.current,
+      height: contentHeightRef.current,
+    };
+    prependingOlderRef.current = true;
+    try {
+      await loadOlderMessages(chat.id);
+    } finally {
+      loadingOlderRef.current = false;
+    }
+  }, [chat.id, hasOlderMessages, loadingOlderMessages, loadOlderMessages]);
 
   const handleSend = (text: string, replyToId?: string) => {
     void sendMessage(chat.id, text, replyToId);
@@ -307,8 +351,50 @@ export default function ChatScreen({ chat, onBack }: Props) {
           />
         )}
         contentContainerStyle={styles.messageList}
-        onContentSizeChange={() =>
-          flatRef.current?.scrollToEnd({ animated: true })
+        onScroll={(event) => {
+          scrollOffsetRef.current = event.nativeEvent.contentOffset.y;
+        }}
+        scrollEventThrottle={16}
+        onContentSizeChange={(_width, height) => {
+          // An older page was prepended: keep the reader where they were
+          // instead of scrolling to the newest message.
+          const anchor = olderAnchorRef.current;
+          if (anchor && prependingOlderRef.current) {
+            olderAnchorRef.current = null;
+            prependingOlderRef.current = false;
+            const grew = height - anchor.height;
+            if (grew > 0) {
+              flatRef.current?.scrollToOffset({
+                offset: anchor.offset + grew,
+                animated: false,
+              });
+            }
+            return;
+          }
+          contentHeightRef.current = height;
+          flatRef.current?.scrollToEnd({ animated: true });
+        }}
+        onStartReached={() => {
+          void requestOlder();
+        }}
+        onStartReachedThreshold={0.15}
+        ListHeaderComponent={
+          hasOlderMessages(chat.id) ? (
+            <TouchableOpacity
+              onPress={() => void requestOlder()}
+              disabled={loadingOlderMessages(chat.id)}
+              accessibilityRole="button"
+              accessibilityLabel="Load older messages"
+              testID="load-older-messages"
+              style={styles.loadOlderButton}
+            >
+              <Text style={styles.loadOlderText}>
+                {loadingOlderMessages(chat.id)
+                  ? 'Loading older messages…'
+                  : 'Load older messages'}
+              </Text>
+            </TouchableOpacity>
+          ) : null
         }
         ListEmptyComponent={
           <View style={styles.emptyState}>
@@ -520,6 +606,20 @@ const styles = StyleSheet.create({
   messageList: {
     flexGrow: 1,
     paddingVertical: 8,
+  },
+  loadOlderButton: {
+    alignSelf: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    marginBottom: 8,
+    borderRadius: 8,
+    backgroundColor: '#17212B',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
+  },
+  loadOlderText: {
+    fontSize: 12,
+    color: '#7E93A0',
   },
   emptyState: {
     alignItems: 'center',

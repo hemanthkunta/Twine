@@ -527,10 +527,27 @@ class ApiService {
   }
 
   // ── Messages ──────────────────────────────────────────────────────
-  async getMessages(chatId: string, limit = 50, before?: string) {
+  /**
+   * One page of a chat's history, oldest → newest.
+   *
+   * `cursor` is the opaque token the server handed out with the previous
+   * page. It is passed back verbatim — the phone must not build one, because
+   * the token encodes the server's real ordering key (`created_at` **and**
+   * the rowid tie-break), and a phone-built cursor would skip messages that
+   * share a second.
+   */
+  async getMessagePage(
+    chatId: string,
+    limit = 50,
+    cursor?: string | null,
+  ) {
     let path = '/chats/' + chatId + '/messages?limit=' + limit;
-    if (before) path += '&before=' + before;
-    return this.request<{ messages: Message[] }>('GET', path);
+    if (cursor) path += '&cursor=' + encodeURIComponent(cursor);
+    return this.request<{
+      messages: Message[];
+      has_more?: boolean;
+      next_cursor?: string | null;
+    }>('GET', path);
   }
 
   async markRead(chatId: string) {

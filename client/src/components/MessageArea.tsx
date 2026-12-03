@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Message, User } from '../types/index';
 import { StatusTicks } from './StatusTicks';
 import { LiveWallpaper } from './LiveWallpaper';
@@ -36,6 +36,12 @@ interface MessageAreaProps {
     onPin: (messageId: string, isPinned: boolean) => void;
     onForward?: (message: Message) => void;
     onOpenThread?: (message: Message) => void;
+    /** Load the page of history before the one on screen. */
+    onLoadOlder?: () => Promise<void> | void;
+    /** Is there a page before the one on screen? */
+    hasOlder?: boolean;
+    /** Is that page being fetched right now? */
+    loadingOlder?: boolean;
 }
 
 const REACTION_EMOJIS = ['👍', '❤️', '🔥', '👏', '😂', '🚀'];
@@ -93,8 +99,21 @@ export const MessageArea: React.FC<MessageAreaProps> = ({
     onPin,
     onForward,
     onOpenThread,
+    onLoadOlder,
+    hasOlder = false,
+    loadingOlder = false,
 }) => {
     const bottomRef = useRef<HTMLDivElement | null>(null);
+    const scrollRef = useRef<HTMLDivElement | null>(null);
+    // Where the viewport was before an older page was fetched, so the view can
+    // be put back where the reader left it once the page is prepended.
+    const olderAnchorRef = useRef<{ height: number; top: number } | null>(null);
+    // Set while an older page is on its way, so the auto-scroll-to-bottom
+    // effect does not yank the reader away from the history they are reading.
+    const prependingOlderRef = useRef(false);
+    // True while an older page is being fetched. A ref, not the prop: the
+    // parent only learns about it after it re-renders.
+    const loadingOlderRef = useRef(false);
     const [activeAudioId, setActiveAudioId] = useState<string | null>(null);
     const [playbackSpeed, setPlaybackSpeed] = useState<number>(1);
     const [audioProgress, setAudioProgress] = useState<Record<string, number>>({});
@@ -113,8 +132,68 @@ export const MessageArea: React.FC<MessageAreaProps> = ({
     const playbackAnimationRefs = useRef<Record<string, number>>({});
 
     useEffect(() => {
+        // An older page was prepended: keep the reader where they were instead
+        // of scrolling to the bottom.
+        if (prependingOlderRef.current) {
+            prependingOlderRef.current = false;
+            return;
+        }
         bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
     }, [messages]);
+
+    /**
+     * Ask for the page of history before the one on screen.
+     *
+     * The scroll position is remembered first: prepending older messages makes
+     * the container taller, and without an anchor the reader would be thrown
+     * to the bottom of the *new* content — which is exactly the message they
+     * were reading a moment ago.
+     */
+    const requestOlder = useCallback(async () => {
+        const element = scrollRef.current;
+        if (!element || !hasOlder || !onLoadOlder) return;
+        // The guard is a ref, not the prop: the parent only learns that a
+        // page is on its way after it re-renders, and two clicks in the same
+        // tick would both slip through.
+        if (loadingOlderRef.current || loadingOlder) return;
+
+        loadingOlderRef.current = true;
+        olderAnchorRef.current = { height: element.scrollHeight, top: element.scrollTop };
+        prependingOlderRef.current = true;
+        try {
+            await onLoadOlder();
+        } catch (err) {
+            // The fetch failed: forget the anchor, and let the next message
+            // scroll the view normally again.
+            olderAnchorRef.current = null;
+            prependingOlderRef.current = false;
+            console.warn('Failed to load older messages:', err);
+        } finally {
+            loadingOlderRef.current = false;
+        }
+    }, [hasOlder, loadingOlder, onLoadOlder]);
+
+    // Put the viewport back where it was once the older page is in the DOM.
+    useLayoutEffect(() => {
+        const anchor = olderAnchorRef.current;
+        if (!anchor) return;
+        const element = scrollRef.current;
+        olderAnchorRef.current = null;
+        if (!element) return;
+        const grew = element.scrollHeight - anchor.height;
+        if (grew > 0) {
+            element.scrollTop = anchor.top + grew;
+        }
+    }, [messages.length]);
+
+    /** The reader reached the top of the loaded history: fetch the page before it. */
+    const handleScroll = useCallback(() => {
+        const element = scrollRef.current;
+        if (!element) return;
+        if (element.scrollTop <= 48) {
+            void requestOlder();
+        }
+    }, [requestOlder]);
 
     useEffect(() => {
         let cancelled = false;
@@ -534,8 +613,28 @@ export const MessageArea: React.FC<MessageAreaProps> = ({
     return (
         <div className="flex-1 relative flex flex-col min-h-0 overflow-hidden chat-pattern-bg">
             <LiveWallpaper />
-            <div className="relative z-10 flex-1 overflow-y-auto flex flex-col items-center scrollbar-thin">
+            <div
+                ref={scrollRef}
+                onScroll={handleScroll}
+                className="relative z-10 flex-1 overflow-y-auto flex flex-col items-center scrollbar-thin"
+            >
                 <div className="w-full max-w-3xl px-4 py-4 space-y-3 flex-1 flex flex-col min-h-full">
+                    {/* Older history. The scroll handler fetches the page above
+                        automatically; this button is the keyboard- and
+                        click-reachable way to do the same thing. */}
+                    {hasOlder && (
+                        <div className="flex justify-center pb-1">
+                            <button
+                                type="button"
+                                onClick={() => void requestOlder()}
+                                disabled={loadingOlder}
+                                data-testid="load-older-messages"
+                                className="text-xs text-[#7f91a4] hover:text-white px-3 py-1 rounded-lg bg-[#17212b]/80 hover:bg-[#242f3d] border border-[rgba(255,255,255,0.08)] disabled:opacity-60 disabled:cursor-wait"
+                            >
+                                {loadingOlder ? 'Loading older messages…' : 'Load older messages'}
+                            </button>
+                        </div>
+                    )}
                     {/* Pinned Message Top Banner */}
                     {pinnedMessage && (
                         <div className="sticky top-2 z-20 w-full mb-3 p-2.5 px-4 rounded-2xl bg-[#17212b]/95 backdrop-blur-md border border-[rgba(255,255,255,0.08)] flex items-center justify-between shadow-lg">
