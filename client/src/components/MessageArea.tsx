@@ -42,6 +42,16 @@ interface MessageAreaProps {
     hasOlder?: boolean;
     /** Is that page being fetched right now? */
     loadingOlder?: boolean;
+    /**
+     * May the signed-in account moderate this chat?
+     *
+     * An owner or an admin of a group or a channel may remove anybody's
+     * message — the *moderation* right, which is different from the right to
+     * delete one's own message. The server checks it against the chat's roles
+     * again on every frame, so this flag only decides whether the button is
+     * offered; it is never the authority.
+     */
+    canModerate?: boolean;
 }
 
 const REACTION_EMOJIS = ['👍', '❤️', '🔥', '👏', '😂', '🚀'];
@@ -102,6 +112,7 @@ export const MessageArea: React.FC<MessageAreaProps> = ({
     onLoadOlder,
     hasOlder = false,
     loadingOlder = false,
+    canModerate = false,
 }) => {
     const bottomRef = useRef<HTMLDivElement | null>(null);
     const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -767,11 +778,27 @@ export const MessageArea: React.FC<MessageAreaProps> = ({
                                                         <Pin className="w-3.5 h-3.5" />
                                                     </button>
 
-                                                    {isOut && (
+                                                    {/*
+                                                     * The delete button is offered to the sender of the
+                                                     * message, and — for a moderator — to everybody
+                                                     * else. The title says which one it is, so a
+                                                     * moderator knows they are removing somebody
+                                                     * else's message.
+                                                     */}
+                                                    {(isOut || canModerate) && (
                                                         <button
                                                             onClick={() => onDelete(msg.id)}
+                                                            data-testid={
+                                                                isOut
+                                                                    ? 'delete-message'
+                                                                    : 'moderate-delete-message'
+                                                            }
                                                             className="p-1 text-[#7f91a4] hover:text-red-400 rounded hover:bg-[#28384b]"
-                                                            title="Delete"
+                                                            title={
+                                                                isOut
+                                                                    ? 'Delete'
+                                                                    : 'Remove this message (moderator)'
+                                                            }
                                                         >
                                                             <Trash2 className="w-3.5 h-3.5" />
                                                         </button>

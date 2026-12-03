@@ -519,6 +519,69 @@ export class MessageService {
         };
     }
 
+    /**
+     * Delete a message as a **moderator**.
+     *
+     * The sender may delete their own message (`deleteMessage`); an owner or
+     * an admin of the chat may remove anybody's. The authorization is the
+     * caller's job — the WebSocket handler asks `ChatAdminService.requireAdmin`
+     * first — so the two rules cannot drift apart, and this method only
+     * performs the write.
+     *
+     * The row is flagged exactly like a self-deletion: `is_deleted = 1`, and
+     * every read path already skips a deleted message (the history, the
+     * search and the analytics all filter on `is_deleted = 0`).
+     */
+    static deleteMessageAsModerator(
+        messageId: string,
+        actorId: string
+    ): { success: boolean; chatId: string } {
+        const msg = BaseService.queryOne<{
+            chat_id: string;
+            is_deleted: number;
+        }>(
+            `
+      SELECT chat_id, is_deleted
+      FROM messages
+      WHERE id = ?
+      `,
+            [messageId]
+        );
+
+        if (!msg) {
+            throw new Error('Message not found');
+        }
+
+        if (msg.is_deleted) {
+            return {
+                success: true,
+                chatId: msg.chat_id,
+            };
+        }
+
+        BaseService.execute(
+            `
+      UPDATE messages
+      SET is_deleted = 1
+      WHERE id = ?
+        AND is_deleted = 0
+      `,
+            [messageId]
+        );
+
+        DashboardEventService.emitMessageFlowMetricsUpdate({
+            event: 'message_deleted',
+            messageId: messageId,
+            userId: actorId,
+            timestamp: new Date().toISOString()
+        });
+
+        return {
+            success: true,
+            chatId: msg.chat_id,
+        };
+    }
+
     static toggleReaction(
         messageId: string,
         userId: string,

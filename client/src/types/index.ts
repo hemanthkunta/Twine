@@ -45,6 +45,23 @@ export interface ChatMember {
     user?: UserSummary;
 }
 
+/**
+ * A ban: a member an owner or an admin removed from a group or a channel
+ * *and* kept out.
+ *
+ * While the ban stands, the "add people" route refuses to put the person
+ * back — that is the whole difference between a ban and a removal.
+ */
+export interface ChatBan {
+    id: string;
+    chat_id: string;
+    user_id: string;
+    banned_by: string | null;
+    reason: string | null;
+    created_at: string;
+    user?: UserSummary;
+}
+
 export interface Chat {
     id: string;
     type: ChatType;
@@ -65,6 +82,13 @@ export interface Chat {
     is_muted?: boolean;
     pinned_message?: Message;
     members?: ChatMember[];
+    /**
+     * The viewer's own role in this chat.
+     *
+     * The server sends it with the chat list, so the client knows whether to
+     * offer the moderation actions without fetching the member list first.
+     */
+    viewer_role?: UserRole;
 }
 
 export interface PollOption {

@@ -47,4 +47,12 @@ module.exports = {
   },
   testMatch: ['<rootDir>/__tests__/**/*.test.ts?(x)'],
   collectCoverageFrom: ['src/**/*.{ts,tsx}', '!src/**/*.d.ts'],
+  // Two workers, not Jest's default (`cpus - 1`). The component-render suites
+  // (`historyPaging`, `deviceManagementSheet`, `scheduledMessagesSheet`,
+  // `moderation`, …) each render a full React tree; with one worker per core
+  // they compete for the CPU, blow Jest's 5-second per-test timeout and fail
+  // on *different* suites on *different* runs — a flake that hides real
+  // regressions. Two workers keep the gate deterministic. This changes no
+  // assertion and no timeout.
+  maxWorkers: 2,
 };

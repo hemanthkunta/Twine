@@ -3,6 +3,7 @@
     UserSummary,
     Chat,
     ChatMember,
+    ChatBan,
     Message,
     UserSession,
     ChannelAnalytics,
@@ -630,6 +631,57 @@ export class ApiService {
         return this.request(`/chats/${chatId}/leave`, {
             method: 'POST',
         });
+    }
+
+    // --- Moderation ---
+    //
+    // A **removal** takes somebody out of the chat; a **ban** takes them out
+    // *and* keeps them out. The difference is the row in `chat_bans`: while
+    // it stands, `addChatMembers` refuses to put the person back. Without the
+    // ban, "remove" and "ban" would be the same button and the second one
+    // would be a lie.
+    //
+    // The rules are the backend's (`ChatAdminService`): an owner or an admin
+    // may ban, nobody may ban themselves, the owner cannot be banned, and an
+    // admin may not ban another admin.
+
+    /** The people who are banned from this chat. */
+    static async getChatBans(chatId: string): Promise<{ bans: ChatBan[] }> {
+        return this.request(`/chats/${chatId}/bans`);
+    }
+
+    /**
+     * Ban somebody from a group or a channel.
+     *
+     * The person is removed from the chat as part of the ban and cannot be
+     * added back until the ban is lifted.
+     */
+    static async banChatMember(
+        chatId: string,
+        userId: string,
+        reason?: string
+    ): Promise<{ ban: ChatBan; bans: ChatBan[] }> {
+        return this.request(`/chats/${chatId}/bans`, {
+            method: 'POST',
+            body: JSON.stringify({ userId, reason }),
+        });
+    }
+
+    /**
+     * Lift a ban.
+     *
+     * The person stays out — lifting the ban does **not** add them back.
+     * The chat's owner or an admin decides when they return, and that is the
+     * "add people" action, which now works again.
+     */
+    static async unbanChatMember(
+        chatId: string,
+        userId: string
+    ): Promise<{ bans: ChatBan[] }> {
+        return this.request(
+            `/chats/${chatId}/bans/${encodeURIComponent(userId)}`,
+            { method: 'DELETE' }
+        );
     }
 
     // --- E2EE public key directory ---

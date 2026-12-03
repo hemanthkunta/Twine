@@ -3,11 +3,16 @@
 **Status as of 2026-12-03:** the **app-gap audit is fully remediated** — Phases 0–6 of
 `docs/APP_GAP_PLAN.md` are implemented, covering the backend's fabricated analytics, the browser's
 simulated features and the mobile client's feature parity and security gaps (see [App-gap audit and
-remediation](#app-gap-audit-and-remediation--2026-11-29)). The gates: backend **239/239** across the
-twelve suites of the default chain (263 with OTP), mobile **537/537 across 55 suites**, client vitest
-**31/31** across 7 files and three typechecks/builds exit 0. The Playwright agent E2E run finished
-**69 passed / 0 failed / 0 flaky** across the nine suites. The work of 2026-12-03 was the
-**history paging and the roster/removal frames** (see [History paging and the roster/removal frames](#history-paging-and-the-rosterremoval-frames--2026-12-03)) — a conversation's history stopped at the newest 50 messages on both clients, and a member who was removed was never told — both now closed. The work of 2026-12-02 was the
+remediation](#app-gap-audit-and-remediation--2026-11-29)). The gates: backend **289/289** across the
+thirteen suites of the default chain (313 with OTP), mobile **546/546 across 56 suites**, client vitest
+**38/38** across 8 files and three typechecks/builds exit 0. The Playwright agent E2E run finished
+**73 passed / 0 failed / 0 flaky** across the ten suites. The work of 2026-12-03 was the
+**group and channel moderation** (see [Group and channel moderation](#group-and-channel-moderation--2026-12-03))
+— the backend could ban a member and let an owner remove somebody else's message, and **neither
+client offered either** — and before it the **history paging and the roster/removal frames** (see
+[History paging and the roster/removal frames](#history-paging-and-the-rosterremoval-frames--2026-12-03))
+— a conversation's history stopped at the newest 50 messages on both clients, and a member who was
+removed was never told — both now closed. The work of 2026-12-02 was the
 **browser group member management** (see [Browser group member management](#browser-group-member-management--2026-12-02))
 — the desktop client had the four administration routes on the server and never called them — plus a
 screenshot-banner relabel and a dead-file sweep. The work of 2026-12-01 was the
@@ -19,7 +24,7 @@ findings are closed in code and covered by `test:core` (28/28); two-factor authe
 implemented and verified (31/31 checks); the Playwright suite was green **67/67 across nine suites**
 on 2026-11-26 after fixing the real product defects behind its earlier failures (see [Browser agent E2E
 remediation](#browser-agent-e2e-remediation--2026-11-18)); the **mobile client has runtime
-verification** — a `jest-expo` suite that was 102/102 on 2026-11-28 and is 537/537 now (see [Mobile
+verification** — a `jest-expo` suite that was 102/102 on 2026-11-28 and is 546/546 now (see [Mobile
 client runtime verification](#mobile-client-runtime-verification--2026-11-28)) — the **"Mark as
 Verified" safety-number flow is ported** (MOBILE-01 closed, see [Mobile safety-number
 verification](#mobile-safety-number-verification--2026-11-28)) — and the app was **run on a real
@@ -614,6 +619,131 @@ else did not update the phone's chat list until the next fetch, while the browse
 
 ---
 
+## Group and channel moderation — 2026-12-03
+
+The backend could already ban a member and let an owner or an admin remove somebody else's
+message. **Neither client offered either action** — the feature existed only as an API, and the
+"ban" that the API exposed was not a ban at all: it was a removal that anybody could undo with
+"add people" five seconds later.
+
+### The findings
+
+**1. A ban was a removal in disguise.** `ChatAdminService` had no ban table and no ban route.
+"Remove from the chat" took the member out; "add people" put them straight back. Nothing about
+the state survived the removal, so there was nothing to keep a person out.
+
+**2. Neither client could ban anybody.** The browser's member modal (added 2026-12-02) offered
+promote / demote / remove / hand over the ownership, and the phone's `GroupMembersSheet` offered
+the same set. Neither had a ban, and neither had a ban list to lift one.
+
+**3. Neither client could remove somebody else's message.** The server admitted the `OWNER` or an
+`ADMIN` for another member's message over the existing `chat:delete_message` frame, but the
+browser's message toolbar only offered the delete on **your own** messages
+(`isOut`), and the phone's action menu likewise. The capability was reachable only by crafting a
+frame by hand.
+
+**4. The browser did not know the caller's role in a chat.** The chat-list rows carry no role, so
+the client would have had to ask for the member list of every chat it wanted to render
+moderation controls for — one round trip per chat, on the screen that has to stay fast.
+
+**5. A removed message stayed readable in the chat-list preview.** This one was found by the
+Playwright gate, not by reading the code: both clients drop the message from the open conversation
+on the `chat:message_deleted` frame, but the **sidebar preview** is the chat's last message and
+kept the deleted text. For a moderator's removal that means the content the moderator just
+deleted was still readable in the list.
+
+### The fixes
+
+**A ban is a removal with a consequence, and the consequence is a row.**
+
+- New `chat_bans` table (`backend/src/db/schema.ts`, mirrored in `backend/src/db/schema.sql` —
+  the `schema_consistency` suite keeps the two in lockstep) with an index on
+  `(chat_id, user_id)`.
+- `ChatAdminService.banMember` records the ban and **removes** the member as part of it; the
+  row is what keeps them out. `unbanMember` deletes the row — and **does not add the person
+  back**: returning is the separate "add people" action, which works again once the ban is
+  lifted.
+- `addMembers` refuses a banned user with `USER_IS_BANNED` and the server's own words:
+  "Bob Vance is banned from this chat — lift the ban first".
+- The rules mirror the removal rules, plus: nobody may ban themselves (leaving is its own
+  action), the owner cannot be banned (the ownership has to be handed over first), an admin may
+  not ban another admin (only the owner may), and a person who is already banned is not banned
+  twice.
+- New routes: `GET /chats/:id/bans`, `POST /chats/:id/bans`, `DELETE /chats/:id/bans/:userId`.
+  The ban list is readable by an owner or an admin only — a plain member asking for it gets the
+  same refusal as any other administrative action.
+- A banned account is **told**: the existing `chat:removed` frame is sent with the reason
+  `banned`, so the person loses the conversation on their devices instead of keeping a stale
+  entry they can no longer open.
+
+**The moderator's message removal reuses the frame both clients already send.**
+
+- `chat:delete_message` now admits the chat's `OWNER` or `ADMIN` for somebody else's message
+  (`backend/src/ws/handlers/deleteHandler.ts`); a plain member is still refused with a
+  `FORBIDDEN` error frame.
+- The server-side delete sets `is_deleted = 1` and keeps the row; every read path filters
+  `is_deleted = 0`. The content stays in the database, exactly as it did for a sender's own
+  deletion.
+- The browser hides the message locally and then waits for the server: an `error` frame carrying
+  the same `correlation_id` puts the message back and shows the server's reason, so a refusal
+  never reads as "the deletion worked".
+- The phone's list is server-driven — a message disappears only on the `chat:message_deleted`
+  frame — so a refusal leaves the message visible. That used to be silent; the app context now
+  carries `state.wsError` and the chat screen shows a banner (`ws-error-banner`) with the
+  server's reason.
+
+**The caller's role travels with the chat row.** The server sends `viewer_role` on every
+chat-list row (`cm.role` from the joined viewer's `chat_members` row), so both clients can decide
+what to offer without a member-list round trip per chat.
+
+**Both clients drive the feature, with the server's rules.**
+
+- The browser's `GroupMembersModal` gained a ban button per member
+  (`data-testid="ban-member-<userId>"`), a ban list (`show-banned-people` →
+  `unban-member-<userId>`) and a moderator delete button (`moderate-delete-message`).
+- The phone's `GroupMembersSheet` gained the same three: `ban-<userId>`,
+  `open-banned-members` → `unban-<userId>`, and `message-action-moderate-delete`.
+- Both refuse locally only what the server would refuse anyway, and both show the server's
+  refusal verbatim.
+- A refused "add people" **keeps the picker**: the selection and the search result stay, so the
+  user can correct the mistake instead of starting over. Leaving the picker drops the selection,
+  so the next visit starts from scratch.
+
+**The preview follows the deletion.** When the deleted message *was* the chat's last message,
+both clients now refetch the chat list instead of keeping the stale preview; the server's
+preview query already skips deleted rows.
+
+### How it was verified
+
+| Check | Result |
+|---|---|
+| `backend/src/test/chat_moderation.test.ts` (50 checks, new suite, wired into the default chain) | the ban is recorded and the member is out of the chat; the banned account is told with `chat:removed`; the ban list is owner/admin-only; "add people" refuses a banned user with the server's reason; the owner cannot be banned; an admin cannot ban another admin; nobody can ban themselves; a person is not banned twice; lifting a ban does not add the person back; the moderator's delete goes through over the real WebSocket and a plain member's is refused with an error frame |
+| `client/tests/moderation.test.tsx` (7 checks) | the ban is offered to an owner and to an admin but not to a plain member; the ban route is called with the right arguments; a refused confirmation does not ban; the server's reason is shown verbatim; the ban list and the unban work; the moderator's delete button is there for a moderator and absent otherwise |
+| `mobile/__tests__/moderation.test.tsx` (9 checks) | the same rules on the phone, plus `canDeleteMessage` for the sender, a moderator, a plain member and an already-deleted message |
+| `tests/agents/moderation.test.ts` (4 checks, new Playwright suite) | the owner bans a member and the banned member loses the chat without a reload; a banned member cannot be added back until the ban is lifted and can be added afterwards; the owner removes a message another member sent and it is gone for everybody; a plain member is offered no moderation button |
+| `npm --prefix backend run test` | **289/289** across the thirteen suites of the default chain (313 with OTP) |
+| `npm --prefix backend run build` / `npx tsc --noEmit -p client` / `npx tsc --noEmit -p mobile` | exit 0 / exit 0 / exit 0 |
+| `npm --prefix client run test:ci` (vitest) | **38/38** across 8 files |
+| `npm --prefix mobile run test` (jest-expo) | **546/546** across 56 suites |
+| The full Playwright agent gate (`tests/agents --project=chromium --retries=1`) on a **fresh** database | **73 passed / 0 failed / 0 flaky** |
+
+### What is still open
+
+- **A ban is not a mute.** There is no "read-only" member: a banned member is out of the chat
+  altogether, and a member can only be silenced by removing them.
+- **The ban list is administrative.** A plain member cannot see who is banned — the route is
+  refused for them, which is why the client only loads it when the viewer is an owner or an
+  admin.
+- **A deleted message keeps its row.** The content stays in `messages` with `is_deleted = 1`,
+  exactly as it does for a sender's own deletion; there is no hard delete and no audit trail of
+  who removed what.
+- **The moderator's removal is immediate and final.** There is no "remove for everyone" with a
+  placeholder row, and the removed message is not recoverable by the client.
+- **The phone's refusal banner is transient.** `state.wsError` is cleared by the next action; it
+  is a notice, not a log.
+
+---
+
 ## Remediation verification — 2026-11-03
 
 Code fixes cover all ten workstreams; completion still depends on physical SMS/push delivery and the remaining browser acceptance checks. The historical November 2 findings below describe the pre-fix state.
@@ -909,7 +1039,8 @@ to **102/102 checks** — and to **525/525 across 52 suites** after the
 2026-11-29 app-gap wave (see [App-gap audit and
 remediation](#app-gap-audit-and-remediation--2026-11-29)), and to **528/528
 across 53 suites** after the 2026-12-01 open-race work, and to **537/537 across
-55 suites** after the 2026-12-03 paging and roster-frame work.
+55 suites** after the 2026-12-03 paging and roster-frame work, and to **546/546
+across 56 suites** after the moderation work.
 
 | Area | What is verified |
 |------|------------------|
@@ -1066,9 +1197,9 @@ are listed in the order they were found and fixed.
 | 11 | **A refused WebSocket handshake was retried about once a second, forever.** The reconnect backoff was reset in `onopen` — as soon as the TCP connection was *accepted* — so a server that **refused** the handshake restarted the delay at its shortest value on every attempt. The browser client resets the counter only on `auth:ack`; the mobile client did not | The backend log during the device run: a burst of `[WebSocket] CLOSED user=unauthenticated code=4001` — the server refusing the handshake over and over, about once a second | The backoff is now reset **only** when the server acknowledges the handshake (`auth:ack`), so a refusal backs off like any other failure (1.5 s → 2.25 s → 3.4 s → …, capped at 30 s — the browser's exact schedule). The close code and the reason are logged (`[WS] closed: code=4001 reason=Unauthorized`), so a refusal is diagnosable on the device instead of showing up as a bare "WebSocket error". The socket URL is derived from the API base URL as well, so the REST calls and the socket cannot end up on different hosts — on a phone `localhost` is the phone itself |
 
 **Verified result: 102/102 mobile checks** (`npm --prefix mobile run test`) —
-*that day's figure; the suite is 537/537 across 55 suites after the 2026-11-29
-app-gap wave, the 2026-12-01 open-race work and the 2026-12-03 paging and
-roster-frame work* —
+*that day's figure; the suite is 546/546 across 56 suites after the 2026-11-29
+app-gap wave, the 2026-12-01 open-race work, the 2026-12-03 paging and
+roster-frame work and the moderation work* —
 `npx tsc --noEmit -p mobile` exits 0. The new checks cover the polyfill
 (including that it does not touch the other encodings), the session renewal
 (renew + retry, one shared renewal, a refused refresh ends the session, a
@@ -1202,7 +1333,7 @@ depends on it.
 | `test:forward` | 12/12 |
 | `test:phase1` against isolated HTTP/WebSocket server | 30/30 |
 
-**113 checks passed.** *(That was the 2026-11-02 total for the six suites listed above; the default chain is now **239 checks across twelve suites** — **263** with the OTP suite — see [History paging and the roster/removal frames](#history-paging-and-the-rosterremoval-frames--2026-12-03).)* Service tests used a separate temporary SQLite database; live checks used another temporary database on port 4407 with `NODE_ENV=test` and `SMS_PROVIDER=test`. The temporary server was stopped after the audit. No application source changes were made.
+**113 checks passed.** *(That was the 2026-11-02 total for the six suites listed above; the default chain is now **289 checks across thirteen suites** — **313** with the OTP suite — see [Group and channel moderation](#group-and-channel-moderation--2026-12-03).)* Service tests used a separate temporary SQLite database; live checks used another temporary database on port 4407 with `NODE_ENV=test` and `SMS_PROVIDER=test`. The temporary server was stopped after the audit. No application source changes were made.
 
 Limits: browser E2E, real SMS/push delivery, multi-server behavior, and encrypted browser interoperability were not executed. Redis fell back to memory; test dashboard event delivery logged TLS errors without failing the suites. Vite emitted browser compatibility warnings for `path`/`fs` imports and bundle-size warnings. Passing builds do not establish browser runtime correctness. `forward_fts_check.ts` explicitly disables E2EE; the comprehensive push test accepts the stub's success response. These suites therefore do not prove feature completeness.
 

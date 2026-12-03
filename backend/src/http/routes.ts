@@ -15,6 +15,7 @@ import { BlockService } from '../services/block.service.js';
 import {
     ChatAdminService,
     ChatAdminError,
+    CHAT_ADMIN_ERROR_CODES,
 } from '../services/chatAdmin.service.js';
 import {
     KeyDirectoryService,
@@ -574,7 +575,7 @@ const broadcastMembersUpdated = (chatId: string): void => {
 const broadcastChatRemoved = (
     userIds: string[],
     chatId: string,
-    reason: 'removed' | 'left'
+    reason: 'removed' | 'left' | 'banned'
 ): void => {
     if (userIds.length === 0) return;
     PresenceService.broadcastToUsers(userIds, {
@@ -646,6 +647,73 @@ router.post('/chats/:id/leave', authMiddleware, (req: Request, res: Response) =>
         // account is no longer in.
         broadcastChatRemoved([userId], chatId, 'left');
         res.json({ success: true });
+    } catch (err: any) {
+        answerChatAdminError(res, err);
+    }
+});
+
+// ── Bans ──────────────────────────────────────────────────────────────
+//
+// A removal takes somebody out of the chat; a **ban** takes them out *and*
+// keeps them out. The difference is the row in `chat_bans`: while it stands,
+// the "add people" route refuses to put the person back.
+//
+// The rules are the removal rules plus the ban's own consequence, and they
+// live in `ChatAdminService` together with the rest of the administration
+// rules — the route only turns them into answers.
+
+router.get('/chats/:id/bans', authMiddleware, (req: Request, res: Response) => {
+    const actorId = (req as any).user.id;
+    const chatId = req.params.id;
+
+    try {
+        // Only an administrator may read the list — it names who was kept
+        // out and why.
+        ChatAdminService.requireAdmin(chatId, actorId);
+        res.json({ bans: ChatAdminService.listBans(chatId) });
+    } catch (err: any) {
+        answerChatAdminError(res, err);
+    }
+});
+
+router.post('/chats/:id/bans', authMiddleware, (req: Request, res: Response) => {
+    const actorId = (req as any).user.id;
+    const chatId = req.params.id;
+    const body = req.body ?? {};
+    const targetUserId: string = body.userId;
+    const reason: string | undefined =
+        typeof body.reason === 'string' ? body.reason : undefined;
+
+    try {
+        if (!targetUserId) {
+            res.status(400).json({
+                error: 'userId is required',
+                code: CHAT_ADMIN_ERROR_CODES.userNotFound,
+            });
+            return;
+        }
+
+        const ban = ChatAdminService.banMember(chatId, targetUserId, actorId, reason);
+        broadcastMembersUpdated(chatId);
+        // The banned person is out of the chat now, so the member-list
+        // broadcast does not reach them — they have to be told separately.
+        broadcastChatRemoved([targetUserId], chatId, 'banned');
+        res.status(201).json({ ban, bans: ChatAdminService.listBans(chatId) });
+    } catch (err: any) {
+        answerChatAdminError(res, err);
+    }
+});
+
+router.delete('/chats/:id/bans/:userId', authMiddleware, (req: Request, res: Response) => {
+    const actorId = (req as any).user.id;
+    const chatId = req.params.id;
+
+    try {
+        ChatAdminService.unbanMember(chatId, req.params.userId, actorId);
+        // The person stays out; only the ban is lifted. The member list did
+        // not change, so there is nothing to broadcast — but the ban list
+        // did, and the answer carries it.
+        res.json({ bans: ChatAdminService.listBans(chatId) });
     } catch (err: any) {
         answerChatAdminError(res, err);
     }

@@ -312,14 +312,27 @@ export function canEditMessage(message: Message, currentUserId: string): boolean
 /**
  * May this account delete the message?
  *
- * Only the sender may delete their own message — the server checks the same
- * thing (`Not authorized to delete this message`). Membership is not
- * ownership.
+ * The sender may always delete their own message — the server checks the
+ * same thing (`Not authorized to delete this message`).
+ *
+ * A **moderator** may also delete somebody else's message: the owner or an
+ * admin of a group or a channel can remove a message that breaks the rules.
+ * That is a different privilege from "being a member", so it is a different
+ * argument: `canModerate` is the caller's role in the chat (`OWNER` or
+ * `ADMIN`), and the server checks the role again on every frame, so this
+ * only decides whether the action is offered.
+ *
+ * Membership is not ownership, and it is not moderation either.
  */
-export function canDeleteMessage(message: Message, currentUserId: string): boolean {
+export function canDeleteMessage(
+  message: Message,
+  currentUserId: string,
+  canModerate = false,
+): boolean {
   if (!message || message.is_deleted) return false;
   if (!currentUserId) return false;
-  return message.sender_id === currentUserId;
+  if (message.sender_id === currentUserId) return true;
+  return canModerate;
 }
 
 /**

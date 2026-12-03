@@ -211,6 +211,26 @@ export function useRealtimeSubscriptions({
             'chat:message_deleted',
             (payload: { message_id: string; chat_id: string }) => {
                 setMessages((prev) => prev.filter((m) => m.id !== payload.message_id));
+
+                // The chat-list preview is the chat's **last message**. When the
+                // removed message *was* that preview, the sidebar would keep
+                // showing its text — for a moderator's removal that means the
+                // content the moderator just deleted is still readable in the
+                // list. The message before it is not known here (the list is
+                // server-paged and the conversation may not even be open), so
+                // the list is refetched instead of guessed. The server's
+                // preview query already skips deleted rows.
+                const chat = chatsRef.current.find((c) => c.id === payload.chat_id);
+                if (chat?.last_message?.id === payload.message_id) {
+                    setChats((prev) =>
+                        prev.map((c) =>
+                            c.id === payload.chat_id && c.last_message?.id === payload.message_id
+                                ? { ...c, last_message: undefined }
+                                : c
+                        )
+                    );
+                    void refreshChatsRef.current();
+                }
             }
         );
 

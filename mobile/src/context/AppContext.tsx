@@ -51,6 +51,17 @@ interface AppState {
   e2eeDeviceId: number;
   /** Last E2EE failure, shown to the user. */
   e2eeError: string | null;
+  /**
+   * The last refusal the server sent over the WebSocket.
+   *
+   * The socket answers a refused frame with an `error` frame. Without a
+   * place to put it the refusal would be **silent**: a moderator who tried
+   * to remove a message and was refused would see nothing happen and no
+   * reason. The phone's message list is server-driven — a message disappears
+   * only when the server broadcasts `chat:message_deleted` — so the message
+   * stays, but the user still has to be told *why*.
+   */
+  wsError: string | null;
   /** Why the session ended, shown on the sign-in screen. */
   authError: string | null;
   /**
@@ -85,6 +96,7 @@ const initialState: AppState = {
   isConnected: false,
   e2eeDeviceId: 0,
   e2eeError: null,
+  wsError: null,
   authError: null,
   blockedUserIds: [],
   historyCursor: {},
@@ -109,6 +121,7 @@ type Action =
   | { type: 'CLEAR_TYPING'; chatId: string }
   | { type: 'SET_E2EE_DEVICE'; deviceId: number }
   | { type: 'SET_E2EE_ERROR'; error: string | null }
+  | { type: 'SET_WS_ERROR'; error: string | null }
   | { type: 'SET_AUTH_ERROR'; error: string | null }
   | { type: 'SET_BLOCKED_USER_IDS'; userIds: string[] }
   | { type: 'REMOVE_CHAT'; chatId: string }
@@ -234,6 +247,8 @@ function reducer(state: AppState, action: Action): AppState {
       return { ...state, e2eeDeviceId: action.deviceId };
     case 'SET_E2EE_ERROR':
       return { ...state, e2eeError: action.error };
+    case 'SET_WS_ERROR':
+      return { ...state, wsError: action.error };
     case 'SET_AUTH_ERROR':
       return { ...state, authError: action.error };
     case 'SET_BLOCKED_USER_IDS':
@@ -325,6 +340,10 @@ interface AppContextType {
    */
   unblockUser: (userId: string) => Promise<void>;
   clearE2eeError: () => void;
+  /**
+   * Dismiss the last refusal the server sent over the WebSocket.
+   */
+  clearWsError: () => void;
 }
 
 const AppContext = createContext<AppContextType | null>(null);
@@ -615,12 +634,25 @@ export function AppProvider({ children }: { children: ReactNode }) {
       ws.on('chat:message_deleted', (frame: WsFrame) => {
         const payload = frame.payload as { message_id: string; chat_id: string };
         const current = stateRef.current.messages[payload.chat_id];
-        if (!current) return;
-        dispatch({
-          type: 'SET_MESSAGES',
-          chatId: payload.chat_id,
-          messages: applyMessageDeleted(current, payload.message_id),
-        });
+        if (current) {
+          dispatch({
+            type: 'SET_MESSAGES',
+            chatId: payload.chat_id,
+            messages: applyMessageDeleted(current, payload.message_id),
+          });
+        }
+
+        // The chat-list preview is the chat's **last message**. When the
+        // removed message *was* that preview, the list would keep showing its
+        // text — for a moderator's removal that means the content the
+        // moderator just deleted is still readable in the list. The message
+        // before it is not known here (the list is server-paged and the
+        // conversation may not even be open), so the list is refetched instead
+        // of guessed. The server's preview query already skips deleted rows.
+        const chat = stateRef.current.chats.find((c) => c.id === payload.chat_id);
+        if (chat?.last_message?.id === payload.message_id) {
+          reloadChatsRef.current();
+        }
       });
 
       ws.on('chat:message_pinned', (frame: WsFrame) => {
@@ -677,10 +709,25 @@ export function AppProvider({ children }: { children: ReactNode }) {
       ws.on('chat:removed', (frame: WsFrame) => {
         const payload = frame.payload as {
           chat_id: string;
-          reason?: 'removed' | 'left';
+          reason?: 'removed' | 'left' | 'banned';
         };
         if (!payload?.chat_id) return;
         dispatch({ type: 'REMOVE_CHAT', chatId: payload.chat_id });
+      });
+
+      /**
+       * The server refused a frame.
+       *
+       * The socket answers a refusal with an `error` frame carrying the
+       * server's own message. Without a handler the refusal would be
+       * **silent** — the user would tap "Remove" and see nothing happen,
+       * with no reason. The phone's message list is server-driven, so the
+       * message stays on screen; this is what tells the user why.
+       */
+      ws.on('error', (frame: WsFrame) => {
+        const payload = frame.payload as { message?: string; code?: string };
+        if (!payload?.message) return;
+        dispatch({ type: 'SET_WS_ERROR', error: payload.message });
       });
 
       ws.on('presence:update', (frame: WsFrame) => {        const { user_id, status } = frame.payload as {
@@ -1440,6 +1487,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     dispatch({ type: 'SET_E2EE_ERROR', error: null });
   }, []);
 
+  const clearWsError = useCallback(() => {
+    dispatch({ type: 'SET_WS_ERROR', error: null });
+  }, []);
+
   const value: AppContextType = {
     state,
     dispatch,
@@ -1469,6 +1520,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     blockUser,
     unblockUser,
     clearE2eeError,
+    clearWsError,
   };
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

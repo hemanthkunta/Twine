@@ -37,6 +37,14 @@ interface Props {
    * why in the action menu.
    */
   encrypted?: boolean;
+  /**
+   * May the account remove somebody else's message?
+   *
+   * The owner or an admin of a group or a channel may remove a message that
+   * breaks the rules. The server checks the role again on every frame, so
+   * this only decides whether the action is offered.
+   */
+  canModerate?: boolean;
 }
 
 const DEFAULT_WAVEFORM = [0.4, 0.7, 0.9, 0.5, 0.8, 0.4, 0.9, 0.6, 0.3, 0.7, 0.5, 0.8];
@@ -73,6 +81,7 @@ export default function MessageBubble({
   onThread,
   onPollUpdated,
   encrypted,
+  canModerate,
 }: Props) {
   const [menuOpen, setMenuOpen] = useState(false);
   const isSystem = message.type === 'SYSTEM';
@@ -283,6 +292,7 @@ export default function MessageBubble({
         message={message}
         currentUserId={currentUserId ?? ''}
         allowEdit={!encrypted}
+        canModerate={canModerate}
         onClose={() => setMenuOpen(false)}
         onReact={(emoji) => onReact?.(message, emoji)}
         onEdit={(content) => onEdit?.(message, content)}

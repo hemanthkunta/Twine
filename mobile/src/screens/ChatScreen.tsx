@@ -51,6 +51,7 @@ export default function ChatScreen({ chat, onBack }: Props) {
     sendTyping,
     markRead,
     clearE2eeError,
+    clearWsError,
     reactToMessage,
     editMessage,
     deleteMessage,
@@ -101,6 +102,20 @@ export default function ChatScreen({ chat, onBack }: Props) {
    * same chats.
    */
   const encrypted = E2EEService.canSeal(chat);
+
+  /**
+   * Whether the signed-in account may moderate this chat.
+   *
+   * The owner or an admin of a group or a channel may remove anybody's
+   * message. The server sends the viewer's own role with the chat list, so
+   * this costs nothing: without it the phone would have to fetch the whole
+   * member list to find out whether *it* was an administrator.
+   *
+   * The server checks the role again on every frame, so this only decides
+   * whether the action is offered.
+   */
+  const canModerate =
+    chat.viewer_role === 'OWNER' || chat.viewer_role === 'ADMIN';
 
   const title =
     chat.type === 'DIRECT'
@@ -329,6 +344,21 @@ export default function ChatScreen({ chat, onBack }: Props) {
         </View>
       )}
 
+      {/* The server refused an action — a moderator's removal, a banned
+          member's attempt to rejoin. Without this the refusal would be
+          silent: the message stays on screen (the phone's list is
+          server-driven) and the user is told why. */}
+      {state.wsError && (
+        <View style={styles.errorBanner}>
+          <Text style={styles.errorText} testID="ws-error-banner">
+            {state.wsError}
+          </Text>
+          <TouchableOpacity onPress={clearWsError}>
+            <Text style={styles.errorDismiss}>✕</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+
       {/* Messages */}
       <FlatList
         ref={flatRef}
@@ -348,6 +378,7 @@ export default function ChatScreen({ chat, onBack }: Props) {
             onThread={(msg) => setThreadParent(msg)}
             onPollUpdated={handlePollUpdated}
             encrypted={encrypted}
+            canModerate={canModerate}
           />
         )}
         contentContainerStyle={styles.messageList}

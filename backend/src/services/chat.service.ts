@@ -1,7 +1,7 @@
 ﻿import crypto from 'node:crypto';
 import { db } from '../db/index.js';
 import { BaseService } from './base.service.js';
-import { Chat, ChatMember, UserSummary, ChatType } from '../types/protocol.js';
+import { Chat, ChatMember, UserSummary, ChatType, UserRole } from '../types/protocol.js';
 import { MessageService } from './message.service.js';
 import { SignalProtocolService } from './signalProtocol.service.js';
 
@@ -32,6 +32,8 @@ interface ChatListRow {
     member_count: number;
     pinned_message_id: string | null;
     is_muted: number;
+    /** The viewer's own role in the chat (the joined `cm` row is theirs). */
+    viewer_role: string;
 }
 
 export class ChatService {
@@ -568,6 +570,7 @@ export class ChatService {
                 unread_count: unreadCounts.get(row.id) ?? 0,
                 is_muted: Boolean(row.is_muted),
                 safety_number: safetyNumbers.get(row.id),
+                viewer_role: (row.viewer_role ?? 'MEMBER') as UserRole,
             };
 
             if (row.type === 'SAVED') {
@@ -629,7 +632,8 @@ export class ChatService {
                     c.created_at AS created_at, c.updated_at AS updated_at,
                     (SELECT COUNT(*) FROM chat_members mc WHERE mc.chat_id = c.id) AS member_count,
                     (SELECT pm.message_id FROM pinned_messages pm WHERE pm.chat_id = c.id LIMIT 1) AS pinned_message_id,
-                    cm.is_muted AS is_muted
+                    cm.is_muted AS is_muted,
+                    cm.role AS viewer_role
              FROM chats c
              JOIN chat_members cm ON c.id = cm.chat_id AND cm.user_id = ?
              WHERE c.id IN ({{IN}})
@@ -675,7 +679,8 @@ export class ChatService {
                     c.created_at AS created_at, c.updated_at AS updated_at,
                     (SELECT COUNT(*) FROM chat_members mc WHERE mc.chat_id = c.id) AS member_count,
                     (SELECT pm.message_id FROM pinned_messages pm WHERE pm.chat_id = c.id LIMIT 1) AS pinned_message_id,
-                    cm.is_muted AS is_muted
+                    cm.is_muted AS is_muted,
+                    cm.role AS viewer_role
              FROM chats c
              JOIN chat_members cm ON c.id = cm.chat_id AND cm.user_id = ?
              WHERE c.id IN ({{IN}})

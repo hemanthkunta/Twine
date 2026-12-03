@@ -93,6 +93,7 @@ if (snapshotExists) {
     // the drift check above would happily pass.
     const expectedTables = [
         'blocked_users',
+        'chat_bans',
         'chat_members',
         'chats',
         'group_sender_keys',

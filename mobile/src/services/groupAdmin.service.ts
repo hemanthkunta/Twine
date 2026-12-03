@@ -1,5 +1,5 @@
 import api, { ApiError } from './api';
-import type { Chat, ChatMember } from '../types';
+import type { Chat, ChatBan, ChatMember } from '../types';
 
 /**
  * The machine-readable codes the group administration service raises.
@@ -20,6 +20,11 @@ export const GROUP_ADMIN_ERROR_CODES = {
   ownerCannotLeave: 'OWNER_CANNOT_LEAVE',
   cannotRemoveSelf: 'CANNOT_REMOVE_SELF',
   invalidRole: 'INVALID_ROLE',
+  userIsBanned: 'USER_IS_BANNED',
+  alreadyBanned: 'ALREADY_BANNED',
+  notBanned: 'NOT_BANNED',
+  cannotBanSelf: 'CANNOT_BAN_SELF',
+  cannotBanOwner: 'CANNOT_BAN_OWNER',
   responseInvalid: 'GROUP_RESPONSE_INVALID',
 } as const;
 
@@ -163,6 +168,84 @@ export class GroupAdminService {
         GROUP_ADMIN_ERROR_CODES.responseInvalid,
       );
     }
+  }
+
+  // ── Bans ──────────────────────────────────────────────────────────
+  //
+  // A **removal** takes somebody out of the chat; a **ban** takes them out
+  // *and* keeps them out. The difference is the row in `chat_bans`: while it
+  // stands, the "add people" route refuses to put the person back. Without
+  // the ban, "remove" and "ban" would be the same button and the second one
+  // would be a lie.
+  //
+  // The rules are the backend's: an owner or an admin may ban, nobody may
+  // ban themselves, the owner cannot be banned, and an admin may not ban
+  // another admin.
+
+  /**
+   * The people who are banned from a chat.
+   *
+   * Only an administrator may read the list — it names who was kept out and
+   * why — so a plain member gets an error here. That is the backend's rule.
+   */
+  static async getBans(chatId: string): Promise<ChatBan[]> {
+    const response = await api.call<{ bans?: unknown }>('GET', `/chats/${chatId}/bans`);
+    if (!Array.isArray(response?.bans)) {
+      throw new ApiError(
+        'The server did not return the ban list',
+        undefined,
+        GROUP_ADMIN_ERROR_CODES.responseInvalid,
+      );
+    }
+    return response.bans as ChatBan[];
+  }
+
+  /**
+   * Ban a member.
+   *
+   * The person is removed from the chat as part of the ban and cannot be
+   * added back until the ban is lifted.
+   */
+  static async banMember(
+    chatId: string,
+    userId: string,
+    reason?: string,
+  ): Promise<ChatBan[]> {
+    const response = await api.call<{ bans?: unknown }>(
+      'POST',
+      `/chats/${chatId}/bans`,
+      { userId, reason },
+    );
+    if (!Array.isArray(response?.bans)) {
+      throw new ApiError(
+        'The server did not return the ban list',
+        undefined,
+        GROUP_ADMIN_ERROR_CODES.responseInvalid,
+      );
+    }
+    return response.bans as ChatBan[];
+  }
+
+  /**
+   * Lift a ban.
+   *
+   * The person stays out — lifting the ban does **not** add them back. The
+   * chat's owner or an admin decides when they return, and that is the "add
+   * people" action, which now works again.
+   */
+  static async unbanMember(chatId: string, userId: string): Promise<ChatBan[]> {
+    const response = await api.call<{ bans?: unknown }>(
+      'DELETE',
+      `/chats/${chatId}/bans/${encodeURIComponent(userId)}`,
+    );
+    if (!Array.isArray(response?.bans)) {
+      throw new ApiError(
+        'The server did not return the ban list',
+        undefined,
+        GROUP_ADMIN_ERROR_CODES.responseInvalid,
+      );
+    }
+    return response.bans as ChatBan[];
   }
 
   /**

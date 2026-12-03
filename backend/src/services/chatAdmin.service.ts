@@ -1,7 +1,8 @@
 import { BaseService } from './base.service.js';
 import { GroupService } from './group.service.js';
 import { ChatService } from './chat.service.js';
-import { ChatMember, UserRole } from '../types/protocol.js';
+import { ChatBan, ChatMember, UserRole, UserSummary } from '../types/protocol.js';
+import crypto from 'node:crypto';
 
 /**
  * The machine-readable codes the admin service raises.
@@ -21,6 +22,11 @@ export const CHAT_ADMIN_ERROR_CODES = {
     ownerCannotLeave: 'OWNER_CANNOT_LEAVE',
     cannotRemoveSelf: 'CANNOT_REMOVE_SELF',
     invalidRole: 'INVALID_ROLE',
+    userIsBanned: 'USER_IS_BANNED',
+    alreadyBanned: 'ALREADY_BANNED',
+    notBanned: 'NOT_BANNED',
+    cannotBanSelf: 'CANNOT_BAN_SELF',
+    cannotBanOwner: 'CANNOT_BAN_OWNER',
 } as const;
 
 export type ChatAdminErrorCode =
@@ -39,6 +45,11 @@ export const CHAT_ADMIN_ERROR_STATUS: Record<ChatAdminErrorCode, number> = {
     OWNER_CANNOT_LEAVE: 400,
     CANNOT_REMOVE_SELF: 400,
     INVALID_ROLE: 400,
+    USER_IS_BANNED: 403,
+    ALREADY_BANNED: 409,
+    NOT_BANNED: 404,
+    CANNOT_BAN_SELF: 400,
+    CANNOT_BAN_OWNER: 400,
 };
 
 /** An admin action that was refused, with the reason and its status. */
@@ -72,7 +83,9 @@ export class ChatAdminError extends Error {
  *  - the **owner** cannot be removed or demoted — the ownership has to be
  *    handed over first;
  *  - nobody may remove *themselves* through the removal route — leaving is
- *    its own action, with its own answer.
+ *    its own action, with its own answer;
+ *  - a **ban** is a removal with a consequence: the person cannot be added
+ *    back until the ban is lifted.
  *
  * The rules are the same for a channel and for a group on purpose: a channel
  * that only its owner may administer and a group that anybody may turn into
@@ -151,6 +164,10 @@ export class ChatAdminService {
      *
      * The users who are already members are skipped rather than refused: a
      * list that contains somebody who joined a second ago is not an error.
+     *
+     * A **banned** user is refused, and the whole request fails with it: a
+     * ban is a decision, and quietly adding the person anyway would make
+     * the button a lie. The ban has to be lifted first.
      */
     static async addMembers(
         chatId: string,
@@ -174,6 +191,17 @@ export class ChatAdminService {
                     `No such user: ${userId}`
                 );
             }
+        }
+
+        const banned = wanted.filter((userId) => ChatAdminService.isBanned(chatId, userId));
+        if (banned.length > 0) {
+            const names = banned
+                .map((userId) => ChatAdminService.getUserSummary(userId)?.display_name || userId)
+                .join(', ');
+            throw new ChatAdminError(
+                CHAT_ADMIN_ERROR_CODES.userIsBanned,
+                `${names} ${banned.length === 1 ? 'is' : 'are'} banned from this chat — lift the ban first`
+            );
         }
 
         const fresh = wanted.filter(
@@ -314,5 +342,183 @@ export class ChatAdminService {
             );
         }
         GroupService.removeMember(chatId, userId);
+    }
+
+    // ── Bans ──────────────────────────────────────────────────────────
+    //
+    // A **removal** takes somebody out of the chat; a **ban** takes them out
+    // *and* keeps them out. The difference is the row in `chat_bans`: while
+    // it stands, `addMembers` refuses to put the person back. Without it
+    // "remove" and "ban" would be the same button, and the second one would
+    // be a lie.
+
+    /**
+     * Whether the user is banned from this chat.
+     *
+     * A banned user is not a member any more — the ban removes them — so
+     * this is the only thing that keeps them out when somebody tries to add
+     * them back.
+     */
+    static isBanned(chatId: string, userId: string): boolean {
+        if (!chatId || !userId) return false;
+        const row = BaseService.queryOne<{ id: string }>(
+            `SELECT id FROM chat_bans WHERE chat_id = ? AND user_id = ? LIMIT 1`,
+            [chatId, userId]
+        );
+        return Boolean(row);
+    }
+
+    /** The bans of one chat, newest first. */
+    static listBans(chatId: string): ChatBan[] {
+        const rows = BaseService.query<{
+            id: string;
+            chat_id: string;
+            user_id: string;
+            banned_by: string | null;
+            reason: string | null;
+            created_at: string;
+        }>(
+            `
+        SELECT id, chat_id, user_id, banned_by, reason, created_at
+        FROM chat_bans
+        WHERE chat_id = ?
+        ORDER BY created_at DESC, rowid DESC
+      `,
+            [chatId]
+        );
+
+        return rows.map((row) => ({ ...row, user: ChatAdminService.getUserSummary(row.user_id) }));
+    }
+
+    /** The public summary of one user, or `undefined` when there is none. */
+    private static getUserSummary(userId: string): UserSummary | undefined {
+        const row = BaseService.queryOne<{
+            id: string;
+            username: string;
+            display_name: string;
+            avatar_url: string | null;
+            is_bot: number;
+        }>(
+            `SELECT id, username, display_name, avatar_url, is_bot FROM users WHERE id = ?`,
+            [userId]
+        );
+        if (!row) return undefined;
+        return {
+            id: row.id,
+            username: row.username,
+            display_name: row.display_name,
+            avatar_url: row.avatar_url ?? undefined,
+            is_bot: Boolean(row.is_bot),
+        };
+    }
+
+    /**
+     * Ban a member.
+     *
+     * The rules mirror the removal rules, because a ban *is* a removal with
+     * a consequence:
+     *
+     *  - the caller must be an owner or an admin;
+     *  - nobody may ban themselves — leaving is its own action;
+     *  - the owner cannot be banned — the ownership has to be handed over
+     *    first;
+     *  - an admin may not ban another admin; only the owner may;
+     *  - a person who is already banned is not banned twice.
+     *
+     * The member is removed from the chat as part of the ban. The caller has
+     * to tell them — the member-list broadcast only reaches the members who
+     * are **still** in the chat.
+     */
+    static banMember(
+        chatId: string,
+        targetUserId: string,
+        actorId: string,
+        reason?: string
+    ): ChatBan {
+        const actorRole = ChatAdminService.requireAdmin(chatId, actorId);
+
+        if (targetUserId === actorId) {
+            throw new ChatAdminError(
+                CHAT_ADMIN_ERROR_CODES.cannotBanSelf,
+                'Use the leave action to remove yourself'
+            );
+        }
+
+        if (ChatAdminService.isBanned(chatId, targetUserId)) {
+            throw new ChatAdminError(
+                CHAT_ADMIN_ERROR_CODES.alreadyBanned,
+                'That person is already banned from this chat'
+            );
+        }
+
+        const target = ChatAdminService.getMembership(chatId, targetUserId);
+        if (!target) {
+            throw new ChatAdminError(
+                CHAT_ADMIN_ERROR_CODES.userNotFound,
+                'That user is not a member of this chat'
+            );
+        }
+
+        if (target.role === 'OWNER') {
+            throw new ChatAdminError(
+                CHAT_ADMIN_ERROR_CODES.cannotBanOwner,
+                'The owner cannot be banned — hand over the ownership first'
+            );
+        }
+
+        if (target.role === 'ADMIN' && actorRole !== 'OWNER') {
+            throw new ChatAdminError(
+                CHAT_ADMIN_ERROR_CODES.onlyOwnerCanChangeAdmin,
+                'Only the owner can ban an admin'
+            );
+        }
+
+        const banId = `ban_${crypto.randomBytes(8).toString('hex')}`;
+        const trimmedReason = typeof reason === 'string' ? reason.trim() : '';
+
+        BaseService.execute(
+            `
+      INSERT INTO chat_bans (id, chat_id, user_id, banned_by, reason)
+      VALUES (?, ?, ?, ?, ?)
+      `,
+            [banId, chatId, targetUserId, actorId, trimmedReason || null]
+        );
+
+        // A ban takes the member out of the chat as well. The row is what
+        // keeps them out when somebody tries to add them back.
+        GroupService.removeMember(chatId, targetUserId);
+
+        return {
+            id: banId,
+            chat_id: chatId,
+            user_id: targetUserId,
+            banned_by: actorId,
+            reason: trimmedReason || null,
+            created_at: new Date().toISOString(),
+            user: ChatAdminService.getUserSummary(targetUserId),
+        };
+    }
+
+    /**
+     * Lift a ban.
+     *
+     * The person stays out — lifting the ban does **not** add them back.
+     * The chat's owner or an admin decides when they return, and that is
+     * the "add people" action, which now works again.
+     */
+    static unbanMember(chatId: string, targetUserId: string, actorId: string): void {
+        ChatAdminService.requireAdmin(chatId, actorId);
+
+        if (!ChatAdminService.isBanned(chatId, targetUserId)) {
+            throw new ChatAdminError(
+                CHAT_ADMIN_ERROR_CODES.notBanned,
+                'That person is not banned from this chat'
+            );
+        }
+
+        BaseService.execute(`DELETE FROM chat_bans WHERE chat_id = ? AND user_id = ?`, [
+            chatId,
+            targetUserId,
+        ]);
     }
 }

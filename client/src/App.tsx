@@ -932,13 +932,48 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
         );
     };
 
+    /**
+     * Delete a message — the caller's own, or (for a moderator) somebody's.
+     *
+     * The message disappears locally straight away, and the server's
+     * `chat:message_deleted` broadcast confirms it. But the server can
+     * **refuse** — a plain member asking to remove somebody else's message is
+     * refused — and a silent failure would leave the message hidden for
+     * good, which reads as "the deletion worked". So the request carries a
+     * correlation id, and an `error` frame with that id puts the message back
+     * and says why.
+     */
     const handleDeleteMessage = (messageId: string) => {
         if (!activeChatId) return;
-        wsClient.send('chat:delete_message', {
-            message_id: messageId,
-            chat_id: activeChatId,
-        });
+
+        const correlationId = `del_${messageId}_${Date.now()}`;
+        const removed = messages.find((m) => m.id === messageId);
+
+        wsClient.send(
+            'chat:delete_message',
+            {
+                message_id: messageId,
+                chat_id: activeChatId,
+            },
+            correlationId
+        );
         setMessages((prev) => prev.filter((m) => m.id !== messageId));
+
+        const unsubscribe = wsClient.on(
+            'error',
+            (payload: any, frame: any) => {
+                if (frame?.correlation_id !== correlationId) return;
+                unsubscribe();
+                if (removed) {
+                    setMessages((prev) =>
+                        prev.some((m) => m.id === messageId)
+                            ? prev
+                            : [...prev, removed]
+                    );
+                }
+                alert(payload?.message || 'The message could not be removed');
+            }
+        );
     };
 
     const handleReact = (messageId: string, emoji: string) => {
@@ -1116,6 +1151,20 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
     };
 
     const activeChat = chats.find((c) => c.id === activeChatId);
+
+    /**
+     * Whether the signed-in account may moderate this chat.
+     *
+     * An owner or an admin of a group or a channel may remove anybody's
+     * message. The server sends the viewer's own role with the chat list, so
+     * this costs nothing: without it the client would have to fetch the whole
+     * member list to find out whether *it* was an administrator.
+     *
+     * The server checks the role again on every frame, so this only decides
+     * whether the button is offered.
+     */
+    const canModerateChat =
+        activeChat?.viewer_role === 'OWNER' || activeChat?.viewer_role === 'ADMIN';
 
     return (
         <div className="flex flex-col h-screen h-[100dvh] w-screen w-[100dvw] text-theme-primary bg-theme-primary overflow-hidden relative selection:bg-[#2f88ff]/30">
@@ -1316,6 +1365,7 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
                                     onLoadOlder={loadOlderMessages}
                                     hasOlder={hasOlderMessages}
                                     loadingOlder={loadingOlderMessages}
+                                    canModerate={canModerateChat}
                                 />
 
                                 {/* AI Assistant Smart Replies & Summarize Bar */}

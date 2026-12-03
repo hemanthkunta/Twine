@@ -5,7 +5,7 @@ Read the exact versioned docs at https://docs.expo.dev/versions/v57.0.0/ before 
 ## Tests
 
 ```bash
-npm test          # jest-expo suite (537 checks) — no simulator, no device
+npm test          # jest-expo suite (546 checks) — no simulator, no device
 npx tsc --noEmit # typecheck (includes __tests__/ and test/)
 ```
 
@@ -15,6 +15,13 @@ The suite uses the `jest-expo` preset that ships with SDK 57 (see the
 `expo-file-system` are replaced by in-memory stand-ins under
 `mobile/test/mocks/`; everything else — the Signal protocol, the keystore
 semantics, the API client — is the real code.
+
+**The suite is pinned to two Jest workers** (`mobile/jest.config.js` →
+`maxWorkers: 2`). The component-render suites each render a full React tree;
+with Jest's default (`cpus - 1` workers) they competed for the CPU, blew the
+5-second per-test timeout and failed on *different* suites on *different* runs.
+Two workers make the gate deterministic (546/546, ~34 s). No assertion and no
+timeout was changed.
 
 ## On-device reality (verified 2026-11-28 on a vivo I2202, Expo Go SDK 57)
 
@@ -191,6 +198,39 @@ rules.
   lost the chat, on every device it has open. The phone drops the
   conversation, its messages and its paging state; the browser does the same.
   Leaving sends the same frame with the reason `left`.
+
+## Group and channel moderation (2026-12-03)
+
+The backend could ban a member and let an owner or an admin remove somebody
+else's message; the **phone knew about neither**. It now drives both, and the
+rules are the server's (`backend/src/services/chatAdmin.service.ts`), not a
+second set of client rules.
+
+- **A ban is a removal with a consequence.** The row in the new `chat_bans`
+  table is what keeps the person out when "add people" is tried again. The
+  phone offers the ban from the member sheet (`ban-<userId>`), lists the
+  banned people in the same sheet (`open-banned-members` → `unban-<userId>`),
+  and lifting a ban does **not** add the person back — that is the separate
+  "add people" action, and it works again once the ban is lifted.
+- **The rules mirror the removal rules, plus four more.** Nobody may ban
+  themselves; the owner cannot be banned; an admin may not ban another admin
+  (only the owner may); and a person already banned is not banned twice. The
+  client refuses locally only what the server would refuse anyway, and the
+  server's refusal is shown verbatim.
+- **The moderator's message removal reuses the existing frame.** The phone
+  already sent `chat:delete_message` for its own messages; the server now
+  admits the chat's `OWNER` or `ADMIN` for somebody else's. The phone's list
+  is server-driven — a message disappears only on the `chat:message_deleted`
+  frame — so a refusal leaves the message visible. That used to be silent; the
+  app context now carries `state.wsError` and the chat screen shows a banner
+  (`ws-error-banner`) with the server's reason.
+- **The phone knows the viewer's role.** The server sends `viewer_role` on
+  every chat-list row (`cm.role` from the joined viewer's `chat_members`
+  row), so the sheet can decide what to offer without a second round trip
+  per chat.
+- **A banned account is told.** `chat:removed` with the reason `banned`
+  reaches the account that lost the chat, so the phone drops the
+  conversation, its messages and its paging state.
 
 ## Message history paging (2026-12-03)
 

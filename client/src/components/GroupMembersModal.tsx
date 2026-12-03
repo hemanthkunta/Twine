@@ -11,9 +11,11 @@ import {
   LogOut,
   Loader2,
   Search,
+  Ban,
+  ShieldOff,
 } from 'lucide-react';
 import { ApiService } from '../services/api';
-import { Chat, ChatMember, UserSummary, UserRole } from '../types/index';
+import { Chat, ChatBan, ChatMember, UserSummary, UserRole } from '../types/index';
 import { UserAvatar } from './UserAvatar';
 
 interface GroupMembersModalProps {
@@ -30,7 +32,7 @@ interface GroupMembersModalProps {
 }
 
 /** What the modal is showing. */
-type Mode = 'members' | 'add';
+type Mode = 'members' | 'add' | 'bans';
 
 /**
  * The role of a member, and how it is drawn.
@@ -65,6 +67,11 @@ const ROLE_STYLE: Record<UserRole, { label: string; className: string }> = {
  *  - the owner cannot leave before handing the ownership over;
  *  - nobody removes themselves through the removal route — leaving is its own
  *    action.
+ *
+ * The **moderation** half lives here too: a *ban* is a removal with a
+ * consequence. A removed member can be added straight back; a banned one
+ * cannot be added back until the ban is lifted, so the ban is the thing that
+ * actually keeps somebody out. The rules are the backend's, as usual.
  */
 export const GroupMembersModal: React.FC<GroupMembersModalProps> = ({
   chat,
@@ -74,6 +81,7 @@ export const GroupMembersModal: React.FC<GroupMembersModalProps> = ({
   onMembersChanged,
 }) => {
   const [members, setMembers] = useState<ChatMember[]>([]);
+  const [bans, setBans] = useState<ChatBan[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [mode, setMode] = useState<Mode>('members');
@@ -121,8 +129,30 @@ export const GroupMembersModal: React.FC<GroupMembersModalProps> = ({
     }
   }, [chatId]);
 
+  /**
+   * Read the ban list.
+   *
+   * Only an administrator may read it — it names who was kept out and why —
+   * so a plain member gets an error here. That is the backend's rule, not
+   * this client's; the modal simply does not offer the section to somebody
+   * who cannot open it.
+   */
+  const loadBans = useCallback(async (): Promise<ChatBan[]> => {
+    try {
+      const { bans: list } = await ApiService.getChatBans(chatId);
+      const fresh = Array.isArray(list) ? list : [];
+      setBans(fresh);
+      return fresh;
+    } catch (err: any) {
+      setError(err?.message ? err.message : 'Could not load the bans');
+      setBans([]);
+      return [];
+    }
+  }, [chatId]);
+
   useEffect(() => {
     setMembers([]);
+    setBans([]);
     setMode('members');
     setQuery('');
     setCandidates([]);
@@ -159,12 +189,43 @@ export const GroupMembersModal: React.FC<GroupMembersModalProps> = ({
     return true;
   };
 
+  /**
+   * Whether the caller may ban this member.
+   *
+   * The same rules as a removal, with one addition: an admin may not ban
+   * another admin — only the owner may. (The backend refuses it either way;
+   * this is only so the button is not offered for something that cannot
+   * work.)
+   */
+  const canBan = (member: ChatMember): boolean => {
+    if (!canAdminister) return false;
+    if (member.user_id === currentUserId) return false;
+    if (member.role === 'OWNER') return false;
+    if (member.role === 'ADMIN' && !isOwner) return false;
+    return true;
+  };
+
   /** Only the owner may hand the ownership over. */
   const canTransferOwnership = (member: ChatMember): boolean =>
     isOwner && member.user_id !== currentUserId && member.role !== 'OWNER';
 
-  const runAction = async (action: () => Promise<ChatMember[] | void>) => {
-    if (inFlight.current) return;
+  /**
+   * Run an administration action and refresh what it changed.
+   *
+   * The member list comes back from the reload, not from the state: the
+   * removal route answers with `{ success: true }` and no list, so the count
+   * the caller is told about has to come from the reload — reading it from
+   * the state would report the count *before* the removal.
+   *
+   * `reloadBans` is separate because the ban list is only readable by an
+   * administrator: asking for it as a plain member would produce an error
+   * that has nothing to do with the action.
+   */
+  const runAction = async (
+    action: () => Promise<ChatMember[] | void>,
+    reloadBans = false
+  ): Promise<boolean> => {
+    if (inFlight.current) return false;
     inFlight.current = true;
     setError(null);
     try {
@@ -176,8 +237,13 @@ export const GroupMembersModal: React.FC<GroupMembersModalProps> = ({
         const fresh = await loadMembers();
         onMembersChanged?.(fresh.length);
       }
+      if (reloadBans) {
+        await loadBans();
+      }
+      return true;
     } catch (err: any) {
       setError(err?.message ? err.message : 'The action failed');
+      return false;
     } finally {
       inFlight.current = false;
       setBusyUserId(null);
@@ -216,6 +282,39 @@ export const GroupMembersModal: React.FC<GroupMembersModalProps> = ({
     });
   };
 
+  /**
+   * Ban a member.
+   *
+   * The warning says what the ban actually does, because "remove" and "ban"
+   * are different buttons: a removed member can be added straight back, a
+   * banned one cannot be added back until the ban is lifted.
+   */
+  const ban = (member: ChatMember) => {
+    const name = member.user?.display_name || member.user?.username || 'this member';
+    const confirmed = window.confirm(
+      `Ban ${name} from this chat?\n\nThey are removed now and cannot be added back until the ban is lifted.`
+    );
+    if (!confirmed) return;
+    setBusyUserId(member.user_id);
+    runAction(async () => {
+      await ApiService.banChatMember(chatId, member.user_id);
+    }, true);
+  };
+
+  /** Lift a ban. The person stays out; only the ban is lifted. */
+  const unban = (banEntry: ChatBan) => {
+    const name =
+      banEntry.user?.display_name || banEntry.user?.username || 'this person';
+    const confirmed = window.confirm(
+      `Lift the ban on ${name}?\n\nThey stay out of the chat until somebody adds them back.`
+    );
+    if (!confirmed) return;
+    setBusyUserId(banEntry.user_id);
+    runAction(async () => {
+      await ApiService.unbanChatMember(chatId, banEntry.user_id);
+    }, true);
+  };
+
   const search = async () => {
     setSearching(true);
     try {
@@ -243,9 +342,14 @@ export const GroupMembersModal: React.FC<GroupMembersModalProps> = ({
       setError('Select at least one person');
       return;
     }
-    await runAction(async () =>
+    const added = await runAction(async () =>
       ApiService.addChatMembers(chatId, Array.from(selected)).then((res) => res.members)
     );
+    // A refusal (the person is banned, for instance) leaves the picker as it
+    // was — the selection and the search are still there, so the user can
+    // correct the mistake instead of starting over. The server's reason is
+    // shown at the top of the modal.
+    if (!added) return;
     setSelected(new Set());
     setCandidates([]);
     setQuery('');
@@ -412,6 +516,16 @@ export const GroupMembersModal: React.FC<GroupMembersModalProps> = ({
                                   <UserMinus className="w-4 h-4" />
                                 </button>
                               )}
+                              {canBan(member) && (
+                                <button
+                                  onClick={() => ban(member)}
+                                  data-testid={`ban-member-${member.user_id}`}
+                                  className="p-1.5 rounded-lg text-orange-400 hover:bg-orange-500/15 transition-colors"
+                                  title="Ban from the chat (cannot be added back)"
+                                >
+                                  <Ban className="w-4 h-4" />
+                                </button>
+                              )}
                             </>
                           )}
                         </div>
@@ -424,19 +538,39 @@ export const GroupMembersModal: React.FC<GroupMembersModalProps> = ({
               {/* Footer actions */}
               <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/5">
                 {canAdminister ? (
-                  <button
-                    onClick={() => {
-                      setMode('add');
-                      setError(null);
-                      if (candidates.length === 0) {
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => {
+                        // Every visit to the picker is a fresh one: the old
+                        // selection and the old search result are dropped, so
+                        // a name that is still selected cannot be
+                        // *deselected* by the next click (which would read as
+                        // "the picker is broken").
+                        setMode('add');
+                        setError(null);
+                        setSelected(new Set());
+                        setCandidates([]);
                         setQuery('');
-                      }
-                    }}
-                    className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#3fc5f0] bg-[#2b5278] hover:bg-[#35618a] rounded-xl transition-colors"
-                  >
-                    <UserPlus className="w-3.5 h-3.5" />
-                    <span>Add people</span>
-                  </button>
+                      }}
+                      className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#3fc5f0] bg-[#2b5278] hover:bg-[#35618a] rounded-xl transition-colors"
+                    >
+                      <UserPlus className="w-3.5 h-3.5" />
+                      <span>Add people</span>
+                    </button>
+                    <button
+                      onClick={() => {
+                        setMode('bans');
+                        setError(null);
+                        loadBans();
+                      }}
+                      data-testid="show-banned-people"
+                      className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-orange-300 hover:bg-orange-500/15 rounded-xl transition-colors"
+                      title="The people who are banned from this chat"
+                    >
+                      <ShieldOff className="w-3.5 h-3.5" />
+                      <span>Banned{bans.length > 0 ? ` (${bans.length})` : ''}</span>
+                    </button>
+                  </div>
                 ) : (
                   <span />
                 )}
@@ -457,7 +591,7 @@ export const GroupMembersModal: React.FC<GroupMembersModalProps> = ({
                 )}
               </div>
             </>
-          ) : (
+          ) : mode === 'add' ? (
             /* ── Add people ─────────────────────────────────────────────── */
             <>
               <div className="flex items-center gap-2">
@@ -534,8 +668,13 @@ export const GroupMembersModal: React.FC<GroupMembersModalProps> = ({
               <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/5">
                 <button
                   onClick={() => {
+                    // Leaving the picker drops the selection as well — the
+                    // next visit starts from scratch.
                     setMode('members');
                     setError(null);
+                    setSelected(new Set());
+                    setCandidates([]);
+                    setQuery('');
                   }}
                   className="px-3 py-2 text-xs font-semibold text-[#7f91a4] hover:text-white hover:bg-[#242f3d] rounded-xl transition-colors"
                 >
@@ -548,6 +687,95 @@ export const GroupMembersModal: React.FC<GroupMembersModalProps> = ({
                 >
                   Add {selected.size > 0 ? `${selected.size} ` : ''}
                   {selected.size === 1 ? 'person' : 'people'}
+                </button>
+              </div>
+            </>
+          ) : (
+            /* ── Banned people ──────────────────────────────────────────── */
+            <>
+              <p className="text-[11px] leading-relaxed text-[#7f91a4] bg-[#0f1822] border border-[rgba(255,255,255,0.06)] rounded-xl px-3 py-2">
+                A banned person is out of the chat and cannot be added back until
+                the ban is lifted. Lifting the ban does not add them back — that is
+                the "add people" action.
+              </p>
+
+              {bans.length === 0 ? (
+                <p className="text-xs text-[#7f91a4] text-center py-6">
+                  Nobody is banned from this chat.
+                </p>
+              ) : (
+                <div className="space-y-1">
+                  {bans.map((banEntry) => {
+                    const name =
+                      banEntry.user?.display_name ||
+                      banEntry.user?.username ||
+                      'Unknown';
+                    const busy = busyUserId === banEntry.user_id;
+                    return (
+                      <div
+                        key={banEntry.id}
+                        data-ban-id={banEntry.user_id}
+                        className="flex items-center justify-between gap-2 p-2.5 rounded-xl hover:bg-[#1a2634] transition-colors"
+                      >
+                        <div className="flex items-center space-x-2.5 min-w-0">
+                          <UserAvatar
+                            name={name}
+                            avatarUrl={banEntry.user?.avatar_url}
+                            size="sm"
+                          />
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-white truncate">
+                              {name}
+                            </div>
+                            <div className="flex items-center space-x-1.5 mt-0.5">
+                              <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded border text-orange-300 bg-orange-500/15 border-orange-500/40">
+                                Banned
+                              </span>
+                              {banEntry.reason && (
+                                <span className="text-[10px] text-[#7f91a4] truncate">
+                                  {banEntry.reason}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1 flex-shrink-0">
+                          {busy ? (
+                            <Loader2 className="w-4 h-4 text-[#3fc5f0] animate-spin" />
+                          ) : (
+                            <button
+                              onClick={() => unban(banEntry)}
+                              data-testid={`unban-member-${banEntry.user_id}`}
+                              className="px-2.5 py-1.5 text-[10px] font-semibold text-emerald-300 hover:bg-emerald-500/15 rounded-lg transition-colors"
+                              title="Lift the ban"
+                            >
+                              Lift ban
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/5">
+                <button
+                  onClick={() => {
+                    setMode('members');
+                    setError(null);
+                  }}
+                  data-testid="bans-back"
+                  className="px-3 py-2 text-xs font-semibold text-[#7f91a4] hover:text-white hover:bg-[#242f3d] rounded-xl transition-colors"
+                >
+                  Back
+                </button>
+                <button
+                  onClick={() => loadBans()}
+                  className="px-3 py-2 text-xs font-semibold text-[#7f91a4] hover:text-white hover:bg-[#242f3d] rounded-xl transition-colors"
+                >
+                  Refresh
                 </button>
               </div>
             </>

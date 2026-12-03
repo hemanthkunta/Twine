@@ -15,7 +15,7 @@ import {
   GroupAdminService,
   type MemberRole,
 } from '../services/groupAdmin.service';
-import type { Chat, ChatMember, UserSummary } from '../types';
+import type { Chat, ChatBan, ChatMember, UserSummary } from '../types';
 
 interface Props {
   /** Whether the sheet is on screen. */
@@ -31,7 +31,7 @@ interface Props {
 }
 
 /** What the sheet is showing. */
-type Mode = 'members' | 'add';
+type Mode = 'members' | 'add' | 'bans';
 
 /**
  * GroupMembersSheet — the member list, and the administration behind it.
@@ -39,10 +39,10 @@ type Mode = 'members' | 'add';
  * The sheet does three things, and it is explicit about which is which:
  *
  *  - it **shows** who is in the chat and what their role is,
- *  - it lets an owner or an admin **add**, **promote**, **demote** and
- *    **remove** members — the rules are the backend's, and the phone refuses
- *    the actions the backend would refuse anyway, so the user gets an answer
- *    without a round trip,
+ *  - it lets an owner or an admin **add**, **promote**, **demote**,
+ *    **remove** and **ban** members — the rules are the backend's, and the
+ *    phone refuses the actions the backend would refuse anyway, so the user
+ *    gets an answer without a round trip,
  *  - it lets a member **leave**. The owner cannot: a chat without an owner
  *    has nobody who could administer it, so the ownership has to be handed
  *    over first.
@@ -50,6 +50,11 @@ type Mode = 'members' | 'add';
  * For a **channel** the sheet says what a channel is — broadcast-only, the
  * owner and the admins post, everybody else reads — because that is the
  * difference between a group and a channel, and it is not obvious later.
+ *
+ * The **ban** is the moderation half: a *ban* is a removal with a
+ * consequence. A removed member can be added straight back; a banned one
+ * cannot be added back until the ban is lifted, so the ban is the thing that
+ * actually keeps somebody out.
  */
 export default function GroupMembersSheet({
   visible,
@@ -59,6 +64,7 @@ export default function GroupMembersSheet({
   onLeft,
 }: Props) {
   const [members, setMembers] = useState<ChatMember[]>([]);
+  const [bans, setBans] = useState<ChatBan[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [mode, setMode] = useState<Mode>('members');
@@ -94,9 +100,26 @@ export default function GroupMembersSheet({
     }
   }, [chatId]);
 
+  /**
+   * Read the ban list.
+   *
+   * Only an administrator may read it — it names who was kept out and why —
+   * so a plain member gets an error here. That is the backend's rule.
+   */
+  const loadBans = useCallback(async () => {
+    if (!chatId) return;
+    try {
+      setBans(await GroupAdminService.getBans(chatId));
+    } catch (err: any) {
+      setError(err?.message ? err.message : 'Could not load the bans');
+      setBans([]);
+    }
+  }, [chatId]);
+
   useEffect(() => {
     if (!visible) return;
     setMembers([]);
+    setBans([]);
     setMode('members');
     setQuery('');
     setCandidates([]);
@@ -128,14 +151,48 @@ export default function GroupMembersSheet({
   const canAdminister = ownRole === 'OWNER' || ownRole === 'ADMIN';
   const isOwner = ownRole === 'OWNER';
 
-  const runAction = async (action: () => Promise<ChatMember[] | void>) => {
-    if (inFlight.current) return;
+  /**
+   * Run an administration action and refresh what it changed.
+   *
+   * The member list comes back from the reload, not from the state: the
+   * removal route answers with `{ success: true }` and no list, so the count
+   * has to come from the reload.
+   *
+   * The action returns the fresh **member** list when it has one; the ban
+   * routes return the ban list instead, so they are run through
+   * `runBanAction` below rather than being guessed at here.
+   */
+  const runAction = async (action: () => Promise<ChatMember[] | void>): Promise<boolean> => {
+    if (inFlight.current) return false;
     inFlight.current = true;
     setError(null);
     try {
       const next = await action();
       if (Array.isArray(next)) setMembers(next);
       else await loadMembers();
+      return true;
+    } catch (err: any) {
+      setError(err?.message ? err.message : 'The action failed');
+      return false;
+    } finally {
+      inFlight.current = false;
+      setBusyUserId(null);
+    }
+  };
+
+  /**
+   * Run a ban action.
+   *
+   * A ban removes the member as well, so the member list has to be reloaded
+   * too; the ban routes answer with the fresh ban list.
+   */
+  const runBanAction = async (action: () => Promise<ChatBan[]>) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setError(null);
+    try {
+      setBans(await action());
+      await loadMembers();
     } catch (err: any) {
       setError(err?.message ? err.message : 'The action failed');
     } finally {
@@ -154,14 +211,48 @@ export default function GroupMembersSheet({
       await GroupAdminService.removeMember(chatId, member.user_id);
     });
 
+  /**
+   * Whether the caller may ban this member.
+   *
+   * The same rules as a removal, with one addition: an admin may not ban
+   * another admin — only the owner may. (The backend refuses it either way;
+   * this is only so the button is not offered for something that cannot
+   * work.)
+   */
+  const canBan = (member: ChatMember): boolean => {
+    if (!canAdminister) return false;
+    if (member.user_id === currentUserId) return false;
+    if (member.role === 'OWNER') return false;
+    if (member.role === 'ADMIN' && !isOwner) return false;
+    return true;
+  };
+
+  /**
+   * Ban a member.
+   *
+   * A ban is a removal with a consequence: the person cannot be added back
+   * until the ban is lifted, so the button says so.
+   */
+  const ban = (member: ChatMember) =>
+    runBanAction(() => GroupAdminService.banMember(chatId, member.user_id));
+
+  /** Lift a ban. The person stays out; only the ban is lifted. */
+  const unban = (banEntry: ChatBan) =>
+    runBanAction(() => GroupAdminService.unbanMember(chatId, banEntry.user_id));
+
   const addSelected = async () => {
     if (selected.size === 0) {
       setError('Select at least one person');
       return;
     }
-    await runAction(async () =>
+    const added = await runAction(async () =>
       GroupAdminService.addMembers(chatId, Array.from(selected)),
     );
+    // A refusal (the person is banned, for instance) leaves the picker as it
+    // was — the selection and the search are still there, so the user can
+    // correct the mistake instead of starting over. The server's reason is
+    // shown at the top of the sheet.
+    if (!added) return;
     setSelected(new Set());
     setCandidates([]);
     setQuery('');
@@ -274,6 +365,18 @@ export default function GroupMembersSheet({
                               <Text style={[styles.actionText, styles.dangerText]}>Remove</Text>
                             </TouchableOpacity>
                           ) : null}
+                          {canBan(item) ? (
+                            <TouchableOpacity
+                              style={[styles.actionButton, styles.banButton]}
+                              onPress={() => {
+                                setBusyUserId(item.user_id);
+                                ban(item);
+                              }}
+                              disabled={busyUserId === item.user_id}
+                              testID={`ban-${item.user_id}`}>
+                              <Text style={[styles.actionText, styles.banText]}>Ban</Text>
+                            </TouchableOpacity>
+                          ) : null}
                         </View>
                       ) : null}
                     </View>
@@ -283,12 +386,35 @@ export default function GroupMembersSheet({
 
               <View style={styles.footer}>
                 {canAdminister ? (
-                  <TouchableOpacity
-                    style={styles.primaryBtn}
-                    onPress={() => setMode('add')}
-                    testID="open-add-members">
-                    <Text style={styles.primaryBtnText}>Add people</Text>
-                  </TouchableOpacity>
+                  <View style={styles.footerRow}>
+                    <TouchableOpacity
+                      style={styles.primaryBtn}
+                      onPress={() => {
+                        // Every visit to the picker is a fresh one: the old
+                        // selection and the old search result are dropped, so
+                        // a name that is still selected cannot be
+                        // *deselected* by the next tap.
+                        setMode('add');
+                        setError(null);
+                        setSelected(new Set());
+                        setCandidates([]);
+                        setQuery('');
+                      }}
+                      testID="open-add-members">
+                      <Text style={styles.primaryBtnText}>Add people</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={styles.secondaryBtn}
+                      onPress={() => {
+                        setMode('bans');
+                        loadBans();
+                      }}
+                      testID="open-banned-members">
+                      <Text style={styles.secondaryBtnText}>
+                        Banned{bans.length > 0 ? ` (${bans.length})` : ''}
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
                 ) : null}
                 {ownRole && ownRole !== 'OWNER' ? (
                   <TouchableOpacity
@@ -306,7 +432,7 @@ export default function GroupMembersSheet({
                 ) : null}
               </View>
             </>
-          ) : (
+          ) : mode === 'add' ? (
             <>
               <TextInput
                 style={styles.input}
@@ -369,8 +495,74 @@ export default function GroupMembersSheet({
                 </TouchableOpacity>
                 <TouchableOpacity
                   style={styles.secondaryBtn}
-                  onPress={() => setMode('members')}
+                  onPress={() => {
+                    // Leaving the picker drops the selection as well — the
+                    // next visit starts from scratch.
+                    setMode('members');
+                    setError(null);
+                    setSelected(new Set());
+                    setCandidates([]);
+                    setQuery('');
+                  }}
                   testID="add-members-cancel">
+                  <Text style={styles.secondaryBtnText}>Back</Text>
+                </TouchableOpacity>
+              </View>
+            </>
+          ) : (
+            /* ── Banned people ──────────────────────────────────────────── */
+            <>
+              <Text style={styles.channelNote} testID="bans-note">
+                A banned person is out of the chat and cannot be added back until
+                the ban is lifted. Lifting the ban does not add them back — that is
+                the "Add people" action.
+              </Text>
+
+              <FlatList
+                data={bans}
+                keyExtractor={(entry) => entry.id}
+                style={styles.list}
+                ListEmptyComponent={
+                  <Text style={styles.empty}>Nobody is banned from this chat.</Text>
+                }
+                renderItem={({ item }) => (
+                  <View style={styles.memberRow} testID={`ban-${item.user_id}`}>
+                    <UserAvatar
+                      uri={item.user?.avatar_url}
+                      name={item.user?.display_name || item.user?.username || '?'}
+                      size={36}
+                      showStatus={false}
+                    />
+                    <View style={styles.memberInfo}>
+                      <Text style={styles.memberName}>
+                        {item.user?.display_name || item.user?.username || item.user_id}
+                      </Text>
+                      <Text style={styles.memberRole}>
+                        {item.reason ? `Banned — ${item.reason}` : 'Banned'}
+                      </Text>
+                    </View>
+                    <TouchableOpacity
+                      style={styles.actionButton}
+                      onPress={() => {
+                        setBusyUserId(item.user_id);
+                        unban(item);
+                      }}
+                      disabled={busyUserId === item.user_id}
+                      testID={`unban-${item.user_id}`}>
+                      <Text style={styles.actionText}>Lift ban</Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
+              />
+
+              <View style={styles.footer}>
+                <TouchableOpacity
+                  style={styles.secondaryBtn}
+                  onPress={() => {
+                    setMode('members');
+                    setError(null);
+                  }}
+                  testID="bans-back">
                   <Text style={styles.secondaryBtnText}>Back</Text>
                 </TouchableOpacity>
               </View>
@@ -488,6 +680,16 @@ const styles = StyleSheet.create({
   },
   dangerText: {
     color: '#EF5350',
+  },
+  banButton: {
+    backgroundColor: '#3D2A16',
+  },
+  banText: {
+    color: '#FFB74D',
+  },
+  footerRow: {
+    flexDirection: 'row',
+    gap: 8,
   },
   check: {
     color: '#4FC3F7',

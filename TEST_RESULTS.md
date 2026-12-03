@@ -7,7 +7,7 @@
 
 ## 📊 Test Suite Results Summary
 
-**Backend — `npm --prefix backend run test` (the default chain, 12 suites): 239 checks, all green**
+**Backend — `npm --prefix backend run test` (the default chain, 13 suites): 289 checks, all green**
 
 | Test Suite | Status | Passed | Failed | Last Run |
 |------------|--------|--------|--------|----------|
@@ -22,25 +22,26 @@
 | `npm run test:chat-admin` | ✅ PASS | 40 | 0 | 2026-11-29 |
 | `npm run test:chat-removed` | ✅ PASS | 20 | 0 | 2026-12-03 |
 | `npm run test:paging` | ✅ PASS | 19 | 0 | 2026-12-03 |
+| `npm run test:moderation` | ✅ PASS | 50 | 0 | 2026-12-03 |
 | `npm run test:route-contract` | ✅ PASS | 12 | 0 | 2026-11-29 |
-| **Default chain total** | ✅ PASS | **239** | **0** | 2026-12-03 |
+| **Default chain total** | ✅ PASS | **289** | **0** | 2026-12-03 |
 | `npm run test:otp` — *not in the default chain* | ✅ PASS | 24 | 0 | 2026-11-29 |
 | `npm run test:e2ee` — *not in the default chain* | ✅ PASS | 8 | 0 | 2026-11-26 |
 | `npm run test:phase1` — *not in the default chain, needs a live backend* | ✅ PASS | 30 | 0 | 2026-11-26 |
 | `npm run test:sync` — *not in the default chain, needs Redis* | ✅ PASS | 5 | 0 | 2026-11-26 |
-| `npm --prefix mobile run test` (jest-expo, 55 suites) | ✅ PASS | 537 | 0 | 2026-12-03 |
-| `npm --prefix client run test:ci` (vitest, 7 files) | ✅ PASS | 31 | 0 | 2026-12-03 |
-| `npx playwright test tests/agents --project=chromium` (nine suites) | ✅ PASS | 69 | 0 | 2026-12-03 |
+| `npm --prefix mobile run test` (jest-expo, 56 suites) | ✅ PASS | 546 | 0 | 2026-12-03 |
+| `npm --prefix client run test:ci` (vitest, 8 files) | ✅ PASS | 38 | 0 | 2026-12-03 |
+| `npx playwright test tests/agents --project=chromium` (ten suites) | ✅ PASS | 73 | 0 | 2026-12-03 |
 | `npm run verify:deploy` (deployment configuration, no Docker) | ✅ PASS | 36 | 0 | 2026-12-01 |
 | Mobile on-device run (real phone, Expo Go SDK 57) | ✅ PASS | 1 flow | 0 | 2026-11-28 |
 
-**Total backend automated checks (default chain):** **239 passing** across twelve suites.
-**With the OTP suite:** **263 passing** across thirteen suites — `npm run test:otp` is a
+**Total backend automated checks (default chain):** **289 passing** across thirteen suites.
+**With the OTP suite:** **313 passing** across fourteen suites — `npm run test:otp` is a
 separate command and is deliberately not part of the default chain, so the two
 figures are never conflated.
 
-**Mobile client checks:** 537/537 across 55 suites (see
-[Mobile client runtime verification](#-mobile-client-runtime-verification-jest-expo-528-checks-across-53-suites)
+**Mobile client checks:** 546/546 across 56 suites (see
+[Mobile client runtime verification](#-mobile-client-runtime-verification-jest-expo-546-checks-across-56-suites)
 below). The mobile client was typecheck-only until this suite was added — the
 parity fixes it mirrors were never executed, only compiled. The app was also
 run on a **real Android phone** on 2026-11-28 — see
@@ -51,7 +52,7 @@ forwarding, chat settings, link previews, voice notes, message actions, group
 and channel administration) are covered by the suite but were **not** driven on
 the phone in that wave.
 
-**Browser vitest:** 31/31 across 7 files (`npm --prefix client run test:ci`). The
+**Browser vitest:** 38/38 across 8 files (`npm --prefix client run test:ci`). The
 harness itself was red before the app-gap wave — Node ≥22 ships an experimental
 `localStorage` global that shadows jsdom's, so the module import threw. Fixed in
 `552080f` (plan item P0.3); no product code was touched. The fifth file is
@@ -61,10 +62,12 @@ modal calls). It was added on 2026-12-02 with the feature it covers. Two more
 files joined on 2026-12-03 with the history paging and the roster/removal
 frames: `client/tests/historyPaging.test.tsx` (4 checks) and
 `client/tests/chatFrames.test.ts` (7 checks, driven through the production
-hook).
+hook). The eighth file is `client/tests/moderation.test.tsx` (7 checks) — the
+browser's ban and moderator-delete UI, added on 2026-12-03 with the feature it
+covers.
 
-**Playwright agent E2E:** 69/69 green across all nine suites (see
-[Browser Agent E2E](#browser-agent-e2e-playwright-69-tests) below). The earlier
+**Playwright agent E2E:** 73/73 green across all ten suites (see
+[Browser Agent E2E](#browser-agent-e2e-playwright-73-tests) below). The earlier
 "failing" status was caused by real product defects, which are now fixed — not by
 test flakiness. The two group-E2EE flakes (a message stuck on "[Encrypted
 message — key unavailable]" although the sender's chain *was* published) were
@@ -81,7 +84,7 @@ installation. The browser's behaviour was **not** changed by the 2026-11-29 wave
 last verified figure — now re-verified on 2026-11-29 against a **fresh**
 database. The wave's *first* run that day failed one stress test, and the cause
 was the accumulated development database (451 chats), not the wave: see
-[Browser Agent E2E](#browser-agent-e2e-playwright-69-tests).
+[Browser Agent E2E](#browser-agent-e2e-playwright-73-tests).
 
 The gate grew on **2026-12-02**, when the browser's group member management
 landed: two checks were added to `tests/agents/group-messaging.test.ts` — the
@@ -89,7 +92,12 @@ owner promotes, removes and adds a member against the live server, and a roster
 change reaches another member's header without a reload. 67 + 2 = **69**, and
 the whole gate is green again on a fresh database. The gate was **re-run on
 2026-12-03** after the history paging and the roster/removal frames landed in
-`client/` — still **69/69 — 0 failed, 0 flaky**.
+`client/` — still **69/69 — 0 failed, 0 flaky**. It grew again the same day
+with the moderation suite (`tests/agents/moderation.test.ts`, 4 checks: the owner
+bans a member, the banned member loses the chat without a reload, the owner
+removes a message another member sent, and a plain member is offered no
+moderation button): 69 + 4 = **73**, re-verified on a fresh database with
+`--retries=1` and **no retry consumed**.
 
 The **last** flake of 2026-12-01 was a different defect: *"connection resilience —
 rapid reconnect simulation"* failed once in three runs with an opaque
@@ -110,25 +118,25 @@ consumed. See `QA_REPORT.md` §
 ## ▶️ How to run everything
 
 ```bash
-# Backend: the default chain — 239 checks across twelve suites
+# Backend: the default chain — 289 checks across thirteen suites
 npm --prefix backend run test
 
-# Backend: the OTP suite on top of the chain — 24 more checks (263 across thirteen suites)
+# Backend: the OTP suite on top of the chain — 24 more checks (313 across fourteen suites)
 npm --prefix backend run test:otp
 
 # Backend build
 npm --prefix backend run build
 
-# Mobile: 537 checks across 55 suites — no device, no emulator
+# Mobile: 546 checks across 56 suites — no device, no emulator
 npm --prefix mobile run test
 npx tsc --noEmit -p mobile
 
-# Browser: vitest (31 checks across 7 files) plus both typechecks
+# Browser: vitest (38 checks across 8 files) plus both typechecks
 # (test:ci = typecheck && typecheck:tests && test:realtime)
 npm --prefix client run test:ci
 npx tsc --noEmit -p client
 
-# Browser: the Playwright agent gate — 69 checks across nine suites.
+# Browser: the Playwright agent gate — 73 checks across ten suites.
 # Needs the backend on :4000 and the Vite client on :3000 running first.
 # IMPORTANT: run it against a FRESH backend/messaging.db — a long-lived dev
 # database accumulates hundreds of groups and the browser client loads the
@@ -172,8 +180,8 @@ reports the pre-existing demo accounts by name.
 
 Two numbers in this file are floors, not observations:
 
-- **The mobile suite must never shrink below 537 checks.** It was 102 checks across
-  16 test files before the 2026-11-29 app-gap wave and is 537 checks across 55
+- **The mobile suite must never shrink below 546 checks.** It was 102 checks across
+  16 test files before the 2026-11-29 app-gap wave and is 546 checks across 56
   test files now. (The root `AGENTS.md` says "102/102 across 32 suites" for the
   earlier figure — the file count does not support it: at the last commit before
   the wave (`f046868`) `mobile/__tests__/` held 16 test files and 102 checks; the
@@ -182,12 +190,12 @@ Two numbers in this file are floors, not observations:
   and in `QA_REPORT.md` — a suite that loses checks quietly is a regression that
   reads like a green run.
 - **The backend default chain must never drop a suite.**
-  `npm --prefix backend run test` runs all twelve suites (239 checks). Before the
+  `npm --prefix backend run test` runs all thirteen suites (289 checks). Before the
   wave it ran four of them (78 checks), so a suite could be green and still never
   execute. The chain is now:
   `test:schema && test:security && test:comprehensive && test:2fa && test:core &&
   test:forward && test:analytics && test:poll && test:chat-admin && test:chat-removed &&
-  test:paging && test:route-contract`
+  test:paging && test:moderation && test:route-contract`
   (`backend/package.json`). The OTP suite (24 checks) stays a separate command on
   purpose; it is reported separately everywhere so the two totals are never
   added up by accident.
@@ -282,17 +290,20 @@ VAPID_SUBJECT=mailto:admin@example.com
 
 ---
 
-## 📱 Mobile client runtime verification (jest-expo, 537 checks across 55 suites)
+## 📱 Mobile client runtime verification (jest-expo, 546 checks across 56 suites)
 
-**Last run: 2026-12-03 — 537 passed / 0 failed** (`npm --prefix mobile run test`).
+**Last run: 2026-12-03 — 546 passed / 0 failed** (`npm --prefix mobile run test`).
 
-> **Run the mobile suite on its own.** Three component-render suites
-> (`searchScreen`, `deviceManagementSheet`, `scheduledMessagesSheet`) hit Jest's
-> 5-second timeout when the suite runs concurrently with the client vitest suite
-> or any other CPU-heavy work, and the suite then reports **3 failures that are
-> not product defects**. Run alone it is **537/537**. Re-run a failing test in
-> isolation before you touch product code — the same rule that applies to the
-> Playwright flake.
+> **The suite is pinned to two Jest workers** (`mobile/jest.config.js` →
+> `maxWorkers: 2`). The component-render suites (`historyPaging`,
+> `deviceManagementSheet`, `scheduledMessagesSheet`, `moderation`, …) each render
+> a full React tree; with Jest's default (`cpus - 1` workers) they competed for
+> the CPU, blew the 5-second per-test timeout and failed on *different* suites on
+> *different* runs — a flake that hides real regressions and that no amount of
+> "run it alone" fixes, because the contention is inside Jest itself. Two
+> workers make the gate deterministic (546/546, ~34 s). No assertion and no
+> timeout was changed. The same discipline still applies: re-run a failing test
+> in isolation before you touch product code.
 
 **History of this suite.** It was added on 2026-11-28 and passed **102 checks
 across 16 test files**, three consecutive runs, zero retries (~8 s per run). The
@@ -304,9 +315,10 @@ plain-message-before-pre-key-message race, through the real Signal stack), and a
 **date-dependent test** in `scheduledService.test.ts` that had begun failing on
 the very day it was written (it named `2026-12-01T09:00:00`, and the service
 refuses a time in the past — the timestamp is relative now). The 2026-12-03 work
-grew it to **537 checks across 55 files**: `historyPaging.test.tsx` (3 checks —
-the cursor contract and the "load older" affordance) and `rosterFrames.test.tsx`
-(6 checks — the roster and removal frames). The count must never
+grew it to **546 checks across 56 files**: `historyPaging.test.tsx` (3 checks —
+the cursor contract and the "load older" affordance), `rosterFrames.test.tsx`
+(6 checks — the roster and removal frames) and `moderation.test.tsx` (9 checks —
+the ban and moderator-delete rules on the phone). The count must never
 shrink again — see the [count-monotonicity rule](#-count-monotonicity-rule).
 
 The mobile client was typecheck-only until this suite: the parity fixes it
@@ -337,13 +349,13 @@ The API client is exercised against a fake backend (`mobile/test/helpers/fakeSer
 that intercepts `fetch`, so request building, the `ApiError` mapping (status +
 code) and response parsing are all real code paths.
 
-**Suite inventory — 55 files, 537 checks.** The first 16 suites are the ones
+**Suite inventory — 56 files, 546 checks.** The first 16 suites are the ones
 added with the runtime-verification work on 2026-11-28 (102 checks then, 106
 today — `offlineStorage.test.ts` gained four checks for the disappearing-timer
 rule); 36 arrived with the 2026-11-29 app-gap wave (419 checks), one with the
-2026-12-01 open-race work (3 checks) and two with the 2026-12-03 paging and
-roster-frame work (9 checks). No file is skipped or focused — there is
-not one `.only` or `.skip` in `mobile/__tests__/`.
+2026-12-01 open-race work (3 checks) and three with the 2026-12-03 paging,
+roster-frame and moderation work (18 checks). No file is skipped or focused —
+there is not one `.only` or `.skip` in `mobile/__tests__/`.
 
 | Suite | File | Checks | Covers |
 |-------|------|--------|--------|
@@ -408,10 +420,11 @@ not one `.only` or `.skip` in `mobile/__tests__/`.
 | **Subtotal — 2026-11-29 suites** | **36 files** | **419** | |
 | **The suite added on 2026-12-01 (the open race):** | | | |
 | Early plain message | `mobile/__tests__/earlyPlainMessage.test.ts` | 3 | The **real Signal stack** through the exact failing order: a plain message (type 1) that arrives **before** the pre-key message (type 3) fails once and **opens on the retry** — the same ciphertext, not a mock; a message whose key was already spent is **never** retried; and both sides can start a session at the same moment and still read each other |
-| **The suites added on 2026-12-03 (paging and the roster frames):** | | | |
+| **The suites added on 2026-12-03 (paging, the roster frames and moderation):** | | | |
 | History paging | `mobile/__tests__/historyPaging.test.tsx` | 3 | The cursor the server handed out is passed back **verbatim** (the phone must not build one — it encodes `created_at` *and* the `rowid` tie-break); the "load older" affordance is offered and asks for the older page when it is tapped; it is not offered when there is nothing older |
 | Roster frames | `mobile/__tests__/rosterFrames.test.tsx` | 6 | The phone registers a handler for the roster frame; the member count follows the roster and the other conversations are untouched; the disappearing timer follows it too; an empty frame changes nothing; the conversation is dropped when the account is removed from it and when it leaves |
-| **Total** | **55 files** | **537** | |
+| Moderation | `mobile/__tests__/moderation.test.tsx` | 9 | The ban is offered to an owner and to an admin but not to a plain member; the ban route is called with the right arguments; a refused confirmation does not ban; the server's reason is shown verbatim; the ban list and the unban work; the moderator's delete button is there for a moderator and absent otherwise; `canDeleteMessage` answers for the sender, a moderator, a plain member and an already-deleted message |
+| **Total** | **56 files** | **546** | |
 
 **The suite is not vacuous.** A mutation check made `discardDeferredWrites()`
 commit the held-back writes — the original defect, where the ratchet advanced
@@ -531,27 +544,30 @@ code review of the committed changes found"):
 
 ## 🌐 Browser Testing Progress
 
-### Browser Agent E2E (Playwright, 69 tests)
+### Browser Agent E2E (Playwright, 73 tests)
 
-All nine agent suites pass against the live backend (`localhost:4000`) and Vite
+All ten agent suites pass against the live backend (`localhost:4000`) and Vite
 client (`localhost:3000`), run serialized (`workers: 1`, `fullyParallel: false`)
 so one session per user runs at a time and the assertions stay deterministic.
 Each browser context is a separate *installation* and therefore a separate
 Signal device — see defect 26 below.
 
-**Last full run: 2026-12-03 — 69 passed / 0 failed / 0 flaky.** The 2026-12-03 run
-took **12.3 min** (`npx playwright test tests/agents --project=chromium
---reporter=list --retries=1`) against a **fresh** database, with `--retries=1` and
-**no retry consumed**. The 2026-12-02, 2026-12-01, 2026-11-29 (app-gap wave) and
-2026-11-26 runs were also green; the last three of them were 67/67, the
-2026-12-02 run took 10.8 min, the 2026-12-01 run took 12.8 min and the
-2026-11-29 run took 15.0 min. The 2026-12-03 run re-verified the gate after the
-history paging and the roster/removal frames landed in `client/`.
+**Last full run: 2026-12-03 — 73 passed / 0 failed / 0 flaky.** The 2026-12-03 run
+was taken against a **fresh** database, with `--retries=1` and **no retry
+consumed**. It re-verified the gate after the history paging, the roster/removal
+frames and the group/channel moderation landed in `client/`. The 2026-12-02,
+2026-12-01, 2026-11-29 (app-gap wave) and 2026-11-26 runs were also green; the
+last three of them were 67/67, the 2026-12-02 run took 10.8 min, the 2026-12-01
+run took 12.8 min and the 2026-11-29 run took 15.0 min.
 
 The two extra checks (67 → 69) came with the **browser group member management**
 on 2026-12-02 and live in `tests/agents/group-messaging.test.ts`: the owner
 promotes, removes and adds a member against the live server, and a roster change
-reaches another member's header without a reload.
+reaches another member's header without a reload. The four extra checks
+(69 → 73) came with the **moderation** on 2026-12-03 and live in
+`tests/agents/moderation.test.ts`: the owner bans a member, the banned member
+loses the chat without a reload, the owner removes a message another member sent
+and it is gone for everybody, and a plain member is offered no moderation button.
 
 The 2026-12-01 runs were preceded by a full-day audit of the **send path**, because
 the previous run had produced **66 passed / 1 flaky**: the stress test *"message
@@ -750,6 +766,35 @@ Full detail: `QA_REPORT.md` §
 
 ---
 
+## 🛡️ Group and channel moderation — 2026-12-03
+
+The backend could already ban a member and let an owner or an admin remove
+somebody else's message; **neither client offered either**. The "ban" was also
+not a ban: it was a removal anybody could undo with "add people" five seconds
+later.
+
+| Suite | Checks | Covers |
+|-------|--------|--------|
+| `backend/src/test/chat_moderation.test.ts` | 50 | The ban is recorded and the member is out of the chat; the banned account is told with `chat:removed` and the reason; the ban list is owner/admin-only; "add people" refuses a banned user with the server's own words; the owner cannot be banned; an admin cannot ban another admin; nobody can ban themselves; a person is not banned twice; lifting a ban does not add the person back; the moderator's delete goes through over the real WebSocket and a plain member's is refused with an error frame |
+| `client/tests/moderation.test.tsx` | 7 | The ban is offered to an owner and to an admin but not to a plain member; the ban route is called with the right arguments; a refused confirmation does not ban; the server's reason is shown verbatim; the ban list and the unban work; the moderator's delete button is there for a moderator and absent otherwise |
+| `mobile/__tests__/moderation.test.tsx` | 9 | The same rules on the phone, plus `canDeleteMessage` for the sender, a moderator, a plain member and an already-deleted message |
+| `tests/agents/moderation.test.ts` | 4 | The owner bans a member and the banned member loses the chat without a reload; a banned member cannot be added back until the ban is lifted and can be added afterwards; the owner removes a message another member sent and it is gone for everybody; a plain member is offered no moderation button |
+
+**Gates:** backend **289/289** across the thirteen suites of the default chain (313
+with OTP) · mobile **546/546** across 56 suites · client vitest **38/38** across
+8 files · the route-contract guard **12/12** · the Playwright agent gate
+**73/73 — 0 failed, 0 flaky** against a fresh database (`--retries=1`, no retry
+consumed) · all three typechecks and the backend build exit 0.
+
+**The browser gate was re-run because `client/` changed.** The moderation work
+touches the member modal, the message toolbar and the realtime layer, all of
+which the agent suite drives.
+
+Full detail: `QA_REPORT.md` §
+[Group and channel moderation — 2026-12-03](#group-and-channel-moderation--2026-12-03).
+
+---
+
 ## 📝 Steps Completed (Chronological)
 
 ### 1. Free SMS Setup (2026-11-16)
@@ -793,13 +838,13 @@ Full detail: `QA_REPORT.md` §
 - [x] Fixed JWT_SECRET mismatch between test + backend processes
 - [x] Added `JWT_SECRET=dev-jwt-secret-32-chars-minimum-length-fixed` to .env files
 - [x] Sync test now passes: **5/5 cross-platform tests**
-- [x] All backend tests passing: **157 total checks** (126 core + 31 2FA) — *the figure for that date; the default chain is now **239 checks across twelve suites***
+- [x] All backend tests passing: **157 total checks** (126 core + 31 2FA) — *the figure for that date; the default chain is now **289 checks across thirteen suites***
 
 ### 8. 2FA Verification (2026-11-18)
 - [x] Ran `npm --prefix backend run test:2fa` → **31/31 checks**
 - [x] Confirmed enrollment, challenge, lockout, backup-code, and disable flows
 - [x] Reconciled TODO / README / TEST_RESULTS / QA_REPORT totals (157 — *reconciled again on 2026-11-29 to the 200-check default chain*)
-- [x] Fixed a test-harness hang: `security`, `comprehensive`, and `sync` only called `process.exit()` on *failure*, so an all-green run never returned. All three now exit explicitly (`npm test` completes with exit 0: 6+11+30+31 — *the chain of that date; the default chain now runs twelve suites, 239 checks*).
+- [x] Fixed a test-harness hang: `security`, `comprehensive`, and `sync` only called `process.exit()` on *failure*, so an all-green run never returned. All three now exit explicitly (`npm test` completes with exit 0: 6+11+30+31 — *the chain of that date; the default chain now runs thirteen suites, 289 checks*).
 - [x] Fixed `testEventEmitter` to use `http` instead of `https` — the backend is cleartext, so every dashboard test event had been failing with EPROTO.
 
 ---
@@ -809,7 +854,7 @@ Full detail: `QA_REPORT.md` §
 | Issue | Status | Notes |
 |-------|--------|-------|
 | Redis unavailable | **FIXED** | Redis installed & running on 6379; sync test passes |
-| Playwright E2E | **FIXED** | 69/69 agent tests green; the failures were product defects (rate-limit storm, prekey reuse, publish race, message-order bugs, shared Signal device slot), now listed above |
+| Playwright E2E | **FIXED** | 73/73 agent tests green; the failures were product defects (rate-limit storm, prekey reuse, publish race, message-order bugs, shared Signal device slot), now listed above |
 | Multi-server fan-out | Untested | Requires Redis cluster |
 | Real SMS delivery | Not verified | Needs Twilio/Vonage credentials |
 | Real Web Push delivery | Not verified | Subagent testing |
@@ -829,6 +874,9 @@ Full detail: `QA_REPORT.md` §
 | Browser group member management | **COMPLETE** | The browser drives the four administration routes from `client/src/components/GroupMembersModal.tsx`, the `chat:updated` roster keeps the member count live, and the rules are the backend's — 10 vitest checks plus 2 Playwright checks |
 | A removed member's client keeps the chat | **COMPLETE** | The protocol has the other half now: `chat:removed` is sent to the account that lost the chat, on every device it has open; both clients drop the conversation, its messages and its paging state — 20 backend checks, 7 browser checks, 6 phone checks |
 | The phone ignores `chat:updated` | **COMPLETE** | The phone applies the roster frame (member count and the disappearing timer) now — 6 phone checks |
+| A "ban" that anybody could undo with "add people" | **COMPLETE** | The ban is a row in the new `chat_bans` table; "add people" refuses a banned user until the ban is lifted, and lifting the ban does not add the person back — 50 backend checks, 7 browser checks, 9 phone checks |
+| A moderator could not remove somebody else's message | **COMPLETE** | The server admits the chat's `OWNER` or `ADMIN` on the existing `chat:delete_message` frame; the browser waits for the server and rolls back a refusal, the phone shows the refusal in a banner — 50 backend checks, 7 browser checks, 9 phone checks, 4 Playwright checks |
+| The deleted message stayed readable in the chat-list preview | **COMPLETE** | Both clients refetch the chat list when the deleted message *was* the preview |
 
 ---
 
@@ -847,7 +895,7 @@ Full detail: `QA_REPORT.md` §
 
 ### Medium Term
 - [ ] Real Twilio/Vonage integration (optional - free webhook works)
-- [~] Mobile client (Expo) testing — **service layer now covered** (537/537 across 55 suites, jest-expo), including the "Mark as Verified" safety-number flow, the 2026-11-29 app-gap features, and the app was **run on a real Android phone** (2026-11-28); media upload and WebRTC calls were not driven on the device, and neither were the features added after that run
+- [~] Mobile client (Expo) testing — **service layer now covered** (546/546 across 56 suites, jest-expo), including the "Mark as Verified" safety-number flow, the 2026-11-29 app-gap features, and the app was **run on a real Android phone** (2026-11-28); media upload and WebRTC calls were not driven on the device, and neither were the features added after that run
 - [ ] Group calls (SFU)
 - [ ] Bot API platform
 
@@ -863,8 +911,10 @@ Full detail: `QA_REPORT.md` §
 | `backend/src/test/*.test.ts` | Backend test suites |
 | `tests/agents/e2ee-incognito.test.ts` | E2EE incognito browser test |
 | `tests/agents/group-messaging.test.ts` | Group messaging + the browser's member administration |
-| `client/src/components/GroupMembersModal.tsx` | The browser's group member administration |
+| `tests/agents/moderation.test.ts` | The browser's ban and moderator-delete flow (4 checks) |
+| `client/src/components/GroupMembersModal.tsx` | The browser's group member administration, bans and the ban list |
 | `client/tests/groupMembers.test.tsx` | The browser's member administration checks (10) |
+| `client/tests/moderation.test.tsx` | The browser's moderation checks (7) |
 | `docs/FREE_SMS_SETUP.md` | Free SMS/OTP documentation |
 | `docker-compose.coturn.yml` | Optional self-hosted TURN (coturn) service — included explicitly, never auto-loaded |
 | `scripts/verify-deploy-config.mjs` | Deployment-configuration gate (32 checks, no Docker needed) |
@@ -876,23 +926,23 @@ Full detail: `QA_REPORT.md` §
 ## 🔗 Quick Commands
 
 ```bash
-# Run all backend tests (the default chain — twelve suites, 239 checks)
+# Run all backend tests (the default chain — thirteen suites, 289 checks)
 npm --prefix backend run test
 
-# The OTP suite on top of the chain (24 more checks — 263 across thirteen suites)
+# The OTP suite on top of the chain (24 more checks — 313 across fourteen suites)
 npm --prefix backend run test:otp
 
 # Phase 1 (requires live backend)
 cd backend && npm run dev      # Terminal 1
 cd backend && npm run test:phase1  # Terminal 2
 
-# Mobile client suite (no device, no emulator — 537 checks across 55 suites)
+# Mobile client suite (no device, no emulator — 546 checks across 56 suites)
 npm run test:mobile
 
-# Browser client suite (vitest — 31 checks across 7 files)
+# Browser client suite (vitest — 38 checks across 8 files)
 npm --prefix client run test:ci
 
-# Browser agent E2E (69 checks across nine suites — needs the backend and Vite running)
+# Browser agent E2E (73 checks across ten suites — needs the backend and Vite running)
 npm run dev            # Terminal 1
 npx playwright test tests/agents --project=chromium
 

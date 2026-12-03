@@ -213,6 +213,21 @@ export const SCHEMA_SQL = `
           UNIQUE(chat_id, user_id)
         );
 
+        -- Bans: a member an owner or an admin removed from a group or a
+        -- channel *and* kept out. The row is the reason they cannot be
+        -- re-added while the ban stands — a plain removal lets them walk
+        -- straight back in. UNIQUE(chat_id, user_id) makes a second ban of
+        -- the same person an update rather than a duplicate.
+        CREATE TABLE IF NOT EXISTS chat_bans (
+          id TEXT PRIMARY KEY,
+          chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+          user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          banned_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+          reason TEXT,
+          created_at TEXT DEFAULT (datetime('now')),
+          UNIQUE(chat_id, user_id)
+        );
+
         CREATE TABLE IF NOT EXISTS messages (
           id TEXT PRIMARY KEY,
           chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
@@ -380,6 +395,7 @@ CREATE TABLE IF NOT EXISTS blocked_users (
         CREATE INDEX IF NOT EXISTS idx_reactions_lookup ON message_reactions(message_id, user_id);
         CREATE INDEX IF NOT EXISTS idx_push_subscriptions_user ON push_subscriptions(user_id);
         CREATE INDEX IF NOT EXISTS idx_blocked_users_lookup ON blocked_users(user_id, blocked_user_id);
+        CREATE INDEX IF NOT EXISTS idx_chat_bans_user ON chat_bans(user_id);
 
         -- Durable outbox for store-and-forward delivery (offline caching).
         --

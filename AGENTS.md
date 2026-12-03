@@ -26,7 +26,7 @@ This file provides guidance to agents working with this Telegram-style real-time
 
 ### Mobile (from `mobile/`)
 - `npm run dev` — Expo dev server
-- `npm test` — jest-expo suite (537 checks) — no simulator, no device
+- `npm test` — jest-expo suite (546 checks) — no simulator, no device
 - `npx tsc --noEmit` — typecheck (includes `__tests__/` and `test/`)
 
 ### Root
@@ -106,6 +106,7 @@ This file provides guidance to agents working with this Telegram-style real-time
 - **The mobile suite's dates must not expire**: `mobile/__tests__/scheduledService.test.ts` once named `2026-12-01T09:00:00` and began failing on that very day (the service refuses a time in the past). A timestamp in a test is relative or far in the future — never the day the test was written
 - **Browser group member management**: `client/src/components/GroupMembersModal.tsx` — the browser can now list, add, promote, demote and remove group/channel members and leave a group. The rules are the backend's (`backend/src/services/chatAdmin.service.ts`); the client only refuses locally what the server would refuse anyway, and the server's refusal message is shown verbatim. The five routes (`POST /chats/:id/members`, `DELETE /chats/:id/members/:userId`, `PUT /chats/:id/members/:userId`, `POST /chats/:id/leave`) already existed — the browser was the only client that never called them
 - **The agent harness dismisses confirmation dialogs by default**: `tests/agents/base.ts` answers a `window.confirm` with `dismiss` unless the test calls `alice.acceptDialogs()`. An automated check must not confirm something it did not mean to; the member administration asks before it removes somebody or hands the ownership over, so that test switches the mode first
+- **Group/channel moderation**: a **ban** is a removal with a consequence — the row in the new `chat_bans` table is what keeps the person out when "add people" is tried again. Lifting a ban does **not** add the person back. The rules mirror the removal rules plus: nobody may ban themselves, the owner cannot be banned, an admin may not ban another admin (only the owner may), and a person already banned is not banned twice. The banned account is told with `chat:removed` (`reason: 'banned'`). The moderator's message removal reuses the existing `chat:delete_message` frame (both clients already used it) and the server-side delete sets `is_deleted = 1` only — the content stays in the row and the read paths filter `is_deleted = 0`. **The browser did not know the caller's role in a chat**, so the backend now sends `viewer_role` on every chat-list row (`cm.role` from the joined viewer's `chat_members` row) — that avoids one member-list round trip per chat
 
 ## TypeScript Notes
 
@@ -143,8 +144,10 @@ What is actually open:
   OTP sign-in, and any AI surface.
 - **Calls need a custom dev build.** `react-native-webrtc` cannot run in Expo Go, so the phone shows an
   honest "not available in Expo Go" state rather than a fake call screen.
-- **Groups/channels admin is partly done** (member management landed in the browser on 2026-12-02; moderation
-  is still missing). The backend's broadcast-only posting policy *is* enforced.
+- **Groups/channels admin is done** — member management landed in the browser on 2026-12-02 and the
+  moderation half landed on 2026-12-03: bans (a removal with a consequence, kept in the new
+  `chat_bans` table) and the moderator's message removal over the existing `chat:delete_message`
+  frame. The backend's broadcast-only posting policy *is* enforced.
 - **Media lives on local disk.** Uploads are authenticated and authorised, but there is no S3/CDN yet.
 - **E2EE group sender-key wraps are unsigned.** A malicious server can substitute a wrap under another
   member's `sender_id` — see the banner in `senderKey.service.ts`. This is the one open cryptographic
@@ -178,18 +181,18 @@ What is actually open:
 - **The decrypt path no longer runs with a fabricated device id**: `resolveDeviceId` used to fall back to `1`, and the chat-open effect did not depend on the resolved id, so the history could be opened with the default id and the envelope lookup missed ("[No envelope for this device]"). There is no fallback id any more — the id the server confirmed (`DeviceService.getResolvedDeviceId`) is authoritative, `E2EEService.decryptIncoming` corrects a stale id before it looks up the envelope, and the chat-open effect depends on the resolved id. Mirrored in `mobile/src`.
 - **The seal path reads the peer's device list fresh** (the cached 5 s snapshot could name a device that had just gone away while the device the recipient was using was missing from it) and seals for the connected devices **and** the most recently seen one. Mirrored in `mobile/src`.
 - **The ratchet and the decrypted body are now committed atomically.** A Signal message key is single-use, and libsignal spends it by persisting the advanced ratchet (`session-cipher.js` → `storage.storeSession(...)`) *before* the plaintext reaches the caller — so a reload between the ratchet write and the body write left a ratchet that had moved past a message whose body was never stored. That body was unrecoverable (`MessageCounterError: Message key not found …` on every later attempt). The store now buffers the session/prekey writes, the body is persisted first, and one IndexedDB transaction (`signal_sessions` + `pre_keys` + `messages`, or `sender_keys` + `messages` for groups) makes both durable together; a failed commit discards the buffer so the key stays unspent. Encrypt and decrypt are also serialised per peer device (`queueSessionOp`), because one session record holds both chains. Mirrored in `mobile/src`. The reload test (`multi-device-sync`) now passes **3× in a row (18/18, zero retries used)**.
-- Backend: **157/157** (`npm --prefix backend run test` → schema 6/6, security 11/11, comprehensive 30/30, 2FA 31/31; plus otp 24/24, forward 12/12, e2ee 8/8, phase1 30/30, sync 5/5). `npm --prefix backend run build` exit 0; `npx tsc --noEmit -p client` and `-p mobile` exit 0. *(That day's figure — the current count is 239/239 in the default chain, 263 with OTP; see "History paging and the roster/removal frames (2026-12-03)" below.)*
-- **Playwright agent E2E is green: 67/67 across all nine suites — 0 failed, 0 flaky** (`npx playwright test tests/agents --project=chromium --reporter=list --retries=1`, 16.7 min, `_allagents14.out`). The run was allowed one retry and **consumed none**. *(That day's figure; it is 69/69 now — see "Browser member management and dead-file cleanup (2026-12-02)" below.)*
+- Backend: **157/157** (`npm --prefix backend run test` → schema 6/6, security 11/11, comprehensive 30/30, 2FA 31/31; plus otp 24/24, forward 12/12, e2ee 8/8, phase1 30/30, sync 5/5). `npm --prefix backend run build` exit 0; `npx tsc --noEmit -p client` and `-p mobile` exit 0. *(That day's figure — the current count is 289/289 in the default chain, 313 with OTP; see "Group and channel moderation (2026-12-03)" below.)*
+- **Playwright agent E2E is green: 67/67 across all nine suites — 0 failed, 0 flaky** (`npx playwright test tests/agents --project=chromium --reporter=list --retries=1`, 16.7 min, `_allagents14.out`). The run was allowed one retry and **consumed none**. *(That day's figure; it is 73/73 now — see "Group and channel moderation (2026-12-03)" below.)*
 - The reload repro (`tests/agents/debug_reload.spec.ts`, run with `_reload.config.ts` because `playwright.config.ts` ignores `debug_*.spec.ts`) passes: Bob decrypts the post-reload message.
 - **Dev-server gotcha:** Vite's watcher does not always pick up a *newly created* source file (`client/src/services/device.ts` was added while the dev server was running). The served module was then stale and the app threw `DeviceService.getResolvedDeviceId is not a function` on every chat-list decrypt, which emptied the chat list and made every agent suite fail at the composer selector. Restart `npm run dev` after adding a new module; if a freshly-written method is "missing" in the browser, suspect a stale Vite module graph before hunting a product bug.
 
 ### Verification snapshot (2026-11-28)
 
-- **The mobile client now has runtime verification.** `npm --prefix mobile run test` runs a `jest-expo` suite (the preset Expo ships for SDK 57) with **102/102 checks green** — no emulator, no device, no Detox build. *(That day's figure; the current count is 537/537 across 55 suites — see "History paging and the roster/removal frames (2026-12-03)" below.)* The native modules are replaced by in-memory stand-ins that keep the real contracts (`expo-secure-store` → a Map, `expo-crypto` → Node's CSPRNG, AsyncStorage → an in-memory Map); the Signal protocol, the keystore semantics and the API client are the real code.
+- **The mobile client now has runtime verification.** `npm --prefix mobile run test` runs a `jest-expo` suite (the preset Expo ships for SDK 57) with **102/102 checks green** — no emulator, no device, no Detox build. *(That day's figure; the current count is 546/546 across 56 suites — see "Group and channel moderation (2026-12-03)" below.)* The native modules are replaced by in-memory stand-ins that keep the real contracts (`expo-secure-store` → a Map, `expo-crypto` → Node's CSPRNG, AsyncStorage → an in-memory Map); the Signal protocol, the keystore semantics and the API client are the real code.
 - What the suite pins down: the Signal store keeps **one identity per installation** and **one trust pin per device link** (a changed key on one device is refused while the account's other device keeps its own pin); `deferDurableWrites` holds the ratchet and the spent one-time pre-key back until the body has been taken, and `discardDeferredWrites` leaves the key unspent; the base pre-key can never be removed as a one-time key; pre-key ids never repeat; the device registry uses the **server-assigned** id, drops a stale id on `409 DEVICE_CONFLICT` without losing the installation's key material, and comes back as a **new installation** on `403 DEVICE_REVOKED`.
 - The suite also runs a **real Signal round trip** (Alice → Bob, encrypt → decrypt) through `libsignal-protocol-typescript` against the mobile store, plus the torn-write case: a body that cannot be persisted leaves the message key unspent, so the same ciphertext can still be opened afterwards.
 - A mutation check confirmed the suite is not vacuous: making `discardDeferredWrites()` commit the held-back writes (the original defect) fails **3** of the checks.
-- The suite passes **3× in a row (102/102, zero retries)**. `npx tsc --noEmit -p mobile` exits 0 and covers `mobile/__tests__/` and `mobile/test/`. It was **40/40** when this section was written and grew to **72/72** with the on-device work below (session renewal, session persistence, session resume, the rotated refresh token, the durable body cache, the `TextDecoder` polyfill) and to **102/102** with the code review below (the session epoch, the WebSocket backoff, the endpoint resolution and the offline-cache races). *(It is 537/537 today — see the app-gap wave section below.)*
+- The suite passes **3× in a row (102/102, zero retries)**. `npx tsc --noEmit -p mobile` exits 0 and covers `mobile/__tests__/` and `mobile/test/`. It was **40/40** when this section was written and grew to **72/72** with the on-device work below (session renewal, session persistence, session resume, the rotated refresh token, the durable body cache, the `TextDecoder` polyfill) and to **102/102** with the code review below (the session epoch, the WebSocket backoff, the endpoint resolution and the offline-cache races). *(It is 546/546 today — see the app-gap wave section below.)*
 
 ### Mobile safety-number verification (2026-11-28)
 
@@ -226,7 +229,7 @@ What is actually open:
 - The **message history was reversed** as well: `AppContext.loadMessages` called `res.messages.reverse()`, but the server already returns oldest → newest.
 - **Mobile vs browser:** the mobile gates the send path on `chat.is_e2ee` (the server's flag), the browser on `E2EEService.isSealable()`. In the seeded demo only `chat_alice_bob_101` is not an E2EE chat, so the two clients differ there. **The browser was left alone** — its 67/67 agent suite depends on it. *(Superseded on 2026-11-29: the phone now uses the browser's rule — see "App-gap plan" below.)*
 - **Placeholders are not all failures:** `[Encrypted message — local history unavailable]` means the message was sealed to *another installation* of the account (this device has no envelope for it); `[Encrypted message — key unavailable]` is a group message whose sender chain is not published to this device yet.
-- The mobile suite is now **102/102** (was 40 before this task) and `npx tsc --noEmit -p mobile` exits 0. *(That day's figure; it is 537/537 today.)*
+- The mobile suite is now **102/102** (was 40 before this task) and `npx tsc --noEmit -p mobile` exits 0. *(That day's figure; it is 546/546 today.)*
 - **Still open:** the run used **Expo Go**, not a release build; media upload, WebRTC calls, the group sender-key exchange and the safety-number sheet were not driven on the device.
 
 ### App-gap wave verification (2026-11-29)
@@ -240,14 +243,14 @@ weakened: no assertion was relaxed and no browser behaviour changed.
   24 more checks and is **not** in the default chain (224 across 11 suites with it). The default
   script used to run only 78 of the checks — it now runs every suite.
 - **Mobile: 525/525 across 52 suites** (`npm --prefix mobile run test`). The count grew from
-  102/102 across 32 suites; it must never shrink back. *(That day's figure; it is 537/537 across
-  55 suites now — see "History paging and the roster/removal frames (2026-12-03)" below.)*
+  102/102 across 32 suites; it must never shrink back. *(That day's figure; it is 546/546 across
+  56 suites now — see "Group and channel moderation (2026-12-03)" below.)*
 - **Browser: `npx tsc --noEmit -p client` exits 0 and the vitest suite is 8/8** across 3 files.
   It was red at the baseline of the wave (Node ≥22's experimental `localStorage` shadows jsdom's);
-  the harness fix is `552080f`. *(That day's figure; it is 31/31 across 7 files now.)*
+  the harness fix is `552080f`. *(That day's figure; it is 38/38 across 8 files now.)*
 - **Playwright agent E2E: 67/67 across the nine suites — 0 failed, 0 flaky** (15.0 min,
   `--retries=1`, no retry consumed). The gate was re-run for this wave. *(That day's figure; it is
-  69/69 now — see "Browser member management and dead-file cleanup (2026-12-02)" below.)* Its *first* run that day
+  73/73 now — see "Group and channel moderation (2026-12-03)" below.)* Its *first* run that day
   failed exactly one test — the stress test *"long-running conversation persistence"* — because the
   **long-lived development database** had accumulated 381 chats for one user (the suite's own
   group-creation stress test creates them on every run) and the browser client loads the whole chat
@@ -393,7 +396,8 @@ already had, and the tree got the dead files out of it. Both are written up in
   who was removed. Fixing it needs a protocol change both clients understand, so it is recorded
   in `docs/CAPABILITY_MATRIX.md` § "The honest gaps" rather than half-fixed. The phone still has
   **no `chat:updated` handler**, so a roster changed by somebody else does not update the
-  phone's chat list until the next fetch.
+  phone's chat list until the next fetch. *(Both closed on 2026-12-03 by the `chat:removed` and
+  `chat:updated` frames — see "History paging and the roster/removal frames (2026-12-03)" below.)*
 
 ### History paging and the roster/removal frames (2026-12-03)
 
@@ -441,6 +445,53 @@ a removed member kept a conversation they could no longer open. Both are written
   `client/tests/historyPaging.test.tsx` (4 checks) + `client/tests/chatFrames.test.ts` (7 checks
   through the production hook), `mobile/__tests__/historyPaging.test.tsx` (3 checks) and
   `mobile/__tests__/rosterFrames.test.tsx` (6 checks).
+
+### Group and channel moderation (2026-12-03)
+
+The backend could ban a member and let an owner or an admin remove somebody else's message;
+**neither client offered either**. The "ban" was also not a ban: it was a removal anybody could
+undo with "add people" five seconds later. Written up in `QA_REPORT.md` §
+"Group and channel moderation — 2026-12-03".
+
+- **A ban is a removal with a consequence, and the consequence is a row.** The new `chat_bans`
+  table (mirrored in `backend/src/db/schema.sql` — the schema-consistency suite keeps the two in
+  lockstep) is what keeps the person out. `addMembers` refuses a banned user with
+  `USER_IS_BANNED`, and lifting a ban does **not** add the person back: returning is the
+  separate "add people" action, which works again once the ban is lifted.
+- **The rules mirror the removal rules, plus four more.** Nobody may ban themselves; the owner
+  cannot be banned; an admin may not ban another admin (only the owner may); a person who is
+  already banned is not banned twice. The rules live in
+  `backend/src/services/chatAdmin.service.ts` — the clients refuse locally only what the server
+  would refuse anyway, and the server's refusal is shown verbatim.
+- **The routes are `GET /chats/:id/bans`, `POST /chats/:id/bans` and
+  `DELETE /chats/:id/bans/:userId`.** The ban list is readable by an owner or an admin only.
+- **A banned account is told.** `chat:removed` is sent with the reason `banned`, so the person
+  loses the conversation on their devices instead of keeping a stale entry.
+- **The moderator's message removal reuses the existing `chat:delete_message` frame** — both
+  clients already sent it for their own messages. The server now admits the chat's `OWNER` or
+  `ADMIN` for somebody else's; a plain member is still refused with a `FORBIDDEN` error frame.
+  The server-side delete sets `is_deleted = 1` and keeps the row; every read path filters
+  `is_deleted = 0`.
+- **A refusal is never silent.** The browser hides the message locally and then waits for the
+  server: an `error` frame with the same `correlation_id` puts the message back and shows the
+  reason. The phone's list is server-driven, so a refusal leaves the message visible — the app
+  context now carries `state.wsError` and the chat screen shows a banner (`ws-error-banner`).
+- **The caller's role travels with the chat row.** The server sends `viewer_role` on every
+  chat-list row (`cm.role` from the joined viewer's `chat_members` row), so both clients can
+  decide what to offer without a member-list round trip per chat.
+- **A refused "add people" keeps the picker** — the selection and the search result stay, so the
+  user can correct the mistake; leaving the picker drops the selection.
+- **The chat-list preview follows a removal.** When the deleted message *was* the chat's last
+  message, both clients refetch the chat list instead of keeping the stale preview.
+- **Gates:** backend **289/289** across the thirteen suites of the default chain (313 with OTP)
+  and `npm --prefix backend run build` exit 0; client vitest **38/38 across 8 files** and
+  `npx tsc --noEmit -p client` exit 0; mobile **546/546 across 56 suites** and
+  `npx tsc --noEmit -p mobile` exit 0; the route-contract guard **12/12**; the Playwright agent
+  gate **73/73 — 0 failed, 0 flaky** against a fresh database (`--retries=1`, no retry
+  consumed).
+- **New suites:** `backend/src/test/chat_moderation.test.ts` (50 checks),
+  `client/tests/moderation.test.tsx` (7 checks), `mobile/__tests__/moderation.test.tsx`
+  (9 checks) and `tests/agents/moderation.test.ts` (4 checks).
 
 ### Verification snapshot (2026-11-02)
 

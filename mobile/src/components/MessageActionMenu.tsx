@@ -48,6 +48,16 @@ export interface MessageActionMenuProps {
    * recipient still needs. The phone refuses that, and says why.
    */
   allowEdit?: boolean;
+  /**
+   * May the account remove somebody else's message?
+   *
+   * The owner or an admin of a group or a channel may remove a message that
+   * breaks the rules. That is the **moderation** right — different from the
+   * right to delete one's own message — so it is a different argument. The
+   * server checks the role again on every frame, so this only decides
+   * whether the action is offered.
+   */
+  canModerate?: boolean;
   /** Open the menu straight in the edit mode. */
   editing?: boolean;
 }
@@ -61,8 +71,10 @@ export interface MessageActionMenuProps {
  *  - **React** — anybody who is a member of the chat may react. The same
  *    emoji twice removes the reaction again.
  *  - **Edit** — only the sender may edit their own message.
- *  - **Delete** — only the sender may delete their own message. Membership
- *    is not ownership, and the server refuses it as well.
+ *  - **Delete** — the sender may delete their own message, and an owner or
+ *    an admin of a group or a channel may remove somebody else's. Membership
+ *    is not ownership, and it is not moderation either; the server refuses
+ *    it as well.
  *  - **Pin** — any member may pin a message; one chat has at most one
  *    pinned message.
  *
@@ -87,6 +99,7 @@ export default function MessageActionMenu({
   onForward,
   onThread,
   allowEdit = true,
+  canModerate = false,
   editing = false,
 }: MessageActionMenuProps) {
   const [editingMode, setEditingMode] = useState(false);
@@ -122,8 +135,9 @@ export default function MessageActionMenu({
   if (!visible) return null;
 
   const mayEdit = allowEdit && canEditMessage(message, currentUserId);
-  const mayDelete = canDeleteMessage(message, currentUserId);
+  const mayDelete = canDeleteMessage(message, currentUserId, canModerate);
   const mayPin = canPinMessage(message, currentUserId);
+  const isModerating = mayDelete && message?.sender_id !== currentUserId;
   const isEditing = (editing || editingMode) && !editDismissed;
   const nextPinned = !message?.is_pinned;
 
@@ -281,13 +295,19 @@ export default function MessageActionMenu({
                   <TouchableOpacity
                     onPress={() => setConfirmingDelete(true)}
                     style={styles.action}
-                    testID="message-action-delete">
-                    <Text style={styles.dangerText}>Delete</Text>
+                    testID={
+                      isModerating ? 'message-action-moderate-delete' : 'message-action-delete'
+                    }>
+                    <Text style={styles.dangerText}>
+                      {isModerating ? 'Remove for everyone' : 'Delete'}
+                    </Text>
                   </TouchableOpacity>
                   {confirmingDelete ? (
                     <View style={styles.confirmBox}>
                       <Text style={styles.confirmText}>
-                        Delete this message for everyone in the chat?
+                        {isModerating
+                          ? 'Remove this message for everyone in the chat? You are a moderator here.'
+                          : 'Delete this message for everyone in the chat?'}
                       </Text>
                       <View style={styles.row}>
                         <TouchableOpacity
@@ -300,7 +320,9 @@ export default function MessageActionMenu({
                           onPress={handleConfirmDelete}
                           style={styles.dangerButton}
                           testID="message-delete-confirm">
-                          <Text style={styles.dangerText}>Delete</Text>
+                          <Text style={styles.dangerText}>
+                            {isModerating ? 'Remove' : 'Delete'}
+                          </Text>
                         </TouchableOpacity>
                       </View>
                     </View>

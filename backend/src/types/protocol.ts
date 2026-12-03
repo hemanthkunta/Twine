@@ -79,6 +79,24 @@ export interface ChatMember {
     user?: UserSummary;
 }
 
+/**
+ * A ban: a member an owner or an admin removed from a group or a channel
+ * *and* kept out.
+ *
+ * The row is the difference between a removal and a ban — a removed member
+ * can be added straight back, a banned one cannot be re-added until the ban
+ * is lifted.
+ */
+export interface ChatBan {
+    id: string;
+    chat_id: string;
+    user_id: string;
+    banned_by: string | null;
+    reason: string | null;
+    created_at: string;
+    user?: UserSummary;
+}
+
 export interface PollOption {
     id: string;
     text: string;
@@ -119,6 +137,15 @@ export interface Chat {
     pinned_message?: Message;
     members?: ChatMember[];
     safety_number?: string; // For E2EE verification in direct chats
+    /**
+     * The viewer's own role in this chat (`OWNER`, `ADMIN`, `MEMBER`).
+     *
+     * The client needs it to decide whether to offer the moderation actions
+     * (ban somebody, remove somebody else's message). Without it the browser
+     * had to fetch the whole member list to find out whether *it* was an
+     * administrator — one round trip per chat, on every chat list.
+     */
+    viewer_role?: UserRole;
 }
 
 export interface Message {
