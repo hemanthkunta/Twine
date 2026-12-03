@@ -30,11 +30,10 @@ export const CHAT_SETTINGS_ERROR_CODES = {
 /**
  * The chat as the settings sheet needs it.
  *
- * The shared `Chat` type does not declare the disappearing-message timer yet,
- * so it is added *here* rather than in the shared type file: the sheet reads
- * the timer off the chat row the server sent
- * (`chats.disappearing_ttl_seconds`), and the settings service may be given
- * a plain `Chat` that simply does not carry it.
+ * The shared `Chat` type now declares the disappearing-message timer (the
+ * server sends it on every chat row and the browser's type declares it), so
+ * this is only an alias that names the sheet's intent. It is kept because
+ * the sheet's signature says what it wants from a chat.
  */
 export interface ChatWithSettings extends Chat {
   /** The chat's disappearing-message timer, in seconds. `0` means "off". */

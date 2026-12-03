@@ -111,6 +111,7 @@ type Action =
   | { type: 'SET_E2EE_ERROR'; error: string | null }
   | { type: 'SET_AUTH_ERROR'; error: string | null }
   | { type: 'SET_BLOCKED_USER_IDS'; userIds: string[] }
+  | { type: 'REMOVE_CHAT'; chatId: string }
   | { type: 'SET_HISTORY_PAGE'; chatId: string; cursor: string | null; hasMore: boolean }
   | { type: 'SET_LOADING_OLDER'; chatId: string; loading: boolean }
   | { type: 'PREPEND_MESSAGES'; chatId: string; messages: Message[] };
@@ -133,6 +134,28 @@ function reducer(state: AppState, action: Action): AppState {
     }
     case 'SET_ACTIVE_CHAT':
       return { ...state, activeChatId: action.chatId };
+    case 'REMOVE_CHAT': {
+      // The account is no longer in this chat: the conversation, its
+      // messages and its paging state all go with it.
+      const messages = { ...state.messages };
+      delete messages[action.chatId];
+      const historyCursor = { ...state.historyCursor };
+      delete historyCursor[action.chatId];
+      const hasOlderMessages = { ...state.hasOlderMessages };
+      delete hasOlderMessages[action.chatId];
+      const loadingOlderMessages = { ...state.loadingOlderMessages };
+      delete loadingOlderMessages[action.chatId];
+      return {
+        ...state,
+        chats: state.chats.filter((c) => c.id !== action.chatId),
+        activeChatId:
+          state.activeChatId === action.chatId ? null : state.activeChatId,
+        messages,
+        historyCursor,
+        hasOlderMessages,
+        loadingOlderMessages,
+      };
+    }
     case 'SET_MESSAGES':
       return { ...state, messages: { ...state.messages, [action.chatId]: action.messages } };
     case 'SET_HISTORY_PAGE':
@@ -610,6 +633,54 @@ export function AppProvider({ children }: { children: ReactNode }) {
             payload.pinned_message,
           ),
         });
+      });
+
+      /**
+       * The member list of a group changed — somebody else added, re-roled or
+       * removed a member.
+       *
+       * The backend sends the whole roster with the frame
+       * (`broadcastMembersUpdated`), so the chat list's member count can be
+       * kept in step without refetching every chat. Before this handler the
+       * phone ignored the frame entirely, so a roster changed by somebody
+       * else did not show up until the next fetch.
+       */
+      ws.on('chat:updated', (frame: WsFrame) => {
+        const payload = frame.payload as {
+          chat_id: string;
+          disappearing_ttl_seconds?: number;
+          members?: Array<{ user_id: string }>;
+        };
+        if (!payload?.chat_id) return;
+        const members = Array.isArray(payload.members) ? payload.members : null;
+        const hasTtl = typeof payload.disappearing_ttl_seconds === 'number';
+        if (!members && !hasTtl) return;
+        dispatch({
+          type: 'UPDATE_CHAT',
+          chat: {
+            id: payload.chat_id,
+            ...(members ? { member_count: members.length } : {}),
+            ...(hasTtl
+              ? { disappearing_ttl_seconds: payload.disappearing_ttl_seconds }
+              : {}),
+          },
+        });
+      });
+
+      /**
+       * The account is no longer in this chat.
+       *
+       * A removed member used to keep a conversation in the chat list that
+       * they could no longer open; the backend now tells the account
+       * directly, on every device it has open.
+       */
+      ws.on('chat:removed', (frame: WsFrame) => {
+        const payload = frame.payload as {
+          chat_id: string;
+          reason?: 'removed' | 'left';
+        };
+        if (!payload?.chat_id) return;
+        dispatch({ type: 'REMOVE_CHAT', chatId: payload.chat_id });
       });
 
       ws.on('presence:update', (frame: WsFrame) => {        const { user_id, status } = frame.payload as {

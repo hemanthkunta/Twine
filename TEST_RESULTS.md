@@ -1,13 +1,13 @@
 # Test Results & Progress Tracking
 
-**Last Updated:** 2026-12-02
+**Last Updated:** 2026-12-03
 **Project:** Twine/Aether Messaging Platform
 
 ---
 
 ## 📊 Test Suite Results Summary
 
-**Backend — `npm --prefix backend run test` (the default chain, 10 suites): 200 checks, all green**
+**Backend — `npm --prefix backend run test` (the default chain, 12 suites): 239 checks, all green**
 
 | Test Suite | Status | Passed | Failed | Last Run |
 |------------|--------|--------|--------|----------|
@@ -20,24 +20,26 @@
 | `npm run test:analytics` | ✅ PASS | 17 | 0 | 2026-11-29 |
 | `npm run test:poll` | ✅ PASS | 13 | 0 | 2026-11-29 |
 | `npm run test:chat-admin` | ✅ PASS | 40 | 0 | 2026-11-29 |
+| `npm run test:chat-removed` | ✅ PASS | 20 | 0 | 2026-12-03 |
+| `npm run test:paging` | ✅ PASS | 19 | 0 | 2026-12-03 |
 | `npm run test:route-contract` | ✅ PASS | 12 | 0 | 2026-11-29 |
-| **Default chain total** | ✅ PASS | **200** | **0** | 2026-12-01 |
+| **Default chain total** | ✅ PASS | **239** | **0** | 2026-12-03 |
 | `npm run test:otp` — *not in the default chain* | ✅ PASS | 24 | 0 | 2026-11-29 |
 | `npm run test:e2ee` — *not in the default chain* | ✅ PASS | 8 | 0 | 2026-11-26 |
 | `npm run test:phase1` — *not in the default chain, needs a live backend* | ✅ PASS | 30 | 0 | 2026-11-26 |
 | `npm run test:sync` — *not in the default chain, needs Redis* | ✅ PASS | 5 | 0 | 2026-11-26 |
-| `npm --prefix mobile run test` (jest-expo, 53 suites) | ✅ PASS | 528 | 0 | 2026-12-01 |
-| `npm --prefix client run test:ci` (vitest, 5 files) | ✅ PASS | 26 | 0 | 2026-12-02 |
-| `npx playwright test tests/agents --project=chromium` (nine suites) | ✅ PASS | 69 | 0 | 2026-12-02 |
+| `npm --prefix mobile run test` (jest-expo, 55 suites) | ✅ PASS | 537 | 0 | 2026-12-03 |
+| `npm --prefix client run test:ci` (vitest, 7 files) | ✅ PASS | 31 | 0 | 2026-12-03 |
+| `npx playwright test tests/agents --project=chromium` (nine suites) | ✅ PASS | 69 | 0 | 2026-12-03 |
 | `npm run verify:deploy` (deployment configuration, no Docker) | ✅ PASS | 36 | 0 | 2026-12-01 |
 | Mobile on-device run (real phone, Expo Go SDK 57) | ✅ PASS | 1 flow | 0 | 2026-11-28 |
 
-**Total backend automated checks (default chain):** **200 passing** across ten suites.
-**With the OTP suite:** **224 passing** across eleven suites — `npm run test:otp` is a
+**Total backend automated checks (default chain):** **239 passing** across twelve suites.
+**With the OTP suite:** **263 passing** across thirteen suites — `npm run test:otp` is a
 separate command and is deliberately not part of the default chain, so the two
 figures are never conflated.
 
-**Mobile client checks:** 528/528 across 53 suites (see
+**Mobile client checks:** 537/537 across 55 suites (see
 [Mobile client runtime verification](#-mobile-client-runtime-verification-jest-expo-528-checks-across-53-suites)
 below). The mobile client was typecheck-only until this suite was added — the
 parity fixes it mirrors were never executed, only compiled. The app was also
@@ -49,13 +51,17 @@ forwarding, chat settings, link previews, voice notes, message actions, group
 and channel administration) are covered by the suite but were **not** driven on
 the phone in that wave.
 
-**Browser vitest:** 26/26 across 5 files (`npm --prefix client run test:ci`). The
+**Browser vitest:** 31/31 across 7 files (`npm --prefix client run test:ci`). The
 harness itself was red before the app-gap wave — Node ≥22 ships an experimental
 `localStorage` global that shadows jsdom's, so the module import threw. Fixed in
 `552080f` (plan item P0.3); no product code was touched. The fifth file is
 `client/tests/groupMembers.test.tsx` — the browser's group member management
 (10 checks: the roster, the roles, who may act on whom, and every route the
-modal calls). It was added on 2026-12-02 with the feature it covers.
+modal calls). It was added on 2026-12-02 with the feature it covers. Two more
+files joined on 2026-12-03 with the history paging and the roster/removal
+frames: `client/tests/historyPaging.test.tsx` (4 checks) and
+`client/tests/chatFrames.test.ts` (7 checks, driven through the production
+hook).
 
 **Playwright agent E2E:** 69/69 green across all nine suites (see
 [Browser Agent E2E](#browser-agent-e2e-playwright-69-tests) below). The earlier
@@ -81,7 +87,9 @@ The gate grew on **2026-12-02**, when the browser's group member management
 landed: two checks were added to `tests/agents/group-messaging.test.ts` — the
 owner promotes, removes and adds a member against the live server, and a roster
 change reaches another member's header without a reload. 67 + 2 = **69**, and
-the whole gate is green again on a fresh database.
+the whole gate is green again on a fresh database. The gate was **re-run on
+2026-12-03** after the history paging and the roster/removal frames landed in
+`client/` — still **69/69 — 0 failed, 0 flaky**.
 
 The **last** flake of 2026-12-01 was a different defect: *"connection resilience —
 rapid reconnect simulation"* failed once in three runs with an opaque
@@ -102,20 +110,20 @@ consumed. See `QA_REPORT.md` §
 ## ▶️ How to run everything
 
 ```bash
-# Backend: the default chain — 200 checks across ten suites
+# Backend: the default chain — 239 checks across twelve suites
 npm --prefix backend run test
 
-# Backend: the OTP suite on top of the chain — 24 more checks (224 across eleven suites)
+# Backend: the OTP suite on top of the chain — 24 more checks (263 across thirteen suites)
 npm --prefix backend run test:otp
 
 # Backend build
 npm --prefix backend run build
 
-# Mobile: 528 checks across 53 suites — no device, no emulator
+# Mobile: 537 checks across 55 suites — no device, no emulator
 npm --prefix mobile run test
 npx tsc --noEmit -p mobile
 
-# Browser: vitest (26 checks across 5 files) plus both typechecks
+# Browser: vitest (31 checks across 7 files) plus both typechecks
 # (test:ci = typecheck && typecheck:tests && test:realtime)
 npm --prefix client run test:ci
 npx tsc --noEmit -p client
@@ -164,8 +172,8 @@ reports the pre-existing demo accounts by name.
 
 Two numbers in this file are floors, not observations:
 
-- **The mobile suite must never shrink below 528 checks.** It was 102 checks across
-  16 test files before the 2026-11-29 app-gap wave and is 528 checks across 53
+- **The mobile suite must never shrink below 537 checks.** It was 102 checks across
+  16 test files before the 2026-11-29 app-gap wave and is 537 checks across 55
   test files now. (The root `AGENTS.md` says "102/102 across 32 suites" for the
   earlier figure — the file count does not support it: at the last commit before
   the wave (`f046868`) `mobile/__tests__/` held 16 test files and 102 checks; the
@@ -174,11 +182,12 @@ Two numbers in this file are floors, not observations:
   and in `QA_REPORT.md` — a suite that loses checks quietly is a regression that
   reads like a green run.
 - **The backend default chain must never drop a suite.**
-  `npm --prefix backend run test` runs all ten suites (200 checks). Before the
+  `npm --prefix backend run test` runs all twelve suites (239 checks). Before the
   wave it ran four of them (78 checks), so a suite could be green and still never
   execute. The chain is now:
   `test:schema && test:security && test:comprehensive && test:2fa && test:core &&
-  test:forward && test:analytics && test:poll && test:chat-admin && test:route-contract`
+  test:forward && test:analytics && test:poll && test:chat-admin && test:chat-removed &&
+  test:paging && test:route-contract`
   (`backend/package.json`). The OTP suite (24 checks) stays a separate command on
   purpose; it is reported separately everywhere so the two totals are never
   added up by accident.
@@ -273,15 +282,15 @@ VAPID_SUBJECT=mailto:admin@example.com
 
 ---
 
-## 📱 Mobile client runtime verification (jest-expo, 528 checks across 53 suites)
+## 📱 Mobile client runtime verification (jest-expo, 537 checks across 55 suites)
 
-**Last run: 2026-12-01 — 528 passed / 0 failed** (`npm --prefix mobile run test`).
+**Last run: 2026-12-03 — 537 passed / 0 failed** (`npm --prefix mobile run test`).
 
 > **Run the mobile suite on its own.** Three component-render suites
 > (`searchScreen`, `deviceManagementSheet`, `scheduledMessagesSheet`) hit Jest's
 > 5-second timeout when the suite runs concurrently with the client vitest suite
 > or any other CPU-heavy work, and the suite then reports **3 failures that are
-> not product defects**. Run alone it is **528/528**. Re-run a failing test in
+> not product defects**. Run alone it is **537/537**. Re-run a failing test in
 > isolation before you touch product code — the same rule that applies to the
 > Playwright flake.
 
@@ -294,7 +303,10 @@ files with 419 checks, plus four more checks in `offlineStorage.test.ts`
 plain-message-before-pre-key-message race, through the real Signal stack), and a
 **date-dependent test** in `scheduledService.test.ts` that had begun failing on
 the very day it was written (it named `2026-12-01T09:00:00`, and the service
-refuses a time in the past — the timestamp is relative now). The count must never
+refuses a time in the past — the timestamp is relative now). The 2026-12-03 work
+grew it to **537 checks across 55 files**: `historyPaging.test.tsx` (3 checks —
+the cursor contract and the "load older" affordance) and `rosterFrames.test.tsx`
+(6 checks — the roster and removal frames). The count must never
 shrink again — see the [count-monotonicity rule](#-count-monotonicity-rule).
 
 The mobile client was typecheck-only until this suite: the parity fixes it
@@ -325,11 +337,12 @@ The API client is exercised against a fake backend (`mobile/test/helpers/fakeSer
 that intercepts `fetch`, so request building, the `ApiError` mapping (status +
 code) and response parsing are all real code paths.
 
-**Suite inventory — 53 files, 528 checks.** The first 16 suites are the ones
+**Suite inventory — 55 files, 537 checks.** The first 16 suites are the ones
 added with the runtime-verification work on 2026-11-28 (102 checks then, 106
 today — `offlineStorage.test.ts` gained four checks for the disappearing-timer
-rule); 36 arrived with the 2026-11-29 app-gap wave (419 checks) and one with the
-2026-12-01 open-race work (3 checks). No file is skipped or focused — there is
+rule); 36 arrived with the 2026-11-29 app-gap wave (419 checks), one with the
+2026-12-01 open-race work (3 checks) and two with the 2026-12-03 paging and
+roster-frame work (9 checks). No file is skipped or focused — there is
 not one `.only` or `.skip` in `mobile/__tests__/`.
 
 | Suite | File | Checks | Covers |
@@ -395,7 +408,10 @@ not one `.only` or `.skip` in `mobile/__tests__/`.
 | **Subtotal — 2026-11-29 suites** | **36 files** | **419** | |
 | **The suite added on 2026-12-01 (the open race):** | | | |
 | Early plain message | `mobile/__tests__/earlyPlainMessage.test.ts` | 3 | The **real Signal stack** through the exact failing order: a plain message (type 1) that arrives **before** the pre-key message (type 3) fails once and **opens on the retry** — the same ciphertext, not a mock; a message whose key was already spent is **never** retried; and both sides can start a session at the same moment and still read each other |
-| **Total** | **53 files** | **528** | |
+| **The suites added on 2026-12-03 (paging and the roster frames):** | | | |
+| History paging | `mobile/__tests__/historyPaging.test.tsx` | 3 | The cursor the server handed out is passed back **verbatim** (the phone must not build one — it encodes `created_at` *and* the `rowid` tie-break); the "load older" affordance is offered and asks for the older page when it is tapped; it is not offered when there is nothing older |
+| Roster frames | `mobile/__tests__/rosterFrames.test.tsx` | 6 | The phone registers a handler for the roster frame; the member count follows the roster and the other conversations are untouched; the disappearing timer follows it too; an empty frame changes nothing; the conversation is dropped when the account is removed from it and when it leaves |
+| **Total** | **55 files** | **537** | |
 
 **The suite is not vacuous.** A mutation check made `discardDeferredWrites()`
 commit the held-back writes — the original defect, where the ratchet advanced
@@ -523,12 +539,14 @@ so one session per user runs at a time and the assertions stay deterministic.
 Each browser context is a separate *installation* and therefore a separate
 Signal device — see defect 26 below.
 
-**Last full run: 2026-12-02 — 69 passed / 0 failed / 0 flaky.** The 2026-12-02 run
-took **10.8 min** (`npx playwright test tests/agents --project=chromium
+**Last full run: 2026-12-03 — 69 passed / 0 failed / 0 flaky.** The 2026-12-03 run
+took **12.3 min** (`npx playwright test tests/agents --project=chromium
 --reporter=list --retries=1`) against a **fresh** database, with `--retries=1` and
-**no retry consumed**. The 2026-12-01, 2026-11-29 (app-gap wave) and 2026-11-26
-runs were also green; the last three of them were 67/67, the 2026-12-01 run took
-12.8 min and the 2026-11-29 run took 15.0 min.
+**no retry consumed**. The 2026-12-02, 2026-12-01, 2026-11-29 (app-gap wave) and
+2026-11-26 runs were also green; the last three of them were 67/67, the
+2026-12-02 run took 10.8 min, the 2026-12-01 run took 12.8 min and the
+2026-11-29 run took 15.0 min. The 2026-12-03 run re-verified the gate after the
+history paging and the roster/removal frames landed in `client/`.
 
 The two extra checks (67 → 69) came with the **browser group member management**
 on 2026-12-02 and live in `tests/agents/group-messaging.test.ts`: the owner
@@ -702,6 +720,36 @@ same order as the unpaged list.
 
 ---
 
+## 🗂️ History paging and the roster/removal frames — 2026-12-03
+
+Two gaps that the docs had recorded as "honest gaps" turned out to be closable
+without any external dependency. Both are closed.
+
+| Suite | Checks | Covers |
+|-------|--------|--------|
+| `backend/src/test/message_paging.test.ts` | 19 | The page shape (`{ messages, has_more, next_cursor }`); a walk over a chat whose messages share one second — **every message reached exactly once, none repeated, none skipped** (the cursor carries `created_at` *and* the `rowid` tie-break); a cursor that cannot be read is refused with a **400** rather than a silent fallback to the newest page; the legacy `before` parameter still works; a non-member is still refused |
+| `backend/src/test/chat_removed_frame.test.ts` | 20 | Removing a member sends `chat:removed` to **that** member with the reason; the roster frame does **not** reach them (that is why the new frame exists); the remaining members still get their roster frame; leaving sends the same frame with the reason `left`; a refused removal sends nothing; the removed member is locked out of the history and the member list |
+| `client/tests/historyPaging.test.tsx` | 4 | The cursor travels encoded and **untouched** (the browser must not build one); the affordance is there only when there is something older; two taps in the same tick fetch **one** page, not two |
+| `client/tests/chatFrames.test.ts` | 7 | The roster frame updates the member count and the disappearing timer and leaves the other conversations alone; an empty roster frame changes nothing; the removal frame drops the conversation and clears the open one |
+| `mobile/__tests__/historyPaging.test.tsx` | 3 | The same cursor contract on the phone |
+| `mobile/__tests__/rosterFrames.test.tsx` | 6 | The phone registers a handler for the roster frame; the member count follows the roster; the timer follows it too; an empty frame changes nothing; the conversation is dropped on `removed` and on `left` |
+
+**Gates:** backend **239/239** across the twelve suites of the default chain (263
+with OTP) · mobile **537/537** across 55 suites · client vitest **31/31** across
+7 files · the route-contract guard **12/12** · the Playwright agent gate
+**69/69 — 0 failed, 0 flaky** against a fresh database (12.3 min, `--retries=1`,
+no retry consumed) · all three typechecks and the backend build exit 0.
+
+**The browser gate was re-run because `client/` changed.** The paging work adds a
+fetch to the browser's message path and the removal frame changes what the
+realtime layer does with a conversation it no longer has access to — both are
+in the paths the agent suite exercises.
+
+Full detail: `QA_REPORT.md` §
+[History paging and the roster/removal frames — 2026-12-03](#history-paging-and-the-rosterremoval-frames--2026-12-03).
+
+---
+
 ## 📝 Steps Completed (Chronological)
 
 ### 1. Free SMS Setup (2026-11-16)
@@ -745,13 +793,13 @@ same order as the unpaged list.
 - [x] Fixed JWT_SECRET mismatch between test + backend processes
 - [x] Added `JWT_SECRET=dev-jwt-secret-32-chars-minimum-length-fixed` to .env files
 - [x] Sync test now passes: **5/5 cross-platform tests**
-- [x] All backend tests passing: **157 total checks** (126 core + 31 2FA) — *the figure for that date; the default chain is now **200 checks across ten suites***
+- [x] All backend tests passing: **157 total checks** (126 core + 31 2FA) — *the figure for that date; the default chain is now **239 checks across twelve suites***
 
 ### 8. 2FA Verification (2026-11-18)
 - [x] Ran `npm --prefix backend run test:2fa` → **31/31 checks**
 - [x] Confirmed enrollment, challenge, lockout, backup-code, and disable flows
 - [x] Reconciled TODO / README / TEST_RESULTS / QA_REPORT totals (157 — *reconciled again on 2026-11-29 to the 200-check default chain*)
-- [x] Fixed a test-harness hang: `security`, `comprehensive`, and `sync` only called `process.exit()` on *failure*, so an all-green run never returned. All three now exit explicitly (`npm test` completes with exit 0: 6+11+30+31 — *the chain of that date; the default chain now runs ten suites, 200 checks*).
+- [x] Fixed a test-harness hang: `security`, `comprehensive`, and `sync` only called `process.exit()` on *failure*, so an all-green run never returned. All three now exit explicitly (`npm test` completes with exit 0: 6+11+30+31 — *the chain of that date; the default chain now runs twelve suites, 239 checks*).
 - [x] Fixed `testEventEmitter` to use `http` instead of `https` — the backend is cleartext, so every dashboard test event had been failing with EPROTO.
 
 ---
@@ -777,9 +825,10 @@ same order as the unpaged list.
 | Mobile OTP sign-in | **NOT BUILT** | The backend serves the OTP flow; the phone has no OTP screen |
 | Mobile features added 2026-11-29 on a real phone | **NOT VERIFIED ON DEVICE** | Covered by the mobile Jest suite only — the on-device run of 2026-11-28 predates the wave |
 | Client-side search over encrypted bodies | **NOT BUILT** | By design: the server stores ciphertext, so FTS5 matches plaintext chats only |
-| History paging past the newest 50 messages | **NOT BUILT** | Neither client pages deeper than the newest 50 messages |
+| History paging past the newest 50 messages | **COMPLETE** | The server hands out an opaque cursor for the page before the one the client holds (`created_at` **and** the `rowid` tie-break); the browser and the phone fetch the older page, prepend it and anchor the viewport across the prepend — 19 backend checks, 4 browser checks, 3 phone checks |
 | Browser group member management | **COMPLETE** | The browser drives the four administration routes from `client/src/components/GroupMembersModal.tsx`, the `chat:updated` roster keeps the member count live, and the rules are the backend's — 10 vitest checks plus 2 Playwright checks |
-| A removed member's client keeps the chat | **OPEN** | The roster broadcast reaches the remaining members only, so the removed user's list entry survives until their next reload; the server refuses the message and the history, so nothing leaks — but the protocol has no "you were removed" frame |
+| A removed member's client keeps the chat | **COMPLETE** | The protocol has the other half now: `chat:removed` is sent to the account that lost the chat, on every device it has open; both clients drop the conversation, its messages and its paging state — 20 backend checks, 7 browser checks, 6 phone checks |
+| The phone ignores `chat:updated` | **COMPLETE** | The phone applies the roster frame (member count and the disappearing timer) now — 6 phone checks |
 
 ---
 
@@ -798,7 +847,7 @@ same order as the unpaged list.
 
 ### Medium Term
 - [ ] Real Twilio/Vonage integration (optional - free webhook works)
-- [~] Mobile client (Expo) testing — **service layer now covered** (528/528 across 53 suites, jest-expo), including the "Mark as Verified" safety-number flow, the 2026-11-29 app-gap features, and the app was **run on a real Android phone** (2026-11-28); media upload and WebRTC calls were not driven on the device, and neither were the features added after that run
+- [~] Mobile client (Expo) testing — **service layer now covered** (537/537 across 55 suites, jest-expo), including the "Mark as Verified" safety-number flow, the 2026-11-29 app-gap features, and the app was **run on a real Android phone** (2026-11-28); media upload and WebRTC calls were not driven on the device, and neither were the features added after that run
 - [ ] Group calls (SFU)
 - [ ] Bot API platform
 
@@ -827,20 +876,20 @@ same order as the unpaged list.
 ## 🔗 Quick Commands
 
 ```bash
-# Run all backend tests (the default chain — ten suites, 200 checks)
+# Run all backend tests (the default chain — twelve suites, 239 checks)
 npm --prefix backend run test
 
-# The OTP suite on top of the chain (24 more checks — 224 across eleven suites)
+# The OTP suite on top of the chain (24 more checks — 263 across thirteen suites)
 npm --prefix backend run test:otp
 
 # Phase 1 (requires live backend)
 cd backend && npm run dev      # Terminal 1
 cd backend && npm run test:phase1  # Terminal 2
 
-# Mobile client suite (no device, no emulator — 528 checks across 53 suites)
+# Mobile client suite (no device, no emulator — 537 checks across 55 suites)
 npm run test:mobile
 
-# Browser client suite (vitest — 26 checks across 5 files)
+# Browser client suite (vitest — 31 checks across 7 files)
 npm --prefix client run test:ci
 
 # Browser agent E2E (69 checks across nine suites — needs the backend and Vite running)

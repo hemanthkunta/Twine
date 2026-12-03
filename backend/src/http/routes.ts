@@ -562,6 +562,28 @@ const broadcastMembersUpdated = (chatId: string): void => {
     });
 };
 
+/**
+ * Tell a user that they are no longer in a chat.
+ *
+ * The member-list broadcast only reaches the members who are **still** in the
+ * chat, so a removed member was left with a conversation in their chat list
+ * that they could no longer open — a stale entry that only a refetch would
+ * clear. This frame is the other half of the protocol: it reaches the person
+ * who lost access, on every device they have open.
+ */
+const broadcastChatRemoved = (
+    userIds: string[],
+    chatId: string,
+    reason: 'removed' | 'left'
+): void => {
+    if (userIds.length === 0) return;
+    PresenceService.broadcastToUsers(userIds, {
+        type: 'chat:removed',
+        payload: { chat_id: chatId, reason },
+        timestamp: Date.now(),
+    });
+};
+
 router.post('/chats/:id/members', authMiddleware, async (req: Request, res: Response) => {
     const actorId = (req as any).user.id;
     const chatId = req.params.id;
@@ -584,10 +606,15 @@ router.post('/chats/:id/members', authMiddleware, async (req: Request, res: Resp
 router.delete('/chats/:id/members/:userId', authMiddleware, (req: Request, res: Response) => {
     const actorId = (req as any).user.id;
     const chatId = req.params.id;
+    const removedUserId = req.params.userId;
 
     try {
-        ChatAdminService.removeMember(chatId, req.params.userId, actorId);
+        ChatAdminService.removeMember(chatId, removedUserId, actorId);
         broadcastMembersUpdated(chatId);
+        // The member-list broadcast only reaches the members who are still in
+        // the chat. The person who was removed needs to be told as well, or
+        // their chat list keeps an entry they can no longer open.
+        broadcastChatRemoved([removedUserId], chatId, 'removed');
         res.json({ success: true });
     } catch (err: any) {
         answerChatAdminError(res, err);
@@ -614,6 +641,10 @@ router.post('/chats/:id/leave', authMiddleware, (req: Request, res: Response) =>
 
     try {
         ChatAdminService.leave(chatId, userId);
+        // The member's own other devices hold the conversation too: they have
+        // to drop it as well, or a second device keeps a chat that the
+        // account is no longer in.
+        broadcastChatRemoved([userId], chatId, 'left');
         res.json({ success: true });
     } catch (err: any) {
         answerChatAdminError(res, err);

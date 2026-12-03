@@ -5,7 +5,7 @@ Read the exact versioned docs at https://docs.expo.dev/versions/v57.0.0/ before 
 ## Tests
 
 ```bash
-npm test          # jest-expo suite (528 checks) — no simulator, no device
+npm test          # jest-expo suite (537 checks) — no simulator, no device
 npx tsc --noEmit # typecheck (includes __tests__/ and test/)
 ```
 
@@ -167,24 +167,61 @@ client that never did — it now does, and the rules are the server's
 (`backend/src/services/chatAdmin.service.ts`), not a second set of client
 rules.
 
-- **The phone still has no `chat:updated` handler.** The server broadcasts
+- **The phone follows `chat:updated` now.** The server broadcasts
   `chat:updated` with the new member list after every administration action
   (`broadcastMembersUpdated`, `backend/src/http/routes.ts`). The browser
-  applies it to the chat list's `member_count`
-  (`client/src/hooks/useRealtimeSubscriptions.ts`); the phone does not, so a
-  member list changed by *someone else* does not update the phone's chat
-  list until the next fetch. That is a parity gap, not a defect in the sheet:
-  the sheet reports what **this** client changed, and it is correct.
+  applied it to the chat list's `member_count`
+  (`client/src/hooks/useRealtimeSubscriptions.ts`); until 2026-12-03 the
+  phone ignored the frame entirely, so a member list changed by *someone
+  else* did not update the phone's chat list until the next fetch. The phone
+  applies it now (`mobile/src/context/AppContext.tsx`): the member count and
+  the disappearing timer (`chat:updated` carries both). The shared `Chat`
+  type declares `disappearing_ttl_seconds` — the server sends it on every
+  chat row and the browser's type already declared it.
 - **The server has the last word.** The client refuses locally only what the
   server would refuse anyway (a member cannot promote themselves, cannot
   remove the owner, cannot remove themselves — leaving is its own action).
   Everything else is sent, and a refusal is shown with the server's own
   message.
-- **A removed member keeps a stale chat-list entry** until the chat list is
-  refetched. The server tells the *remaining* members about a member-list
-  change; it does not tell a member who was removed. Fixing it needs a
-  protocol change both clients understand, so it is recorded in
-  `docs/CAPABILITY_MATRIX.md` § "The honest gaps" rather than half-fixed.
+- **A removed member is told.** The roster broadcast only reaches the members
+  who are **still** in the chat — by the time it is sent, the removed member
+  is off that list, so the frame never reached them and their chat list kept
+  a conversation they could no longer open. The protocol now has the other
+  half: `chat:removed` (`broadcastChatRemoved`), sent to the account that
+  lost the chat, on every device it has open. The phone drops the
+  conversation, its messages and its paging state; the browser does the same.
+  Leaving sends the same frame with the reason `left`.
+
+## Message history paging (2026-12-03)
+
+The phone could only ever show the newest 50 messages of a conversation.
+`GET /chats/:id/messages?limit=50` answered with the newest 50 and there was
+no way to ask for the page *before* them, so a long conversation simply
+ended there.
+
+- **The cursor is the server's, and it is opaque.** The server hands out a
+  cursor for the page before the one the client holds
+  (`MessageService.getChatMessagesPage`) and answers
+  `{ messages, has_more, next_cursor }`. The phone passes it back **verbatim**
+  (`mobile/src/services/api.ts` → `getMessagePage`): the token encodes the
+  server's real ordering key, `created_at` **and** the `rowid` tie-break —
+  `messages.created_at` is `datetime('now')`, so it only has second
+  resolution and a phone-built cursor would skip a burst of messages. A
+  cursor that cannot be read is a **400**, not a silent fallback to the
+  newest page.
+- **The page is prepended, and the viewport is anchored across the prepend.**
+  The older page belongs *above* the messages on screen. The FlatList's
+  "scroll to the end on every content change" would have thrown the reader
+  to the newest message — exactly the one they were reading a moment ago —
+  so the scroll offset is recorded before the fetch and restored by the
+  growth of the content (`mobile/src/screens/ChatScreen.tsx`).
+- **Two affordances, one fetch.** The list loads the older page on
+  `onStartReached` and offers a "Load older messages" button
+  (`testID="load-older-messages"`). A ref guards the fetch, so two taps in
+  the same tick ask for one page, not two.
+- **The state is per chat.** `historyCursor`, `hasOlderMessages` and
+  `loadingOlderMessages` live in the app state, keyed by chat id, and
+  `REMOVE_CHAT` takes them with the conversation.
 
 ## Trust model
 

@@ -50,6 +50,15 @@ export interface Chat {
   is_e2ee: boolean;
   is_saved_messages?: boolean;
   member_count?: number;
+  /**
+   * The chat's disappearing-message timer, in seconds. `0` means "off".
+   *
+   * The server sends it on every chat row (`chats.disappearing_ttl_seconds`)
+   * and the browser's `Chat` type declares it, so the phone declares it too
+   * — the roster frame (`chat:updated`) carries the timer when one member
+   * changes it, and the chat list has to be able to hold it.
+   */
+  disappearing_ttl_seconds?: number | null;
   created_at: string;
   updated_at: string;
   peer_user?: UserSummary;

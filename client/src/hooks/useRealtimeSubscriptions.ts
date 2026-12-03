@@ -245,6 +245,24 @@ export function useRealtimeSubscriptions({
             }
         );
 
+        // D3. Chat Removed — the account is no longer in this chat.
+        //
+        // A removed member used to keep a conversation in the chat list that
+        // they could no longer open; the backend now tells the account
+        // directly, on every device it has open.
+        const unsubChatRemoved = wsClient.on(
+            'chat:removed',
+            (payload: { chat_id: string; reason?: 'removed' | 'left' }) => {
+                if (!payload?.chat_id) return;
+                setChats((prev) => prev.filter((c) => c.id !== payload.chat_id));
+                // The open conversation is gone too, if it was the one that was
+                // lost: its messages belong to a chat this account is not in.
+                if (activeChatRef.current === payload.chat_id) {
+                    setMessages([]);
+                }
+            }
+        );
+
         // E. Reaction Updated
         const unsubReaction = wsClient.on(
             'chat:reaction_updated',
@@ -464,6 +482,7 @@ export function useRealtimeSubscriptions({
             unsubMsgEdited();
             unsubMsgDeleted();
             unsubChatUpdated();
+            unsubChatRemoved();
             unsubReaction();
             unsubPin();
             unsubTyping();

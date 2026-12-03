@@ -1,12 +1,13 @@
 # QA_REPORT — Twine / "Aether" Messaging Platform
 
-**Status as of 2026-12-02:** the **app-gap audit is fully remediated** — Phases 0–6 of
+**Status as of 2026-12-03:** the **app-gap audit is fully remediated** — Phases 0–6 of
 `docs/APP_GAP_PLAN.md` are implemented, covering the backend's fabricated analytics, the browser's
 simulated features and the mobile client's feature parity and security gaps (see [App-gap audit and
-remediation](#app-gap-audit-and-remediation--2026-11-29)). The gates: backend **200/200** across the
-ten suites of the default chain (224 with OTP), mobile **528/528 across 53 suites**, client vitest
-**26/26** across 5 files and three typechecks/builds exit 0. The Playwright agent E2E run finished
-**69 passed / 0 failed / 0 flaky** across the nine suites. The work of 2026-12-02 was the
+remediation](#app-gap-audit-and-remediation--2026-11-29)). The gates: backend **239/239** across the
+twelve suites of the default chain (263 with OTP), mobile **537/537 across 55 suites**, client vitest
+**31/31** across 7 files and three typechecks/builds exit 0. The Playwright agent E2E run finished
+**69 passed / 0 failed / 0 flaky** across the nine suites. The work of 2026-12-03 was the
+**history paging and the roster/removal frames** (see [History paging and the roster/removal frames](#history-paging-and-the-rosterremoval-frames--2026-12-03)) — a conversation's history stopped at the newest 50 messages on both clients, and a member who was removed was never told — both now closed. The work of 2026-12-02 was the
 **browser group member management** (see [Browser group member management](#browser-group-member-management--2026-12-02))
 — the desktop client had the four administration routes on the server and never called them — plus a
 screenshot-banner relabel and a dead-file sweep. The work of 2026-12-01 was the
@@ -18,7 +19,7 @@ findings are closed in code and covered by `test:core` (28/28); two-factor authe
 implemented and verified (31/31 checks); the Playwright suite was green **67/67 across nine suites**
 on 2026-11-26 after fixing the real product defects behind its earlier failures (see [Browser agent E2E
 remediation](#browser-agent-e2e-remediation--2026-11-18)); the **mobile client has runtime
-verification** — a `jest-expo` suite that was 102/102 on 2026-11-28 and is 528/528 now (see [Mobile
+verification** — a `jest-expo` suite that was 102/102 on 2026-11-28 and is 537/537 now (see [Mobile
 client runtime verification](#mobile-client-runtime-verification--2026-11-28)) — the **"Mark as
 Verified" safety-number flow is ported** (MOBILE-01 closed, see [Mobile safety-number
 verification](#mobile-safety-number-verification--2026-11-28)) — and the app was **run on a real
@@ -206,7 +207,6 @@ It is split below into what exists but is limited, and what was never built.
 - **The group sender-key wraps are unsigned.** A malicious server can substitute a wrap under another
   member's `sender_id`. This is the one open cryptographic weakness, and it is a property of the current
   protocol design, not a regression.
-- **Neither client pages deeper than the newest 50 messages.** The server pages; the clients do not ask.
 
 **Not yet built**
 
@@ -504,6 +504,116 @@ the backend, not the other way round, and the phone's behaviour is untouched.
 
 ---
 
+## History paging and the roster/removal frames — 2026-12-03
+
+Two gaps that the docs had recorded as "honest gaps" turned out to be closable without any external
+dependency. Both are closed here.
+
+### The findings
+
+**1. A conversation's history stopped at the newest 50 messages — on both clients.**
+`GET /chats/:id/messages?limit=50` answered with the newest 50 messages and there was no way to ask
+for the page *before* them. The browser's `ApiService.getMessages` and the mobile's
+`AppContext.loadMessages` took that page and stopped, so a chat with more than 50 messages simply
+ended there — with no indicator, no button and no error. The server already had a `before`
+parameter, but it could not page exactly:
+
+- `messages.created_at` is `datetime('now')` — **second** resolution. A burst of messages shares
+  one stamp.
+- The server orders by `created_at DESC, rowid DESC`. The `rowid` is the tie-break.
+- A cursor that carried only `created_at` would either repeat the burst forever or skip it
+  outright, depending on which comparison was used.
+
+**2. A removed member kept a conversation they could no longer open.**
+`broadcastMembersUpdated` (`backend/src/http/routes.ts`) sends the new roster to the members who
+are **still** in the chat. By the time the broadcast runs, the removed member is off that list, so
+the frame never reached them: their chat list kept the group, their header kept the old member
+count, and only a refetch cleared it. Nothing leaked — the server refuses a message from a
+non-member and the history route refuses it too — but the list entry was stale on both clients.
+The phone additionally had **no `chat:updated` handler at all**, so a roster changed by somebody
+else did not update the phone's chat list until the next fetch, while the browser applied it.
+
+### The fixes
+
+**The server hands out an opaque cursor for the page before the one the client holds.**
+
+- `MessageService.getChatMessagesPage()` returns `{ messages, has_more, next_cursor }` and the
+  cursor carries `created_at` **and** the `rowid`; the comparison is the composite
+  `created_at < ? OR (created_at = ? AND rowid < ?)`.
+- The cursor is **opaque on purpose**: it encodes the ordering key the server actually sorts by,
+  and a client that understood it could build a broken one. Both clients pass it back verbatim.
+- A cursor that cannot be read is a **400**, not a silent fallback to the newest page — a fallback
+  would leave the client re-reading the messages it already has.
+- The legacy `before` parameter still works for callers that send it.
+- A cursor is only handed out when there is another page. The first version handed one out on the
+  last page too; the new suite caught it.
+
+**The browser pages and anchors the viewport** (`client/src/components/MessageArea.tsx`).
+
+- The older page is fetched when the reader reaches the top of the loaded history, and a
+  `data-testid="load-older-messages"` button is offered for anyone who does not want to scroll.
+- The page is **prepended**: it holds older messages, and they belong above the ones on screen.
+- The viewport is **anchored across the prepend** (the scroll height and offset are recorded before
+  the fetch and restored by the growth of the content). Without it the reader is thrown to the
+  bottom of the *new* content — exactly the message they were reading a moment ago. The
+  auto-scroll-to-bottom effect steps aside while an older page is on its way.
+
+**The phone pages the same way** (`mobile/src/context/AppContext.tsx`,
+`mobile/src/screens/ChatScreen.tsx`).
+
+- `historyCursor`, `hasOlderMessages` and `loadingOlderMessages` live in the app state, keyed by
+  chat id; `loadOlderMessages` prepends the page.
+- The FlatList's "scroll to the end on every content change" would have thrown the reader to the
+  newest message, so the scroll offset is recorded before the fetch and restored by the growth of
+  the content there too. The list loads the older page on `onStartReached` and offers the same
+  button (`testID="load-older-messages"`).
+- Both clients guard the fetch with a **ref**, not with the state flag: the parent only learns
+  that a page is on its way after it re-renders, and two clicks in the same tick would both slip
+  through.
+
+**The protocol has the frame the removal needed** (`chat:removed`).
+
+- `broadcastChatRemoved(userIds, chatId, reason)` sends the frame to the account that lost the
+  chat, on every device it has open. Removing a member sends it with the reason `removed`; leaving
+  sends it with `left`.
+- The browser (`client/src/hooks/useRealtimeSubscriptions.ts`) drops the conversation from the
+  chat list and clears the open conversation if it was the one that was lost.
+- The phone (`mobile/src/context/AppContext.tsx`) drops the conversation, its messages and its
+  paging state, and clears the active chat.
+- The phone now applies `chat:updated` as well: the member count and the disappearing timer. The
+  shared mobile `Chat` type declares `disappearing_ttl_seconds` — the server sends it on every
+  chat row and the browser's type already declared it, so the phone's type was the odd one out.
+
+### How it was verified
+
+| Check | Result |
+|---|---|
+| `backend/src/test/message_paging.test.ts` (19 checks, new suite, wired into the default chain) | the page shape; a walk over a chat whose messages share one second — every message reached exactly once, none repeated, none skipped; a broken cursor refused with a 400; the legacy `before` still working; a non-member still refused |
+| `backend/src/test/chat_removed_frame.test.ts` (20 checks, new suite) | removing a member sends `chat:removed` to **that** member with the reason; the roster frame does **not** reach them (that is why the new frame exists); the remaining members still get their roster frame; leaving sends the same frame with the reason `left`; a refused removal sends nothing; the removed member is locked out of the history and the member list |
+| `client/tests/historyPaging.test.tsx` (4 checks) | the cursor travels encoded and untouched; the affordance is there only when there is something older; two taps in the same tick fetch one page, not two |
+| `client/tests/chatFrames.test.ts` (7 checks, through the production hook) | the roster frame updates the member count and the timer and leaves the other chats alone; an empty roster frame changes nothing; the removal frame drops the conversation and clears the open one |
+| `mobile/__tests__/historyPaging.test.tsx` (3 checks) | the same cursor contract on the phone |
+| `mobile/__tests__/rosterFrames.test.tsx` (6 checks) | the phone registers a handler for the roster frame; the member count follows the roster; the timer follows it too; an empty frame changes nothing; the conversation is dropped on `removed` and on `left` |
+| `npm --prefix backend run test` | **239/239** across the twelve suites of the default chain (263 with OTP) |
+| `npm --prefix backend run build` / `npx tsc --noEmit -p client` / `npx tsc --noEmit -p mobile` | exit 0 / exit 0 / exit 0 |
+| `npm --prefix client run test:ci` (vitest) | **31/31** across 7 files |
+| `npm --prefix mobile run test` (jest-expo) | **537/537** across 55 suites |
+| The full Playwright agent gate (`tests/agents --project=chromium --retries=1`) on a **fresh** database | **69 passed / 0 failed / 0 flaky** (12.3 min, no retry consumed) |
+
+### What is still open
+
+- **The history is fetched page by page, not in one scroll.** There is no infinite scroll on the
+  browser — the older page is fetched when the reader reaches the top, and the button is the
+  explicit path to it. That is the same shape the backend's cursor implies.
+- **The client's own history cache is not pruned.** The phone keeps the decrypted bodies it has
+  read in AsyncStorage; a page that is never fetched is never cached, and a cached page is not
+  evicted when the server drops the message.
+- **The removal frame is per-account, not per-device.** A device that is signed out when the
+  removal happens picks it up on the next fetch of the chat list, because the server no longer
+  lists the chat for that account.
+
+---
+
 ## Remediation verification — 2026-11-03
 
 Code fixes cover all ten workstreams; completion still depends on physical SMS/push delivery and the remaining browser acceptance checks. The historical November 2 findings below describe the pre-fix state.
@@ -798,7 +908,8 @@ checks**, and after the code review of those changes (the section after that)
 to **102/102 checks** — and to **525/525 across 52 suites** after the
 2026-11-29 app-gap wave (see [App-gap audit and
 remediation](#app-gap-audit-and-remediation--2026-11-29)), and to **528/528
-across 53 suites** after the 2026-12-01 open-race work.
+across 53 suites** after the 2026-12-01 open-race work, and to **537/537 across
+55 suites** after the 2026-12-03 paging and roster-frame work.
 
 | Area | What is verified |
 |------|------------------|
@@ -955,8 +1066,9 @@ are listed in the order they were found and fixed.
 | 11 | **A refused WebSocket handshake was retried about once a second, forever.** The reconnect backoff was reset in `onopen` — as soon as the TCP connection was *accepted* — so a server that **refused** the handshake restarted the delay at its shortest value on every attempt. The browser client resets the counter only on `auth:ack`; the mobile client did not | The backend log during the device run: a burst of `[WebSocket] CLOSED user=unauthenticated code=4001` — the server refusing the handshake over and over, about once a second | The backoff is now reset **only** when the server acknowledges the handshake (`auth:ack`), so a refusal backs off like any other failure (1.5 s → 2.25 s → 3.4 s → …, capped at 30 s — the browser's exact schedule). The close code and the reason are logged (`[WS] closed: code=4001 reason=Unauthorized`), so a refusal is diagnosable on the device instead of showing up as a bare "WebSocket error". The socket URL is derived from the API base URL as well, so the REST calls and the socket cannot end up on different hosts — on a phone `localhost` is the phone itself |
 
 **Verified result: 102/102 mobile checks** (`npm --prefix mobile run test`) —
-*that day's figure; the suite is 528/528 across 53 suites after the 2026-11-29
-app-gap wave and the 2026-12-01 open-race work* —
+*that day's figure; the suite is 537/537 across 55 suites after the 2026-11-29
+app-gap wave, the 2026-12-01 open-race work and the 2026-12-03 paging and
+roster-frame work* —
 `npx tsc --noEmit -p mobile` exits 0. The new checks cover the polyfill
 (including that it does not touch the other encodings), the session renewal
 (renew + retry, one shared renewal, a refused refresh ends the session, a
@@ -1090,7 +1202,7 @@ depends on it.
 | `test:forward` | 12/12 |
 | `test:phase1` against isolated HTTP/WebSocket server | 30/30 |
 
-**113 checks passed.** *(That was the 2026-11-02 total for the six suites listed above; the default chain is now **200 checks across ten suites** — **224** with the OTP suite — see [App-gap audit and remediation](#app-gap-audit-and-remediation--2026-11-29).)* Service tests used a separate temporary SQLite database; live checks used another temporary database on port 4407 with `NODE_ENV=test` and `SMS_PROVIDER=test`. The temporary server was stopped after the audit. No application source changes were made.
+**113 checks passed.** *(That was the 2026-11-02 total for the six suites listed above; the default chain is now **239 checks across twelve suites** — **263** with the OTP suite — see [History paging and the roster/removal frames](#history-paging-and-the-rosterremoval-frames--2026-12-03).)* Service tests used a separate temporary SQLite database; live checks used another temporary database on port 4407 with `NODE_ENV=test` and `SMS_PROVIDER=test`. The temporary server was stopped after the audit. No application source changes were made.
 
 Limits: browser E2E, real SMS/push delivery, multi-server behavior, and encrypted browser interoperability were not executed. Redis fell back to memory; test dashboard event delivery logged TLS errors without failing the suites. Vite emitted browser compatibility warnings for `path`/`fs` imports and bundle-size warnings. Passing builds do not establish browser runtime correctness. `forward_fts_check.ts` explicitly disables E2EE; the comprehensive push test accepts the stub's success response. These suites therefore do not prove feature completeness.
 

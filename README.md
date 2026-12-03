@@ -42,8 +42,8 @@ A full-stack, cloud-first messaging platform architecture inspired by Telegram w
 - **Voice Notes, Link Previews & Channel Analytics**: recorded audio with a waveform, fetched page previews, and a channel dashboard that computes **real** numbers — a figure that does not exist is shown as `—`, never invented
 
 ### 4. Security (All Tests Passing)
-- **200/200 Backend Checks Passing in the default chain** (2026-12-02; 224 with the OTP suite): Schema, Security, Comprehensive, 2FA, Core, Forward/FTS, Analytics, Poll, Chat-admin, Route-contract
-- **Playwright Agent E2E**: **69/69 — 0 failed, 0 flaky** across nine suites (auth, direct/group messaging incl. the browser's member administration, E2EE incl. incognito, presence/typing, WebRTC, multi-device sync, parallel agents), re-verified 2026-12-02 — see TEST_RESULTS.md
+- **239/239 Backend Checks Passing in the default chain** (2026-12-03; 263 with the OTP suite): Schema, Security, Comprehensive, 2FA, Core, Forward/FTS, Analytics, Poll, Chat-admin, Chat-removed, Paging, Route-contract
+- **Playwright Agent E2E**: **69/69 — 0 failed, 0 flaky** across nine suites (auth, direct/group messaging incl. the browser's member administration, E2EE incl. incognito, presence/typing, WebRTC, multi-device sync, parallel agents), re-verified 2026-12-03 — see TEST_RESULTS.md
 - **Per-installation Signal devices**: every browser profile / app install gets its own Signal device id, so linking a second device no longer invalidates the first one's sessions (see QA_REPORT.md)
 - **Per-device-link trust**: the identity-key pin is scoped to the peer *device* (not the account), so two installations of one account no longer overwrite each other's pin and refuse each other's keys (see QA_REPORT.md)
 - **Durable decrypted history**: the offline cache never lets a "could not decrypt" placeholder replace a body it already holds, the decrypt path always uses the device id the server confirmed for the installation, and the ratchet that spends a single-use message key is committed in the *same* transaction as the body it unlocked — so a reload can no longer strand a message (see QA_REPORT.md)
@@ -89,7 +89,7 @@ A full-stack, cloud-first messaging platform architecture inspired by Telegram w
 
 | Category | Progress | Details |
 |----------|----------|---------|
-| **Core Messaging MVP (Phase 1-2)** | **100% (code)** | All 200 default-chain backend checks pass; real SMS/push delivery unverified |
+| **Core Messaging MVP (Phase 1-2)** | **100% (code)** | All 239 default-chain backend checks pass; real SMS/push delivery unverified |
 | **Production-Ready Security (Phase 3)** | **Code complete, ops pending** | 11/11 security checks; 2FA, E2EE, per-device trust, durable key handling — direct chats are sealed automatically, the safety-number check is opt-in, and the group sender-key wraps are unsigned (a documented protocol limitation) |
 | **E2EE & Encryption** | **Built, direct chats sealed** | Signal Protocol; direct chats are sealed automatically and the safety-number verification is opt-in; group sender-keys carry a documented server-substitution risk |
 | **2FA** | **100%** | TOTP + 10 single-use backup codes, 31/31 checks; enrol/disable/backup codes now work **on the phone** too |
@@ -97,12 +97,12 @@ A full-stack, cloud-first messaging platform architecture inspired by Telegram w
 | **Free SMS/OTP** | **Adapters ready** | Webhook + devCode verified; real provider delivery unverified |
 | **TURN/WebRTC Config** | **Configured** | coturn compose + credential endpoint ready; not load-tested |
 | **Extensibility (Phase 4)** | **Partial** | AI routes exist but are keyword/rule matching, not a model; federation reports `enabled: false` — no bridge is configured and none is claimed; mesh/LoRa transport moves no bytes |
-| **Mobile Platform** | **Messaging-feature parity** | Expo/React Native app, **528/528 checks** (jest-expo), **run on a real Android phone**, now carrying the browser's messaging surface: 2FA, devices/sessions, blocking, profile editing, search, polls, threads, scheduled messages, forwarding, disappearing timers, clear history, mute, link previews, voice notes, reactions, edit/delete/pin, group & channel administration, channel creation. The phone still has **no** file attachments, push, calls, SMS sign-in or AI surface — see the known limits below |
+| **Mobile Platform** | **Messaging-feature parity** | Expo/React Native app, **537/537 checks** (jest-expo), **run on a real Android phone**, now carrying the browser's messaging surface: 2FA, devices/sessions, blocking, profile editing, search, polls, threads, scheduled messages, forwarding, disappearing timers, clear history, mute, link previews, voice notes, reactions, edit/delete/pin, group & channel administration, channel creation, full history paging. The phone still has **no** file attachments, push, calls, SMS sign-in or AI surface — see the known limits below |
 | **Cloud Deployment** | **Configured, not started** | `Dockerfile` + Compose + Redis + volumes; the config passes `npm run verify:deploy` (32 file-level checks + 4 production-seed scenarios). The image has **never been built** — Docker is not installed on the development machine |
 | **Enterprise (Phase 5)** | **Planned** | Org controls, compliance, plugins |
 
-**Test Results: 200/200 backend checks in the default chain** (224 with the OTP
-suite) — verified 2026-12-02; Playwright agent E2E **69/69** the same day
+**Test Results: 239/239 backend checks in the default chain** (263 with the OTP
+suite) — verified 2026-12-03; Playwright agent E2E **69/69** the same day
 
 | Test Suite | Passed | Total |
 |------------|--------|-------|
@@ -115,12 +115,14 @@ suite) — verified 2026-12-02; Playwright agent E2E **69/69** the same day
 | analytics | 17 | 17 |
 | poll | 13 | 13 |
 | chat-admin | 40 | 40 |
+| chat-removed | 20 | 20 |
+| paging | 19 | 19 |
 | route-contract | 12 | 12 |
-| **Total (default chain)** | **200** | **200** |
+| **Total (default chain)** | **239** | **239** |
 | otp (not in the default chain) | 24 | 24 |
 
-**Mobile client: 528/528 checks passing across 53 suites** (`npm run test:mobile`,
-jest-expo, verified 2026-12-01) — the service layer, including a real Signal
+**Mobile client: 537/537 checks passing across 55 suites** (`npm run test:mobile`,
+jest-expo, verified 2026-12-03) — the service layer, including a real Signal
 round trip, plus the whole feature set above. No emulator or device is needed
 for the suite. The app was additionally **run on a real Android phone**
 (vivo I2202, Expo Go SDK 57): login → chat list → conversation → send → receive
@@ -238,7 +240,7 @@ messagingproject/
 │   │   ├── navigation/AppNavigator.tsx
 │   │   ├── screens/                   # Login, ChatList, Chat, Settings
 │   │   └── types/index.ts
-│   ├── __tests__/                     # jest-expo suite (53 files, 528 checks)
+│   ├── __tests__/                     # jest-expo suite (55 files, 537 checks)
 │   ├── test/                          # In-memory mocks & the utf-8-only TextDecoder stand-in
 │   └── package.json
 │
