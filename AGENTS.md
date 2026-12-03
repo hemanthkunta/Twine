@@ -26,7 +26,7 @@ This file provides guidance to agents working with this Telegram-style real-time
 
 ### Mobile (from `mobile/`)
 - `npm run dev` — Expo dev server
-- `npm test` — jest-expo suite (546 checks) — no simulator, no device
+- `npm test` — jest-expo suite (560 checks) — no simulator, no device
 - `npx tsc --noEmit` — typecheck (includes `__tests__/` and `test/`)
 
 ### Root
@@ -181,18 +181,18 @@ What is actually open:
 - **The decrypt path no longer runs with a fabricated device id**: `resolveDeviceId` used to fall back to `1`, and the chat-open effect did not depend on the resolved id, so the history could be opened with the default id and the envelope lookup missed ("[No envelope for this device]"). There is no fallback id any more — the id the server confirmed (`DeviceService.getResolvedDeviceId`) is authoritative, `E2EEService.decryptIncoming` corrects a stale id before it looks up the envelope, and the chat-open effect depends on the resolved id. Mirrored in `mobile/src`.
 - **The seal path reads the peer's device list fresh** (the cached 5 s snapshot could name a device that had just gone away while the device the recipient was using was missing from it) and seals for the connected devices **and** the most recently seen one. Mirrored in `mobile/src`.
 - **The ratchet and the decrypted body are now committed atomically.** A Signal message key is single-use, and libsignal spends it by persisting the advanced ratchet (`session-cipher.js` → `storage.storeSession(...)`) *before* the plaintext reaches the caller — so a reload between the ratchet write and the body write left a ratchet that had moved past a message whose body was never stored. That body was unrecoverable (`MessageCounterError: Message key not found …` on every later attempt). The store now buffers the session/prekey writes, the body is persisted first, and one IndexedDB transaction (`signal_sessions` + `pre_keys` + `messages`, or `sender_keys` + `messages` for groups) makes both durable together; a failed commit discards the buffer so the key stays unspent. Encrypt and decrypt are also serialised per peer device (`queueSessionOp`), because one session record holds both chains. Mirrored in `mobile/src`. The reload test (`multi-device-sync`) now passes **3× in a row (18/18, zero retries used)**.
-- Backend: **157/157** (`npm --prefix backend run test` → schema 6/6, security 11/11, comprehensive 30/30, 2FA 31/31; plus otp 24/24, forward 12/12, e2ee 8/8, phase1 30/30, sync 5/5). `npm --prefix backend run build` exit 0; `npx tsc --noEmit -p client` and `-p mobile` exit 0. *(That day's figure — the current count is 289/289 in the default chain, 313 with OTP; see "Group and channel moderation (2026-12-03)" below.)*
+- Backend: **157/157** (`npm --prefix backend run test` → schema 6/6, security 11/11, comprehensive 30/30, 2FA 31/31; plus otp 24/24, forward 12/12, e2ee 8/8, phase1 30/30, sync 5/5). `npm --prefix backend run build` exit 0; `npx tsc --noEmit -p client` and `-p mobile` exit 0. *(That day's figure — the current count is 294/294 in the default chain, 318 with OTP; see "Mobile OTP sign-in and the route-contract guard (2026-12-03)" below.)*
 - **Playwright agent E2E is green: 67/67 across all nine suites — 0 failed, 0 flaky** (`npx playwright test tests/agents --project=chromium --reporter=list --retries=1`, 16.7 min, `_allagents14.out`). The run was allowed one retry and **consumed none**. *(That day's figure; it is 73/73 now — see "Group and channel moderation (2026-12-03)" below.)*
 - The reload repro (`tests/agents/debug_reload.spec.ts`, run with `_reload.config.ts` because `playwright.config.ts` ignores `debug_*.spec.ts`) passes: Bob decrypts the post-reload message.
 - **Dev-server gotcha:** Vite's watcher does not always pick up a *newly created* source file (`client/src/services/device.ts` was added while the dev server was running). The served module was then stale and the app threw `DeviceService.getResolvedDeviceId is not a function` on every chat-list decrypt, which emptied the chat list and made every agent suite fail at the composer selector. Restart `npm run dev` after adding a new module; if a freshly-written method is "missing" in the browser, suspect a stale Vite module graph before hunting a product bug.
 
 ### Verification snapshot (2026-11-28)
 
-- **The mobile client now has runtime verification.** `npm --prefix mobile run test` runs a `jest-expo` suite (the preset Expo ships for SDK 57) with **102/102 checks green** — no emulator, no device, no Detox build. *(That day's figure; the current count is 546/546 across 56 suites — see "Group and channel moderation (2026-12-03)" below.)* The native modules are replaced by in-memory stand-ins that keep the real contracts (`expo-secure-store` → a Map, `expo-crypto` → Node's CSPRNG, AsyncStorage → an in-memory Map); the Signal protocol, the keystore semantics and the API client are the real code.
+- **The mobile client now has runtime verification.** `npm --prefix mobile run test` runs a `jest-expo` suite (the preset Expo ships for SDK 57) with **102/102 checks green** — no emulator, no device, no Detox build. *(That day's figure; the current count is 560/560 across 57 suites — see "Mobile OTP sign-in and the route-contract guard (2026-12-03)" below.)* The native modules are replaced by in-memory stand-ins that keep the real contracts (`expo-secure-store` → a Map, `expo-crypto` → Node's CSPRNG, AsyncStorage → an in-memory Map); the Signal protocol, the keystore semantics and the API client are the real code.
 - What the suite pins down: the Signal store keeps **one identity per installation** and **one trust pin per device link** (a changed key on one device is refused while the account's other device keeps its own pin); `deferDurableWrites` holds the ratchet and the spent one-time pre-key back until the body has been taken, and `discardDeferredWrites` leaves the key unspent; the base pre-key can never be removed as a one-time key; pre-key ids never repeat; the device registry uses the **server-assigned** id, drops a stale id on `409 DEVICE_CONFLICT` without losing the installation's key material, and comes back as a **new installation** on `403 DEVICE_REVOKED`.
 - The suite also runs a **real Signal round trip** (Alice → Bob, encrypt → decrypt) through `libsignal-protocol-typescript` against the mobile store, plus the torn-write case: a body that cannot be persisted leaves the message key unspent, so the same ciphertext can still be opened afterwards.
 - A mutation check confirmed the suite is not vacuous: making `discardDeferredWrites()` commit the held-back writes (the original defect) fails **3** of the checks.
-- The suite passes **3× in a row (102/102, zero retries)**. `npx tsc --noEmit -p mobile` exits 0 and covers `mobile/__tests__/` and `mobile/test/`. It was **40/40** when this section was written and grew to **72/72** with the on-device work below (session renewal, session persistence, session resume, the rotated refresh token, the durable body cache, the `TextDecoder` polyfill) and to **102/102** with the code review below (the session epoch, the WebSocket backoff, the endpoint resolution and the offline-cache races). *(It is 546/546 today — see the app-gap wave section below.)*
+- The suite passes **3× in a row (102/102, zero retries)**. `npx tsc --noEmit -p mobile` exits 0 and covers `mobile/__tests__/` and `mobile/test/`. It was **40/40** when this section was written and grew to **72/72** with the on-device work below (session renewal, session persistence, session resume, the rotated refresh token, the durable body cache, the `TextDecoder` polyfill) and to **102/102** with the code review below (the session epoch, the WebSocket backoff, the endpoint resolution and the offline-cache races). *(It is 560/560 today — see the app-gap wave section below.)*
 
 ### Mobile safety-number verification (2026-11-28)
 
@@ -229,7 +229,7 @@ What is actually open:
 - The **message history was reversed** as well: `AppContext.loadMessages` called `res.messages.reverse()`, but the server already returns oldest → newest.
 - **Mobile vs browser:** the mobile gates the send path on `chat.is_e2ee` (the server's flag), the browser on `E2EEService.isSealable()`. In the seeded demo only `chat_alice_bob_101` is not an E2EE chat, so the two clients differ there. **The browser was left alone** — its 67/67 agent suite depends on it. *(Superseded on 2026-11-29: the phone now uses the browser's rule — see "App-gap plan" below.)*
 - **Placeholders are not all failures:** `[Encrypted message — local history unavailable]` means the message was sealed to *another installation* of the account (this device has no envelope for it); `[Encrypted message — key unavailable]` is a group message whose sender chain is not published to this device yet.
-- The mobile suite is now **102/102** (was 40 before this task) and `npx tsc --noEmit -p mobile` exits 0. *(That day's figure; it is 546/546 today.)*
+- The mobile suite is now **102/102** (was 40 before this task) and `npx tsc --noEmit -p mobile` exits 0. *(That day's figure; it is 560/560 today.)*
 - **Still open:** the run used **Expo Go**, not a release build; media upload, WebRTC calls, the group sender-key exchange and the safety-number sheet were not driven on the device.
 
 ### App-gap wave verification (2026-11-29)
@@ -243,8 +243,8 @@ weakened: no assertion was relaxed and no browser behaviour changed.
   24 more checks and is **not** in the default chain (224 across 11 suites with it). The default
   script used to run only 78 of the checks — it now runs every suite.
 - **Mobile: 525/525 across 52 suites** (`npm --prefix mobile run test`). The count grew from
-  102/102 across 32 suites; it must never shrink back. *(That day's figure; it is 546/546 across
-  56 suites now — see "Group and channel moderation (2026-12-03)" below.)*
+  102/102 across 32 suites; it must never shrink back. *(That day's figure; it is 560/560 across
+  57 suites now — see "Mobile OTP sign-in and the route-contract guard (2026-12-03)" below.)*
 - **Browser: `npx tsc --noEmit -p client` exits 0 and the vitest suite is 8/8** across 3 files.
   It was red at the baseline of the wave (Node ≥22's experimental `localStorage` shadows jsdom's);
   the harness fix is `552080f`. *(That day's figure; it is 38/38 across 8 files now.)*
@@ -492,6 +492,55 @@ undo with "add people" five seconds later. Written up in `QA_REPORT.md` §
 - **New suites:** `backend/src/test/chat_moderation.test.ts` (50 checks),
   `client/tests/moderation.test.tsx` (7 checks), `mobile/__tests__/moderation.test.tsx`
   (9 checks) and `tests/agents/moderation.test.ts` (4 checks).
+
+*(Those are that wave's figures; the current counts are backend **294/294** (318 with OTP),
+mobile **560/560 across 57 suites** and the route-contract guard **17/17** — see
+"Mobile OTP sign-in and the route-contract guard (2026-12-03)" below.)*
+
+### Mobile OTP sign-in and the route-contract guard (2026-12-03)
+
+- **The phone could not sign in with a phone code at all**, although the backend and the browser
+  already had the routes. `mobile/src/services/otp.service.ts` is the phone's phone-code service
+  (`requestCode`, `verifyCode`, `isChallenge`, `OTP_ERROR_CODES`); both calls are unauthenticated
+  (`api.call(..., false)` — a refresh would be meaningless before a session exists).
+- **The sign-in screen has two modes** — `LoginScreen.tsx` offers Password and Phone code
+  (`login-mode-password`, `login-mode-phone`). The phone-code flow asks for a number, shows the
+  code field and hands the code in; the backend may answer with a **2FA challenge** instead of a
+  session, and the screen reuses the **same `TwoFactorChallengeModal`** the password path uses.
+- **A challenge is not a session.** `OtpVerificationOutcome` is `{kind:'session'|'challenge'}`;
+  a 2xx answer that carries neither is a failure (`OTP_RESPONSE_INVALID`), never a session. Only a
+  real session reaches `adoptSession`, which hands it to the shell.
+- **The server's own words are shown.** `ApiService.request` throws an `ApiError` carrying `.status`
+  and `.code`; the phone shows the backend's refusal (e.g. `Invalid or expired OTP`) rather than a
+  generic failure. Outside production the backend echoes `devCode`; the phone shows it as an
+  explicit development hint (`otp-dev-code`) — it is **not** shown in production because the
+  backend does not send it there.
+- **A code is normalised before it is sent** — the whitespace a person types goes; a number that
+  is not six digits is refused **before** the request (a seven-digit number is not truncated into
+  six, which would silently send the wrong code).
+- **The route-contract guard now reads the phone.** It scans `mobile/src/services` (the phone's
+  feature services) as well as the browser's API service and the phone's request seam — 42 phone
+  feature endpoints were previously unchecked.
+- **The scanner resolves a path held in a local constant.** A `const` resolves through its
+  declaration; a **top-level ternary** yields one candidate per branch; bindings resolve
+  **lexically**; a **`let`/`var` is never resolved** (it can hold something else by call time).
+  Unresolved calls are counted **and listed** with file:line + expression — they are not silently
+  ignored.
+- **Gates:** backend **294/294** across the thirteen suites of the default chain (318 with OTP) and
+  `npm --prefix backend run build` exit 0; client vitest **38/38 across 8 files** and
+  `npx tsc --noEmit -p client` exit 0; mobile **560/560 across 57 suites** and
+  `npx tsc --noEmit -p mobile` exit 0; the route-contract guard **17/17** (browser **84** endpoints
+  scanned, the phone's seam **22**, the phone's feature services **64**).
+- **The Playwright agent gate was not re-run, because no file under `client/` changed.** The last
+  green run is the moderation wave's **73/73**. The guard itself now checks **four more** browser
+  endpoints than before, so the browser is covered more, not less.
+- **The OTP contract was checked against the real backend**, not only against the test double: a
+  live server on port 4455 (a temporary database) answered `{ phoneNumber, expiresInSeconds: 300,
+  resendAfterSeconds: 30, devCode }` for `POST /auth/request-otp`, a session for a correct
+  `POST /auth/verify-otp`, and `400 { error: 'Invalid or expired OTP' }` for a wrong code.
+- **New suites:** `mobile/__tests__/otpLogin.test.tsx` (14 checks) and three new checks in
+  `backend/src/test/route_contract.test.ts` (a constant resolves; a mutable variable does not; a
+  name from another scope does not answer).
 
 ### Verification snapshot (2026-11-02)
 

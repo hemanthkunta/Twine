@@ -1,11 +1,15 @@
-﻿import React, { useState } from 'react';
+﻿import React, { useEffect, useState } from 'react';
 import { View, Text, TouchableOpacity, TextInput, StyleSheet, ActivityIndicator, ScrollView } from 'react-native';
 import { useApp } from '../context/AppContext';
 import { StatusBar } from 'expo-status-bar';
 import TwoFactorChallengeModal from '../components/TwoFactorChallengeModal';
+import OtpService from '../services/otp.service';
 import type { LoginSession } from '../types';
 
 const DEMO_ACCOUNTS = ['alice', 'bob', 'charlie', 'diana'];
+
+/** Which sign-in the form is showing. */
+type SignInMode = 'password' | 'phone';
 
 export default function LoginScreen() {
   const { loginDemo, login, adoptSession, state } = useApp();
@@ -15,8 +19,26 @@ export default function LoginScreen() {
   const [password, setPassword] = useState('');
   const [challengeId, setChallengeId] = useState<string | null>(null);
 
+  // ── The phone-code sign-in ──────────────────────────────────────
+  const [mode, setMode] = useState<SignInMode>('password');
+  const [otpPhone, setOtpPhone] = useState('');
+  const [otpCode, setOtpCode] = useState('');
+  const [otpSent, setOtpSent] = useState(false);
+  const [otpSending, setOtpSending] = useState(false);
+  const [otpVerifying, setOtpVerifying] = useState(false);
+  const [devOtpCode, setDevOtpCode] = useState<string | null>(null);
+  const [resendCountdown, setResendCountdown] = useState(0);
+
   // Why the app sent the user back here (an expired session, for example).
   const message = error ?? state.authError;
+
+  // The resend countdown. The server enforces the cooldown itself; this is
+  // only so the button says how long is left instead of refusing afterwards.
+  useEffect(() => {
+    if (resendCountdown <= 0) return;
+    const timer = setTimeout(() => setResendCountdown((s) => s - 1), 1000);
+    return () => clearTimeout(timer);
+  }, [resendCountdown]);
 
   const handleDemoLogin = async (account: string) => {
     try {
@@ -49,6 +71,57 @@ export default function LoginScreen() {
     }
   };
 
+  /**
+   * Ask the server to send a code to this number.
+   *
+   * The same route serves a brand-new number: the backend creates the
+   * account when it does not know the number, so there is no separate
+   * registration step on the phone.
+   */
+  const handleRequestOtp = async () => {
+    if (!otpPhone.trim()) {
+      setError('Enter your phone number');
+      return;
+    }
+    try {
+      setOtpSending(true);
+      setError(null);
+      const result = await OtpService.requestCode(otpPhone);
+      setOtpSent(true);
+      setOtpCode('');
+      setDevOtpCode(result.devCode);
+      setResendCountdown(result.resendAfterSeconds);
+    } catch (e: any) {
+      setError(e.message || 'Could not send the code. Please try again.');
+    } finally {
+      setOtpSending(false);
+    }
+  };
+
+  /**
+   * Hand the code in.
+   *
+   * The answer is either a session or a second-factor challenge. A session
+   * goes to the shell — the shell is what stores it and connects the socket;
+   * a challenge opens the second-factor modal.
+   */
+  const handleVerifyOtp = async () => {
+    try {
+      setOtpVerifying(true);
+      setError(null);
+      const outcome = await OtpService.verifyCode(otpPhone, otpCode);
+      if (outcome.kind === 'challenge') {
+        setChallengeId(outcome.challenge.challengeId);
+        return;
+      }
+      await adoptSession(outcome.session);
+    } catch (e: any) {
+      setError(e.message || 'That code was not accepted. Please try again.');
+    } finally {
+      setOtpVerifying(false);
+    }
+  };
+
   const handleTwoFactorCompleted = async (session: {
     user: LoginSession['user'];
     token: string;
@@ -65,6 +138,12 @@ export default function LoginScreen() {
     // many attempts). Retrying a dead challenge can never work — the sign-in
     // form comes back instead.
     setChallengeId(null);
+    setError(null);
+  };
+
+  const switchMode = (next: SignInMode) => {
+    if (next === mode) return;
+    setMode(next);
     setError(null);
   };
 
@@ -126,38 +205,158 @@ export default function LoginScreen() {
       {!challengeId && (
         <View style={styles.demoSection}>
           <Text style={styles.sectionTitle}>Sign in</Text>
-          <Text style={styles.sectionSubtitle}>
-            Use your username or phone number
-          </Text>
-          <TextInput
-            style={styles.input}
-            placeholder="Username or phone number"
-            placeholderTextColor="#5A7388"
-            value={identifier}
-            onChangeText={setIdentifier}
-            autoCapitalize="none"
-            autoCorrect={false}
-          />
-          <TextInput
-            style={styles.input}
-            placeholder="Password"
-            placeholderTextColor="#5A7388"
-            value={password}
-            onChangeText={setPassword}
-            secureTextEntry
-            autoCapitalize="none"
-          />
-          <TouchableOpacity
-            style={styles.primaryBtn}
-            onPress={handleLogin}
-            disabled={loading !== null}
-            testID="login-submit">
-            {loading === 'login' ? (
-              <ActivityIndicator color="#fff" size="small" />
-            ) : (
-              <Text style={styles.primaryBtnText}>Sign in</Text>
-            )}
-          </TouchableOpacity>
+
+          {/* Two ways in: a password, or a code sent to the phone number.
+              The browser offers the same two (and a registration form), and
+              both talk to the same backend routes. */}
+          <View style={styles.modeSwitch}>
+            <TouchableOpacity
+              style={[styles.modeBtn, mode === 'password' ? styles.modeBtnActive : null]}
+              onPress={() => switchMode('password')}
+              testID="login-mode-password">
+              <Text
+                style={[
+                  styles.modeBtnText,
+                  mode === 'password' ? styles.modeBtnTextActive : null,
+                ]}>
+                Password
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.modeBtn, mode === 'phone' ? styles.modeBtnActive : null]}
+              onPress={() => switchMode('phone')}
+              testID="login-mode-phone">
+              <Text
+                style={[
+                  styles.modeBtnText,
+                  mode === 'phone' ? styles.modeBtnTextActive : null,
+                ]}>
+                Phone code
+              </Text>
+            </TouchableOpacity>
+          </View>
+
+          {mode === 'password' ? (
+            <>
+              <Text style={styles.sectionSubtitle}>
+                Use your username or phone number
+              </Text>
+              <TextInput
+                style={styles.input}
+                placeholder="Username or phone number"
+                placeholderTextColor="#5A7388"
+                value={identifier}
+                onChangeText={setIdentifier}
+                autoCapitalize="none"
+                autoCorrect={false}
+              />
+              <TextInput
+                style={styles.input}
+                placeholder="Password"
+                placeholderTextColor="#5A7388"
+                value={password}
+                onChangeText={setPassword}
+                secureTextEntry
+                autoCapitalize="none"
+              />
+              <TouchableOpacity
+                style={styles.primaryBtn}
+                onPress={handleLogin}
+                disabled={loading !== null}
+                testID="login-submit">
+                {loading === 'login' ? (
+                  <ActivityIndicator color="#fff" size="small" />
+                ) : (
+                  <Text style={styles.primaryBtnText}>Sign in</Text>
+                )}
+              </TouchableOpacity>
+            </>
+          ) : (
+            <>
+              <Text style={styles.sectionSubtitle}>
+                We will send you a code. If the number is new, we create the
+                account for you.
+              </Text>
+              <TextInput
+                style={styles.input}
+                placeholder="Phone number"
+                placeholderTextColor="#5A7388"
+                value={otpPhone}
+                onChangeText={(text) => setOtpPhone(text)}
+                autoCapitalize="none"
+                autoCorrect={false}
+                keyboardType="phone-pad"
+                editable={!otpSent && !otpSending}
+                testID="otp-phone-input"
+              />
+
+              {!otpSent ? (
+                <TouchableOpacity
+                  style={styles.primaryBtn}
+                  onPress={handleRequestOtp}
+                  disabled={otpSending}
+                  testID="otp-request-submit">
+                  {otpSending ? (
+                    <ActivityIndicator color="#fff" size="small" />
+                  ) : (
+                    <Text style={styles.primaryBtnText}>Send code</Text>
+                  )}
+                </TouchableOpacity>
+              ) : (
+                <>
+                  <Text style={styles.otpHint} testID="otp-sent-hint">
+                    Enter the code we sent to {otpPhone.trim()}.
+                  </Text>
+                  <TextInput
+                    style={[styles.input, styles.otpCodeInput]}
+                    placeholder="123456"
+                    placeholderTextColor="#5A7388"
+                    value={otpCode}
+                    onChangeText={(text) => setOtpCode(text.replace(/\D/g, '').slice(0, 6))}
+                    keyboardType="number-pad"
+                    autoCorrect={false}
+                    maxLength={6}
+                    editable={!otpVerifying}
+                    testID="otp-code-input"
+                  />
+
+                  {/* Outside production the backend echoes the code back so
+                      the flow can be driven without an SMS provider. It is
+                      labelled as what it is — a development shortcut, never a
+                      substitute for a real code in production. */}
+                  {devOtpCode ? (
+                    <Text style={styles.devCode} testID="otp-dev-code">
+                      Development code: {devOtpCode}
+                    </Text>
+                  ) : null}
+
+                  <TouchableOpacity
+                    style={styles.primaryBtn}
+                    onPress={handleVerifyOtp}
+                    disabled={otpVerifying || otpCode.length !== 6}
+                    testID="otp-verify-submit">
+                    {otpVerifying ? (
+                      <ActivityIndicator color="#fff" size="small" />
+                    ) : (
+                      <Text style={styles.primaryBtnText}>Verify</Text>
+                    )}
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={styles.linkBtn}
+                    onPress={handleRequestOtp}
+                    disabled={otpSending || resendCountdown > 0}
+                    testID="otp-resend-submit">
+                    <Text style={styles.linkBtnText}>
+                      {resendCountdown > 0
+                        ? `Send another code in ${resendCountdown}s`
+                        : 'Send another code'}
+                    </Text>
+                  </TouchableOpacity>
+                </>
+              )}
+            </>
+          )}
         </View>
       )}
 
@@ -264,6 +463,30 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '500',
   },
+  modeSwitch: {
+    flexDirection: 'row',
+    backgroundColor: '#0F1822',
+    borderRadius: 10,
+    padding: 4,
+    marginBottom: 20,
+  },
+  modeBtn: {
+    flex: 1,
+    paddingVertical: 9,
+    borderRadius: 8,
+    alignItems: 'center',
+  },
+  modeBtnActive: {
+    backgroundColor: '#2B5278',
+  },
+  modeBtnText: {
+    color: '#7E93A0',
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  modeBtnTextActive: {
+    color: '#fff',
+  },
   input: {
     backgroundColor: '#1E2C3A',
     borderRadius: 10,
@@ -272,6 +495,23 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     fontSize: 15,
     marginBottom: 12,
+  },
+  otpCodeInput: {
+    fontSize: 20,
+    letterSpacing: 6,
+    textAlign: 'center',
+  },
+  otpHint: {
+    color: '#7E93A0',
+    fontSize: 13,
+    marginBottom: 12,
+    textAlign: 'center',
+  },
+  devCode: {
+    color: '#E8C46A',
+    fontSize: 13,
+    marginBottom: 12,
+    textAlign: 'center',
   },
   primaryBtn: {
     backgroundColor: '#2B5278',
@@ -283,6 +523,15 @@ const styles = StyleSheet.create({
   primaryBtnText: {
     color: '#fff',
     fontSize: 15,
+    fontWeight: '600',
+  },
+  linkBtn: {
+    alignItems: 'center',
+    paddingVertical: 12,
+  },
+  linkBtnText: {
+    color: '#4FC3F7',
+    fontSize: 13,
     fontWeight: '600',
   },
   errorBox: {

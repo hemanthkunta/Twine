@@ -43,7 +43,8 @@ A full-stack, cloud-first messaging platform architecture inspired by Telegram w
 - **Voice Notes, Link Previews & Channel Analytics**: recorded audio with a waveform, fetched page previews, and a channel dashboard that computes **real** numbers — a figure that does not exist is shown as `—`, never invented
 
 ### 4. Security (All Tests Passing)
-- **289/289 Backend Checks Passing in the default chain** (2026-12-03; 313 with the OTP suite): Schema, Security, Comprehensive, 2FA, Core, Forward/FTS, Analytics, Poll, Chat-admin, Chat-removed, Paging, Moderation, Route-contract
+- **294/294 Backend Checks Passing in the default chain** (2026-12-03; 318 with the OTP suite): Schema, Security, Comprehensive, 2FA, Core, Forward/FTS, Analytics, Poll, Chat-admin, Chat-removed, Paging, Moderation, Route-contract
+- **Phone-code sign-in on the phone too**: the OTP routes the browser already used (`POST /auth/request-otp`, `POST /auth/verify-otp`) now have a phone screen — number → code → verify, with the 2FA challenge the server may answer and a resend cooldown. The contract was checked against the **real** backend, not only against the test double (see QA_REPORT.md § "Mobile OTP sign-in and the route-contract guard")
 - **Playwright Agent E2E**: **73/73 — 0 failed, 0 flaky** across ten suites (auth, direct/group messaging incl. the browser's member administration and moderation, E2EE incl. incognito, presence/typing, WebRTC, multi-device sync, parallel agents), re-verified 2026-12-03 — see TEST_RESULTS.md
 - **Per-installation Signal devices**: every browser profile / app install gets its own Signal device id, so linking a second device no longer invalidates the first one's sessions (see QA_REPORT.md)
 - **Per-device-link trust**: the identity-key pin is scoped to the peer *device* (not the account), so two installations of one account no longer overwrite each other's pin and refuse each other's keys (see QA_REPORT.md)
@@ -80,9 +81,10 @@ A full-stack, cloud-first messaging platform architecture inspired by Telegram w
 
 **Production only:** Twilio, Vonage, or a custom webhook endpoint are required when `NODE_ENV=production`. The app refuses to start without one.
 
-> **The OTP screen is browser-only.** The mobile client has no SMS sign-in
-> screen yet — the routes exist and the phone carries 2FA, but the sign-in flow
-> is not implemented there. See `docs/CAPABILITY_MATRIX.md` § "The honest gaps".
+> **The OTP screen exists on both clients.** The browser has it in the auth modal; the **phone**
+> has its own phone-code mode on the sign-in screen (`mobile/src/screens/LoginScreen.tsx`) — number,
+> code, and the 2FA challenge the server may answer. Real carrier delivery still needs live
+> provider credentials. See `docs/CAPABILITY_MATRIX.md` § "The honest gaps".
 
 ---
 
@@ -98,11 +100,11 @@ A full-stack, cloud-first messaging platform architecture inspired by Telegram w
 | **Free SMS/OTP** | **Adapters ready** | Webhook + devCode verified; real provider delivery unverified |
 | **TURN/WebRTC Config** | **Configured** | coturn compose + credential endpoint ready; not load-tested |
 | **Extensibility (Phase 4)** | **Partial** | AI routes exist but are keyword/rule matching, not a model; federation reports `enabled: false` — no bridge is configured and none is claimed; mesh/LoRa transport moves no bytes |
-| **Mobile Platform** | **Messaging-feature parity** | Expo/React Native app, **546/546 checks** (jest-expo), **run on a real Android phone**, now carrying the browser's messaging surface: 2FA, devices/sessions, blocking, profile editing, search, polls, threads, scheduled messages, forwarding, disappearing timers, clear history, mute, link previews, voice notes, reactions, edit/delete/pin, group & channel administration (including **bans and the moderator's message removal**), channel creation, full history paging. The phone still has **no** file attachments, push, calls, SMS sign-in or AI surface — see the known limits below |
+| **Mobile Platform** | **Messaging-feature parity** | Expo/React Native app, **560/560 checks** (jest-expo), **run on a real Android phone**, now carrying the browser's messaging surface: 2FA, devices/sessions, blocking, profile editing, search, polls, threads, scheduled messages, forwarding, disappearing timers, clear history, mute, link previews, voice notes, reactions, edit/delete/pin, group & channel administration (including **bans and the moderator's message removal**), channel creation, full history paging, **phone-code sign-in**. The phone still has **no** file attachments, push, calls or AI surface — see the known limits below |
 | **Cloud Deployment** | **Configured, not started** | `Dockerfile` + Compose + Redis + volumes; the config passes `npm run verify:deploy` (32 file-level checks + 4 production-seed scenarios). The image has **never been built** — Docker is not installed on the development machine |
 | **Enterprise (Phase 5)** | **Planned** | Org controls, compliance, plugins |
 
-**Test Results: 289/289 backend checks in the default chain** (313 with the OTP
+**Test Results: 294/294 backend checks in the default chain** (318 with the OTP
 suite) — verified 2026-12-03; Playwright agent E2E **73/73** the same day
 
 | Test Suite | Passed | Total |
@@ -119,11 +121,11 @@ suite) — verified 2026-12-03; Playwright agent E2E **73/73** the same day
 | chat-removed | 20 | 20 |
 | paging | 19 | 19 |
 | moderation | 50 | 50 |
-| route-contract | 12 | 12 |
-| **Total (default chain)** | **289** | **289** |
+| route-contract | 17 | 17 |
+| **Total (default chain)** | **294** | **294** |
 | otp (not in the default chain) | 24 | 24 |
 
-**Mobile client: 546/546 checks passing across 56 suites** (`npm run test:mobile`,
+**Mobile client: 560/560 checks passing across 57 suites** (`npm run test:mobile`,
 jest-expo, verified 2026-12-03) — the service layer, including a real Signal
 round trip, plus the whole feature set above. No emulator or device is needed
 for the suite. The app was additionally **run on a real Android phone**
@@ -138,9 +140,9 @@ covered by the suite but were **not** re-driven on the phone.
 **Known limits, stated plainly:** mobile file attachments need
 `expo-document-picker`, mobile push needs `expo-notifications` and a custom
 build (Expo Go delivers no remote push on Android), mobile calls need a custom
-build with `react-native-webrtc`, there is no SMS sign-in screen on the phone,
-and the phone calls no AI endpoint at all — every AI endpoint is keyword/rule
-matching rather than a model. The browser loads the *whole* chat list, so an
+build with `react-native-webrtc`, and the phone calls no AI endpoint at all —
+every AI endpoint is keyword/rule matching rather than a model. The browser
+loads the *whole* chat list, so an
 account with hundreds of conversations feels it — the server already pages; the
 client simply asks for all of it. The **Docker stack has never been started**:
 the image build and the Redis wiring are verified by inspection and by
@@ -242,7 +244,7 @@ messagingproject/
 │   │   ├── navigation/AppNavigator.tsx
 │   │   ├── screens/                   # Login, ChatList, Chat, Settings
 │   │   └── types/index.ts
-│   ├── __tests__/                     # jest-expo suite (56 files, 546 checks)
+│   ├── __tests__/                     # jest-expo suite (57 files, 560 checks)
 │   ├── test/                          # In-memory mocks & the utf-8-only TextDecoder stand-in
 │   └── package.json
 │
@@ -519,4 +521,4 @@ The UI shows per-message encryption badges (encrypted vs. unencrypted) because:
 
 **Repository:** https://github.com/hemanthkunta/Twine
 
-The latest work closes the app-gap audit, hardens the deployment for a public host, fixes three real browser/mobile defects found by the test gates — a message that arrives before its session exists, a send that could hang without a trace, and a network blip that looked like a sign-out — gives the browser the group member administration the backend already had (add, promote, demote, remove, leave), pages a conversation's history instead of stopping at the newest 50 messages, tells a removed member that the chat is gone, and closes group/channel moderation (bans and the moderator's message removal) on **both** clients. Everything is committed and pushed to `main`: 289 backend checks in the default chain (313 with OTP), a 546-check mobile suite with full feature parity, a 73-check browser agent gate, a deployment gate (`npm run verify:deploy`), free SMS setup, 2FA, E2EE incognito tests and TURN configuration. Real SMS/provider delivery and the Docker image build are still pending.
+The latest work closes the app-gap audit, hardens the deployment for a public host, fixes three real browser/mobile defects found by the test gates — a message that arrives before its session exists, a send that could hang without a trace, and a network blip that looked like a sign-out — gives the browser the group member administration the backend already had (add, promote, demote, remove, leave), pages a conversation's history instead of stopping at the newest 50 messages, tells a removed member that the chat is gone, closes group/channel moderation (bans and the moderator's message removal) on **both** clients, and gives the phone the **phone-code sign-in** the backend and the browser already had. The backend's route-contract guard now reads the phone's feature services too and resolves a path held in a local constant, so a route the backend had dropped cannot hide behind a variable. Everything is committed and pushed to `main`: 294 backend checks in the default chain (318 with OTP), a 560-check mobile suite with full feature parity, a 73-check browser agent gate, a deployment gate (`npm run verify:deploy`), free SMS setup, 2FA, E2EE incognito tests and TURN configuration. Real SMS/provider delivery and the Docker image build are still pending.

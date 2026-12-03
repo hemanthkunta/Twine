@@ -22,12 +22,17 @@ import {
     extractRegisteredRoutes,
     findMissingEndpoints,
     routeMatches,
+    scanClientDirectory,
     scanClientEndpoints,
+    scanClientSource,
 } from './helpers/routeContract.js';
 
 interface ClientUnderTest {
     label: string;
-    file: string;
+    /** One file to scan. */
+    file?: string;
+    /** A directory of service modules to scan (the phone's layout). */
+    dir?: string;
     /** The smallest number of endpoints that may still be scanned. */
     floor: number;
 }
@@ -42,6 +47,16 @@ const CLIENTS: ClientUnderTest[] = [
         label: 'mobile',
         file: path.join(REPO_ROOT, 'mobile', 'src', 'services', 'api.ts'),
         floor: 20,
+    },
+    {
+        // The phone's feature services (polls, groups, bans, search, the
+        // phone code, …) live in their own modules and all talk to the
+        // public `api.call(...)` seam. They were never scanned: a route the
+        // backend had dropped would have been caught in the browser and
+        // slipped through on the phone.
+        label: 'mobile services',
+        dir: path.join(REPO_ROOT, 'mobile', 'src', 'services'),
+        floor: 30,
     },
 ];
 
@@ -120,9 +135,85 @@ function run(): void {
         'the literal reader swallowed a concatenation'
     );
 
+    // --- the scanner must be able to read a path held in a variable -------
+    // The clients build a path in a constant when it has two spellings (a
+    // cursor or none, a device id or none). A bare `url` cannot be read as a
+    // path, so without this the call went **unchecked**: a route the backend
+    // had dropped would have gone unnoticed.
+    const constantPath = scanClientSource(
+        `
+        class Api {
+          async getPreKeyBundle(userId: string, deviceId?: number) {
+            const url = deviceId
+              ? \`/keys/bundle/\${userId}/\${deviceId}\`
+              : \`/keys/bundle/\${userId}\`;
+            return this.request(url);
+          }
+        }
+        `,
+        'snippet/constant.ts',
+    );
+    check(
+        'the guard resolves a path held in a local constant',
+        constantPath.endpoints.length === 1 &&
+            constantPath.unresolved === 0 &&
+            constantPath.endpoints[0].candidates.includes('/keys/bundle/:param') &&
+            constantPath.endpoints[0].candidates.includes('/keys/bundle/:param/:param'),
+        `the constant was not resolved: ${JSON.stringify(constantPath.endpoints)}`
+    );
+
+    // A `let` can hold something else by the time the call is made, so it is
+    // left unresolved on purpose — the guard must not check a path the client
+    // never sends.
+    const mutablePath = scanClientSource(
+        `
+        class Api {
+          async getMessages(chatId: string) {
+            let path = '/chats/' + chatId + '/messages';
+            path += '?limit=50';
+            return this.request(path);
+          }
+        }
+        `,
+        'snippet/mutable.ts',
+    );
+    check(
+        'the guard does not resolve a path held in a mutable variable',
+        mutablePath.endpoints.length === 0 && mutablePath.unresolved === 1,
+        `a mutable path was resolved: ${JSON.stringify(mutablePath.endpoints)}`
+    );
+
+    // The bindings are **lexical**: a constant in one method must not answer
+    // for a name used in another.
+    const scopedPath = scanClientSource(
+        `
+        class Api {
+          async first() {
+            const path = '/keys/bundle/' + userId;
+            return this.request(path);
+          }
+          async second() {
+            let path = '/chats/' + chatId;
+            path += '/messages';
+            return this.request(path);
+          }
+        }
+        `,
+        'snippet/scoped.ts',
+    );
+    check(
+        'the guard does not resolve a name from another scope',
+        scopedPath.endpoints.length === 1 &&
+            scopedPath.endpoints[0].path === '/keys/bundle/:param' &&
+            scopedPath.unresolved === 1,
+        `the scope was crossed: ${JSON.stringify(scopedPath.endpoints)}`
+    );
+
     // --- the actual contract ----------------------------------------------
     for (const client of CLIENTS) {
-        const scan = scanClientEndpoints(client.file);
+        const scan = client.dir
+            ? scanClientDirectory(client.dir)
+            : scanClientEndpoints(client.file as string);
         const missing = findMissingEndpoints(routes, scan.endpoints);
 
         console.log(
@@ -133,7 +224,7 @@ function run(): void {
         check(
             `the ${client.label} API service was scanned`,
             scan.endpoints.length >= client.floor,
-            `only ${scan.endpoints.length} endpoints found in ${client.file}`
+            `only ${scan.endpoints.length} endpoints found`
         );
 
         // A call the scanner cannot resolve is a call it cannot check. They
@@ -143,6 +234,9 @@ function run(): void {
             console.log(
                 `     (${scan.unresolved} call(s) build their path at runtime and are not checked)`
             );
+            for (const call of scan.unresolvedCalls) {
+                console.log(`       ${call.file}:${call.line} — ${call.expression}`);
+            }
         }
 
         if (missing.length === 0) {

@@ -155,9 +155,22 @@ export interface ClientScanResult {
      * The calls whose path could NOT be read — a bare variable, for example.
      *
      * They are not checked, so they are counted: a client file that quietly
-     * stops being scanned would otherwise look clean.
+     * stops being scanned would otherwise look clean. They are listed as
+     * well, so the report says **which** calls went unchecked.
      */
     unresolved: number;
+    /** Where the unchecked calls are. */
+    unresolvedCalls: UnresolvedCall[];
+}
+
+/** A client call whose path the scanner could not read. */
+export interface UnresolvedCall {
+    /** The path expression as written in the source. */
+    expression: string;
+    /** File the call was found in, relative to the repository root. */
+    file: string;
+    /** 1-based line number of the call. */
+    line: number;
 }
 
 /**
@@ -168,20 +181,47 @@ export interface ClientScanResult {
  */
 export function scanClientEndpoints(file: string, options: ExtractOptions = {}): ClientScanResult {
     const source = fs.readFileSync(file, 'utf8');
+    return scanClientSource(source, file, options);
+}
+
+/**
+ * Scan a source string for client REST calls.
+ *
+ * The file path is used for the report only — it says where the call was
+ * found. Scanning a string (rather than a file) is what lets the guard test
+ * its own behaviour on a snippet.
+ */
+export function scanClientSource(
+    source: string,
+    file: string,
+    options: ExtractOptions = {},
+): ClientScanResult {
     const style = options.style ?? 'auto';
     const endpoints: ClientEndpoint[] = [];
-    let unresolved = 0;
+    const unresolvedCalls: UnresolvedCall[] = [];
+    const context: ScanContext = {
+        declarations: collectLocalDeclarations(source),
+        blocks: findBlockRanges(source),
+    };
 
     for (const call of findRequestCalls(source)) {
         const parsed = parseRequestCall(call.args, style);
         if (!parsed) {
-            unresolved++;
+            unresolvedCalls.push({
+                expression: call.args.map((arg) => arg.trim()).join(', '),
+                file: relativeToRepo(file),
+                line: call.line,
+            });
             continue;
         }
 
-        const resolved = evaluatePathExpression(parsed.pathExpression);
+        const resolved = evaluatePathExpression(parsed.pathExpression, context, call.index);
         if (!resolved || resolved.length === 0) {
-            unresolved++;
+            unresolvedCalls.push({
+                expression: parsed.pathExpression.trim(),
+                file: relativeToRepo(file),
+                line: call.line,
+            });
             continue;
         }
 
@@ -196,7 +236,11 @@ export function scanClientEndpoints(file: string, options: ExtractOptions = {}):
         });
     }
 
-    return { endpoints, unresolved };
+    return {
+        endpoints,
+        unresolved: unresolvedCalls.length,
+        unresolvedCalls,
+    };
 }
 
 /**
@@ -207,6 +251,42 @@ export function scanClientEndpoints(file: string, options: ExtractOptions = {}):
  */
 export function extractClientEndpoints(file: string, options: ExtractOptions = {}): ClientEndpoint[] {
     return scanClientEndpoints(file, options).endpoints;
+}
+
+/**
+ * Scan every TypeScript file in a directory.
+ *
+ * The browser keeps its API calls in one file (`client/src/services/api.ts`),
+ * so the guard could scan that file and be done. The **phone** does not: each
+ * feature has its own service module (`mobile/src/services/poll.service.ts`,
+ * `groupAdmin.service.ts`, `otp.service.ts`, …) and they all talk to the
+ * public `api.call(...)` seam.
+ *
+ * Scanning only `mobile/src/services/api.ts` therefore left every one of the
+ * phone's feature endpoints **unchecked** — a route the backend had dropped
+ * would have been noticed in the browser and not on the phone. This scans
+ * the whole directory, so both clients are covered.
+ */
+export function scanClientDirectory(dir: string, options: ExtractOptions = {}): ClientScanResult {
+    const files = fs
+        .readdirSync(dir)
+        .filter((name) => name.endsWith('.ts'))
+        .map((name) => path.join(dir, name));
+
+    const endpoints: ClientEndpoint[] = [];
+    const unresolvedCalls: UnresolvedCall[] = [];
+
+    for (const file of files) {
+        const scan = scanClientEndpoints(file, options);
+        endpoints.push(...scan.endpoints);
+        unresolvedCalls.push(...scan.unresolvedCalls);
+    }
+
+    return {
+        endpoints,
+        unresolved: unresolvedCalls.length,
+        unresolvedCalls,
+    };
 }
 
 /**
@@ -264,12 +344,22 @@ export function routeMatches(routePath: string, clientPath: string): boolean {
 interface RequestCall {
     args: string[];
     line: number;
+    /** Index of the call in the source — it decides which declaration a name refers to. */
+    index: number;
 }
 
-/** Find every `this.request(...)` call in a source file. */
+/** Find every `this.request(...)` / `api.call(...)` call in a source file. */
 function findRequestCalls(source: string): RequestCall[] {
     const calls: RequestCall[] = [];
-    const pattern = /\bthis\s*\.\s*request\b/g;
+    // Two callee forms:
+    //   * `this.request(...)` — the call inside the API client itself.
+    //   * `api.call(...)`     — the public seam the mobile's feature services
+    //                          use (`poll.service.ts`, `groupAdmin.service.ts`,
+    //                          `otp.service.ts`, …).
+    //
+    // Both are method-first or path-first depending on the client, so the
+    // call is parsed, not assumed.
+    const pattern = /\b(?:this\s*\.\s*request|api\s*\.\s*call)\b/g;
     let match: RegExpExecArray | null;
 
     while ((match = pattern.exec(source)) !== null) {
@@ -291,6 +381,7 @@ function findRequestCalls(source: string): RequestCall[] {
         calls.push({
             args: splitArguments(source.slice(index + 1, close)),
             line: lineOf(source, match.index),
+            index: match.index,
         });
         pattern.lastIndex = close;
     }
@@ -528,6 +619,321 @@ function readMethodOption(options: string): string | null {
 }
 
 /**
+ * Collect the local declarations that could hold a path expression.
+ *
+ * The clients build a path in a variable when it has two spellings — a cursor
+ * or no cursor, a device id or none:
+ *
+ *     const url = deviceId
+ *       ? `/keys/bundle/${userId}/${deviceId}`
+ *       : `/keys/bundle/${userId}`;
+ *     return this.request(url);
+ *
+ * A bare `url` cannot be read as a path, so the call used to go **unchecked**:
+ * a route the backend had dropped would have gone unnoticed. The declaration
+ * is resolved instead.
+ *
+ * A **`let`/`var` is never resolved**: it can hold something else by the time
+ * the call is made (`path += '&cursor=…'`), so the guard would check a path
+ * the client never sends.
+ */
+function collectLocalDeclarations(source: string): LocalDeclaration[] {
+    const declarations: LocalDeclaration[] = [];
+    const pattern = /\b(const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*/g;
+    let match: RegExpExecArray | null;
+
+    while ((match = pattern.exec(source)) !== null) {
+        const kind = match[1];
+        const name = match[2];
+        const start = match.index + match[0].length;
+        const index = match.index;
+
+        if (kind !== 'const') {
+            declarations.push({ name, expression: null, index, mutable: true });
+            continue;
+        }
+
+        const expression = readInitializer(source, start);
+        declarations.push({
+            name,
+            expression: expression && isResolvableInitializer(expression) ? expression : null,
+            index,
+            mutable: false,
+        });
+    }
+
+    return declarations;
+}
+
+/** A local declaration that could hold a path. */
+interface LocalDeclaration {
+    name: string;
+    /** The initialiser, or null when it cannot be read as a path. */
+    expression: string | null;
+    /** Where the declaration is in the source. */
+    index: number;
+    /** A `let`/`var` — never resolved. */
+    mutable: boolean;
+}
+
+/** A `{ … }` block in the source. */
+interface BlockRange {
+    /** Index of the opening brace. */
+    open: number;
+    /** Index of the closing brace. */
+    close: number;
+}
+
+/**
+ * The brace ranges of a source file.
+ *
+ * The bindings are resolved **lexically**: a declaration is only visible to
+ * the code inside the block that declares it. Without this, a `const path`
+ * in one method would answer for a `let path` in another — the guard would
+ * check a route the client never calls.
+ */
+function findBlockRanges(source: string): BlockRange[] {
+    const ranges: BlockRange[] = [];
+    const stack: number[] = [];
+    let i = 0;
+
+    while (i < source.length) {
+        const ch = source[i];
+
+        if (ch === '"' || ch === "'") {
+            i = skipQuoted(source, i);
+            continue;
+        }
+        if (ch === '`') {
+            i = skipTemplate(source, i);
+            continue;
+        }
+        if (ch === '/' && source[i + 1] === '/') {
+            const newline = source.indexOf('\n', i);
+            i = newline === -1 ? source.length : newline;
+            continue;
+        }
+        if (ch === '/' && source[i + 1] === '*') {
+            const close = source.indexOf('*/', i + 2);
+            i = close === -1 ? source.length : close + 2;
+            continue;
+        }
+        if (ch === '{') {
+            stack.push(i);
+            i++;
+            continue;
+        }
+        if (ch === '}') {
+            const open = stack.pop();
+            if (open !== undefined) ranges.push({ open, close: i });
+            i++;
+            continue;
+        }
+        i++;
+    }
+
+    return ranges;
+}
+
+/**
+ * The blocks a piece of code sits in, innermost first.
+ *
+ * The file itself is the outermost block, so a file-level declaration is
+ * visible to everything.
+ */
+function enclosingBlocks(index: number, blocks: BlockRange[]): BlockRange[] {
+    const chain = blocks
+        .filter((block) => block.open < index && index < block.close)
+        .sort((a, b) => b.open - a.open);
+    return chain;
+}
+
+/**
+ * Find the declaration a name refers to at a point in the source.
+ *
+ * The nearest declaration in the innermost block wins; a block with no
+ * declaration of that name defers to the block around it.
+ */
+function findDeclaration(
+    name: string,
+    index: number,
+    context: ScanContext,
+): LocalDeclaration | undefined {
+    for (const block of enclosingBlocks(index, context.blocks)) {
+        let best: LocalDeclaration | undefined;
+        for (const declaration of context.declarations) {
+            if (declaration.name !== name) continue;
+            if (declaration.index < block.open || declaration.index >= block.close) continue;
+            if (declaration.index >= index) continue;
+            if (!best || declaration.index > best.index) best = declaration;
+        }
+        if (best) return best;
+    }
+    return undefined;
+}
+
+/** Everything the path resolver needs to read a source file. */
+interface ScanContext {
+    declarations: LocalDeclaration[];
+    blocks: BlockRange[];
+}
+
+/** Read the initialiser of a `const` declaration. */
+function readInitializer(source: string, start: number): string | null {
+    let i = start;
+    while (i < source.length && /\s/.test(source[i])) i++;
+
+    if (i >= source.length) return null;
+
+    // Anything else: read to the end of the statement. A literal is read the
+    // same way, because it is usually only the first part of the expression
+    // (`'/chats/' + chatId + '/members'`).
+    let depth = 0;
+    let text = '';
+    while (i < source.length) {
+        const ch = source[i];
+
+        if (ch === '"' || ch === "'") {
+            const end = skipQuoted(source, i);
+            text += source.slice(i, end);
+            i = end;
+            continue;
+        }
+        if (ch === '`') {
+            const end = skipTemplate(source, i);
+            text += source.slice(i, end);
+            i = end;
+            continue;
+        }
+        if (ch === '(' || ch === '[' || ch === '{') {
+            depth++;
+            text += ch;
+            i++;
+            continue;
+        }
+        if (ch === ')' || ch === ']' || ch === '}') {
+            depth--;
+            text += ch;
+            i++;
+            continue;
+        }
+        if (ch === ';' && depth === 0) break;
+
+        text += ch;
+        i++;
+
+        // A newline ends the declaration when the expression is already
+        // complete (TypeScript's automatic semicolon insertion) **and** the
+        // next line does not continue it — a ternary or a concatenation split
+        // over several lines continues the expression.
+        if (
+            ch === '\n' &&
+            depth === 0 &&
+            endsAnExpression(text) &&
+            !continuesOnNextLine(source, i)
+        ) {
+            break;
+        }
+    }
+
+    const trimmed = text.trim();
+    return trimmed.length > 0 ? trimmed : null;
+}
+
+/**
+ * Does the expression continue on the next line?
+ *
+ * A ternary split over several lines (`const path = deviceId\n  ? '/a'\n  :
+ * '/b';`) and a concatenation split over several lines both continue it.
+ */
+function continuesOnNextLine(source: string, index: number): boolean {
+    let i = index;
+
+    while (i < source.length) {
+        const ch = source[i];
+
+        if (/\s/.test(ch)) {
+            i++;
+            continue;
+        }
+        // A line comment ends the line; the declaration is over.
+        if (ch === '/' && source[i + 1] === '/') return false;
+        if (ch === '/' && source[i + 1] === '*') {
+            const close = source.indexOf('*/', i + 2);
+            if (close < 0) return false;
+            return continuesOnNextLine(source, close + 2);
+        }
+
+        return '?:+&|.,='.includes(ch);
+    }
+
+    return false;
+}
+
+/** Does the text so far end a complete expression? */
+function endsAnExpression(text: string): boolean {
+    const trimmed = text.trimEnd();
+    if (trimmed.length === 0) return false;
+    // An operator at the end means the expression continues on the next line.
+    if (/[+\-*/%&|?:,=<>!,.]$/.test(trimmed)) return false;
+    return /[A-Za-z_$0-9'"`)\]}]$/.test(trimmed);
+}
+
+/**
+ * Can this initialiser be read as a path expression?
+ *
+ * A function body, an `await`, a `new` or a class expression cannot: their
+ * value is not a path, and guessing would be worse than leaving the call
+ * unresolved.
+ */
+function isResolvableInitializer(expression: string): boolean {
+    // The checks run on the code with the literals blanked out: a template
+    // literal's own `${…}` braces are part of the path, not a code block.
+    const code = stripLiterals(expression);
+
+    if (/=>/.test(code)) return false;
+    if (/\b(?:function|await|new|class|import|export)\b/.test(code)) return false;
+    if (/[;{}]/.test(code)) return false;
+
+    // A literal path, or a concatenation/ternary built from literals.
+    if (/['"`]/.test(expression)) return true;
+
+    // A plain identifier, a member access or a call — a runtime value, which
+    // stands for one path parameter.
+    return /^[A-Za-z_$][\w$]*(\s*\??\.\s*[A-Za-z_$][\w$]*)*\s*(\([^()]*\))?$/.test(expression);
+}
+
+/** Blank out the contents of every string and template literal. */
+function stripLiterals(expression: string): string {
+    let out = '';
+    let i = 0;
+
+    while (i < expression.length) {
+        const ch = expression[i];
+
+        if (ch === '"' || ch === "'") {
+            const end = skipQuoted(expression, i);
+            out += '""';
+            i = end;
+            continue;
+        }
+        if (ch === '`') {
+            const end = skipTemplate(expression, i);
+            out += '``';
+            i = end;
+            continue;
+        }
+        out += ch;
+        i++;
+    }
+
+    return out;
+}
+
+/** How deep a chain of local constants may be followed. */
+const MAX_BINDING_DEPTH = 5;
+
+/**
  * Resolve a path expression into the candidate paths it can produce.
  *
  * A string literal resolves to itself, a template literal resolves to one
@@ -535,10 +941,53 @@ function readMethodOption(options: string): string | null {
  * (`${chatId}`, `${encodeURIComponent(userId)}`) becomes one path parameter.
  * An interpolation that chooses between string literals (a ternary such as
  * `${muted ? 'mute' : 'unmute'}`) resolves to one candidate per literal.
+ *
+ * A **local constant** resolves through its declaration, and a top-level
+ * ternary resolves to one candidate per branch.
+ *
+ * `atIndex` is where in the source the expression sits — it decides which
+ * declaration a name refers to.
  */
-function evaluatePathExpression(expression: string): string[] | null {
+function evaluatePathExpression(
+    expression: string,
+    context: ScanContext,
+    atIndex: number,
+    depth = 0,
+): string[] | null {
     const trimmed = expression.trim();
     if (trimmed.length === 0) return null;
+
+    // A local constant: read it through its declaration.
+    if (depth < MAX_BINDING_DEPTH && /^[A-Za-z_$][\w$]*$/.test(trimmed)) {
+        const declaration = findDeclaration(trimmed, atIndex, context);
+        if (declaration && !declaration.mutable && declaration.expression !== null) {
+            return evaluatePathExpression(
+                declaration.expression,
+                context,
+                declaration.index,
+                depth + 1,
+            );
+        }
+    }
+
+    // A ternary: both spellings are candidates.
+    const ternary = splitTernary(trimmed);
+    if (ternary) {
+        const whenTrue = evaluatePathExpression(
+            ternary.whenTrue,
+            context,
+            atIndex,
+            depth + 1,
+        );
+        const whenFalse = evaluatePathExpression(
+            ternary.whenFalse,
+            context,
+            atIndex,
+            depth + 1,
+        );
+        if (!whenTrue || !whenFalse) return null;
+        return [...whenTrue, ...whenFalse];
+    }
 
     if (trimmed.startsWith('`')) return evaluateTemplate(trimmed);
 
@@ -565,6 +1014,85 @@ function evaluatePathExpression(expression: string): string[] | null {
     }
 
     return combinations.map((parts) => parts.join(''));
+}
+
+/**
+ * Split a top-level ternary into its two branches.
+ *
+ * Only a ternary at the **top level** is split: one inside brackets belongs
+ * to a larger expression and is handled there.
+ */
+function splitTernary(
+    expression: string,
+): { condition: string; whenTrue: string; whenFalse: string } | null {
+    let depth = 0;
+    let question = -1;
+
+    for (let i = 0; i < expression.length; i++) {
+        const ch = expression[i];
+
+        if (ch === '"' || ch === "'") {
+            i = skipQuoted(expression, i) - 1;
+            continue;
+        }
+        if (ch === '`') {
+            i = skipTemplate(expression, i) - 1;
+            continue;
+        }
+        if (ch === '(' || ch === '[' || ch === '{') {
+            depth++;
+            continue;
+        }
+        if (ch === ')' || ch === ']' || ch === '}') {
+            depth--;
+            continue;
+        }
+        if (ch === '?' && depth === 0) {
+            // `?.` is optional chaining, `??` is nullish coalescing.
+            if (expression[i + 1] === '.' || expression[i + 1] === '?') continue;
+            if (expression[i - 1] === '?') continue;
+            question = i;
+            break;
+        }
+    }
+
+    if (question < 0) return null;
+
+    // The colon that ends the "when true" branch.
+    depth = 0;
+    let colon = -1;
+    for (let i = question + 1; i < expression.length; i++) {
+        const ch = expression[i];
+
+        if (ch === '"' || ch === "'") {
+            i = skipQuoted(expression, i) - 1;
+            continue;
+        }
+        if (ch === '`') {
+            i = skipTemplate(expression, i) - 1;
+            continue;
+        }
+        if (ch === '(' || ch === '[' || ch === '{') {
+            depth++;
+            continue;
+        }
+        if (ch === ')' || ch === ']' || ch === '}') {
+            depth--;
+            continue;
+        }
+        if (ch === ':' && depth === 0) {
+            colon = i;
+            break;
+        }
+    }
+
+    if (colon < 0) return null;
+
+    return {
+        condition: expression.slice(0, question).trim(),
+        whenTrue: expression.slice(question + 1, colon).trim(),
+        whenFalse: expression.slice(colon + 1).trim(),
+    };
 }
 
 /** Resolve one operand of a `+` concatenation. */

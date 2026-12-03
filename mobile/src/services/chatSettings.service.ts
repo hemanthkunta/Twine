@@ -288,15 +288,25 @@ export class ChatSettingsService {
    *
    * Muting is per member (`chat_members.is_muted`), not a chat-wide setting:
    * the other members keep their notifications.
+   *
+   * The two paths are written out rather than assembled from a variable. The
+   * backend's route-contract guard resolves a literal path and refuses to
+   * guess at a runtime one — a built path (`/chats/${id}/${action}`) would
+   * leave the mute and unmute routes **unchecked**, so a route the backend
+   * had dropped would have been noticed in the browser and not here.
    */
   static async setMuted(chatId: string, muted: boolean): Promise<boolean> {
     const id = normalizeChatId(chatId);
-    const action = muted ? 'mute' : 'unmute';
 
-    const response = await api.call<{ success?: boolean; is_muted?: boolean }>(
-      'POST',
-      `/chats/${encodeURIComponent(id)}/${action}`,
-    );
+    const response = muted
+      ? await api.call<{ success?: boolean; is_muted?: boolean }>(
+          'POST',
+          `/chats/${encodeURIComponent(id)}/mute`,
+        )
+      : await api.call<{ success?: boolean; is_muted?: boolean }>(
+          'POST',
+          `/chats/${encodeURIComponent(id)}/unmute`,
+        );
 
     if (!response?.success || typeof response.is_muted !== 'boolean') {
       throw new ApiError(

@@ -3,13 +3,17 @@
 **Status as of 2026-12-03:** the **app-gap audit is fully remediated** — Phases 0–6 of
 `docs/APP_GAP_PLAN.md` are implemented, covering the backend's fabricated analytics, the browser's
 simulated features and the mobile client's feature parity and security gaps (see [App-gap audit and
-remediation](#app-gap-audit-and-remediation--2026-11-29)). The gates: backend **289/289** across the
-thirteen suites of the default chain (313 with OTP), mobile **546/546 across 56 suites**, client vitest
+remediation](#app-gap-audit-and-remediation--2026-11-29)). The gates: backend **294/294** across the
+thirteen suites of the default chain (318 with OTP), mobile **560/560 across 57 suites**, client vitest
 **38/38** across 8 files and three typechecks/builds exit 0. The Playwright agent E2E run finished
-**73 passed / 0 failed / 0 flaky** across the ten suites. The work of 2026-12-03 was the
+**73 passed / 0 failed / 0 flaky** across the ten suites. The latest work of 2026-12-03 was the
+**mobile OTP sign-in and the route-contract guard** (see [Mobile OTP sign-in and the route-contract
+guard](#mobile-otp-sign-in-and-the-route-contract-guard--2026-12-03)) — the phone had no phone-code
+sign-in at all, and the guard that checks the clients' routes against the backend's could not read
+most of the phone's endpoints. Before it was the
 **group and channel moderation** (see [Group and channel moderation](#group-and-channel-moderation--2026-12-03))
 — the backend could ban a member and let an owner remove somebody else's message, and **neither
-client offered either** — and before it the **history paging and the roster/removal frames** (see
+client offered either** — and before that the **history paging and the roster/removal frames** (see
 [History paging and the roster/removal frames](#history-paging-and-the-rosterremoval-frames--2026-12-03))
 — a conversation's history stopped at the newest 50 messages on both clients, and a member who was
 removed was never told — both now closed. The work of 2026-12-02 was the
@@ -24,7 +28,7 @@ findings are closed in code and covered by `test:core` (28/28); two-factor authe
 implemented and verified (31/31 checks); the Playwright suite was green **67/67 across nine suites**
 on 2026-11-26 after fixing the real product defects behind its earlier failures (see [Browser agent E2E
 remediation](#browser-agent-e2e-remediation--2026-11-18)); the **mobile client has runtime
-verification** — a `jest-expo` suite that was 102/102 on 2026-11-28 and is 546/546 now (see [Mobile
+verification** — a `jest-expo` suite that was 102/102 on 2026-11-28 and is 560/560 now (see [Mobile
 client runtime verification](#mobile-client-runtime-verification--2026-11-28)) — the **"Mark as
 Verified" safety-number flow is ported** (MOBILE-01 closed, see [Mobile safety-number
 verification](#mobile-safety-number-verification--2026-11-28)) — and the app was **run on a real
@@ -221,7 +225,10 @@ It is split below into what exists but is limited, and what was never built.
   backend also still needs VAPID keys.
 - **Mobile calls** — need a custom dev build with `react-native-webrtc`. The phone shows an honest
   "not available in Expo Go" state rather than a fake call screen.
-- **Mobile OTP sign-in** — the backend serves the OTP flow; the phone has no OTP screen.
+- **Mobile OTP sign-in** — **closed 2026-12-03**: the phone has its own phone-code mode
+  (`mobile/src/services/otp.service.ts` + `mobile/src/screens/LoginScreen.tsx`). What is still
+  unproven is the **last mile** — a real handset only receives the code with live SMS credentials,
+  and the flow was not driven on the real phone.
 - **Any AI surface on mobile** — the copilot, the moderation view and the call summary exist only in the
   browser.
 - **Real SMS and Web Push provider delivery** — the code paths are real and exercised against a
@@ -721,10 +728,10 @@ preview query already skips deleted rows.
 | `client/tests/moderation.test.tsx` (7 checks) | the ban is offered to an owner and to an admin but not to a plain member; the ban route is called with the right arguments; a refused confirmation does not ban; the server's reason is shown verbatim; the ban list and the unban work; the moderator's delete button is there for a moderator and absent otherwise |
 | `mobile/__tests__/moderation.test.tsx` (9 checks) | the same rules on the phone, plus `canDeleteMessage` for the sender, a moderator, a plain member and an already-deleted message |
 | `tests/agents/moderation.test.ts` (4 checks, new Playwright suite) | the owner bans a member and the banned member loses the chat without a reload; a banned member cannot be added back until the ban is lifted and can be added afterwards; the owner removes a message another member sent and it is gone for everybody; a plain member is offered no moderation button |
-| `npm --prefix backend run test` | **289/289** across the thirteen suites of the default chain (313 with OTP) |
+| `npm --prefix backend run test` | **289/289** across the thirteen suites of the default chain (313 with OTP) — *that wave's figure; the current count is 294/294 (318 with OTP), see [Mobile OTP sign-in and the route-contract guard](#mobile-otp-sign-in-and-the-route-contract-guard--2026-12-03)* |
 | `npm --prefix backend run build` / `npx tsc --noEmit -p client` / `npx tsc --noEmit -p mobile` | exit 0 / exit 0 / exit 0 |
 | `npm --prefix client run test:ci` (vitest) | **38/38** across 8 files |
-| `npm --prefix mobile run test` (jest-expo) | **546/546** across 56 suites |
+| `npm --prefix mobile run test` (jest-expo) | **546/546** across 56 suites — *that wave's figure; the current count is 560/560 across 57 suites, see [Mobile OTP sign-in and the route-contract guard](#mobile-otp-sign-in-and-the-route-contract-guard--2026-12-03)* |
 | The full Playwright agent gate (`tests/agents --project=chromium --retries=1`) on a **fresh** database | **73 passed / 0 failed / 0 flaky** |
 
 ### What is still open
@@ -741,6 +748,140 @@ preview query already skips deleted rows.
   placeholder row, and the removed message is not recoverable by the client.
 - **The phone's refusal banner is transient.** `state.wsError` is cleared by the next action; it
   is a notice, not a log.
+
+---
+
+## Mobile OTP sign-in and the route-contract guard — 2026-12-03
+
+Two gaps closed in one wave: the phone could not sign in with a phone code at all, and the
+backend's **route-contract guard** could not see most of the phone's endpoints — so a route the
+backend had dropped would have gone unnoticed.
+
+### The phone had no phone-code sign-in
+
+The backend has answered `POST /auth/request-otp` and `POST /auth/verify-otp` since the OTP
+work, and the browser's `AuthModal` offers them. The phone had **no screen at all**: its
+`LoginScreen` only knew a username and a password. The route contract was therefore half-used —
+an endpoint on the server that only one of two clients could reach.
+
+**What was added.**
+
+- `mobile/src/services/otp.service.ts` — `OtpService.requestCode(phoneNumber)` and
+  `OtpService.verifyCode(phoneNumber, code)`. Both are **unauthenticated** calls
+  (`allowRefresh: false`): there is no session yet to renew, and a refresh attempt on a 419
+  would only turn a "wrong code" into a confusing "session expired".
+  - `normaliseCode` strips the whitespace a person types (`123 456` → `123456`) before the
+    code is sent — but nothing else: a seven-digit number is **not** truncated into a six-digit
+    one, because that would send a code the user never received.
+  - `verifyCode` answers an **outcome**, not a session: `{ kind: 'session' }` or
+    `{ kind: 'challenge' }`. The second case is an account with 2FA enabled — the backend
+    returns a challenge instead of a session (`AuthService.verifyOTPAndSignInWithChallenge`),
+    and the phone now shows the **same** `TwoFactorChallengeModal` the password path uses.
+    Handing a challenge to the session store would sign the user in without the second factor.
+  - The server's own refusal is surfaced verbatim: a wrong code answers
+    `400 { error: 'Invalid or expired OTP' }`, and the service does not replace it with a
+    generic message.
+  - The phone number is the key and is used **exactly as typed** (trimmed). The backend does not
+    normalise punctuation or country codes, so the client must not invent a normalisation of
+    its own either — a number that is "the same" to a human but a different string to the
+    server would simply never find its code.
+- `mobile/src/screens/LoginScreen.tsx` — a **Password / Phone code** mode switch. The phone-code
+  mode is a three-step flow: the phone number → **Send code** → the six-digit code → **Verify**.
+  A resend link counts the 30-second cooldown down before it can be used, the answer states how
+  long the code is valid, and outside production the backend's `devCode` is shown as an explicit
+  **development hint** — never as if it were a delivered message.
+- `mobile/__tests__/otpLogin.test.tsx` — 14 checks over the service and the screen.
+
+**The contract was checked against the real backend, not only against the fake one.** A live
+server on port 4455 (a temporary database) answered:
+
+| Call | Answer |
+|---|---|
+| `POST /auth/request-otp` | `{ phoneNumber, expiresInSeconds: 300, resendAfterSeconds: 30, devCode }` |
+| `POST /auth/verify-otp` (correct code) | the session: `{ user, token, accessToken, sessionId, refreshToken, twofa }` |
+| `POST /auth/verify-otp` (wrong code) | `400 { error: 'Invalid or expired OTP' }` |
+
+The resend **throttle** was not re-proved in that live run — the 30-second window had elapsed
+before the second request — but it is covered by the backend's own OTP suite (24/24), which
+includes "an immediate resend for the same number is throttled".
+
+**What is still open.** The code path is real; **delivery is not proven**. A code reaches a
+handset only with live Twilio/Vonage/webhook credentials — `SMS_PROVIDER=none` is rejected
+outright and the test provider is refused in production. The dev hint is not a substitute for
+delivery and is not shown in production.
+
+### The route-contract guard could not see the phone
+
+The guard answers one question: **does every route a client calls exist on the server?** It
+compared the browser's `client/src/services/api.ts` and the phone's `mobile/src/services/api.ts`
+against the backend's route table. Two holes had opened:
+
+1. **The phone's feature services were not scanned at all.** The phone's endpoints live in
+   `mobile/src/services/*.service.ts` — 42 of them — and only the API seam was read. A service
+   calling a route the backend had dropped would have gone unnoticed.
+2. **A path held in a variable could not be read.** The scanner only understood a path written
+   as a literal at the call site. The clients build a path in a variable when it has two
+   spellings — a cursor or none, a device id or none:
+
+   ```ts
+   const url = deviceId
+     ? `/keys/bundle/${userId}/${deviceId}`
+     : `/keys/bundle/${userId}`;
+   return this.request(url);
+   ```
+
+   `url` is not a path, so the call went **unchecked**.
+
+**What changed.**
+
+- `backend/src/test/helpers/routeContract.ts`
+  - `scanClientSource(source, file, options)` — the scanner is now callable on a snippet, so
+    the resolver can be tested directly.
+  - `scanClientDirectory(dir, options)` — the phone's **whole feature-services directory** is
+    scanned, not just the seam.
+  - The resolver reads a path held in a **local constant**, and a **top-level ternary** becomes
+    one candidate per branch — so both spellings are checked.
+  - The bindings are resolved **lexically**. A `const path` in one method never answers for a
+    name used in another method: without this, a `let path` in `getMessagePage` was answered by
+    a `const path` in `getPreKeyBundle`, and the guard was checking a route the client never
+    calls.
+  - A **`let`/`var` is never resolved.** It can hold something else by the time the call is
+    made (`path += '&cursor=…'`), so resolving it would make the guard check a path the client
+    never sends. Those calls are **counted and listed** instead, with the file and the line, so
+    a path that stops being readable does not pass unnoticed.
+- `backend/src/test/route_contract.test.ts` — three new checks pin the behaviour: a constant
+  resolves, a mutable variable does not, and a name from another scope does not answer.
+- `mobile/src/services/chatSettings.service.ts` — `setMuted` issued one runtime-built path
+  (`/chats/${id}/${action}`) for **two** different routes. It is now two literal calls (`/mute`,
+  `/unmute`), so both routes are checked.
+- `mobile/src/services/api.ts` — `getMessagePage` built its path with `let path` and `path +=`.
+  It is now a single `const` expression, so the route is checked. The request is unchanged.
+
+**What the guard now covers.** Browser **84** endpoints (1 unresolved), the phone's API seam
+**22** (2 unresolved) and the phone's feature services **64** (2 unresolved) — 42 of them in the
+service modules that were not scanned at all before. The unresolved ones are the request
+helpers' own pass-throughs (`this.request(method, path)`), and they are named in the report
+rather than hidden.
+
+### How it was verified
+
+| Check | Result |
+|---|---|
+| `npm --prefix backend run test` | **294/294** across the thirteen suites of the default chain (318 with OTP) |
+| `npm --prefix backend run build` / `npx tsc --noEmit -p mobile` | exit 0 / exit 0 |
+| `npm --prefix client run test:ci` (vitest) | **38/38** across 8 files |
+| `npm --prefix mobile run test` (jest-expo) | **560/560** across 57 suites |
+| The live backend contract check (port 4455, a temporary database) | the three answers in the table above |
+| The Playwright agent gate | **not re-run** — no file under `client/` changed in this wave. The last green run is the moderation wave's **73/73**. |
+
+### What is still open
+
+- **Real SMS delivery is unproven.** The phone's sign-in screen is real; a code reaching a
+  handset needs live provider credentials.
+- **The unresolved calls are still unresolved.** Two on the phone, one in the browser — they are
+  the request helpers' own pass-throughs and are listed on every run.
+- **The guard reads one directory level.** A client service in a subdirectory would not be
+  scanned.
 
 ---
 
@@ -1040,7 +1181,8 @@ to **102/102 checks** — and to **525/525 across 52 suites** after the
 remediation](#app-gap-audit-and-remediation--2026-11-29)), and to **528/528
 across 53 suites** after the 2026-12-01 open-race work, and to **537/537 across
 55 suites** after the 2026-12-03 paging and roster-frame work, and to **546/546
-across 56 suites** after the moderation work.
+across 56 suites** after the moderation work, and to **560/560 across 57 suites**
+after the mobile OTP sign-in work.
 
 | Area | What is verified |
 |------|------------------|
@@ -1197,9 +1339,9 @@ are listed in the order they were found and fixed.
 | 11 | **A refused WebSocket handshake was retried about once a second, forever.** The reconnect backoff was reset in `onopen` — as soon as the TCP connection was *accepted* — so a server that **refused** the handshake restarted the delay at its shortest value on every attempt. The browser client resets the counter only on `auth:ack`; the mobile client did not | The backend log during the device run: a burst of `[WebSocket] CLOSED user=unauthenticated code=4001` — the server refusing the handshake over and over, about once a second | The backoff is now reset **only** when the server acknowledges the handshake (`auth:ack`), so a refusal backs off like any other failure (1.5 s → 2.25 s → 3.4 s → …, capped at 30 s — the browser's exact schedule). The close code and the reason are logged (`[WS] closed: code=4001 reason=Unauthorized`), so a refusal is diagnosable on the device instead of showing up as a bare "WebSocket error". The socket URL is derived from the API base URL as well, so the REST calls and the socket cannot end up on different hosts — on a phone `localhost` is the phone itself |
 
 **Verified result: 102/102 mobile checks** (`npm --prefix mobile run test`) —
-*that day's figure; the suite is 546/546 across 56 suites after the 2026-11-29
+*that day's figure; the suite is 560/560 across 57 suites after the 2026-11-29
 app-gap wave, the 2026-12-01 open-race work, the 2026-12-03 paging and
-roster-frame work and the moderation work* —
+roster-frame work, the moderation work and the mobile OTP sign-in work* —
 `npx tsc --noEmit -p mobile` exits 0. The new checks cover the polyfill
 (including that it does not touch the other encodings), the session renewal
 (renew + retry, one shared renewal, a refused refresh ends the session, a
@@ -1333,7 +1475,7 @@ depends on it.
 | `test:forward` | 12/12 |
 | `test:phase1` against isolated HTTP/WebSocket server | 30/30 |
 
-**113 checks passed.** *(That was the 2026-11-02 total for the six suites listed above; the default chain is now **289 checks across thirteen suites** — **313** with the OTP suite — see [Group and channel moderation](#group-and-channel-moderation--2026-12-03).)* Service tests used a separate temporary SQLite database; live checks used another temporary database on port 4407 with `NODE_ENV=test` and `SMS_PROVIDER=test`. The temporary server was stopped after the audit. No application source changes were made.
+**113 checks passed.** *(That was the 2026-11-02 total for the six suites listed above; the default chain is now **294 checks across thirteen suites** — **318** with the OTP suite — see [Mobile OTP sign-in and the route-contract guard](#mobile-otp-sign-in-and-the-route-contract-guard--2026-12-03).)* Service tests used a separate temporary SQLite database; live checks used another temporary database on port 4407 with `NODE_ENV=test` and `SMS_PROVIDER=test`. The temporary server was stopped after the audit. No application source changes were made.
 
 Limits: browser E2E, real SMS/push delivery, multi-server behavior, and encrypted browser interoperability were not executed. Redis fell back to memory; test dashboard event delivery logged TLS errors without failing the suites. Vite emitted browser compatibility warnings for `path`/`fs` imports and bundle-size warnings. Passing builds do not establish browser runtime correctness. `forward_fts_check.ts` explicitly disables E2EE; the comprehensive push test accepts the stub's success response. These suites therefore do not prove feature completeness.
 

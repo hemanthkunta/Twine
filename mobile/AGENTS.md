@@ -5,7 +5,7 @@ Read the exact versioned docs at https://docs.expo.dev/versions/v57.0.0/ before 
 ## Tests
 
 ```bash
-npm test          # jest-expo suite (546 checks) — no simulator, no device
+npm test          # jest-expo suite (560 checks) — no simulator, no device
 npx tsc --noEmit # typecheck (includes __tests__/ and test/)
 ```
 
@@ -20,7 +20,7 @@ semantics, the API client — is the real code.
 `maxWorkers: 2`). The component-render suites each render a full React tree;
 with Jest's default (`cpus - 1` workers) they competed for the CPU, blew the
 5-second per-test timeout and failed on *different* suites on *different* runs.
-Two workers make the gate deterministic (546/546, ~34 s). No assertion and no
+Two workers make the gate deterministic (560/560, ~37 s). No assertion and no
 timeout was changed.
 
 ## On-device reality (verified 2026-11-28 on a vivo I2202, Expo Go SDK 57)
@@ -262,6 +262,46 @@ ended there.
 - **The state is per chat.** `historyCursor`, `hasOlderMessages` and
   `loadingOlderMessages` live in the app state, keyed by chat id, and
   `REMOVE_CHAT` takes them with the conversation.
+
+## Phone-code sign-in (2026-12-03)
+
+The backend and the browser already had the OTP routes; the phone had **no
+screen for them at all** — sign-in was password-only. The phone now signs in
+with a phone number and a code.
+
+- **The service is `src/services/otp.service.ts`.** `requestCode(phoneNumber)`
+  asks the server to send a code; `verifyCode(phoneNumber, code)` hands the
+  code in. Both calls are **unauthenticated** — they go through
+  `ApiService.call<T>(method, path, body, allowRefresh)` with `allowRefresh`
+  **false**, because a refresh would be meaningless before a session exists.
+- **The answer is told apart into two kinds.** `OtpVerificationOutcome` is
+  `{ kind: 'session' | 'challenge' }`. The backend may answer
+  `POST /auth/verify-otp` with a **2FA challenge**
+  (`{ requiresTwoFactor: true, challengeId, method }`) instead of a session —
+  the phone must not hand a challenge to the session store.
+- **A challenge is not a session, and a 2xx answer that carries neither is a
+  failure.** `OTP_RESPONSE_INVALID` is raised; it is never treated as a
+  successful sign-in. Only a real session reaches `adoptSession`, which hands
+  it to the shell.
+- **The screen has two modes.** `LoginScreen.tsx` offers Password and Phone
+  code (`login-mode-password`, `login-mode-phone`); the phone-code mode asks
+  for a number, shows the code field (`otp-code-input`), and offers a resend
+  once the server's cooldown has passed. A **2FA challenge opens the same
+  `TwoFactorChallengeModal`** the password path uses — one sheet, two ways in.
+- **The server's own words are shown.** `ApiService.request` throws an
+  `ApiError` carrying `.status` and `.code`, so the phone can show the
+  backend's refusal (e.g. `Invalid or expired OTP`) rather than a generic
+  failure. The form is kept so the code can be typed again.
+- **The development code is a hint, not a secret.** Outside production the
+  backend echoes `devCode`; the phone shows it as an explicit development hint
+  (`otp-dev-code`). In production the backend does not send it, so the hint
+  simply never appears — the phone never invents one.
+- **A code is normalised before it is sent.** The whitespace a person types
+  goes (`' 123 456 '` → `'123456'`). A number that is not six digits is
+  refused **before** the request — a seven-digit number is *not* truncated into
+  six, which would silently send the wrong code to the server.
+- **The regression suite is `__tests__/otpLogin.test.tsx`** (14 checks) — the
+  service's contract and the screen's wiring. Keep it green.
 
 ## Trust model
 

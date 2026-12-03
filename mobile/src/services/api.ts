@@ -541,8 +541,12 @@ class ApiService {
     limit = 50,
     cursor?: string | null,
   ) {
-    let path = '/chats/' + chatId + '/messages?limit=' + limit;
-    if (cursor) path += '&cursor=' + encodeURIComponent(cursor);
+    // The path is built in one expression rather than appended to: a `let`
+    // that is mutated is a path the backend's route-contract guard cannot
+    // read, so the call would go unchecked there.
+    const path = cursor
+      ? '/chats/' + chatId + '/messages?limit=' + limit + '&cursor=' + encodeURIComponent(cursor)
+      : '/chats/' + chatId + '/messages?limit=' + limit;
     return this.request<{
       messages: Message[];
       has_more?: boolean;
