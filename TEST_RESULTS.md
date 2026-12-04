@@ -30,7 +30,7 @@
 | `npm run test:e2ee` — *not in the default chain* | ✅ PASS | 8 | 0 | 2026-11-26 |
 | `npm run test:phase1` — *not in the default chain, needs a live backend* | ✅ PASS | 30 | 0 | 2026-11-26 |
 | `npm run test:sync` — *not in the default chain, needs Redis* | ✅ PASS | 5 | 0 | 2026-11-26 |
-| `npm --prefix mobile run test` (jest-expo, 59 suites) | ✅ PASS | 596 | 0 | 2026-12-04 |
+| `npm --prefix mobile run test` (jest-expo, 60 suites) | ✅ PASS | 611 | 0 | 2026-12-04 |
 | `npm --prefix client run test:ci` (vitest, 8 files) | ✅ PASS | 38 | 0 | 2026-12-04 |
 | `npx playwright test tests/agents --project=chromium` (ten suites) | ✅ PASS | 73 | 0 | 2026-12-04 |
 | `npm run verify:deploy` (deployment configuration, no Docker) | ✅ PASS | 36 | 0 | 2026-12-01 |
@@ -41,9 +41,9 @@
 separate command and is deliberately not part of the default chain, so the two
 figures are never conflated.
 
-**Mobile client checks:** 596/596 across 59 suites (see
-[Mobile client runtime verification](#-mobile-client-runtime-verification-jest-expo-596-checks-across-59-suites)
-below). The mobile client was typecheck-only until this suite was added — the
+**Mobile client checks:** 611/611 across 60 suites (see
+[Mobile client runtime verification](#-mobile-client-runtime-verification-jest-expo-611-checks-across-60-suites)
+below. The mobile client was typecheck-only until this suite was added — the
 parity fixes it mirrors were never executed, only compiled. The app was also
 run on a **real Android phone** on 2026-11-28 — see
 [Mobile on-device verification](#-mobile-on-device-verification-real-android-phone).
@@ -51,10 +51,12 @@ The features added by the 2026-11-29 app-gap wave (2FA, devices, sessions,
 blocking, profile editing, search, polls, threads, scheduled messages,
 forwarding, chat settings, link previews, voice notes, message actions, group
 and channel administration) are covered by the suite but were **not** driven on
-the phone in that wave. The phone's **phone-code sign-in** (added 2026-12-03)
-and its **AI surface** (added 2026-12-04 — quick replies, summary, moderation,
-translation, semantic search, group topics and the `@ai` trigger) were driven on
-the phone as well.
+the phone in that wave. The phone's **AI surface** (added 2026-12-04 — quick
+replies, summary, moderation, translation, semantic search, group topics and the
+`@ai` trigger) was driven on the phone. The **phone-code sign-in**
+(2026-12-03) and the **channel analytics dashboard** (2026-12-04) are covered
+by the suite but were **not** driven on the real phone — the device was not
+connected for those two waves.
 
 **Browser vitest:** 38/38 across 8 files (`npm --prefix client run test:ci`). The
 harness itself was red before the app-gap wave — Node ≥22 ships an experimental
@@ -131,7 +133,7 @@ npm --prefix backend run test:otp
 # Backend build
 npm --prefix backend run build
 
-# Mobile: 596 checks across 59 suites — no device, no emulator
+# Mobile: 611 checks across 60 suites — no device, no emulator
 npm --prefix mobile run test
 npx tsc --noEmit -p mobile
 
@@ -184,8 +186,8 @@ reports the pre-existing demo accounts by name.
 
 Two numbers in this file are floors, not observations:
 
-- **The mobile suite must never shrink below 596 checks.** It was 102 checks across
-  16 test files before the 2026-11-29 app-gap wave and is 596 checks across 59
+- **The mobile suite must never shrink below 611 checks.** It was 102 checks across
+  16 test files before the 2026-11-29 app-gap wave and is 611 checks across 60
   test files now. (The root `AGENTS.md` says "102/102 across 32 suites" for the
   earlier figure — the file count does not support it: at the last commit before
   the wave (`f046868`) `mobile/__tests__/` held 16 test files and 102 checks; the
@@ -294,9 +296,9 @@ VAPID_SUBJECT=mailto:admin@example.com
 
 ---
 
-## 📱 Mobile client runtime verification (jest-expo, 596 checks across 59 suites)
+## 📱 Mobile client runtime verification (jest-expo, 611 checks across 60 suites)
 
-**Last run: 2026-12-04 — 596 passed / 0 failed** (`npm --prefix mobile run test`).
+**Last run: 2026-12-04 — 611 passed / 0 failed** (`npm --prefix mobile run test`).
 
 > **The suite is pinned to two Jest workers** (`mobile/jest.config.js` →
 > `maxWorkers: 2`). The component-render suites (`historyPaging`,
@@ -305,7 +307,7 @@ VAPID_SUBJECT=mailto:admin@example.com
 > the CPU, blew the 5-second per-test timeout and failed on *different* suites on
 > *different* runs — a flake that hides real regressions and that no amount of
 > "run it alone" fixes, because the contention is inside Jest itself. Two
-> workers make the gate deterministic (596/596, ~50 s). No assertion and no
+> workers make the gate deterministic (611/611, ~75 s). No assertion and no
 > timeout was changed. The same discipline still applies: re-run a failing test
 > in isolation before you touch product code.
 
@@ -329,7 +331,10 @@ phone-code sign-in: the service's contract and the screen's wiring). The
 `aiSurface.test.tsx` (30 checks — the phone's AI service contract, the six AI
 components, the composer's insert semantics and the chat screen's wiring) and
 `attachMenu.test.tsx` (6 checks — the Android attach sheet, whose old `Alert`
-silently dropped four entries). The count
+silently dropped four entries). The same day's channel-dashboard work grew it
+to **611 checks across 60 files**: `channelAnalytics.test.tsx` (15 checks — the
+phone's channel dashboard: the service's contract, the sheet's rendering and
+the chat header's entry point). The count
 must never shrink again — see the [count-monotonicity rule](#-count-monotonicity-rule).
 
 The mobile client was typecheck-only until this suite: the parity fixes it
@@ -360,14 +365,15 @@ The API client is exercised against a fake backend (`mobile/test/helpers/fakeSer
 that intercepts `fetch`, so request building, the `ApiError` mapping (status +
 code) and response parsing are all real code paths.
 
-**Suite inventory — 59 files, 596 checks.** The first 16 suites are the ones
+**Suite inventory — 60 files, 611 checks.** The first 16 suites are the ones
 added with the runtime-verification work on 2026-11-28 (102 checks then, 106
 today — `offlineStorage.test.ts` gained four checks for the disappearing-timer
 rule); 36 arrived with the 2026-11-29 app-gap wave (419 checks), one with the
 2026-12-01 open-race work (3 checks), three with the 2026-12-03 paging,
 roster-frame and moderation work (18 checks), one with the 2026-12-03 mobile
-OTP sign-in work (14 checks) and two with the 2026-12-04 AI-surface work
-(36 checks). No file is skipped or focused —
+OTP sign-in work (14 checks), two with the 2026-12-04 AI-surface work
+(36 checks) and one with the same day's channel-dashboard work (15 checks).
+No file is skipped or focused —
 there is not one `.only` or `.skip` in `mobile/__tests__/`.
 
 | Suite | File | Checks | Covers |
@@ -442,7 +448,9 @@ there is not one `.only` or `.skip` in `mobile/__tests__/`.
 | **The suites added on 2026-12-04 (the phone's AI surface and the attach menu):** | | | |
 | AI surface | `mobile/__tests__/aiSurface.test.tsx` | 30 | The AI service reads the quick replies from the **bare array** the server sends, treats an empty list as an honest answer and refuses an answer that is not a list; the summary comes with all its parts; a blank translation is refused before it reaches the server; the semantic search asks for the account and the conversation; the classifier is asked with the chosen sensitivity; the topics are asked with the group's title; the components show exactly what the server sent, say when there is nothing to suggest, describe the three moderation sensitivities the way the server behaves, re-ask for another language, and hide the topic bar when there is no topic; the composer **replaces** with a whole message and **appends** a fragment; the chat screen puts a quick reply in the composer instead of sending it, replaces the half-written sentence with it, refuses the `@ai` trigger in an encrypted conversation, offers it in a readable one, and **asks again when a message arrives** so the suggestions answer it |
 | Attach menu | `mobile/__tests__/attachMenu.test.tsx` | 6 | On **Android** every entry of the attach menu is reachable (the old `Alert` kept three and dropped the rest without a word); the chosen entry runs; cancelling does nothing; the "File" entry is absent when no picker is wired up and present when one is; iOS keeps the native action sheet with every entry in it |
-| **Total** | **59 files** | **596** | |
+| **The suite added on 2026-12-04 (the channel dashboard):** | | | |
+| Channel analytics | `mobile/__tests__/channelAnalytics.test.tsx` | 15 | The dashboard reads the numbers from the channel route with the access token attached; a channel with no posts keeps its engagement rate **unknown** (`null`), never a rounded-down zero; an answer that is not the shape the route promises is **refused** (a string subscriber count, a string engagement rate, non-numeric hourly buckets); the server's own refusal is surfaced; the sheet shows the numbers it was given, shows a **dash** where the server had no engagement rate, lists the posts with their views and reactions, says when there are no views and when there are no posts, shows the failure **instead of** an empty dashboard, and fetches nothing while it is closed; the chat header offers the dashboard in a **channel** and does not offer it in a group |
+| **Total** | **60 files** | **611** | |
 
 **The suite is not vacuous.** A mutation check made `discardDeferredWrites()`
 commit the held-back writes — the original defect, where the ratchet advanced
@@ -887,6 +895,34 @@ no retry consumed) against a **fresh** database.
 
 Full detail: `QA_REPORT.md` §
 [Mobile AI surface and an AI that stops over-claiming — 2026-12-04](#mobile-ai-surface-and-an-ai-that-stops-over-claiming--2026-12-04).
+
+---
+
+## 📡 The phone gets the channel dashboard — 2026-12-04
+
+The backend computed a channel's real numbers (subscribers, views, reactions,
+posts, an hourly histogram) and the browser showed them. The phone had **no
+dashboard at all** — the numbers existed, the route existed, and the phone could
+not reach them.
+
+| Suite | Checks | Covers |
+|-------|--------|--------|
+| `mobile/__tests__/channelAnalytics.test.tsx` | 15 | The service reads the numbers from the channel route with the token attached; a channel with no posts keeps its engagement rate **unknown**; an answer that is not the shape the route promises is **refused**; the server's refusal is surfaced; the sheet shows the numbers, a **dash** where the server had no rate, the posts with their views and reactions, "no views", "no posts" and the failure instead of an empty dashboard; it fetches nothing while closed; the header offers it in a **channel** and not in a group |
+
+**Gates:** mobile **611/611** across 60 suites · `npx tsc --noEmit -p mobile`
+exit 0 · the route-contract guard **17/17** (the phone's feature services grew to
+**71** scanned endpoints).
+
+**The backend, the browser and the Playwright agent gate were not re-run** —
+no file under `backend/src` or `client/` changed in this wave. The last green
+Playwright run is the AI wave's **73/73**. The guard was re-run because the
+phone's new service is one of the endpoints it scans.
+
+**The dashboard was not driven on the real phone** — the device was not
+connected for this wave, so the sheet is covered by the suite only.
+
+Full detail: `QA_REPORT.md` §
+[The phone gets the channel dashboard — 2026-12-04](#the-phone-gets-the-channel-dashboard--2026-12-04).
 
 ---
 

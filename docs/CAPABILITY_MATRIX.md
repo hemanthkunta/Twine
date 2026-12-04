@@ -80,7 +80,7 @@ Rows are sorted alphabetically by feature name inside each section.
 
 | Feature | Backend | Browser | Mobile | Notes |
 | --- | --- | --- | --- | --- |
-| Channel analytics dashboard | yes | yes | no | `GET /channels/:chatId/analytics` computes the numbers from the channel's own data — member count from `chat_members`, posts and reactions from `messages` / `message_reactions`, view counters from the Redis `views:<id>` keys that are incremented when a member reads the messages. `backend/src/services/analytics.service.ts` was rewritten: the fabricated fallback is gone and a number that does not exist is shown as `—`, never as an invented figure. The browser renders it in `ChannelAdminDashboardModal`; the phone has no dashboard. |
+| Channel analytics dashboard | yes | yes | yes | `GET /channels/:chatId/analytics` computes the numbers from the channel's own data — member count from `chat_members`, posts and reactions from `messages` / `message_reactions`, view counters from the Redis `views:<id>` keys that are incremented when a member reads the messages. `backend/src/services/analytics.service.ts` was rewritten: the fabricated fallback is gone and a number that does not exist is shown as `—`, never as an invented figure. The browser renders it in `ChannelAdminDashboardModal`; the phone renders it in `mobile/src/components/ChannelAnalyticsSheet.tsx` (entry point in the chat header, offered for a **channel** only), driven by `mobile/src/services/channelAnalytics.service.ts`, which refuses a `2xx` answer that does not carry the numbers instead of showing an empty channel. |
 | Channel creation | yes | yes | yes | `POST /groups/create` takes `type`, and `GroupService.createGroup` accepts `'CHANNEL'`. The browser's `CreateGroupModal` offers a channel/supergroup choice; the mobile `NewChatModal` has three tabs (direct / group / channel) and creates a channel through the same route with `type: 'CHANNEL'`. |
 | Channel post restriction | yes | n/a | n/a | `ChatService.isAllowedToSend` returns `false` for a `CHANNEL` unless the sender's role is `OWNER` or `ADMIN`. It is enforced on the WebSocket send path (`ws/handlers/messageHandler.ts`), on `MessageService.createMessage` and on `MessageService.forwardMessage`, so a subscriber cannot post by forwarding either. |
 | Direct chats | yes | yes | yes | `POST /chats/direct`. The browser opens it from `NewChatModal`; the mobile client opens it from its own `NewChatModal`. |
@@ -184,6 +184,12 @@ Rows are sorted alphabetically by feature name inside each section.
   `POST /ai/translate` only prefixes the text with `[ES]`-style tags, `POST /ai/transcribe-voice` and
   `POST /ai/call-summary` return canned text, and `POST /ai/moderate` is regex matching. The blocker
   is that no model provider is wired in at all.
+
+- **The phone has the channel dashboard now; what it cannot do is count more than the server does.**
+  `mobile/src/components/ChannelAnalyticsSheet.tsx` shows the same real numbers the browser's
+  `ChannelAdminDashboardModal` shows. A view is a **read**, not a unique reader, and a channel nobody
+  opened has no views at all — the sheet says how each figure is counted rather than implying more
+  precision than the data has.
 
 - **The federation bridge is a status page, and it says so.** `GET /federation/status` answers
   `enabled: false`, `federationConnected: false`, `syncedEventsCount: 0` and `lastSyncTime: null`,

@@ -200,6 +200,31 @@ chat — the phone says so on the screen.
 
 ---
 
+## Phase 8 — The phone gets the channel dashboard — 2026-12-04
+
+The backend computed a channel's real numbers (subscribers from `chat_members`, posts and reactions
+from `messages` / `message_reactions`, views from the Redis `views:<id>` counters) and the browser
+showed them in `ChannelAdminDashboardModal`. The phone called **no** analytics route: the numbers
+existed, the route existed, and the phone could not reach them. The same class of defect as Phase 7
+— a capability the backend had and one client used, which the other client never called.
+
+| ID | Item | Detail | Status |
+|---|---|---|---|
+| P8.1 | Mobile analytics service | `mobile/src/services/channelAnalytics.service.ts` reads `GET /channels/:chatId/analytics` through the public `ApiService.call` seam, so the route-contract guard scans it. A `2xx` answer that does not carry the numbers raises `CHANNEL_ANALYTICS_RESPONSE_INVALID` | **done** |
+| P8.2 | Mobile dashboard UI | `mobile/src/components/ChannelAnalyticsSheet.tsx` — the four headline figures, the hourly histogram scaled against the channel's **own busiest bucket**, the top posts, and a note saying how each figure is counted | **done** |
+| P8.3 | The entry point | the chat header's `open-channel-analytics` button, offered for a **channel** only (`chat.type === 'CHANNEL'`) — the browser offers its dashboard for channels only too, and "subscribers" makes no sense for a group | **done** |
+| P8.4 | **A dash, not a zero** | the engagement rate of a channel with no posts is `null` on the wire and `—` on the screen. "No posts" is **not** "0% engagement" — rounding the unknown down to a zero is the fabrication the backend's rewrite removed, and the phone would have re-introduced it on the client side | **done** |
+| P8.5 | **A bad answer is a failure** | the sheet shows the failure instead of an empty dashboard. It never shows a channel with no subscribers and no posts because the server answered something else | **done** |
+| P8.6 | The server's refusal is shown verbatim | the route needs the caller to be a member; a non-member gets a `403` and the phone shows the backend's own words | **done** |
+| P8.7 | Suite | `mobile/__tests__/channelAnalytics.test.tsx` (15 checks) — the service's contract, the sheet's rendering and the header's wiring | **done** |
+| P8.8 | Gates | mobile **611/611 across 60 suites**, `npx tsc --noEmit -p mobile` exit 0, the route-contract guard **17/17** (the phone's feature services grew to **71** scanned endpoints). The backend, the client and the Playwright agent gate were **not** re-run: no file under `backend/src` or `client/` changed in this wave, and the agent gate's last green run is Phase 7's **73/73** | **done** |
+
+**Still open:** a view is a *read*, not a unique reader, and a channel nobody opened has no views at
+all — the sheet says how each figure is counted rather than implying more precision than the data
+has; the dashboard reads the channel's metadata and its posts' counters, never a sealed body.
+
+---
+
 ## Risk register
 
 - **Browser freeze** — Phases 1, 2 and the shared backend paths touch code the 67/67 Playwright suite depends on.
@@ -264,3 +289,5 @@ chat — the phone says so on the screen.
 | 2026-12-04 | **The browser's AI reader was broken; the group typing indicator was missing** | `GET /ai/smart-replies/:chatId` answers a **bare JSON array** (`res.json(replies)`) and the browser declared `{ replies: string[] }`, so the quick-reply pills **never appeared at all** — fixed, and the browser's `suggestedTopics` now starts empty instead of a hard-coded list. The browser header showed a typing indicator for a direct chat only, although the server broadcasts the typing state to every member; `ChatHeader` takes a `typingText` prop now. The agent selector `header >> text=typing` matched **any** header text containing "typing" — including the group's own name — so the group-typing check was green without an indicator ever appearing; it now points at `[data-testid="typing-indicator"]`, which is **stricter**, not weaker | — |
 | 2026-12-04 | **The Android attach menu silently dropped four entries** | React Native's `Alert.alert` keeps only three buttons on Android (*"At most three buttons … Ignore rest."*) and the phone's menu has seven — the poll composer, the scheduled-message composer, the pending-scheduled list and the `@ai` trigger simply did not exist. `mobile/src/components/AttachMenuSheet.tsx` is now a real `Modal` sheet on Android (iOS keeps `ActionSheetIOS`), and the "File" entry appears **only** when a picker is wired up | — |
 | 2026-12-04 | **Final gates (AI wave)** | backend **383/383** across the fourteen suites of the default chain (407 with OTP), mobile **596/596 across 59 suites**, client vitest **38/38 across 8 files**, the route-contract guard **17/17**, all three typechecks and the backend build exit 0, and the Playwright agent gate **73/73 — 0 failed, 0 flaky** against a fresh database (16.5 min, `--retries=1`, no retry consumed). The gate's **first** run of this wave was **red** (3 failures) — the topics derived from the group-creation greeting made `header >> text=E2EE` match two elements — and the fix was in the **product**, not in the test. New suites: `backend/src/test/ai_contract.test.ts` (89 checks), `mobile/__tests__/aiSurface.test.tsx` (30 checks), `mobile/__tests__/attachMenu.test.tsx` (6 checks) | — |
+| 2026-12-04 | **Phase 8 — the phone gets the channel dashboard** | the backend computed a channel's real numbers (subscribers from `chat_members`, posts and reactions from `messages` / `message_reactions`, views from the Redis `views:<id>` counters) and the browser showed them; the phone called **no** analytics route. `mobile/src/services/channelAnalytics.service.ts` + `mobile/src/components/ChannelAnalyticsSheet.tsx`, with the chat header's `open-channel-analytics` entry point offered for a **channel** only. A number the server could not compute is a **dash, not a zero**; a `2xx` answer that does not carry the numbers is a **failure** (`CHANNEL_ANALYTICS_RESPONSE_INVALID`), not an empty dashboard; the server's refusal is shown verbatim | — |
+| 2026-12-04 | **Final gates (channel-dashboard wave)** | mobile **611/611 across 60 suites**, `npx tsc --noEmit -p mobile` exit 0, the route-contract guard **17/17** (the phone's feature services grew to **71** scanned endpoints). The backend, the client and the Playwright agent gate were **not** re-run — no file under `backend/src` or `client/` changed; the last green Playwright run is the AI wave's **73/73**. New suite: `mobile/__tests__/channelAnalytics.test.tsx` (15 checks) | — |

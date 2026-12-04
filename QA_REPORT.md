@@ -4,8 +4,11 @@
 `docs/APP_GAP_PLAN.md` are implemented, covering the backend's fabricated analytics, the browser's
 simulated features and the mobile client's feature parity and security gaps (see [App-gap audit and
 remediation](#app-gap-audit-and-remediation--2026-11-29)). The gates: backend **383/383** across the
-fourteen suites of the default chain (407 with OTP), mobile **596/596 across 59 suites**, client vitest
+fourteen suites of the default chain (407 with OTP), mobile **611/611 across 60 suites**, client vitest
 **38/38** across 8 files and three typechecks/builds exit 0. The latest work of 2026-12-04 was the
+**phone's channel dashboard** (see [The phone gets the channel dashboard](#the-phone-gets-the-channel-dashboard--2026-12-04))
+— the backend computed a channel's real numbers and the browser showed them, while the phone had no
+dashboard at all — and before it the
 **mobile AI surface and an AI that stops over-claiming** (see [Mobile AI surface and an AI that stops
 over-claiming](#mobile-ai-surface-and-an-ai-that-stops-over-claiming--2026-12-04)) — the phone had
 **no AI surface at all**, the browser's quick-reply reader never found the server's answer, the
@@ -33,7 +36,7 @@ findings are closed in code and covered by `test:core` (28/28); two-factor authe
 implemented and verified (31/31 checks); the Playwright suite was green **67/67 across nine suites**
 on 2026-11-26 after fixing the real product defects behind its earlier failures (see [Browser agent E2E
 remediation](#browser-agent-e2e-remediation--2026-11-18)); the **mobile client has runtime
-verification** — a `jest-expo` suite that was 102/102 on 2026-11-28 and is 596/596 now (see [Mobile
+verification** — a `jest-expo` suite that was 102/102 on 2026-11-28 and is 611/611 now (see [Mobile
 client runtime verification](#mobile-client-runtime-verification--2026-11-28)) — the **"Mark as
 Verified" safety-number flow is ported** (MOBILE-01 closed, see [Mobile safety-number
 verification](#mobile-safety-number-verification--2026-11-28)) — and the app was **run on a real
@@ -736,7 +739,7 @@ preview query already skips deleted rows.
 | `npm --prefix backend run test` | **289/289** across the thirteen suites of the default chain (313 with OTP) — *that wave's figure; the current count is 383/383 (407 with OTP), see [Mobile AI surface and an AI that stops over-claiming](#mobile-ai-surface-and-an-ai-that-stops-over-claiming--2026-12-04)* |
 | `npm --prefix backend run build` / `npx tsc --noEmit -p client` / `npx tsc --noEmit -p mobile` | exit 0 / exit 0 / exit 0 |
 | `npm --prefix client run test:ci` (vitest) | **38/38** across 8 files |
-| `npm --prefix mobile run test` (jest-expo) | **546/546** across 56 suites — *that wave's figure; the current count is 596/596 across 59 suites, see [Mobile AI surface and an AI that stops over-claiming](#mobile-ai-surface-and-an-ai-that-stops-over-claiming--2026-12-04)* |
+| `npm --prefix mobile run test` (jest-expo) | **546/546** across 56 suites — *that wave's figure; the current count is 611/611 across 60 suites, see [The phone gets the channel dashboard](#the-phone-gets-the-channel-dashboard--2026-12-04)* |
 | The full Playwright agent gate (`tests/agents --project=chromium --retries=1`) on a **fresh** database | **73 passed / 0 failed / 0 flaky** |
 
 ### What is still open
@@ -875,7 +878,7 @@ rather than hidden.
 | `npm --prefix backend run test` | **294/294** across the thirteen suites of the default chain (318 with OTP) — *that wave's figure; the current count is 383/383 (407 with OTP), see [Mobile AI surface and an AI that stops over-claiming](#mobile-ai-surface-and-an-ai-that-stops-over-claiming--2026-12-04)* |
 | `npm --prefix backend run build` / `npx tsc --noEmit -p mobile` | exit 0 / exit 0 |
 | `npm --prefix client run test:ci` (vitest) | **38/38** across 8 files |
-| `npm --prefix mobile run test` (jest-expo) | **560/560** across 57 suites — *that wave's figure; the current count is 596/596 across 59 suites, see [Mobile AI surface and an AI that stops over-claiming](#mobile-ai-surface-and-an-ai-that-stops-over-claiming--2026-12-04)* |
+| `npm --prefix mobile run test` (jest-expo) | **560/560** across 57 suites — *that wave's figure; the current count is 611/611 across 60 suites, see [The phone gets the channel dashboard](#the-phone-gets-the-channel-dashboard--2026-12-04)* |
 | The live backend contract check (port 4455, a temporary database) | the three answers in the table above |
 | The Playwright agent gate | **not re-run** — no file under `client/` changed in this wave. The last green run is the moderation wave's **73/73**. |
 
@@ -1059,7 +1062,7 @@ the user's own). The reason now depends on the conversation.
 | `npm --prefix backend run test` | **383/383** across the fourteen suites of the default chain (407 with OTP) |
 | `npm --prefix backend run build` / `npx tsc --noEmit -p mobile` / `npx tsc --noEmit -p client` | exit 0 / exit 0 / exit 0 |
 | `npm --prefix client run test:ci` (vitest) | **38/38** across 8 files |
-| `npm --prefix mobile run test` (jest-expo) | **596/596** across 59 suites |
+| `npm --prefix mobile run test` (jest-expo) | **596/596** across 59 suites — *that wave's figure; the current count is 611/611 across 60 suites, see [The phone gets the channel dashboard](#the-phone-gets-the-channel-dashboard--2026-12-04)* |
 | The phone (vivo I2202, Expo Go SDK 57, over adb) | the summary sheet, the moderation sheet, the translate action, the keyword and semantic search, the `@ai` trigger in a plaintext chat and its refusal in an encrypted one, the moderation-on-send refusal (the server's own reason, the text kept in the composer), the attach sheet with all seven entries, and the poll composer |
 | The Playwright agent gate (`tests/agents --project=chromium --retries=1`) on a **fresh** database | **73 passed / 0 failed / 0 flaky** (16.5 min, no retry consumed). The wave's **first** run was red — three failures, the strict-mode violations quoted above — and the fix was in the **product** |
 
@@ -1079,6 +1082,66 @@ the user's own). The reason now depends on the conversation.
   calls to summarise and a canned transcript is not a transcription.
 - **The server cannot see an encrypted conversation at all**, so no AI feature can work there. The
   blocker is the protocol, not the client.
+
+---
+
+## The phone gets the channel dashboard — 2026-12-04
+
+The backend computed a channel's real numbers and the browser showed them. The phone had **no
+dashboard at all** — the numbers existed, the route existed, and the phone could not reach them. This
+is the same class of defect as the AI surface: a capability the backend had and one client used, which
+the other client never called.
+
+### What the phone got
+
+- **`mobile/src/services/channelAnalytics.service.ts`** reads `GET /channels/:chatId/analytics` through
+  the public `ApiService.call` seam — the same seam every other phone feature uses, so the
+  route-contract guard scans it.
+- **`mobile/src/components/ChannelAnalyticsSheet.tsx`** renders the sheet: the four headline figures,
+  the hourly histogram, the top posts and a short note saying how each figure is counted.
+- **The entry point** is the chat header's `open-channel-analytics` button, offered for a **channel**
+  only (`chat.type === 'CHANNEL'`). The browser offers its dashboard for channels only too — a group
+  has no subscribers, so the figure would be a number the server computes for the wrong thing.
+
+### The three rules the sheet keeps
+
+- **A number the server could not compute is a dash, not a zero.** The engagement rate of a channel
+  with no posts is `null` on the wire and `—` on the screen. "No posts" is **not** "0% engagement" —
+  rounding the unknown down to a zero is exactly the fabrication the backend's rewrite removed
+  (`backend/src/services/analytics.service.ts`), and the phone would have re-introduced it on the
+  client side.
+- **A `2xx` answer that does not carry the numbers is a failure, not an empty dashboard.** The
+  service raises `CHANNEL_ANALYTICS_RESPONSE_INVALID` when the answer is not the shape the route
+  promises, and the sheet shows the failure. It never shows a channel with no subscribers and no posts
+  because the server answered something else.
+- **The server's refusal is shown verbatim.** The route needs the caller to be a member of the chat;
+  a non-member gets a `403` and the phone shows the backend's own words rather than a generic
+  failure.
+
+The bars are scaled against the channel's **own busiest bucket**, so the histogram shows the real
+shape of the traffic whatever its size — the same rule the browser's dashboard uses.
+
+### How it was verified
+
+| Check | Result |
+|---|---|
+| `npm --prefix mobile run test` (jest-expo) | **611/611** across 60 suites (the new suite is `mobile/__tests__/channelAnalytics.test.tsx`, 15 checks) |
+| `npx tsc --noEmit -p mobile` | exit 0 |
+| `npm --prefix backend run test:route-contract` | **17/17** — the phone's feature services grew to **71** scanned endpoints |
+| `npm --prefix backend run test` / `npm --prefix client run test:ci` / the Playwright agent gate | **not re-run** — no file under `backend/src` or `client/` changed in this wave. The last green Playwright run is the AI wave's **73/73** |
+
+### What is still open
+
+- **The dashboard was not driven on the real phone.** The device was not connected for this wave, so
+  the sheet is covered by the suite only — the AI surface is the last thing that was driven on the
+  device.
+- **The dashboard counts what the server can count.** The view counters are Redis keys incremented
+  when a member reads the messages, so a view is a *read*, not a unique reader, and a channel nobody
+  opened has no views at all. The sheet says how each figure is counted rather than implying more
+  precision than the data has.
+- **The phone still cannot reach a sealed conversation's content.** The dashboard reads the channel's
+  metadata and its posts' view and reaction counters — never a sealed body. That is the same limit the
+  browser's dashboard has, and it is a property of the protocol.
 
 ---
 
@@ -1381,7 +1444,8 @@ across 53 suites** after the 2026-12-01 open-race work, and to **537/537 across
 across 56 suites** after the moderation work, and to **560/560 across 57 suites**
 after the mobile OTP sign-in work, and to **596/596 across 59 suites** after the
 2026-12-04 AI-surface work (the phone's AI surface, the attach menu and the
-quick-reply refresh).
+quick-reply refresh), and to **611/611 across 60 suites** after the
+2026-12-04 channel-dashboard work.
 
 | Area | What is verified |
 |------|------------------|
@@ -1538,10 +1602,10 @@ are listed in the order they were found and fixed.
 | 11 | **A refused WebSocket handshake was retried about once a second, forever.** The reconnect backoff was reset in `onopen` — as soon as the TCP connection was *accepted* — so a server that **refused** the handshake restarted the delay at its shortest value on every attempt. The browser client resets the counter only on `auth:ack`; the mobile client did not | The backend log during the device run: a burst of `[WebSocket] CLOSED user=unauthenticated code=4001` — the server refusing the handshake over and over, about once a second | The backoff is now reset **only** when the server acknowledges the handshake (`auth:ack`), so a refusal backs off like any other failure (1.5 s → 2.25 s → 3.4 s → …, capped at 30 s — the browser's exact schedule). The close code and the reason are logged (`[WS] closed: code=4001 reason=Unauthorized`), so a refusal is diagnosable on the device instead of showing up as a bare "WebSocket error". The socket URL is derived from the API base URL as well, so the REST calls and the socket cannot end up on different hosts — on a phone `localhost` is the phone itself |
 
 **Verified result: 102/102 mobile checks** (`npm --prefix mobile run test`) —
-*that day's figure; the suite is 596/596 across 59 suites after the 2026-11-29
+*that day's figure; the suite is 611/611 across 60 suites after the 2026-11-29
 app-gap wave, the 2026-12-01 open-race work, the 2026-12-03 paging and
-roster-frame work, the moderation work, the mobile OTP sign-in work and the
-2026-12-04 AI-surface work* —
+roster-frame work, the moderation work, the mobile OTP sign-in work, the
+2026-12-04 AI-surface work and the 2026-12-04 channel-dashboard work* —
 `npx tsc --noEmit -p mobile` exits 0. The new checks cover the polyfill
 (including that it does not touch the other encodings), the session renewal
 (renew + retry, one shared renewal, a refused refresh ends the session, a

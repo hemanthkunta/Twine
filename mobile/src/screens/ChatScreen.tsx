@@ -30,6 +30,7 @@ import AISummarySheet from '../components/AISummarySheet';
 import AIModerationSheet from '../components/AIModerationSheet';
 import AITranslateSheet from '../components/AITranslateSheet';
 import AITopicBar from '../components/AITopicBar';
+import ChannelAnalyticsSheet from '../components/ChannelAnalyticsSheet';
 import { E2EEService } from '../services/e2ee';
 import OfflineStorageService from '../services/offlineStorage';
 import AIService from '../services/ai.service';
@@ -96,6 +97,8 @@ export default function ChatScreen({ chat, onBack }: Props) {
   const [showModeration, setShowModeration] = useState(false);
   /** The message whose text the translate sheet is for. */
   const [translateTarget, setTranslateTarget] = useState<Message | null>(null);
+  /** The channel analytics dashboard. */
+  const [showAnalytics, setShowAnalytics] = useState(false);
   /**
    * Text the parent pushes into the composer.
    *
@@ -437,6 +440,24 @@ export default function ChatScreen({ chat, onBack }: Props) {
             <Text style={styles.headerIcon}>👥</Text>
           </TouchableOpacity>
         ) : null}
+        {/*
+          The channel dashboard. The browser offers it for a **channel**
+          only — the numbers it shows (subscribers, views, engagement) are a
+          broadcast's numbers. The server computes them for any chat the
+          caller is a member of, so the phone could offer it everywhere; it
+          does not, because the dashboard would then be offered in a place
+          where the label "subscribers" makes no sense.
+        */}
+        {chat.type === 'CHANNEL' ? (
+          <TouchableOpacity
+            onPress={() => setShowAnalytics(true)}
+            style={styles.headerBtn}
+            accessibilityRole="button"
+            accessibilityLabel="Channel analytics"
+            testID="open-channel-analytics">
+            <Text style={styles.headerIcon}>📡</Text>
+          </TouchableOpacity>
+        ) : null}
         <TouchableOpacity
           onPress={() => setShowSettings(true)}
           style={styles.headerBtn}
@@ -737,6 +758,16 @@ export default function ChatScreen({ chat, onBack }: Props) {
         visible={!!translateTarget}
         text={translateTarget?.content_text ?? ''}
         onClose={() => setTranslateTarget(null)}
+      />
+
+      {/* The channel dashboard. Every figure in it comes from the server's
+          own computation of this channel's data — the phone shows a dash
+          where the server had no number and never fills a gap itself. */}
+      <ChannelAnalyticsSheet
+        visible={showAnalytics}
+        chatId={chat.id}
+        channelTitle={chat.title}
+        onClose={() => setShowAnalytics(false)}
       />
 
       {showBlockContact && chat.peer_user?.id ? (

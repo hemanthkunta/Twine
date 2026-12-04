@@ -597,6 +597,37 @@ not read. Written up in `QA_REPORT.md` § "Mobile AI surface and an AI that stop
   `mobile/__tests__/aiSurface.test.tsx` (30 checks) and `mobile/__tests__/attachMenu.test.tsx`
   (6 checks).
 
+### The phone gets the channel dashboard (2026-12-04)
+
+The backend computed a channel's real numbers (subscribers, views, reactions, posts, an hourly
+histogram) and the browser showed them. The phone had **no dashboard at all** — the numbers existed,
+the route existed, and the phone could not reach them. Written up in `QA_REPORT.md` §
+"The phone gets the channel dashboard".
+
+- **The phone's dashboard** — `mobile/src/services/channelAnalytics.service.ts` reads
+  `GET /channels/:chatId/analytics` through the public `ApiService.call` seam, and
+  `mobile/src/components/ChannelAnalyticsSheet.tsx` renders the sheet. The entry point is the chat
+  header's `open-channel-analytics` button, offered for a **channel** only (`chat.type ===
+  'CHANNEL'`) — the browser offers its dashboard for channels only too, and "subscribers" makes no
+  sense for a group.
+- **A number the server could not compute is a dash, not a zero.** The engagement rate of a channel
+  with no posts is `null` on the wire and `—` on the screen. "No posts" is **not** "0% engagement" —
+  rounding the unknown down to a zero is the lie the backend's rewrite removed.
+- **A `2xx` answer that does not carry the numbers is a failure**, not an empty dashboard: the
+  service raises `CHANNEL_ANALYTICS_RESPONSE_INVALID` and the sheet shows the failure. It never
+  shows a channel with no subscribers and no posts because the server answered something else.
+- **The server's refusal is shown verbatim.** The route needs the caller to be a member; a non-member
+  gets a `403` and the phone shows the backend's own words.
+- **The bars are scaled against the channel's own busiest bucket**, so the histogram shows the real
+  shape of the traffic whatever its size.
+- **Gates:** mobile **611/611 across 60 suites** and `npx tsc --noEmit -p mobile` exit 0; the
+  route-contract guard **17/17** (the phone's feature services grew to 71 scanned endpoints). The
+  backend, the client and the Playwright agent gate were **not** re-run: no file under `backend/src`
+  or `client/` changed in this wave, and the agent gate's last green run is the AI wave's **73/73**.
+- **New suite:** `mobile/__tests__/channelAnalytics.test.tsx` (15 checks).
+- **Not driven on the real phone** — the device was not connected for this wave. The dashboard is covered
+  by the suite only.
+
 ### Verification snapshot (2026-11-02)
 
 - Backend and client builds passed; schema 6/6, security 11/11, comprehensive 30/30, OTP 24/24, forwarding/FTS 12/12, live Phase 1 30/30 (113 checks total).

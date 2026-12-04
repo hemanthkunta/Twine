@@ -5,7 +5,7 @@ Read the exact versioned docs at https://docs.expo.dev/versions/v57.0.0/ before 
 ## Tests
 
 ```bash
-npm test          # jest-expo suite (596 checks) — no simulator, no device
+npm test          # jest-expo suite (611 checks) — no simulator, no device
 npx tsc --noEmit # typecheck (includes __tests__/ and test/)
 ```
 
@@ -20,7 +20,7 @@ semantics, the API client — is the real code.
 `maxWorkers: 2`). The component-render suites each render a full React tree;
 with Jest's default (`cpus - 1` workers) they competed for the CPU, blew the
 5-second per-test timeout and failed on *different* suites on *different* runs.
-Two workers make the gate deterministic (596/596, ~50 s). No assertion and no
+Two workers make the gate deterministic (611/611, ~75 s). No assertion and no
 timeout was changed.
 
 ## On-device reality (verified 2026-11-28 on a vivo I2202, Expo Go SDK 57)
@@ -349,6 +349,39 @@ limits the browser states.
   `expo-document-picker`, so an entry that could only fail is not shown).
 - **The regression suites are `__tests__/aiSurface.test.tsx`** (30 checks) and
   **`__tests__/attachMenu.test.tsx`** (6 checks). Keep them green.
+
+## The channel dashboard (2026-12-04)
+
+The backend computed a channel's real numbers (subscribers, views, reactions,
+posts, an hourly histogram) and the browser showed them. The phone had **no
+dashboard at all** — the numbers existed, the route existed, and the phone
+could not reach them. The phone now has one.
+
+- **Where it lives.** `src/services/channelAnalytics.service.ts` reads
+  `GET /channels/:chatId/analytics` through the public `ApiService.call` seam;
+  `src/components/ChannelAnalyticsSheet.tsx` renders the sheet; the entry point
+  is the chat header's `open-channel-analytics` button.
+- **A channel only.** The button is offered when `chat.type === 'CHANNEL'`.
+  The browser offers its dashboard for channels only too — "subscribers" makes
+  no sense for a group, and offering it there would be a number the server
+  computes for the wrong thing.
+- **A number the server could not compute is a dash, not a zero.** The
+  engagement rate of a channel with no posts is `null` on the wire and `—` on
+  the screen. "No posts" is **not** "0% engagement" — rounding the unknown down
+  to a zero is the lie the backend's rewrite removed.
+- **A `2xx` answer that does not carry the numbers is a failure.** The service
+  raises `CHANNEL_ANALYTICS_RESPONSE_INVALID` rather than handing the sheet a
+  half-filled dashboard. The sheet then shows the failure — it never shows a
+  channel with no subscribers and no posts because the server answered
+  something else.
+- **The server's refusal is shown verbatim.** The route needs the caller to be
+  a member; a non-member gets a `403` and the phone shows the backend's own
+  words, not a generic failure.
+- **The bars are scaled against the channel's own busiest bucket**, so the
+  histogram shows the real shape of the traffic whatever its size.
+- **The regression suite is `__tests__/channelAnalytics.test.tsx`** (15 checks)
+  — the service's contract, the sheet's rendering and the header's wiring.
+  Keep it green.
 
 ## Trust model
 

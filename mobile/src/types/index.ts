@@ -106,6 +106,35 @@ export interface ChatBan {
   user?: UserSummary;
 }
 
+/**
+ * A channel's analytics — the numbers the dashboard shows.
+ *
+ * Every number here is computed by the server from the data it actually
+ * holds: the members of the channel, its posts, their reactions and the real
+ * view counters. A number the server cannot compute is `null` — never a
+ * placeholder — and the phone shows a dash for it.
+ */
+export interface ChannelAnalytics {
+  /** The channel's real title. */
+  channelTitle: string;
+  /** The real number of members of the channel. */
+  subscriberCount: number;
+  /** The sum of the real view counters of every post in the channel. */
+  totalViews: number;
+  /** The views of the posts published in the last 24 hours. */
+  viewsLast24h: number;
+  /** Reactions per 100 posts; `null` when the channel has no posts. */
+  engagementRate: number | null;
+  /** The number of posts the rate is computed from. */
+  messageCount: number;
+  /** The number of reactions on those posts. */
+  totalReactions: number;
+  /** The posts with the most views. */
+  topPosts: { id: string; text: string; views: number; reactions: number }[];
+  /** The channel's views, bucketed by the hour the post was published. */
+  viewsByHour: { hour: string; views: number }[];
+}
+
 export interface MediaMetadata {
   width?: number;
   height?: number;
