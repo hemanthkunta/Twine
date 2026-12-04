@@ -7,7 +7,7 @@
 
 ## 📊 Test Suite Results Summary
 
-**Backend — `npm --prefix backend run test` (the default chain, 14 suites): 383 checks, all green**
+**Backend — `npm --prefix backend run test` (the default chain, 14 suites): 385 checks, all green**
 
 | Test Suite | Status | Passed | Failed | Last Run |
 |------------|--------|--------|--------|----------|
@@ -17,7 +17,7 @@
 | `npm run test:2fa` | ✅ PASS | 31 | 0 | 2026-11-29 |
 | `npm run test:core` | ✅ PASS | 28 | 0 | 2026-11-29 |
 | `npm run test:forward` | ✅ PASS | 12 | 0 | 2026-11-29 |
-| `npm run test:analytics` | ✅ PASS | 17 | 0 | 2026-11-29 |
+| `npm run test:analytics` | ✅ PASS | 19 | 0 | 2026-12-04 |
 | `npm run test:poll` | ✅ PASS | 13 | 0 | 2026-11-29 |
 | `npm run test:chat-admin` | ✅ PASS | 40 | 0 | 2026-11-29 |
 | `npm run test:chat-removed` | ✅ PASS | 20 | 0 | 2026-12-03 |
@@ -25,24 +25,24 @@
 | `npm run test:moderation` | ✅ PASS | 50 | 0 | 2026-12-03 |
 | `npm run test:route-contract` | ✅ PASS | 17 | 0 | 2026-12-03 |
 | `npm run test:ai` | ✅ PASS | 89 | 0 | 2026-12-04 |
-| **Default chain total** | ✅ PASS | **383** | **0** | 2026-12-04 |
+| **Default chain total** | ✅ PASS | **385** | **0** | 2026-12-04 |
 | `npm run test:otp` — *not in the default chain* | ✅ PASS | 24 | 0 | 2026-11-29 |
 | `npm run test:e2ee` — *not in the default chain* | ✅ PASS | 8 | 0 | 2026-11-26 |
 | `npm run test:phase1` — *not in the default chain, needs a live backend* | ✅ PASS | 30 | 0 | 2026-11-26 |
 | `npm run test:sync` — *not in the default chain, needs Redis* | ✅ PASS | 5 | 0 | 2026-11-26 |
-| `npm --prefix mobile run test` (jest-expo, 60 suites) | ✅ PASS | 611 | 0 | 2026-12-04 |
+| `npm --prefix mobile run test` (jest-expo, 61 suites) | ✅ PASS | 628 | 0 | 2026-12-04 |
 | `npm --prefix client run test:ci` (vitest, 8 files) | ✅ PASS | 38 | 0 | 2026-12-04 |
 | `npx playwright test tests/agents --project=chromium` (ten suites) | ✅ PASS | 73 | 0 | 2026-12-04 |
 | `npm run verify:deploy` (deployment configuration, no Docker) | ✅ PASS | 36 | 0 | 2026-12-01 |
 | Mobile on-device run (real phone, Expo Go SDK 57) | ✅ PASS | 1 flow | 0 | 2026-12-04 |
 
-**Total backend automated checks (default chain):** **383 passing** across fourteen suites.
-**With the OTP suite:** **407 passing** across fifteen suites — `npm run test:otp` is a
+**Total backend automated checks (default chain):** **385 passing** across fourteen suites.
+**With the OTP suite:** **409 passing** across fifteen suites — `npm run test:otp` is a
 separate command and is deliberately not part of the default chain, so the two
 figures are never conflated.
 
-**Mobile client checks:** 611/611 across 60 suites (see
-[Mobile client runtime verification](#-mobile-client-runtime-verification-jest-expo-611-checks-across-60-suites)
+**Mobile client checks:** 628/628 across 61 suites (see
+[Mobile client runtime verification](#-mobile-client-runtime-verification-jest-expo-628-checks-across-61-suites)
 below. The mobile client was typecheck-only until this suite was added — the
 parity fixes it mirrors were never executed, only compiled. The app was also
 run on a **real Android phone** on 2026-11-28 — see
@@ -54,9 +54,11 @@ and channel administration) are covered by the suite but were **not** driven on
 the phone in that wave. The phone's **AI surface** (added 2026-12-04 — quick
 replies, summary, moderation, translation, semantic search, group topics and the
 `@ai` trigger) was driven on the phone. The **phone-code sign-in**
-(2026-12-03) and the **channel analytics dashboard** (2026-12-04) are covered
-by the suite but were **not** driven on the real phone — the device was not
-connected for those two waves.
+(2026-12-03) is covered by the suite but was **not** driven on the real phone —
+the device was not connected for that wave. The **channel analytics dashboard**
+and the **federation bridge status** (both 2026-12-04) were driven on the
+phone: the dashboard was opened in a channel created *from* the phone, and the
+bridge sheet was opened in a group.
 
 **Browser vitest:** 38/38 across 8 files (`npm --prefix client run test:ci`). The
 harness itself was red before the app-gap wave — Node ≥22 ships an experimental
@@ -124,16 +126,16 @@ consumed. See `QA_REPORT.md` §
 ## ▶️ How to run everything
 
 ```bash
-# Backend: the default chain — 383 checks across fourteen suites
+# Backend: the default chain — 385 checks across fourteen suites
 npm --prefix backend run test
 
-# Backend: the OTP suite on top of the chain — 24 more checks (407 across fifteen suites)
+# Backend: the OTP suite on top of the chain — 24 more checks (409 across fifteen suites)
 npm --prefix backend run test:otp
 
 # Backend build
 npm --prefix backend run build
 
-# Mobile: 611 checks across 60 suites — no device, no emulator
+# Mobile: 628 checks across 61 suites — no device, no emulator
 npm --prefix mobile run test
 npx tsc --noEmit -p mobile
 
@@ -186,8 +188,8 @@ reports the pre-existing demo accounts by name.
 
 Two numbers in this file are floors, not observations:
 
-- **The mobile suite must never shrink below 611 checks.** It was 102 checks across
-  16 test files before the 2026-11-29 app-gap wave and is 611 checks across 60
+- **The mobile suite must never shrink below 628 checks.** It was 102 checks across
+  16 test files before the 2026-11-29 app-gap wave and is 628 checks across 61
   test files now. (The root `AGENTS.md` says "102/102 across 32 suites" for the
   earlier figure — the file count does not support it: at the last commit before
   the wave (`f046868`) `mobile/__tests__/` held 16 test files and 102 checks; the
@@ -196,7 +198,7 @@ Two numbers in this file are floors, not observations:
   and in `QA_REPORT.md` — a suite that loses checks quietly is a regression that
   reads like a green run.
 - **The backend default chain must never drop a suite.**
-  `npm --prefix backend run test` runs all fourteen suites (383 checks). Before the
+  `npm --prefix backend run test` runs all fourteen suites (385 checks). Before the
   wave it ran four of them (78 checks), so a suite could be green and still never
   execute. The chain is now:
   `test:schema && test:security && test:comprehensive && test:2fa && test:core &&
@@ -296,9 +298,9 @@ VAPID_SUBJECT=mailto:admin@example.com
 
 ---
 
-## 📱 Mobile client runtime verification (jest-expo, 611 checks across 60 suites)
+## 📱 Mobile client runtime verification (jest-expo, 628 checks across 61 suites)
 
-**Last run: 2026-12-04 — 611 passed / 0 failed** (`npm --prefix mobile run test`).
+**Last run: 2026-12-04 — 628 passed / 0 failed** (`npm --prefix mobile run test`).
 
 > **The suite is pinned to two Jest workers** (`mobile/jest.config.js` →
 > `maxWorkers: 2`). The component-render suites (`historyPaging`,
@@ -307,7 +309,7 @@ VAPID_SUBJECT=mailto:admin@example.com
 > the CPU, blew the 5-second per-test timeout and failed on *different* suites on
 > *different* runs — a flake that hides real regressions and that no amount of
 > "run it alone" fixes, because the contention is inside Jest itself. Two
-> workers make the gate deterministic (611/611, ~75 s). No assertion and no
+> workers make the gate deterministic (628/628, ~35 s). No assertion and no
 > timeout was changed. The same discipline still applies: re-run a failing test
 > in isolation before you touch product code.
 
@@ -334,7 +336,10 @@ components, the composer's insert semantics and the chat screen's wiring) and
 silently dropped four entries). The same day's channel-dashboard work grew it
 to **611 checks across 60 files**: `channelAnalytics.test.tsx` (15 checks — the
 phone's channel dashboard: the service's contract, the sheet's rendering and
-the chat header's entry point). The count
+the chat header's entry point). The same day's federation work grew it to
+**628 checks across 61 files**: `federationStatus.test.tsx` (17 checks — the
+phone's federation bridge status: the service's contract, the sheet's
+truthful rendering and the chat header's entry point). The count
 must never shrink again — see the [count-monotonicity rule](#-count-monotonicity-rule).
 
 The mobile client was typecheck-only until this suite: the parity fixes it
@@ -365,14 +370,15 @@ The API client is exercised against a fake backend (`mobile/test/helpers/fakeSer
 that intercepts `fetch`, so request building, the `ApiError` mapping (status +
 code) and response parsing are all real code paths.
 
-**Suite inventory — 60 files, 611 checks.** The first 16 suites are the ones
+**Suite inventory — 61 files, 628 checks.** The first 16 suites are the ones
 added with the runtime-verification work on 2026-11-28 (102 checks then, 106
 today — `offlineStorage.test.ts` gained four checks for the disappearing-timer
 rule); 36 arrived with the 2026-11-29 app-gap wave (419 checks), one with the
 2026-12-01 open-race work (3 checks), three with the 2026-12-03 paging,
 roster-frame and moderation work (18 checks), one with the 2026-12-03 mobile
 OTP sign-in work (14 checks), two with the 2026-12-04 AI-surface work
-(36 checks) and one with the same day's channel-dashboard work (15 checks).
+(36 checks), one with the same day's channel-dashboard work (15 checks) and
+one with the same day's federation work (17 checks).
 No file is skipped or focused —
 there is not one `.only` or `.skip` in `mobile/__tests__/`.
 
@@ -450,7 +456,9 @@ there is not one `.only` or `.skip` in `mobile/__tests__/`.
 | Attach menu | `mobile/__tests__/attachMenu.test.tsx` | 6 | On **Android** every entry of the attach menu is reachable (the old `Alert` kept three and dropped the rest without a word); the chosen entry runs; cancelling does nothing; the "File" entry is absent when no picker is wired up and present when one is; iOS keeps the native action sheet with every entry in it |
 | **The suite added on 2026-12-04 (the channel dashboard):** | | | |
 | Channel analytics | `mobile/__tests__/channelAnalytics.test.tsx` | 15 | The dashboard reads the numbers from the channel route with the access token attached; a channel with no posts keeps its engagement rate **unknown** (`null`), never a rounded-down zero; an answer that is not the shape the route promises is **refused** (a string subscriber count, a string engagement rate, non-numeric hourly buckets); the server's own refusal is surfaced; the sheet shows the numbers it was given, shows a **dash** where the server had no engagement rate, lists the posts with their views and reactions, says when there are no views and when there are no posts, shows the failure **instead of** an empty dashboard, and fetches nothing while it is closed; the chat header offers the dashboard in a **channel** and does not offer it in a group |
-| **Total** | **60 files** | **611** | |
+| **The suite added on 2026-12-04 (the federation bridge status):** | | | |
+| Federation status | `mobile/__tests__/federationStatus.test.tsx` | 17 | The service reads the bridge status from the federation route with the access token attached; an answer that is not the shape the route promises is **refused** (`FEDERATION_STATUS_RESPONSE_INVALID`), not read as an unconfigured bridge; the server's own refusal is surfaced; the sheet shows the **NOT CONFIGURED** badge while the bridge is off, reads a `null` as **"Not configured"** (never as a zero or an empty server), shows **"Never"** for a `null` last sync, shows the event count as it is, lists the protocols the server names, repeats the server's **note** verbatim, shows the warning, shows the failure instead of an unconfigured bridge, and fetches nothing while it is closed; the chat header offers the bridge in a **group-like** chat and not in a one-to-one conversation |
+| **Total** | **61 files** | **628** | |
 
 **The suite is not vacuous.** A mutation check made `discardDeferredWrites()`
 commit the held-back writes — the original defect, where the ratchet advanced
@@ -812,8 +820,8 @@ with OTP) · mobile **546/546** across 56 suites · client vitest **38/38** acro
 **73/73 — 0 failed, 0 flaky** against a fresh database (`--retries=1`, no retry
 consumed) · all three typechecks and the backend build exit 0.
 
-*Those are that wave's figures. The current counts are backend **383/383** (407
-with OTP), mobile **596/596** across 59 suites and the route-contract guard
+*Those are that wave's figures. The current counts are backend **385/385** (409
+with OTP), mobile **628/628** across 61 suites and the route-contract guard
 **17/17** — see the AI-surface wave below.*
 
 **The browser gate was re-run because `client/` changed.** The moderation work
@@ -872,7 +880,9 @@ conversations it could not read.
 | `mobile/__tests__/attachMenu.test.tsx` | 6 | Every entry of the Android attach menu is reachable (the old `Alert` kept three), the chosen entry runs, cancelling does nothing, the file entry appears only with a picker, and iOS keeps the native action sheet |
 
 **Gates:** backend **383/383** across the fourteen suites of the default chain (407
-with OTP) · mobile **596/596** across 59 suites · client vitest **38/38** across
+with OTP) — *that wave's figure; the current count is 385/385 (409 with OTP), see
+[The dashboard showed a ciphertext blob](#the-dashboard-showed-a-ciphertext-blob--2026-12-04)*
+· mobile **596/596** across 59 suites · client vitest **38/38** across
 8 files · `npm --prefix backend run build` exit 0 · `npx tsc --noEmit -p mobile`
 exit 0 · `npx tsc --noEmit -p client` exit 0 · the route-contract guard **17/17**.
 
@@ -923,6 +933,36 @@ connected for this wave, so the sheet is covered by the suite only.
 
 Full detail: `QA_REPORT.md` §
 [The phone gets the channel dashboard — 2026-12-04](#the-phone-gets-the-channel-dashboard--2026-12-04).
+
+---
+
+## 🌐 The phone gets the federation bridge status — 2026-12-04
+
+The backend reports the state of the bridge honestly: there is **no** Matrix
+homeserver configured, no XMPP gateway is reachable and no event has ever been
+relayed. The browser showed that answer; the phone had **no federation surface
+at all**, so the honest answer was only visible on the desktop.
+
+| Suite | Checks | Covers |
+|-------|--------|--------|
+| `mobile/__tests__/federationStatus.test.tsx` | 17 | The service reads the bridge status from the federation route with the access token attached; an answer that is not the shape the route promises is **refused** (`FEDERATION_STATUS_RESPONSE_INVALID`), not read as an unconfigured bridge; the server's own refusal is surfaced; the sheet shows the **NOT CONFIGURED** badge while the bridge is off, reads a `null` as **"Not configured"** (never as a zero or an empty server), shows **"Never"** for a `null` last sync, shows the event count as it is, lists the protocols the server names, repeats the server's **note** verbatim, shows the warning, shows the failure instead of an unconfigured bridge, and fetches nothing while it is closed; the chat header offers the bridge in a **group-like** chat and not in a one-to-one conversation |
+
+**Gates:** mobile **628/628** across 61 suites · `npx tsc --noEmit -p mobile`
+exit 0 · the route-contract guard **17/17** (the phone's feature services grew to
+**72** scanned endpoints).
+
+**The backend, the browser and the Playwright agent gate were not re-run** —
+no file under `backend/src` or `client/` changed in this wave. The last green
+Playwright run is the AI wave's **73/73**. The guard was re-run because the
+phone's new service is one of the endpoints it scans.
+
+**The sheet was driven on the real phone** (a vivo I2202, Expo Go SDK 57): the
+bridge button was tapped in a group and the sheet rendered the badge, the
+server's note, the three "Not configured" fields, "0 events", "Never" and the
+planned protocols — exactly what the suite asserts.
+
+Full detail: `QA_REPORT.md` §
+[The phone gets the federation bridge status — 2026-12-04](#the-phone-gets-the-federation-bridge-status--2026-12-04).
 
 ---
 

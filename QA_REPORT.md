@@ -3,9 +3,14 @@
 **Status as of 2026-12-04:** the **app-gap audit is fully remediated** — Phases 0–6 of
 `docs/APP_GAP_PLAN.md` are implemented, covering the backend's fabricated analytics, the browser's
 simulated features and the mobile client's feature parity and security gaps (see [App-gap audit and
-remediation](#app-gap-audit-and-remediation--2026-11-29)). The gates: backend **383/383** across the
-fourteen suites of the default chain (407 with OTP), mobile **611/611 across 60 suites**, client vitest
+remediation](#app-gap-audit-and-remediation--2026-11-29)). The gates: backend **385/385** across the
+fourteen suites of the default chain (409 with OTP), mobile **628/628 across 61 suites**, client vitest
 **38/38** across 8 files and three typechecks/builds exit 0. The latest work of 2026-12-04 was the
+**phone's federation bridge status** (see [The phone gets the federation bridge status](#the-phone-gets-the-federation-bridge-status--2026-12-04))
+— the backend reports the bridge honestly and the browser showed it, while the phone had no federation
+surface at all — and the **channel dashboard that rendered a ciphertext blob** (see [The dashboard showed
+a ciphertext blob](#the-dashboard-showed-a-ciphertext-blob--2026-12-04)), found by driving the real app
+on the phone; before them the
 **phone's channel dashboard** (see [The phone gets the channel dashboard](#the-phone-gets-the-channel-dashboard--2026-12-04))
 — the backend computed a channel's real numbers and the browser showed them, while the phone had no
 dashboard at all — and before it the
@@ -36,7 +41,7 @@ findings are closed in code and covered by `test:core` (28/28); two-factor authe
 implemented and verified (31/31 checks); the Playwright suite was green **67/67 across nine suites**
 on 2026-11-26 after fixing the real product defects behind its earlier failures (see [Browser agent E2E
 remediation](#browser-agent-e2e-remediation--2026-11-18)); the **mobile client has runtime
-verification** — a `jest-expo` suite that was 102/102 on 2026-11-28 and is 611/611 now (see [Mobile
+verification** — a `jest-expo` suite that was 102/102 on 2026-11-28 and is 628/628 now (see [Mobile
 client runtime verification](#mobile-client-runtime-verification--2026-11-28)) — the **"Mark as
 Verified" safety-number flow is ported** (MOBILE-01 closed, see [Mobile safety-number
 verification](#mobile-safety-number-verification--2026-11-28)) — and the app was **run on a real
@@ -736,10 +741,10 @@ preview query already skips deleted rows.
 | `client/tests/moderation.test.tsx` (7 checks) | the ban is offered to an owner and to an admin but not to a plain member; the ban route is called with the right arguments; a refused confirmation does not ban; the server's reason is shown verbatim; the ban list and the unban work; the moderator's delete button is there for a moderator and absent otherwise |
 | `mobile/__tests__/moderation.test.tsx` (9 checks) | the same rules on the phone, plus `canDeleteMessage` for the sender, a moderator, a plain member and an already-deleted message |
 | `tests/agents/moderation.test.ts` (4 checks, new Playwright suite) | the owner bans a member and the banned member loses the chat without a reload; a banned member cannot be added back until the ban is lifted and can be added afterwards; the owner removes a message another member sent and it is gone for everybody; a plain member is offered no moderation button |
-| `npm --prefix backend run test` | **289/289** across the thirteen suites of the default chain (313 with OTP) — *that wave's figure; the current count is 383/383 (407 with OTP), see [Mobile AI surface and an AI that stops over-claiming](#mobile-ai-surface-and-an-ai-that-stops-over-claiming--2026-12-04)* |
+| `npm --prefix backend run test` | **289/289** across the thirteen suites of the default chain (313 with OTP) — *that wave's figure; the current count is 385/385 (409 with OTP), see [The dashboard showed a ciphertext blob](#the-dashboard-showed-a-ciphertext-blob--2026-12-04)* |
 | `npm --prefix backend run build` / `npx tsc --noEmit -p client` / `npx tsc --noEmit -p mobile` | exit 0 / exit 0 / exit 0 |
 | `npm --prefix client run test:ci` (vitest) | **38/38** across 8 files |
-| `npm --prefix mobile run test` (jest-expo) | **546/546** across 56 suites — *that wave's figure; the current count is 611/611 across 60 suites, see [The phone gets the channel dashboard](#the-phone-gets-the-channel-dashboard--2026-12-04)* |
+| `npm --prefix mobile run test` (jest-expo) | **546/546** across 56 suites — *that wave's figure; the current count is 628/628 across 61 suites, see [The phone gets the federation bridge status](#the-phone-gets-the-federation-bridge-status--2026-12-04)* |
 | The full Playwright agent gate (`tests/agents --project=chromium --retries=1`) on a **fresh** database | **73 passed / 0 failed / 0 flaky** |
 
 ### What is still open
@@ -875,10 +880,10 @@ rather than hidden.
 
 | Check | Result |
 |---|---|
-| `npm --prefix backend run test` | **294/294** across the thirteen suites of the default chain (318 with OTP) — *that wave's figure; the current count is 383/383 (407 with OTP), see [Mobile AI surface and an AI that stops over-claiming](#mobile-ai-surface-and-an-ai-that-stops-over-claiming--2026-12-04)* |
+| `npm --prefix backend run test` | **294/294** across the thirteen suites of the default chain (318 with OTP) — *that wave's figure; the current count is 385/385 (409 with OTP), see [The dashboard showed a ciphertext blob](#the-dashboard-showed-a-ciphertext-blob--2026-12-04)* |
 | `npm --prefix backend run build` / `npx tsc --noEmit -p mobile` | exit 0 / exit 0 |
 | `npm --prefix client run test:ci` (vitest) | **38/38** across 8 files |
-| `npm --prefix mobile run test` (jest-expo) | **560/560** across 57 suites — *that wave's figure; the current count is 611/611 across 60 suites, see [The phone gets the channel dashboard](#the-phone-gets-the-channel-dashboard--2026-12-04)* |
+| `npm --prefix mobile run test` (jest-expo) | **560/560** across 57 suites — *that wave's figure; the current count is 628/628 across 61 suites, see [The phone gets the federation bridge status](#the-phone-gets-the-federation-bridge-status--2026-12-04)* |
 | The live backend contract check (port 4455, a temporary database) | the three answers in the table above |
 | The Playwright agent gate | **not re-run** — no file under `client/` changed in this wave. The last green run is the moderation wave's **73/73**. |
 
@@ -1062,7 +1067,7 @@ the user's own). The reason now depends on the conversation.
 | `npm --prefix backend run test` | **383/383** across the fourteen suites of the default chain (407 with OTP) |
 | `npm --prefix backend run build` / `npx tsc --noEmit -p mobile` / `npx tsc --noEmit -p client` | exit 0 / exit 0 / exit 0 |
 | `npm --prefix client run test:ci` (vitest) | **38/38** across 8 files |
-| `npm --prefix mobile run test` (jest-expo) | **596/596** across 59 suites — *that wave's figure; the current count is 611/611 across 60 suites, see [The phone gets the channel dashboard](#the-phone-gets-the-channel-dashboard--2026-12-04)* |
+| `npm --prefix mobile run test` (jest-expo) | **596/596** across 59 suites — *that wave's figure; the current count is 628/628 across 61 suites, see [The phone gets the federation bridge status](#the-phone-gets-the-federation-bridge-status--2026-12-04)* |
 | The phone (vivo I2202, Expo Go SDK 57, over adb) | the summary sheet, the moderation sheet, the translate action, the keyword and semantic search, the `@ai` trigger in a plaintext chat and its refusal in an encrypted one, the moderation-on-send refusal (the server's own reason, the text kept in the composer), the attach sheet with all seven entries, and the poll composer |
 | The Playwright agent gate (`tests/agents --project=chromium --retries=1`) on a **fresh** database | **73 passed / 0 failed / 0 flaky** (16.5 min, no retry consumed). The wave's **first** run was red — three failures, the strict-mode violations quoted above — and the fix was in the **product** |
 
@@ -1132,9 +1137,6 @@ shape of the traffic whatever its size — the same rule the browser's dashboard
 
 ### What is still open
 
-- **The dashboard was not driven on the real phone.** The device was not connected for this wave, so
-  the sheet is covered by the suite only — the AI surface is the last thing that was driven on the
-  device.
 - **The dashboard counts what the server can count.** The view counters are Redis keys incremented
   when a member reads the messages, so a view is a *read*, not a unique reader, and a channel nobody
   opened has no views at all. The sheet says how each figure is counted rather than implying more
@@ -1142,6 +1144,117 @@ shape of the traffic whatever its size — the same rule the browser's dashboard
 - **The phone still cannot reach a sealed conversation's content.** The dashboard reads the channel's
   metadata and its posts' view and reaction counters — never a sealed body. That is the same limit the
   browser's dashboard has, and it is a property of the protocol.
+
+### Driven on the real phone
+
+The dashboard was subsequently **driven on the phone** (a vivo I2202, Expo Go SDK 57): a channel
+named *Device Test Channel* was created **from the phone** (new chat → Channel tab → name + select a
+member → *Create Channel*; the button is correctly disabled until a member is selected), and the
+header then offered the 📡 **Channel analytics** button. The sheet rendered the server's own
+numbers — SUBSCRIBERS 1, TOTAL VIEWS 0, VIEWS (24H) 0, ENGAGEMENT 0.0%, "No views recorded yet" —
+and, once the backend fix below landed, the post preview as the decoded greeting text instead of a
+ciphertext blob.
+
+---
+
+## The phone gets the federation bridge status — 2026-12-04
+
+The backend reports the state of the bridge honestly: there is **no** Matrix homeserver configured, no
+XMPP gateway is reachable and no event has ever been relayed. The browser showed that answer; the
+phone had **no federation surface at all**, so the honest answer was only visible on the desktop.
+This is the same class of defect as the channel dashboard and the AI surface: a capability the
+backend had and one client used, which the other client never called.
+
+### What the phone got
+
+- **`mobile/src/services/federation.service.ts`** reads `GET /federation/status` through the public
+  `ApiService.call` seam — the same seam every other phone feature uses, so the route-contract guard
+  scans it.
+- **`mobile/src/components/FederationSheet.tsx`** renders the sheet: the status badge, the homeserver,
+  the room alias and the XMPP gateway, the synced-event count, the last sync, the planned protocols,
+  the server's note and the warning.
+- **The entry point** is the chat header's `open-federation-status` button, offered for a **group-like**
+  chat (`GROUP`, `SUPERGROUP`, `CHANNEL`) only. A bridge carries a *room*; a one-to-one conversation is
+  not one. The browser offers it for the same chats.
+
+### The rules the sheet keeps
+
+- **A `null` means "the server has no value for this".** It reads as **"Not configured"** — never as a
+  zero, an empty server or a failure. A `lastSyncTime: null` reads as **"Never"**, and
+  `syncedEventsCount` is shown **as it is**, because a real `0` *is* a zero and must not be dressed up
+  as a missing value.
+- **The badge is the server's answer, not a guess.** It reads **NOT CONFIGURED** unless the server says
+  the bridge is enabled *and* connected.
+- **The server's `note` is repeated verbatim.** The note is the honest part of the answer — *"No Matrix
+  homeserver or XMPP gateway is configured, so nothing is bridged. The protocols above are the ones the
+  bridge is planned for."* — and the phone must not paraphrase it into something more cheerful.
+- **A `2xx` answer that is not the promised shape is a failure.** The service raises
+  `FEDERATION_STATUS_RESPONSE_INVALID` rather than handing the sheet a half-filled bridge; the sheet
+  shows the failure. It never shows an unconfigured bridge because the server answered something else.
+
+### How it was verified
+
+| Check | Result |
+|---|---|
+| `npm --prefix mobile run test` (jest-expo) | **628/628** across 61 suites (the new suite is `mobile/__tests__/federationStatus.test.tsx`, 17 checks) |
+| `npx tsc --noEmit -p mobile` | exit 0 |
+| `npm --prefix backend run test:route-contract` | **17/17** — the phone's feature services grew to **72** scanned endpoints |
+| `npm --prefix backend run test` / `npm --prefix client run test:ci` / the Playwright agent gate | **not re-run** — no file under `backend/src` or `client/` changed in this wave. The last green Playwright run is the AI wave's **73/73** |
+
+### Driven on the real phone
+
+The bridge button was tapped in a group on the phone and the sheet rendered the badge, the server's
+note, the three "Not configured" fields, "0 events", "Never" and the three planned protocols —
+exactly what the suite asserts.
+
+### What is still open
+
+- **The bridge itself does not exist.** The status page is honest about it: no homeserver, no gateway,
+  no protocol adapter, nothing bridged. The phone did not add a bridge; it added the truth.
+- **`relayToMatrix` remains a seam.** It returns `{ success: false, reason: ... }` and logs the drop —
+  the phone has no control over it and does not pretend otherwise.
+
+---
+
+## The dashboard showed a ciphertext blob — 2026-12-04
+
+### The finding
+
+A group's or channel's creation greeting is stored as the legacy `[ENCRYPTED:base64]` placeholder. A
+**system notice** has no peer session to be sealed to, so the server stores it through the legacy path —
+and the legacy path puts the encoded text in the **plaintext** `content_text` column.
+
+The channel dashboard rendered that blob as the post's **preview**. The "Device Test Channel" created
+from the phone showed `Channel "Device Test Channel" created.` as a raw `[ENCRYPTED:…]` string. It was
+found **on the phone**: the dashboard was opened in a channel created *from* the phone, and the preview
+was base64.
+
+The same rows are invisible in the browser's own message list only because the conversation view
+decodes the legacy placeholder on the way in — the analytics service did not.
+
+### The fix
+
+- **`SignalProtocolService.decodeLegacyPlaceholder(payload)`** returns the text behind a legacy
+  placeholder, or `null` when the payload is not one. It sits next to the existing
+  `isLegacyPlaceholder` check, so the two can never disagree about what a placeholder is.
+- **`ChannelAnalyticsService.previewOf`** decodes it, falls back to `'[Encrypted message]'` for an
+  undecodable placeholder, and never shows the blob.
+
+Both clients benefit — it is the same backend data, and the browser's dashboard gets the fix for free.
+
+### How it was verified
+
+| Check | Result |
+|---|---|
+| `npm --prefix backend run test:analytics` | **19/19** — the suite grew from 17 checks with "a greeting stored as the legacy placeholder is previewed as its text" and "the dashboard never renders a raw `[ENCRYPTED:…]` placeholder" |
+| `npm --prefix backend run test` (default chain) | **385/385** across fourteen suites (**409** with the OTP suite) |
+| `npm --prefix backend run build` | exit 0 |
+| `npm --prefix client run test:ci` / the Playwright agent gate | **not re-run** — no file under `client/` changed. The last green Playwright run is the AI wave's **73/73** |
+
+### Driven on the real phone
+
+The dashboard was reopened in the same channel after the fix: the post preview reads as the decoded
+greeting text, `Channel "Device Test Channel" created.`, not as base64.
 
 ---
 
@@ -1445,7 +1558,8 @@ across 56 suites** after the moderation work, and to **560/560 across 57 suites*
 after the mobile OTP sign-in work, and to **596/596 across 59 suites** after the
 2026-12-04 AI-surface work (the phone's AI surface, the attach menu and the
 quick-reply refresh), and to **611/611 across 60 suites** after the
-2026-12-04 channel-dashboard work.
+2026-12-04 channel-dashboard work, and to **628/628 across 61 suites** after the
+2026-12-04 federation-bridge work.
 
 | Area | What is verified |
 |------|------------------|
@@ -1602,10 +1716,11 @@ are listed in the order they were found and fixed.
 | 11 | **A refused WebSocket handshake was retried about once a second, forever.** The reconnect backoff was reset in `onopen` — as soon as the TCP connection was *accepted* — so a server that **refused** the handshake restarted the delay at its shortest value on every attempt. The browser client resets the counter only on `auth:ack`; the mobile client did not | The backend log during the device run: a burst of `[WebSocket] CLOSED user=unauthenticated code=4001` — the server refusing the handshake over and over, about once a second | The backoff is now reset **only** when the server acknowledges the handshake (`auth:ack`), so a refusal backs off like any other failure (1.5 s → 2.25 s → 3.4 s → …, capped at 30 s — the browser's exact schedule). The close code and the reason are logged (`[WS] closed: code=4001 reason=Unauthorized`), so a refusal is diagnosable on the device instead of showing up as a bare "WebSocket error". The socket URL is derived from the API base URL as well, so the REST calls and the socket cannot end up on different hosts — on a phone `localhost` is the phone itself |
 
 **Verified result: 102/102 mobile checks** (`npm --prefix mobile run test`) —
-*that day's figure; the suite is 611/611 across 60 suites after the 2026-11-29
+*that day's figure; the suite is 628/628 across 61 suites after the 2026-11-29
 app-gap wave, the 2026-12-01 open-race work, the 2026-12-03 paging and
 roster-frame work, the moderation work, the mobile OTP sign-in work, the
-2026-12-04 AI-surface work and the 2026-12-04 channel-dashboard work* —
+2026-12-04 AI-surface work, the 2026-12-04 channel-dashboard work and the
+2026-12-04 federation-bridge work* —
 `npx tsc --noEmit -p mobile` exits 0. The new checks cover the polyfill
 (including that it does not touch the other encodings), the session renewal
 (renew + retry, one shared renewal, a refused refresh ends the session, a

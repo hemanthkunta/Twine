@@ -3,6 +3,31 @@
 Based on analysis against `telegram-like-app-blueprint.md` and QA_REPORT verification.  
 Use this checklist to track implementation progress.
 
+## The phone gets the federation bridge status — 2026-12-04 — **DONE**
+
+- **The phone had no federation surface at all.** The backend reports the state of the bridge honestly (`enabled: false`, `federationConnected: false`, `syncedEventsCount: 0`, `lastSyncTime: null` and a note saying no homeserver or gateway is configured), and the browser's `FederationBridgeModal` renders that answer. The phone called no federation route: the honest answer was only visible on the desktop.
+- **The phone has it now.** `mobile/src/services/federation.service.ts` reads `GET /federation/status` through the public `ApiService.call` seam, and `mobile/src/components/FederationSheet.tsx` renders the sheet — the badge, the homeserver / room alias / XMPP gateway, the event count, the last sync, the planned protocols, the server's note and the warning. The entry point is the chat header's `open-federation-status` button.
+- **A group-like chat only.** The button is offered for `GROUP`, `SUPERGROUP` and `CHANNEL` — a bridge carries a *room*, and a one-to-one conversation is not one. The browser offers it for the same chats.
+- **A `null` means "the server has no value for this".** It reads as **"Not configured"** — never as a zero, an empty server or a failure. A `lastSyncTime: null` reads as **"Never"**; `syncedEventsCount` is shown as it is, because a real `0` *is* a zero.
+- **The badge is the server's answer, not a guess** — **NOT CONFIGURED** unless the server says the bridge is enabled *and* connected.
+- **The server's `note` is repeated verbatim.** The note is the honest part of the answer, and the phone must not paraphrase it into something more cheerful.
+- **A `2xx` answer that is not the promised shape is a failure.** The service raises `FEDERATION_STATUS_RESPONSE_INVALID` rather than handing the sheet a half-filled bridge; the sheet shows the failure — it never shows an unconfigured bridge because the server answered something else.
+- **Gates after the work:** mobile **628/628 across 61 suites**, `npx tsc --noEmit -p mobile` exit 0, and the route-contract guard **17/17** (the phone's feature services grew to **72** scanned endpoints).
+- **The backend, the browser and the Playwright agent gate were not re-run** — no file under `backend/src` or `client/` changed in this wave. The last green Playwright run is the AI wave's **73/73**. The guard was re-run because the phone's new service is one of the endpoints it scans.
+- **New suite:** `mobile/__tests__/federationStatus.test.tsx` (17 checks).
+- **Driven on the real phone:** the bridge button was tapped in a group and the sheet rendered the badge, the server's note, the three "Not configured" fields, "0 events", "Never" and the planned protocols.
+- **Still open:** the bridge itself — no Matrix homeserver, no XMPP gateway and no protocol adapter exist, so nothing is bridged and the phone says so. Full detail: `QA_REPORT.md` § "The phone gets the federation bridge status — 2026-12-04".
+
+## The dashboard showed a ciphertext blob — 2026-12-04 — **DONE**
+
+- **A group's or channel's creation greeting is stored as the legacy `[ENCRYPTED:base64]` placeholder.** A system notice has no peer session to be sealed to, so the server stores the greeting through the legacy path — and the legacy path puts the encoded text in the **plaintext** `content_text` column.
+- **The dashboard rendered that blob as the post's preview.** The channel "top posts" list showed `Channel "Device Test Channel" created.` as a raw `[ENCRYPTED:…]` string. It was found **on the phone**: the channel dashboard was opened in a channel created *from* the phone, and the preview was base64.
+- **The backend decodes it now.** `SignalProtocolService.decodeLegacyPlaceholder(payload)` returns the text behind a legacy placeholder (or `null`), and `ChannelAnalyticsService.previewOf` decodes it, falls back to `'[Encrypted message]'` for an undecodable placeholder, and never shows the blob. Both clients benefit — it is the same backend data.
+- **Gates after the work:** backend **385/385** across fourteen suites (409 with the OTP suite) and `npm --prefix backend run build` exit 0. The browser and the Playwright agent gate were **not** re-run: no file under `client/` changed.
+- **New checks:** `backend/src/test/analytics_truth.test.ts` grew from 17 to **19** — "a greeting stored as the legacy placeholder is previewed as its text" and "the dashboard never renders a raw `[ENCRYPTED:…]` placeholder".
+- **Verified on the phone:** the dashboard was reopened after the fix and the greeting reads as its text.
+- Full detail: `QA_REPORT.md` § "The dashboard showed a ciphertext blob — 2026-12-04".
+
 ## The phone gets the channel dashboard — 2026-12-04 — **DONE**
 
 - **The phone had no channel dashboard at all.** The backend computed a channel's real numbers (subscribers from `chat_members`, posts and reactions from `messages` / `message_reactions`, views from the Redis `views:<id>` counters) and the browser showed them in `ChannelAdminDashboardModal`. The phone called no analytics route: the numbers existed, the route existed, and the phone could not reach them.
@@ -15,7 +40,8 @@ Use this checklist to track implementation progress.
 - **Gates after the work:** mobile **611/611 across 60 suites**, `npx tsc --noEmit -p mobile` exit 0, and the route-contract guard **17/17** (the phone's feature services grew to **71** scanned endpoints).
 - **The backend, the browser and the Playwright agent gate were not re-run** — no file under `backend/src` or `client/` changed in this wave. The last green Playwright run is the AI wave's **73/73**. The guard was re-run because the phone's new service is one of the endpoints it scans.
 - **New suite:** `mobile/__tests__/channelAnalytics.test.tsx` (15 checks).
-- **Still open:** the dashboard was covered by the suite but **not driven on the real phone** — the device was not connected for this wave; a view is a *read*, not a unique reader, and a channel nobody opened has no views at all — the sheet says how each figure is counted rather than implying more precision than the data has; the dashboard reads the channel's metadata and its posts' counters, never a sealed body. Full detail: `QA_REPORT.md` § "The phone gets the channel dashboard — 2026-12-04".
+- **Still open:** a view is a *read*, not a unique reader, and a channel nobody opened has no views at all — the sheet says how each figure is counted rather than implying more precision than the data has; the dashboard reads the channel's metadata and its posts' counters, never a sealed body. Full detail: `QA_REPORT.md` § "The phone gets the channel dashboard — 2026-12-04".
+- **Driven on the real phone after the wave:** a channel was created *from* the phone and the dashboard was opened in it — the four figures, the empty histogram and the top posts rendered with the server's own numbers.
 
 ## Mobile AI surface and an AI that stops over-claiming — 2026-12-04 — **DONE**
 

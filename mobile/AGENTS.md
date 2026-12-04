@@ -5,7 +5,7 @@ Read the exact versioned docs at https://docs.expo.dev/versions/v57.0.0/ before 
 ## Tests
 
 ```bash
-npm test          # jest-expo suite (611 checks) — no simulator, no device
+npm test          # jest-expo suite (628 checks) — no simulator, no device
 npx tsc --noEmit # typecheck (includes __tests__/ and test/)
 ```
 
@@ -20,7 +20,7 @@ semantics, the API client — is the real code.
 `maxWorkers: 2`). The component-render suites each render a full React tree;
 with Jest's default (`cpus - 1` workers) they competed for the CPU, blew the
 5-second per-test timeout and failed on *different* suites on *different* runs.
-Two workers make the gate deterministic (611/611, ~75 s). No assertion and no
+Two workers make the gate deterministic (628/628, ~35 s). No assertion and no
 timeout was changed.
 
 ## On-device reality (verified 2026-11-28 on a vivo I2202, Expo Go SDK 57)
@@ -380,6 +380,37 @@ could not reach them. The phone now has one.
 - **The bars are scaled against the channel's own busiest bucket**, so the
   histogram shows the real shape of the traffic whatever its size.
 - **The regression suite is `__tests__/channelAnalytics.test.tsx`** (15 checks)
+  — the service's contract, the sheet's rendering and the header's wiring.
+  Keep it green.
+
+## The federation bridge status (2026-12-04)
+
+The backend reports the state of the bridge honestly: there is **no** Matrix
+homeserver configured, no XMPP gateway is reachable and no event has ever been
+relayed. The browser showed that answer; the phone had **no federation surface
+at all**, so the honest answer was only visible on the desktop.
+
+- **Where it lives.** `src/services/federation.service.ts` reads
+  `GET /federation/status` through the public `ApiService.call` seam;
+  `src/components/FederationSheet.tsx` renders the sheet; the entry point is the
+  chat header's `open-federation-status` button.
+- **A group-like chat only.** The button is offered for `GROUP`, `SUPERGROUP`
+  and `CHANNEL` — a bridge carries a *room*, and a one-to-one conversation is
+  not one. The browser offers it for the same chats.
+- **A `null` means "the server has no value for this".** It reads as
+  **"Not configured"** — never as a zero, an empty server or a failure. A
+  `lastSyncTime: null` reads as **"Never"**, and `syncedEventsCount` is shown
+  as it is (a real `0` is a zero, not a dash).
+- **The badge is the server's answer, not a guess.** It reads **NOT CONFIGURED**
+  unless the server says the bridge is enabled *and* connected.
+- **The server's `note` is repeated verbatim.** The note is the honest part of
+  the answer ("no Matrix homeserver or XMPP gateway is configured, so nothing is
+  bridged") and the phone must not paraphrase it into something more cheerful.
+- **A `2xx` answer that is not the promised shape is a failure.** The service
+  raises `FEDERATION_STATUS_RESPONSE_INVALID` rather than handing the sheet a
+  half-filled bridge; the sheet shows the failure — it never shows an
+  unconfigured bridge because the server answered something else.
+- **The regression suite is `__tests__/federationStatus.test.tsx`** (17 checks)
   — the service's contract, the sheet's rendering and the header's wiring.
   Keep it green.
 

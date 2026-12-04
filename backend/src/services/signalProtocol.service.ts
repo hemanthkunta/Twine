@@ -566,6 +566,32 @@ export class SignalProtocolService {
     }
 
     /**
+     * Decode a legacy `[ENCRYPTED:base64]` placeholder.
+     *
+     * The placeholder is the server's own fallback for a message it could not
+     * Signal-seal — a group's creation greeting, for example, which has no
+     * peer session to seal it with. The plaintext travels under a trivial
+     * base64 wrapper, so the server can always read it back; this is the same
+     * decoding `decryptMessage` performs for the placeholder format.
+     *
+     * `null` when the payload is not a placeholder, or when the base64 does
+     * not decode to readable text. A caller that only wants to know whether
+     * the payload is a placeholder should ask `isLegacyPlaceholder`.
+     */
+    static decodeLegacyPlaceholder(payload: unknown): string | null {
+        if (!this.isLegacyPlaceholder(payload)) return null;
+        const base64Content = payload.slice(11, -1);
+        try {
+            const decoded = Buffer.from(base64Content, 'base64').toString('utf8');
+            // A replacement character means the bytes were not valid UTF-8.
+            if (decoded.length === 0 || decoded.includes('\uFFFD')) return null;
+            return decoded;
+        } catch {
+            return null;
+        }
+    }
+
+    /**
      * Check if a payload is decryptable by the server.
      *
      * True for the legacy placeholder and for direct envelopes the server

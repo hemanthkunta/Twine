@@ -223,6 +223,58 @@ existed, the route existed, and the phone could not reach them. The same class o
 all — the sheet says how each figure is counted rather than implying more precision than the data
 has; the dashboard reads the channel's metadata and its posts' counters, never a sealed body.
 
+**Driven on the real phone:** a channel (*Device Test Channel*) was created **from** the phone and the
+dashboard was opened in it — the four figures, the empty histogram and the top posts rendered with the
+server's own numbers.
+
+---
+
+## Phase 9 — The phone gets the federation bridge status — 2026-12-04
+
+The backend reports the state of the bridge honestly (`enabled: false`, `federationConnected: false`,
+`syncedEventsCount: 0`, `lastSyncTime: null` and a note saying no homeserver or gateway is
+configured), and the browser's `FederationBridgeModal` renders that answer. The phone called **no**
+federation route: the honest answer was only visible on the desktop. The same class of defect as
+Phase 8 — a capability the backend had and one client used, which the other client never called.
+
+| ID | Item | Detail | Status |
+|---|---|---|---|
+| P9.1 | Mobile federation service | `mobile/src/services/federation.service.ts` reads `GET /federation/status` through the public `ApiService.call` seam, so the route-contract guard scans it. A `2xx` answer that is not the promised shape raises `FEDERATION_STATUS_RESPONSE_INVALID` | **done** |
+| P9.2 | Mobile sheet | `mobile/src/components/FederationSheet.tsx` — the status badge, the homeserver / room alias / XMPP gateway, the synced-event count, the last sync, the planned protocols, the server's note and the warning | **done** |
+| P9.3 | The entry point | the chat header's `open-federation-status` button, offered for **group-like** chats only (`GROUP` / `SUPERGROUP` / `CHANNEL`) — a bridge carries a *room*, and a one-to-one conversation is not one. The browser offers it for the same chats | **done** |
+| P9.4 | **A `null` is "Not configured", never a zero** | a missing homeserver, room alias or gateway reads as "Not configured"; a `lastSyncTime: null` reads as "Never"; `syncedEventsCount` is shown **as it is**, because a real `0` *is* a zero | **done** |
+| P9.5 | **The badge is the server's answer** | `NOT CONFIGURED` unless the server says the bridge is enabled *and* connected | **done** |
+| P9.6 | The server's note is repeated **verbatim** | the note is the honest part of the answer and the phone must not paraphrase it into something more cheerful | **done** |
+| P9.7 | **A bad answer is a failure** | the sheet shows the failure instead of an unconfigured bridge. It never shows "nothing is bridged" because the server answered something else | **done** |
+| P9.8 | Suite | `mobile/__tests__/federationStatus.test.tsx` (17 checks) — the service's contract, the sheet's rendering and the header's wiring | **done** |
+| P9.9 | Gates | mobile **628/628 across 61 suites**, `npx tsc --noEmit -p mobile` exit 0, the route-contract guard **17/17** (the phone's feature services grew to **72** scanned endpoints). The backend, the client and the Playwright agent gate were **not** re-run: no file under `backend/src` or `client/` changed in this wave, and the agent gate's last green run is Phase 7's **73/73** | **done** |
+
+**Driven on the real phone:** the bridge button was tapped in a group and the sheet rendered the badge,
+the server's note, the three "Not configured" fields, "0 events", "Never" and the planned protocols.
+
+**Still open:** the bridge itself — no Matrix homeserver, no XMPP gateway and no protocol adapter exist,
+so nothing is bridged, and the phone says so. `relayToMatrix` remains a seam that returns
+`{ success: false, reason: ... }`.
+
+---
+
+## Phase 10 — The dashboard showed a ciphertext blob — 2026-12-04
+
+Found **on the phone**: the channel dashboard showed a group's or channel's creation greeting as a raw
+`[ENCRYPTED:base64]` string. A **system notice** has no peer session to be sealed to, so the server
+stores it through the legacy path — and the legacy path puts the encoded text in the **plaintext**
+`content_text` column. The analytics service read that column verbatim.
+
+| ID | Item | Detail | Status |
+|---|---|---|---|
+| P10.1 | The decoder | `SignalProtocolService.decodeLegacyPlaceholder(payload)` returns the text behind a legacy placeholder (or `null`), sitting next to the existing `isLegacyPlaceholder` check so the two can never disagree | **done** |
+| P10.2 | The dashboard | `ChannelAnalyticsService.previewOf` decodes it, falls back to `'[Encrypted message]'` for an undecodable placeholder, and never shows the blob. Both clients benefit — it is the same backend data | **done** |
+| P10.3 | Checks | `backend/src/test/analytics_truth.test.ts` grew from 17 to **19** — "a greeting stored as the legacy placeholder is previewed as its text" and "the dashboard never renders a raw `[ENCRYPTED:…]` placeholder" | **done** |
+| P10.4 | Gates | backend **385/385** across fourteen suites (**409** with the OTP suite) and `npm --prefix backend run build` exit 0. The browser and the Playwright agent gate were **not** re-run: no file under `client/` changed, and the agent gate's last green run is Phase 7's **73/73** | **done** |
+
+**Verified on the phone:** the dashboard was reopened in the same channel after the fix and the greeting
+reads as its text.
+
 ---
 
 ## Risk register
@@ -291,3 +343,7 @@ has; the dashboard reads the channel's metadata and its posts' counters, never a
 | 2026-12-04 | **Final gates (AI wave)** | backend **383/383** across the fourteen suites of the default chain (407 with OTP), mobile **596/596 across 59 suites**, client vitest **38/38 across 8 files**, the route-contract guard **17/17**, all three typechecks and the backend build exit 0, and the Playwright agent gate **73/73 — 0 failed, 0 flaky** against a fresh database (16.5 min, `--retries=1`, no retry consumed). The gate's **first** run of this wave was **red** (3 failures) — the topics derived from the group-creation greeting made `header >> text=E2EE` match two elements — and the fix was in the **product**, not in the test. New suites: `backend/src/test/ai_contract.test.ts` (89 checks), `mobile/__tests__/aiSurface.test.tsx` (30 checks), `mobile/__tests__/attachMenu.test.tsx` (6 checks) | — |
 | 2026-12-04 | **Phase 8 — the phone gets the channel dashboard** | the backend computed a channel's real numbers (subscribers from `chat_members`, posts and reactions from `messages` / `message_reactions`, views from the Redis `views:<id>` counters) and the browser showed them; the phone called **no** analytics route. `mobile/src/services/channelAnalytics.service.ts` + `mobile/src/components/ChannelAnalyticsSheet.tsx`, with the chat header's `open-channel-analytics` entry point offered for a **channel** only. A number the server could not compute is a **dash, not a zero**; a `2xx` answer that does not carry the numbers is a **failure** (`CHANNEL_ANALYTICS_RESPONSE_INVALID`), not an empty dashboard; the server's refusal is shown verbatim | — |
 | 2026-12-04 | **Final gates (channel-dashboard wave)** | mobile **611/611 across 60 suites**, `npx tsc --noEmit -p mobile` exit 0, the route-contract guard **17/17** (the phone's feature services grew to **71** scanned endpoints). The backend, the client and the Playwright agent gate were **not** re-run — no file under `backend/src` or `client/` changed; the last green Playwright run is the AI wave's **73/73**. New suite: `mobile/__tests__/channelAnalytics.test.tsx` (15 checks) | — |
+| 2026-12-04 | **The channel dashboard, driven on the phone** | a channel (*Device Test Channel*) was created **from** the phone and the dashboard was opened in it — the four figures, the empty histogram and the top posts rendered with the server's own numbers | — |
+| 2026-12-04 | **Phase 9 — the phone gets the federation bridge status** | the backend reports the bridge honestly (`enabled: false`, `federationConnected: false`, `syncedEventsCount: 0`, `lastSyncTime: null` and a note saying no homeserver or gateway is configured) and the browser's `FederationBridgeModal` renders that answer; the phone called **no** federation route. `mobile/src/services/federation.service.ts` + `mobile/src/components/FederationSheet.tsx`, with the chat header's `open-federation-status` entry point offered for **group-like** chats only. A `null` reads as **"Not configured"** (never a zero), `lastSyncTime: null` reads as **"Never"**, the badge is the server's answer, the server's note is repeated **verbatim**, and a `2xx` answer that is not the promised shape is a **failure** (`FEDERATION_STATUS_RESPONSE_INVALID`), not an unconfigured bridge | — |
+| 2026-12-04 | **The dashboard showed a ciphertext blob** | found **on the phone**: a group's or channel's creation greeting is stored as the legacy `[ENCRYPTED:base64]` placeholder (a system notice has no peer session to be sealed to), and the dashboard rendered that blob as the post's preview. `SignalProtocolService.decodeLegacyPlaceholder` decodes it and `ChannelAnalyticsService.previewOf` uses it, falling back to `'[Encrypted message]'` for an undecodable placeholder. Both clients benefit — it is the same backend data | — |
+| 2026-12-04 | **Final gates (federation + analytics waves)** | backend **385/385** across the fourteen suites of the default chain (409 with OTP), mobile **628/628 across 61 suites**, the route-contract guard **17/17** (the phone's feature services grew to **72** scanned endpoints), `npx tsc --noEmit -p mobile` exit 0 and `npm --prefix backend run build` exit 0. The browser and the Playwright agent gate were **not** re-run — no file under `client/` changed; the last green Playwright run is the AI wave's **73/73**. New suites: `mobile/__tests__/federationStatus.test.tsx` (17 checks); `backend/src/test/analytics_truth.test.ts` grew from 17 to **19** checks | — |

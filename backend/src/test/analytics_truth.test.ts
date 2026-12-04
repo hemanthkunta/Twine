@@ -234,6 +234,48 @@ check(
     `got ${analytics.totalReactions} reactions on ${analytics.messageCount} posts`
 );
 
+// --- a greeting the server stored as a legacy placeholder ------------------
+// A group or channel's creation greeting has no peer session to seal it
+// with, so the server stores its own legacy `[ENCRYPTED:base64]` placeholder
+// in the plaintext column. The dashboard used to render that blob raw — a
+// base64 string where a preview of the post belongs.
+db.prepare(
+    "INSERT INTO chats(id,type,title,creator_id,is_e2ee) VALUES(?,?,?,?,0)"
+).run('truth_greeting', 'CHANNEL', 'Greeting Channel', alice);
+db.prepare('INSERT INTO chat_members(id,chat_id,user_id,role) VALUES(?,?,?,?)').run(
+    'truth_cm_greeting',
+    'truth_greeting',
+    alice,
+    'OWNER'
+);
+const greeting = 'Channel "Greeting Channel" created.';
+db.prepare(
+    "INSERT INTO messages(id,chat_id,sender_id,type,content_text,created_at) VALUES(?,?,?,?,?,?)"
+).run(
+    'truth_msg_greeting',
+    'truth_greeting',
+    alice,
+    'SYSTEM',
+    `[ENCRYPTED:${Buffer.from(greeting, 'utf8').toString('base64')}]`,
+    sqliteTimestamp(new Date())
+);
+
+const greetingAnalytics = await ChannelAnalyticsService.getChannelAnalytics(
+    'truth_greeting',
+    'Greeting Channel'
+);
+const greetingPreview = greetingAnalytics.topPosts[0]?.text ?? '';
+check(
+    'a greeting stored as the legacy placeholder is previewed as its text',
+    greetingPreview === greeting,
+    `expected ${JSON.stringify(greeting)}, got ${JSON.stringify(greetingPreview)}`
+);
+check(
+    'the dashboard never renders a raw [ENCRYPTED:...] placeholder',
+    !JSON.stringify(greetingAnalytics).includes('[ENCRYPTED:'),
+    JSON.stringify(greetingAnalytics)
+);
+
 // --- the shape of the answer ---------------------------------------------
 const serialised = JSON.stringify(analytics);
 check(

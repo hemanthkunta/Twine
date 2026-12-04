@@ -1,5 +1,6 @@
 import { BaseService } from './base.service.js';
 import { RedisService } from './redis.service.js';
+import { SignalProtocolService } from './signalProtocol.service.js';
 
 /**
  * The analytics a channel dashboard shows.
@@ -212,7 +213,25 @@ export class ChannelAnalyticsService {
     /** The one-line preview the dashboard shows for a post. */
     private static previewOf(post: ChannelPost): string {
         const text = post.content_text ?? '';
-        if (text) return text.slice(0, 60);
+        if (text) {
+            // A group or channel's creation greeting is stored as the
+            // server's legacy `[ENCRYPTED:base64]` placeholder: there is no
+            // peer session to seal a system notice with, so the server falls
+            // back to a placeholder that carries the text under a base64
+            // wrapper. The server can read it — but it must never be shown
+            // raw, because a base64 blob in a dashboard is not a preview of
+            // the post. The chat itself renders the greeting as text, and so
+            // does the dashboard.
+            const decoded = SignalProtocolService.decodeLegacyPlaceholder(text);
+            if (decoded !== null) return decoded.slice(0, 60);
+            // `isLegacyPlaceholder` is a type predicate. Handing it a `string`
+            // would narrow the *false* branch to `never` (a `string` that is
+            // not a `string`), so the check is made on an `unknown` alias and
+            // the original text is left untouched.
+            const raw: unknown = text;
+            if (SignalProtocolService.isLegacyPlaceholder(raw)) return '[Encrypted message]';
+            return text.slice(0, 60);
+        }
         if (post.ciphertext_payload) return '[Encrypted message]';
         if (post.media_url) return '[Media Attachment]';
         return '[No text]';

@@ -625,8 +625,58 @@ the route existed, and the phone could not reach them. Written up in `QA_REPORT.
   backend, the client and the Playwright agent gate were **not** re-run: no file under `backend/src`
   or `client/` changed in this wave, and the agent gate's last green run is the AI wave's **73/73**.
 - **New suite:** `mobile/__tests__/channelAnalytics.test.tsx` (15 checks).
-- **Not driven on the real phone** — the device was not connected for this wave. The dashboard is covered
-  by the suite only.
+- **Driven on the real phone** — a channel was created *from* the phone and the dashboard was opened in
+  it: the four figures, the empty histogram and the top posts rendered with the server's own numbers.
+
+### The phone gets the federation bridge status (2026-12-04)
+
+The backend reports the state of the bridge honestly (`enabled: false`, `federationConnected: false`,
+`syncedEventsCount: 0`, `lastSyncTime: null` and a note saying no homeserver or gateway is
+configured), and the browser's `FederationBridgeModal` renders that answer. The phone had **no
+federation surface at all**, so the honest answer was only visible on the desktop. Written up in
+`QA_REPORT.md` § "The phone gets the federation bridge status".
+
+- **The phone's sheet** — `mobile/src/services/federation.service.ts` reads
+  `GET /federation/status` through the public `ApiService.call` seam, and
+  `mobile/src/components/FederationSheet.tsx` renders the sheet. The entry point is the chat header's
+  `open-federation-status` button, offered for **group-like** chats only (`GROUP` / `SUPERGROUP` /
+  `CHANNEL`) — a bridge carries a *room*, and a one-to-one conversation is not one.
+- **A `null` means "the server has no value for this".** It reads as **"Not configured"** — never as a
+  zero, an empty server or a failure. A `lastSyncTime: null` reads as **"Never"**; `syncedEventsCount`
+  is shown as it is, because a real `0` *is* a zero.
+- **The badge is the server's answer, not a guess** — **NOT CONFIGURED** unless the server says the
+  bridge is enabled *and* connected.
+- **The server's `note` is repeated verbatim.** The note is the honest part of the answer and the phone
+  must not paraphrase it into something more cheerful.
+- **A `2xx` answer that is not the promised shape is a failure**, not an unconfigured bridge: the
+  service raises `FEDERATION_STATUS_RESPONSE_INVALID` and the sheet shows the failure.
+- **Gates:** mobile **628/628 across 61 suites** and `npx tsc --noEmit -p mobile` exit 0; the
+  route-contract guard **17/17** (the phone's feature services grew to 72 scanned endpoints). The
+  backend, the client and the Playwright agent gate were **not** re-run: no file under `backend/src`
+  or `client/` changed in this wave, and the agent gate's last green run is the AI wave's **73/73**.
+- **New suite:** `mobile/__tests__/federationStatus.test.tsx` (17 checks).
+- **Driven on the real phone** — the bridge button was tapped in a group and the sheet rendered the
+  badge, the server's note, the three "Not configured" fields, "0 events", "Never" and the planned
+  protocols.
+
+### The dashboard showed a ciphertext blob (2026-12-04)
+
+Found **on the phone**: the channel dashboard showed a group's or channel's creation greeting as a raw
+`[ENCRYPTED:base64]` string. A **system notice** has no peer session to be sealed to, so the server
+stores it through the legacy path — and the legacy path puts the encoded text in the **plaintext**
+`content_text` column. Written up in `QA_REPORT.md` § "The dashboard showed a ciphertext blob".
+
+- **The backend decodes it now** — `SignalProtocolService.decodeLegacyPlaceholder(payload)` returns
+  the text behind a legacy placeholder (or `null`), and `ChannelAnalyticsService.previewOf` decodes
+  it, falls back to `'[Encrypted message]'` for an undecodable placeholder, and never shows the blob.
+  Both clients benefit — it is the same backend data.
+- **Gates:** backend **385/385** across fourteen suites (**409** with the OTP suite) and
+  `npm --prefix backend run build` exit 0. The browser and the Playwright agent gate were **not**
+  re-run: no file under `client/` changed, and the agent gate's last green run is the AI wave's
+  **73/73**.
+- **New checks:** `backend/src/test/analytics_truth.test.ts` grew from 17 to **19**.
+- **Verified on the phone** — the dashboard was reopened after the fix and the greeting reads as its
+  text.
 
 ### Verification snapshot (2026-11-02)
 
