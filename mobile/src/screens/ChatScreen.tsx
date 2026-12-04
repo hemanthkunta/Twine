@@ -31,6 +31,7 @@ import AIModerationSheet from '../components/AIModerationSheet';
 import AITranslateSheet from '../components/AITranslateSheet';
 import AITopicBar from '../components/AITopicBar';
 import ChannelAnalyticsSheet from '../components/ChannelAnalyticsSheet';
+import FederationSheet from '../components/FederationSheet';
 import { E2EEService } from '../services/e2ee';
 import OfflineStorageService from '../services/offlineStorage';
 import AIService from '../services/ai.service';
@@ -99,6 +100,8 @@ export default function ChatScreen({ chat, onBack }: Props) {
   const [translateTarget, setTranslateTarget] = useState<Message | null>(null);
   /** The channel analytics dashboard. */
   const [showAnalytics, setShowAnalytics] = useState(false);
+  /** The federation bridge status sheet. */
+  const [showFederation, setShowFederation] = useState(false);
   /**
    * Text the parent pushes into the composer.
    *
@@ -458,6 +461,23 @@ export default function ChatScreen({ chat, onBack }: Props) {
             <Text style={styles.headerIcon}>📡</Text>
           </TouchableOpacity>
         ) : null}
+        {/*
+          The federation bridge is a **group/channel** feature — a bridge
+          carries a room, and a one-to-one conversation has no room to carry.
+          The browser offers it for the same kinds of chat. The sheet shows the
+          server's answer truthfully: the bridge is not configured on this
+          deployment, so it says so.
+        */}
+        {isGroupLike(chat) ? (
+          <TouchableOpacity
+            onPress={() => setShowFederation(true)}
+            style={styles.headerBtn}
+            accessibilityRole="button"
+            accessibilityLabel="Federation bridge status"
+            testID="open-federation-status">
+            <Text style={styles.headerIcon}>🌐</Text>
+          </TouchableOpacity>
+        ) : null}
         <TouchableOpacity
           onPress={() => setShowSettings(true)}
           style={styles.headerBtn}
@@ -768,6 +788,14 @@ export default function ChatScreen({ chat, onBack }: Props) {
         chatId={chat.id}
         channelTitle={chat.title}
         onClose={() => setShowAnalytics(false)}
+      />
+
+      {/* The federation bridge status. The sheet shows the server's answer
+          verbatim — the bridge is not configured on this deployment, and the
+          phone says so instead of painting a green badge over it. */}
+      <FederationSheet
+        visible={showFederation}
+        onClose={() => setShowFederation(false)}
       />
 
       {showBlockContact && chat.peer_user?.id ? (

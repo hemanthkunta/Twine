@@ -135,6 +135,38 @@ export interface ChannelAnalytics {
   viewsByHour: { hour: string; views: number }[];
 }
 
+/**
+ * The state of the Matrix/XMPP federation bridge, as the server reports it.
+ *
+ * There is no bridge: no homeserver is configured, no XMPP gateway is
+ * reachable and no event has ever been relayed. The server says so, and the
+ * phone shows **what the server answered** — a configured bridge would read
+ * `enabled: true` / `federationConnected: true` on the very same sheet.
+ *
+ * Every field is what the server sent. `null` means "the server has no value
+ * for this", not "zero" and not "unknown to the phone".
+ */
+export interface FederationStatus {
+  /** Whether the bridge is configured at all. */
+  enabled: boolean;
+  /** The Matrix homeserver, or `null` when none is configured. */
+  homeserver: string | null;
+  /** The federated room alias, or `null` when none is configured. */
+  roomAlias: string | null;
+  /** The XMPP gateway, or `null` when none is configured. */
+  xmppBridge: string | null;
+  /** Whether the bridge is actually connected right now. */
+  federationConnected: boolean;
+  /** How many events have been relayed to a federated network. */
+  syncedEventsCount: number;
+  /** When the last sync happened, or `null` when there never was one. */
+  lastSyncTime: string | null;
+  /** The protocols the bridge is planned for. */
+  supportedProtocols: string[];
+  /** The server's own explanation of the state. */
+  note?: string;
+}
+
 export interface MediaMetadata {
   width?: number;
   height?: number;
