@@ -39,6 +39,13 @@ export interface MessageActionMenuProps {
   /** The user chose "Thread" — the caller opens the side branch. */
   onThread?: () => void;
   /**
+   * The user chose "Translate" — the caller opens the translate sheet.
+   *
+   * The action is only offered for a message that has a text body: there is
+   * nothing to label otherwise.
+   */
+  onTranslate?: () => void;
+  /**
    * Whether the message may be edited at all.
    *
    * The sender's rule is `canEditMessage`; this is the *chat's* rule. An
@@ -98,6 +105,7 @@ export default function MessageActionMenu({
   onReply,
   onForward,
   onThread,
+  onTranslate,
   allowEdit = true,
   canModerate = false,
   editing = false,
@@ -158,6 +166,11 @@ export default function MessageActionMenu({
 
   const handleThread = () => {
     onThread?.();
+    onClose();
+  };
+
+  const handleTranslate = () => {
+    onTranslate?.();
     onClose();
   };
 
@@ -287,6 +300,12 @@ export default function MessageActionMenu({
               {onForward ? (
                 <TouchableOpacity onPress={handleForward} style={styles.action} testID="message-action-forward">
                   <Text style={styles.actionText}>Forward</Text>
+                </TouchableOpacity>
+              ) : null}
+
+              {onTranslate && message?.content_text ? (
+                <TouchableOpacity onPress={handleTranslate} style={styles.action} testID="message-action-translate">
+                  <Text style={styles.actionText}>Translate</Text>
                 </TouchableOpacity>
               ) : null}
 

@@ -9,10 +9,23 @@ import {
   View,
 } from 'react-native';
 import { SearchService, SEARCH_MAX_RESULTS } from '../services/search.service';
+import AIService from '../services/ai.service';
 import type { Message } from '../types';
 
 /** How long the user has to stop typing before the search is sent. */
 const SEARCH_DEBOUNCE_MS = 250;
+
+/**
+ * One row of the result list.
+ *
+ * The keyword search returns plain messages; the semantic search returns a
+ * message with the score it earned and the reason it matched.
+ */
+interface SearchHit {
+  message: Message;
+  score?: number;
+  matchReason?: string;
+}
 
 interface Props {
   /** Scope the search to one chat — the phone's "search in conversation". */
@@ -46,16 +59,23 @@ function formatDate(iso?: string): string {
  * user can be in (loading, empty, failed, results) and the note that says
  * out loud what the backend can and cannot search.
  *
+ * There are **two** modes, exactly as on the browser:
+ *
+ *  - **Exact keyword** — the backend's FTS5 search.
+ *  - **AI semantic** — the backend's ranking over the same messages.
+ *
  * That note matters. The backend's search is plaintext-only by design —
  * `MessageService.searchMessages` skips every row that carries a ciphertext
  * payload, because an E2EE message's text only exists on the participants'
  * devices. A search that quietly skipped those conversations would look like
  * a complete answer, so the limit is stated on the screen instead of being
- * left for the user to discover.
+ * left for the user to discover. The semantic mode has the same limit: the
+ * server ranks the messages it can read.
  */
 export default function SearchScreen({ scopeChatId, onSelectResult }: Props) {
   const [query, setQuery] = useState('');
-  const [messages, setMessages] = useState<Message[]>([]);
+  const [mode, setMode] = useState<'keyword' | 'semantic'>('keyword');
+  const [results, setResults] = useState<SearchHit[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   /** The query the results on screen belong to. */
@@ -69,7 +89,7 @@ export default function SearchScreen({ scopeChatId, onSelectResult }: Props) {
 
   useEffect(() => {
     if (!trimmed) {
-      setMessages([]);
+      setResults([]);
       setError(null);
       setLoading(false);
       setSearchedQuery('');
@@ -82,18 +102,27 @@ export default function SearchScreen({ scopeChatId, onSelectResult }: Props) {
 
     const timer = setTimeout(async () => {
       try {
-        const result = await SearchService.searchMessages({
-          query: trimmed,
-          chatId: scopeChatId ?? undefined,
-        });
-        if (id !== requestId.current) return;
-        setMessages(result.messages);
-        setSearchedQuery(result.query);
+        if (mode === 'semantic') {
+          const hits = await AIService.semanticSearch(
+            trimmed,
+            scopeChatId ?? undefined,
+          );
+          if (id !== requestId.current) return;
+          setResults(hits.map((hit) => ({ ...hit })));
+        } else {
+          const result = await SearchService.searchMessages({
+            query: trimmed,
+            chatId: scopeChatId ?? undefined,
+          });
+          if (id !== requestId.current) return;
+          setResults(result.messages.map((message) => ({ message })));
+        }
+        setSearchedQuery(trimmed);
       } catch (err) {
         if (id !== requestId.current) return;
         // A failed search shows no rows at all: the previous results do not
         // belong to this query, and a failure is not "nothing matched".
-        setMessages([]);
+        setResults([]);
         setSearchedQuery(trimmed);
         setError(err instanceof Error ? err.message : 'Search failed');
       } finally {
@@ -108,23 +137,34 @@ export default function SearchScreen({ scopeChatId, onSelectResult }: Props) {
       // must not land on top of the newer one.
       requestId.current++;
     };
-  }, [trimmed, scopeChatId, retryToken]);
+  }, [trimmed, scopeChatId, mode, retryToken]);
 
-  const renderResult = ({ item }: { item: Message }) => (
+  const renderResult = ({ item }: { item: SearchHit }) => (
     <TouchableOpacity
       style={styles.resultRow}
-      onPress={() => onSelectResult?.(item)}
+      onPress={() => onSelectResult?.(item.message)}
       activeOpacity={0.7}
-      testID={`search-result-${item.id}`}>
+      testID={`search-result-${item.message.id}`}>
       <View style={styles.resultHeader}>
         <Text style={styles.resultSender} numberOfLines={1}>
-          {item.sender?.display_name || item.sender?.username || 'Unknown'}
+          {item.message.sender?.display_name ||
+            item.message.sender?.username ||
+            'Unknown'}
         </Text>
-        <Text style={styles.resultDate}>{formatDate(item.created_at)}</Text>
+        <Text style={styles.resultDate}>{formatDate(item.message.created_at)}</Text>
       </View>
       <Text style={styles.resultBody} numberOfLines={3}>
-        {item.content_text || TYPE_LABELS[item.type] || 'Message'}
+        {item.message.content_text ||
+          TYPE_LABELS[item.message.type] ||
+          'Message'}
       </Text>
+      {item.matchReason ? (
+        <Text style={styles.matchReason} numberOfLines={2} testID={`search-match-reason-${item.message.id}`}>
+          {typeof item.score === 'number'
+            ? `Match ${Math.round(item.score * 100)}% — ${item.matchReason}`
+            : item.matchReason}
+        </Text>
+      ) : null}
     </TouchableOpacity>
   );
 
@@ -139,13 +179,48 @@ export default function SearchScreen({ scopeChatId, onSelectResult }: Props) {
         ) : null}
       </View>
 
+      <View style={styles.modeRow}>
+        <TouchableOpacity
+          style={[styles.modeButton, mode === 'keyword' && styles.modeButtonSelected]}
+          onPress={() => setMode('keyword')}
+          accessibilityRole="button"
+          accessibilityState={{ selected: mode === 'keyword' }}
+          testID="search-mode-keyword">
+          <Text
+            style={[
+              styles.modeText,
+              mode === 'keyword' && styles.modeTextSelected,
+            ]}>
+            Exact keyword
+          </Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.modeButton, mode === 'semantic' && styles.modeButtonSelected]}
+          onPress={() => setMode('semantic')}
+          accessibilityRole="button"
+          accessibilityState={{ selected: mode === 'semantic' }}
+          testID="search-mode-semantic">
+          <Text
+            style={[
+              styles.modeText,
+              mode === 'semantic' && styles.modeTextSelected,
+            ]}>
+            ✨ AI semantic
+          </Text>
+        </TouchableOpacity>
+      </View>
+
       <View style={styles.searchBar}>
         <TextInput
           style={styles.input}
           value={query}
           onChangeText={setQuery}
           placeholder={
-            scopeChatId ? 'Search in this conversation…' : 'Search messages…'
+            scopeChatId
+              ? 'Search in this conversation…'
+              : mode === 'semantic'
+                ? 'Ask conceptually (e.g. “where we discussed the deploy issue”)…'
+                : 'Search messages…'
           }
           placeholderTextColor="#5E7A8E"
           autoCapitalize="none"
@@ -156,8 +231,9 @@ export default function SearchScreen({ scopeChatId, onSelectResult }: Props) {
       </View>
 
       <Text style={styles.note} testID="search-plaintext-note">
-        Search covers unencrypted messages only. Encrypted (E2EE) message
-        contents stay on your devices and are not searched here.
+        {mode === 'semantic'
+          ? 'The AI ranks the messages the server can read. Encrypted (E2EE) message contents stay on your devices and are not searched here.'
+          : 'Search covers unencrypted messages only. Encrypted (E2EE) message contents stay on your devices and are not searched here.'}
       </Text>
 
       {loading ? (
@@ -185,7 +261,7 @@ export default function SearchScreen({ scopeChatId, onSelectResult }: Props) {
               : 'Type a word to search your chats.'}
           </Text>
         </View>
-      ) : messages.length === 0 ? (
+      ) : results.length === 0 ? (
         <View style={styles.stateBox} testID="search-empty">
           <Text style={styles.stateTitle}>No messages found</Text>
           <Text style={styles.stateText}>Nothing matches “{searchedQuery}”.</Text>
@@ -194,16 +270,18 @@ export default function SearchScreen({ scopeChatId, onSelectResult }: Props) {
         <>
           <View style={styles.resultMeta}>
             <Text style={styles.resultCount} testID="search-result-count">
-              {messages.length} {messages.length === 1 ? 'result' : 'results'}
+              {results.length} {results.length === 1 ? 'result' : 'results'}
             </Text>
-            <Text style={styles.limitNote} testID="search-limit-note">
-              The server returns at most {SEARCH_MAX_RESULTS} matches, newest
-              first.
-            </Text>
+            {mode === 'keyword' ? (
+              <Text style={styles.limitNote} testID="search-limit-note">
+                The server returns at most {SEARCH_MAX_RESULTS} matches, newest
+                first.
+              </Text>
+            ) : null}
           </View>
           <FlatList
-            data={messages}
-            keyExtractor={(item) => item.id}
+            data={results}
+            keyExtractor={(item) => item.message.id}
             renderItem={renderResult}
             keyboardShouldPersistTaps="handled"
           />
@@ -246,6 +324,32 @@ const styles = StyleSheet.create({
   searchBar: {
     paddingHorizontal: 12,
     paddingTop: 12,
+  },
+  modeRow: {
+    flexDirection: 'row',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingTop: 10,
+  },
+  modeButton: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 10,
+    backgroundColor: '#15232E',
+    borderWidth: 1,
+    borderColor: '#243444',
+  },
+  modeButtonSelected: {
+    backgroundColor: '#16324D',
+    borderColor: '#2F88FF',
+  },
+  modeText: {
+    color: '#A9B6C2',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  modeTextSelected: {
+    color: '#4FC3F7',
   },
   input: {
     backgroundColor: '#15232E',
@@ -344,5 +448,10 @@ const styles = StyleSheet.create({
     color: '#E8ECEF',
     fontSize: 14,
     lineHeight: 19,
+  },
+  matchReason: {
+    color: '#4FC3F7',
+    fontSize: 11,
+    marginTop: 3,
   },
 });

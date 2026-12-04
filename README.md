@@ -43,9 +43,12 @@ A full-stack, cloud-first messaging platform architecture inspired by Telegram w
 - **Voice Notes, Link Previews & Channel Analytics**: recorded audio with a waveform, fetched page previews, and a channel dashboard that computes **real** numbers — a figure that does not exist is shown as `—`, never invented
 
 ### 4. Security (All Tests Passing)
-- **294/294 Backend Checks Passing in the default chain** (2026-12-03; 318 with the OTP suite): Schema, Security, Comprehensive, 2FA, Core, Forward/FTS, Analytics, Poll, Chat-admin, Chat-removed, Paging, Moderation, Route-contract
+- **383/383 Backend Checks Passing in the default chain** (2026-12-04; 407 with the OTP suite): Schema, Security, Comprehensive, 2FA, Core, Forward/FTS, Analytics, Poll, Chat-admin, Chat-removed, Paging, Moderation, Route-contract, AI
+- **The AI stopped over-claiming**: the summary, the quick replies and the group topics are now derived from the text the server can actually read **and from what a person actually wrote** — an unreadable conversation gets an honest empty answer instead of an invented one, a group's creation greeting is not a conversation, and the moderation classifier's three levels mean what their labels say (see QA_REPORT.md § "Mobile AI surface and an AI that stops over-claiming")
+- **The phone has the browser's AI surface**: quick replies, conversation summary, on-demand content moderation, moderation-on-send, translation, semantic search, group topic suggestions and the `@ai` copilot trigger — with the honest limits stated on the screen (a sealed conversation is one the server cannot read)
+- **The browser shows who is typing in a group**: the server broadcasts the typing state to every member and the phone already showed the names; the browser header now does the same
 - **Phone-code sign-in on the phone too**: the OTP routes the browser already used (`POST /auth/request-otp`, `POST /auth/verify-otp`) now have a phone screen — number → code → verify, with the 2FA challenge the server may answer and a resend cooldown. The contract was checked against the **real** backend, not only against the test double (see QA_REPORT.md § "Mobile OTP sign-in and the route-contract guard")
-- **Playwright Agent E2E**: **73/73 — 0 failed, 0 flaky** across ten suites (auth, direct/group messaging incl. the browser's member administration and moderation, E2EE incl. incognito, presence/typing, WebRTC, multi-device sync, parallel agents), re-verified 2026-12-03 — see TEST_RESULTS.md
+- **Playwright Agent E2E**: **73/73 — 0 failed, 0 flaky** across ten suites (auth, direct/group messaging incl. the browser's member administration and moderation, E2EE incl. incognito, presence/typing, WebRTC, multi-device sync, parallel agents), re-verified 2026-12-04 against a fresh database — see TEST_RESULTS.md
 - **Per-installation Signal devices**: every browser profile / app install gets its own Signal device id, so linking a second device no longer invalidates the first one's sessions (see QA_REPORT.md)
 - **Per-device-link trust**: the identity-key pin is scoped to the peer *device* (not the account), so two installations of one account no longer overwrite each other's pin and refuse each other's keys (see QA_REPORT.md)
 - **Durable decrypted history**: the offline cache never lets a "could not decrypt" placeholder replace a body it already holds, the decrypt path always uses the device id the server confirmed for the installation, and the ratchet that spends a single-use message key is committed in the *same* transaction as the body it unlocked — so a reload can no longer strand a message (see QA_REPORT.md)
@@ -100,12 +103,12 @@ A full-stack, cloud-first messaging platform architecture inspired by Telegram w
 | **Free SMS/OTP** | **Adapters ready** | Webhook + devCode verified; real provider delivery unverified |
 | **TURN/WebRTC Config** | **Configured** | coturn compose + credential endpoint ready; not load-tested |
 | **Extensibility (Phase 4)** | **Partial** | AI routes exist but are keyword/rule matching, not a model; federation reports `enabled: false` — no bridge is configured and none is claimed; mesh/LoRa transport moves no bytes |
-| **Mobile Platform** | **Messaging-feature parity** | Expo/React Native app, **560/560 checks** (jest-expo), **run on a real Android phone**, now carrying the browser's messaging surface: 2FA, devices/sessions, blocking, profile editing, search, polls, threads, scheduled messages, forwarding, disappearing timers, clear history, mute, link previews, voice notes, reactions, edit/delete/pin, group & channel administration (including **bans and the moderator's message removal**), channel creation, full history paging, **phone-code sign-in**. The phone still has **no** file attachments, push, calls or AI surface — see the known limits below |
+| **Mobile Platform** | **Messaging-feature parity** | Expo/React Native app, **596/596 checks** (jest-expo), **run on a real Android phone**, now carrying the browser's messaging surface: 2FA, devices/sessions, blocking, profile editing, search, polls, threads, scheduled messages, forwarding, disappearing timers, clear history, mute, link previews, voice notes, reactions, edit/delete/pin, group & channel administration (including **bans and the moderator's message removal**), channel creation, full history paging, **phone-code sign-in** and the **AI surface** (quick replies, summary, moderation, translation, semantic search, group topics, the `@ai` trigger). The phone still has **no** file attachments, push or calls — see the known limits below |
 | **Cloud Deployment** | **Configured, not started** | `Dockerfile` + Compose + Redis + volumes; the config passes `npm run verify:deploy` (32 file-level checks + 4 production-seed scenarios). The image has **never been built** — Docker is not installed on the development machine |
 | **Enterprise (Phase 5)** | **Planned** | Org controls, compliance, plugins |
 
-**Test Results: 294/294 backend checks in the default chain** (318 with the OTP
-suite) — verified 2026-12-03; Playwright agent E2E **73/73** the same day
+**Test Results: 383/383 backend checks in the default chain** (407 with the OTP
+suite) — verified 2026-12-04; Playwright agent E2E **73/73** the same day
 
 | Test Suite | Passed | Total |
 |------------|--------|-------|
@@ -122,11 +125,12 @@ suite) — verified 2026-12-03; Playwright agent E2E **73/73** the same day
 | paging | 19 | 19 |
 | moderation | 50 | 50 |
 | route-contract | 17 | 17 |
-| **Total (default chain)** | **294** | **294** |
+| ai | 89 | 89 |
+| **Total (default chain)** | **383** | **383** |
 | otp (not in the default chain) | 24 | 24 |
 
-**Mobile client: 560/560 checks passing across 57 suites** (`npm run test:mobile`,
-jest-expo, verified 2026-12-03) — the service layer, including a real Signal
+**Mobile client: 596/596 checks passing across 59 suites** (`npm run test:mobile`,
+jest-expo, verified 2026-12-04) — the service layer, including a real Signal
 round trip, plus the whole feature set above. No emulator or device is needed
 for the suite. The app was additionally **run on a real Android phone**
 (vivo I2202, Expo Go SDK 57): login → chat list → conversation → send → receive
@@ -140,8 +144,10 @@ covered by the suite but were **not** re-driven on the phone.
 **Known limits, stated plainly:** mobile file attachments need
 `expo-document-picker`, mobile push needs `expo-notifications` and a custom
 build (Expo Go delivers no remote push on Android), mobile calls need a custom
-build with `react-native-webrtc`, and the phone calls no AI endpoint at all —
-every AI endpoint is keyword/rule matching rather than a model. The browser
+build with `react-native-webrtc`, and **every AI endpoint — on both clients —
+is keyword/rule matching rather than a model**; the phone says so rather than
+pretending, and it says plainly that a sealed conversation is one the server
+cannot read. The browser
 loads the *whole* chat list, so an
 account with hundreds of conversations feels it — the server already pages; the
 client simply asks for all of it. The **Docker stack has never been started**:
@@ -182,7 +188,7 @@ messagingproject/
 │   │   │   └── handlers/              # auth, message, presence, typing, edit, delete,
 │   │   │                              #   pin, reaction, read-receipt, keyExchange,
 │   │   │                              #   webrtc, dashboard
-│   │   ├── test/                      # 22 files; the 10 default-chain suites run 200 checks
+│   │   ├── test/                      # 23 files; the 14 default-chain suites run 383 checks
 │   │   └── server.ts                  # Server entry point
 │   ├── test/                          # E2EE encryption & signal integration suites
 │   ├── package.json

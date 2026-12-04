@@ -1,4 +1,4 @@
-﻿import React, { useState } from 'react';
+﻿import React, { useEffect, useRef, useState } from 'react';
 import {
   View,
   TextInput,
@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import { MediaKind } from '../types';
 import VoiceRecorder from './VoiceRecorder';
+import AttachMenuSheet, { type AttachMenuOption } from './AttachMenuSheet';
 import type { VoiceRecording } from '../services/voiceNote.service';
 
 interface Props {
@@ -20,10 +21,26 @@ interface Props {
    *
    * The second argument is the message this one replies to, if the composer
    * is in a reply.
+   *
+   * The result says whether the message **went out**. A send that was
+   * refused — the contact is blocked, the encryption keys are not ready, the
+   * content check blocked the text — answers `false`, and the composer keeps
+   * the text so the user can read it, fix it and try again. That is the
+   * browser's rule (`client/src/components/MessageInput.tsx`): a refused send
+   * must not throw the words away.
    */
-  onSend: (text: string, replyToId?: string) => void;
+  onSend: (text: string, replyToId?: string) => boolean | Promise<boolean>;
   onSendImage?: () => Promise<void>;
   onSendMedia?: (kind: MediaKind) => Promise<void>;
+  /**
+   * Attaches a **file** from the device.
+   *
+   * The entry is only offered when this handler exists. The phone has no
+   * document picker (`expo-document-picker` is not installed) and its media
+   * handler refuses a file outright, so a "File" entry that could only fail
+   * was never worth showing — the menu says what the phone can do.
+   */
+  onSendFile?: () => Promise<void>;
   /** Sends a finished recording as a voice note. */
   onSendVoiceNote?: (recording: VoiceRecording) => Promise<void>;
   /** The message the composer replies to. */
@@ -37,6 +54,33 @@ interface Props {
   /** Opens the list of the pending scheduled messages. */
   onShowScheduled?: () => void;
   onTyping?: (isTyping: boolean) => void;
+  /**
+   * Text the parent wants in the composer.
+   *
+   * The `nonce` is what makes it a *command* rather than a value: the same
+   * text twice (two smart replies with the same words, two `@ai` triggers)
+   * has to be inserted twice, so the composer watches the nonce and not the
+   * text.
+   *
+   * The `mode` says what the insertion means. A **smart reply** and an
+   * **`@ai` trigger** are whole messages: they replace what is in the
+   * composer, because a quick reply that lands *after* the user's own
+   * half-written sentence produces a message that is neither. A **topic
+   * tag** is a fragment: it is appended to the sentence the user is writing.
+   */
+  composerInsert?: {
+    value: string;
+    nonce: number;
+    mode?: 'replace' | 'append';
+  } | null;
+  /**
+   * The user asked for the AI copilot marker.
+   *
+   * The caller decides what that means — in an encrypted conversation the
+   * assistant cannot read the thread, and the caller says so instead of
+   * putting a marker in the composer that nothing would answer.
+   */
+  onAskAI?: () => void;
   placeholder?: string;
 }
 
@@ -44,6 +88,7 @@ export default function MessageInput({
   onSend,
   onSendImage,
   onSendMedia,
+  onSendFile,
   onSendVoiceNote,
   replyTo,
   onCancelReply,
@@ -51,16 +96,41 @@ export default function MessageInput({
   onScheduleMessage,
   onShowScheduled,
   onTyping,
+  composerInsert,
+  onAskAI,
   placeholder = 'Message...',
 }: Props) {
   const [text, setText] = useState('');
   const [uploading, setUploading] = useState(false);
   const [recording, setRecording] = useState(false);
+  /** The last insert command the composer applied. */
+  const lastInsertNonce = useRef(0);
+  /** Whether the attach menu is on screen (Android). */
+  const [attachMenuOpen, setAttachMenuOpen] = useState(false);
 
-  const handleSend = () => {
+  // Text the parent asked for goes into the composer.
+  useEffect(() => {
+    if (!composerInsert) return;
+    if (composerInsert.nonce === lastInsertNonce.current) return;
+    lastInsertNonce.current = composerInsert.nonce;
+    const value = composerInsert.value;
+    if (composerInsert.mode === 'append') {
+      setText((previous) => (previous.length > 0 ? `${previous} ${value}` : value));
+      return;
+    }
+    // The default is a replacement: the command carries a whole message, so
+    // it replaces what was there. Appending it to a half-written sentence
+    // produced a message that was neither the user's nor the suggestion's.
+    setText(value);
+  }, [composerInsert]);
+
+  const handleSend = async () => {
     const trimmed = text.trim();
     if (!trimmed) return;
-    onSend(trimmed, replyTo?.id);
+    const sent = await onSend(trimmed, replyTo?.id);
+    // A refused send keeps the text: the user has to be able to read what
+    // they wrote and try again.
+    if (sent === false) return;
     setText('');
     onTyping?.(false);
     onCancelReply?.();
@@ -87,65 +157,112 @@ export default function MessageInput({
     }
   };
 
+  /**
+   * Attaches a file from the device.
+   *
+   * The phone has no document picker yet, so the entry is only shown when a
+   * handler was passed in. The refusal is still handled here — a handler that
+   * fails says why instead of the menu closing on nothing.
+   */
+  const pickFile = async () => {
+    if (!onSendFile) {
+      Alert.alert(
+        'Attachments unavailable',
+        'This build cannot pick a file from the device.',
+      );
+      return;
+    }
+    setUploading(true);
+    try {
+      await onSendFile();
+    } catch (e) {
+      Alert.alert(
+        'Attachment failed',
+        e instanceof Error ? e.message : 'Could not attach the selected file.',
+      );
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  /**
+   * The menu of "everything a message can be besides text".
+   *
+   * The poll and the scheduled message live in the same menu as the
+   * attachments: they are all the things a message can be besides text. An
+   * entry appears only when the caller can actually carry it out — the
+   * "File" entry needs `onSendFile`, and the phone has no document picker
+   * (`expo-document-picker` is not installed) and its media handler refuses
+   * a file outright, so a "File" entry that could only fail is not shown.
+   */
+  const attachOptions: AttachMenuOption[] = [];
+  if (onSendMedia || onSendImage) {
+    attachOptions.push({ key: 'image', label: 'Photo', icon: '🖼' });
+    attachOptions.push({ key: 'video', label: 'Video', icon: '🎬' });
+  }
+  if (onSendFile) {
+    attachOptions.push({ key: 'file', label: 'File', icon: '📎' });
+  }
+  if (onCreatePoll) attachOptions.push({ key: 'poll', label: 'Poll', icon: '📊' });
+  if (onScheduleMessage) {
+    attachOptions.push({ key: 'schedule', label: 'Schedule', icon: '⏰' });
+  }
+  if (onShowScheduled) {
+    attachOptions.push({ key: 'scheduled', label: 'Scheduled', icon: '🗓' });
+  }
+  if (onAskAI) attachOptions.push({ key: 'ai', label: 'Ask Aether AI', icon: '🤖' });
+
+  /** Carries out one entry of the menu. */
+  const runAttachOption = (key: string) => {
+    setAttachMenuOpen(false);
+    if (key === 'poll') {
+      onCreatePoll?.();
+      return;
+    }
+    if (key === 'schedule') {
+      onScheduleMessage?.();
+      return;
+    }
+    if (key === 'scheduled') {
+      onShowScheduled?.();
+      return;
+    }
+    if (key === 'ai') {
+      onAskAI?.();
+      return;
+    }
+    if (key === 'file') {
+      void pickFile();
+      return;
+    }
+    void pickMedia(key as MediaKind);
+  };
+
   const handleAttach = () => {
     if (uploading) return;
+    if (attachOptions.length === 0) return;
 
-    // The poll and the scheduled message live in the same menu as the
-    // attachments: they are all the things a message can be besides text.
-    const options: Array<{ key: string; label: string }> = [];
-    if (onSendMedia || onSendImage) {
-      options.push({ key: 'image', label: 'Photo' });
-      options.push({ key: 'video', label: 'Video' });
-      options.push({ key: 'file', label: 'File' });
-    }
-    if (onCreatePoll) options.push({ key: 'poll', label: 'Poll' });
-    if (onScheduleMessage) options.push({ key: 'schedule', label: 'Schedule' });
-    if (onShowScheduled) options.push({ key: 'scheduled', label: 'Scheduled' });
-
-    if (options.length === 0) return;
-
-    const run = (key: string) => {
-      if (key === 'poll') {
-        onCreatePoll?.();
-        return;
-      }
-      if (key === 'schedule') {
-        onScheduleMessage?.();
-        return;
-      }
-      if (key === 'scheduled') {
-        onShowScheduled?.();
-        return;
-      }
-      void pickMedia(key as MediaKind);
-    };
-
+    // iOS has a native action sheet that takes any number of entries.
     if (Platform.OS === 'ios') {
       ActionSheetIOS.showActionSheetWithOptions(
         {
-          options: ['Cancel', ...options.map((option) => option.label)],
+          options: ['Cancel', ...attachOptions.map((option) => option.label)],
           cancelButtonIndex: 0,
           userInterfaceStyle: 'dark',
         },
         (index) => {
           if (index === 0) return;
-          run(options[index - 1].key);
+          runAttachOption(attachOptions[index - 1].key);
         },
       );
       return;
     }
 
-    Alert.alert(
-      'Attach',
-      'Choose what to send',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        ...options.map((option) => ({
-          text: option.label,
-          onPress: () => run(option.key),
-        })),
-      ],
-    );
+    // Android's `Alert.alert` keeps **only three buttons** — React Native
+    // drops the rest without a word ("At most three buttons … Ignore
+    // rest."). The menu has more than three entries, so on Android it is a
+    // sheet: every entry is reachable.
+    setAttachMenuOpen(true);
   };
 
   const handleVoiceRecorded = async (recordingResult: VoiceRecording) => {
@@ -191,7 +308,10 @@ export default function MessageInput({
       <TouchableOpacity
         style={styles.attachBtn}
         onPress={handleAttach}
-        disabled={uploading}>
+        disabled={uploading}
+        testID="open-attach-menu"
+        accessibilityRole="button"
+        accessibilityLabel="Attach">
         {uploading ? (
           <ActivityIndicator color="#4FC3F7" size="small" />
         ) : (
@@ -201,6 +321,8 @@ export default function MessageInput({
       <TextInput
         style={styles.input}
         value={text}
+        testID="message-input"
+        accessibilityLabel="Message"
         onChangeText={(val) => {
           setText(val);
           // An emptied composer means "I stopped typing". Announcing typing
@@ -214,7 +336,12 @@ export default function MessageInput({
         maxLength={4096}
       />
       {text.trim().length > 0 ? (
-        <TouchableOpacity style={styles.sendBtn} onPress={handleSend} testID="send-button">
+        <TouchableOpacity
+          style={styles.sendBtn}
+          onPress={() => {
+            void handleSend();
+          }}
+          testID="send-button">
           <Text style={styles.sendIcon}>↑</Text>
         </TouchableOpacity>
       ) : onSendVoiceNote ? (
@@ -234,6 +361,15 @@ export default function MessageInput({
         onError={(message) => Alert.alert('Voice message failed', message)}
       />
       </View>
+
+      {/* The attach menu. On Android this is a sheet, because the native
+          alert keeps only three of the eight entries. */}
+      <AttachMenuSheet
+        visible={attachMenuOpen}
+        options={attachOptions}
+        onSelect={runAttachOption}
+        onClose={() => setAttachMenuOpen(false)}
+      />
     </View>
   );
 }

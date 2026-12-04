@@ -105,8 +105,8 @@ export const AIModerationModal: React.FC<AIModerationModalProps> = ({ chatTitle,
             <div className="grid grid-cols-3 gap-2">
               {[
                 { id: 'LOW', label: 'Low', desc: 'Phishing only' },
-                { id: 'MEDIUM', label: 'Medium', desc: 'Spam + Toxicity' },
-                { id: 'STRICT', label: 'Strict', desc: 'Zero links' },
+                { id: 'MEDIUM', label: 'Medium', desc: 'Phishing + toxic language' },
+                { id: 'STRICT', label: 'Strict', desc: 'Every link, strict tone' },
               ].map((s) => (
                 <button
                   key={s.id}

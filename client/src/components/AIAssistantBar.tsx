@@ -6,12 +6,24 @@ interface AIAssistantBarProps {
   chatId: string;
   smartReplies: string[];
   onSelectReply: (replyText: string) => void;
+  /**
+   * Whether the server cannot read this conversation.
+   *
+   * The reason for an empty bar has to be the **true** one: in a sealed
+   * conversation the server never sees the text, so it cannot suggest
+   * anything; in a conversation it can read, the newest message may simply be
+   * the user's own. Telling a user that the server "cannot read" a
+   * conversation it reads perfectly well is a false explanation, and it was
+   * the phone's own reason for the same bar.
+   */
+  encrypted?: boolean;
 }
 
 export const AIAssistantBar: React.FC<AIAssistantBarProps> = ({
   chatId,
   smartReplies,
   onSelectReply,
+  encrypted = false,
 }) => {
   const [showSummary, setShowSummary] = useState(false);
   const [summaryData, setSummaryData] = useState<any>(null);
@@ -50,6 +62,14 @@ export const AIAssistantBar: React.FC<AIAssistantBarProps> = ({
                 {reply}
               </button>
             ))}
+
+            {smartReplies.length === 0 && (
+              <span className="text-[11px] text-[#7f91a4] italic whitespace-nowrap">
+                {encrypted
+                  ? 'No suggestions — the server cannot read this conversation.'
+                  : 'No suggestions for now.'}
+              </span>
+            )}
           </div>
 
           {/* Action: Summarize thread */}

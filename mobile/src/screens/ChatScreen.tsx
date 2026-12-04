@@ -7,6 +7,7 @@ import {
   StyleSheet,
   KeyboardAvoidingView,
   Platform,
+  Alert,
 } from 'react-native';
 import { Chat, Message, Poll } from '../types';
 import { useApp } from '../context/AppContext';
@@ -24,8 +25,14 @@ import GroupMembersSheet from '../components/GroupMembersSheet';
 import ChatSettingsSheet from '../components/ChatSettingsSheet';
 import SearchScreen from '../components/SearchScreen';
 import BlockContactSheet from '../components/BlockContactSheet';
+import AIAssistantBar from '../components/AIAssistantBar';
+import AISummarySheet from '../components/AISummarySheet';
+import AIModerationSheet from '../components/AIModerationSheet';
+import AITranslateSheet from '../components/AITranslateSheet';
+import AITopicBar from '../components/AITopicBar';
 import { E2EEService } from '../services/e2ee';
 import OfflineStorageService from '../services/offlineStorage';
+import AIService from '../services/ai.service';
 
 interface Props {
   chat: Chat;
@@ -79,6 +86,32 @@ export default function ChatScreen({ chat, onBack }: Props) {
   const [threadParent, setThreadParent] = useState<Message | null>(null);
   const [replyTo, setReplyTo] = useState<Message | null>(null);
   const [showBlockContact, setShowBlockContact] = useState(false);
+  /** The quick replies the server suggested for this conversation. */
+  const [smartReplies, setSmartReplies] = useState<string[]>([]);
+  /** The quick replies are on their way. */
+  const [loadingReplies, setLoadingReplies] = useState(false);
+  /** The conversation summary sheet. */
+  const [showSummary, setShowSummary] = useState(false);
+  /** The content-moderation sheet. */
+  const [showModeration, setShowModeration] = useState(false);
+  /** The message whose text the translate sheet is for. */
+  const [translateTarget, setTranslateTarget] = useState<Message | null>(null);
+  /**
+   * Text the parent pushes into the composer.
+   *
+   * The `nonce` makes it a command: the same words twice are inserted twice.
+   * The `mode` says what the insertion means — a whole message replaces the
+   * composer, a fragment (a topic tag) is appended to it.
+   */
+  const [composerInsert, setComposerInsert] = useState<{
+    value: string;
+    nonce: number;
+    mode: 'replace' | 'append';
+  } | null>(null);
+  /** The conversation the quick replies were fetched for. */
+  const repliesChatRef = useRef<string | null>(null);
+  /** The incoming message the quick replies were last fetched for. */
+  const repliesForMessageRef = useRef<string | null>(null);
 
   const messages = state.messages[chat.id] || [];
   const typingUsers = state.typingUsers[chat.id] || [];
@@ -134,6 +167,70 @@ export default function ChatScreen({ chat, onBack }: Props) {
     markRead(chat.id);
   }, [chat.id, loadMessages, markRead]);
 
+  /**
+   * The quick replies for this conversation.
+   *
+   * The server answers them from the messages it can **read**. In an
+   * encrypted conversation that is none of them, and the server says so by
+   * answering with an empty list — the bar then shows "nothing to suggest"
+   * rather than a made-up reply. The browser has the same rule.
+   *
+   * The list is fetched when the conversation is opened **and** again when a
+   * message arrives in it: the suggestions answer the newest message, so a
+   * bar that was computed for the previous one would offer a reply to
+   * something the peer has already moved past. The browser refetches on the
+   * same event (`client/src/hooks/useRealtimeSubscriptions.ts`).
+   */
+  const fetchSmartReplies = useCallback(
+    (conversationId: string) => {
+      let cancelled = false;
+      setLoadingReplies(true);
+
+      AIService.getSmartReplies(conversationId)
+        .then((replies) => {
+          if (!cancelled) setSmartReplies(replies);
+        })
+        .catch(() => {
+          // The suggestions are a convenience: a failure empties the bar and
+          // leaves the conversation alone.
+          if (!cancelled) setSmartReplies([]);
+        })
+        .finally(() => {
+          if (!cancelled) setLoadingReplies(false);
+        });
+
+      return () => {
+        cancelled = true;
+      };
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (repliesChatRef.current === chat.id) return;
+    repliesChatRef.current = chat.id;
+    setSmartReplies([]);
+    fetchSmartReplies(chat.id);
+  }, [chat.id, fetchSmartReplies]);
+
+  /**
+   * A message arrived: the suggestions have to answer **it**.
+   *
+   * The signal is the incoming message itself, not the length of the list:
+   * the phone's own sends do not change the answer (the server answers
+   * "nothing" when the newest message is the user's own, and emptying the
+   * bar would throw away the suggestions the user has not read yet), and the
+   * history arriving after the conversation was opened is not a new message
+   * either.
+   */
+  useEffect(() => {
+    const incomingId = state.lastIncomingMessageId?.[chat.id] ?? null;
+    if (incomingId === null) return;
+    if (repliesForMessageRef.current === incomingId) return;
+    repliesForMessageRef.current = incomingId;
+    fetchSmartReplies(chat.id);
+  }, [chat.id, state.lastIncomingMessageId, fetchSmartReplies]);
+
   /** The current scroll offset, so the viewport can be restored after a prepend. */
   const scrollOffsetRef = useRef(0);
   /** The height of the list content, so the growth can be measured. */
@@ -167,7 +264,49 @@ export default function ChatScreen({ chat, onBack }: Props) {
   }, [chat.id, hasOlderMessages, loadingOlderMessages, loadOlderMessages]);
 
   const handleSend = (text: string, replyToId?: string) => {
-    void sendMessage(chat.id, text, replyToId);
+    return sendMessage(chat.id, text, replyToId);
+  };
+
+  /**
+   * Put a suggestion in the composer — the user reads it before it goes out.
+   *
+   * The browser sends a quick reply straight away. The phone puts it in the
+   * composer instead: a suggestion the user never read is not theirs to
+   * send, and a sealed conversation is the wrong place for a message nobody
+   * looked at.
+   *
+   * The `mode` says whether the suggestion is a whole message (a quick reply
+   * — it replaces what is in the composer) or a fragment (a topic tag — it is
+   * appended to the sentence the user is writing).
+   */
+  const insertInComposer = (
+    value: string,
+    mode: 'replace' | 'append' = 'replace',
+  ) => {
+    setComposerInsert((previous) => ({
+      value,
+      nonce: (previous?.nonce ?? 0) + 1,
+      mode,
+    }));
+  };
+
+  /**
+   * The AI copilot trigger.
+   *
+   * The trigger lives in the **plaintext** of the message: the assistant
+   * reads what the server can see, so it cannot answer in a conversation the
+   * server never sees. The phone says so instead of putting a marker in the
+   * composer that nothing would answer.
+   */
+  const handleAskAI = () => {
+    if (encrypted) {
+      Alert.alert(
+        'The assistant cannot read this conversation',
+        'This conversation is end-to-end encrypted, so the server never sees what is written in it — and the assistant answers from what the server can read. Nothing you write here would reach it.',
+      );
+      return;
+    }
+    insertInComposer('🤖 @ai summarize this thread');
   };
 
   /** A reply is an ordinary message that points at its parent. */
@@ -317,6 +456,19 @@ export default function ChatScreen({ chat, onBack }: Props) {
           </TouchableOpacity>
         )}
         {/*
+          The content-moderation check is an **account** tool — it classifies
+          a text the user types, and it needs no chat. It is offered from the
+          chat header because that is where the browser offers it too.
+        */}
+        <TouchableOpacity
+          onPress={() => setShowModeration(true)}
+          style={styles.headerBtn}
+          accessibilityRole="button"
+          accessibilityLabel="Content moderation check"
+          testID="open-ai-moderation">
+          <Text style={styles.headerIcon}>🧪</Text>
+        </TouchableOpacity>
+        {/*
           Blocking is a *person* action, so it is only offered for a direct
           chat. The sheet explains what it does before anything is sent; the
           conversation is hidden afterwards and comes back when the contact is
@@ -376,6 +528,7 @@ export default function ChatScreen({ chat, onBack }: Props) {
             onPin={handlePin}
             onForward={(msg) => setForwardTarget(msg)}
             onThread={(msg) => setThreadParent(msg)}
+            onTranslate={(msg) => setTranslateTarget(msg)}
             onPollUpdated={handlePollUpdated}
             encrypted={encrypted}
             canModerate={canModerate}
@@ -440,6 +593,25 @@ export default function ChatScreen({ chat, onBack }: Props) {
         <TypingIndicator name={typingUsers[0].display_name} />
       )}
 
+      {/* The topics the server derived from a group's readable messages. A
+          conversation it cannot read answers with none, and the bar is
+          simply not there. */}
+      <AITopicBar
+        visible={isGroupLike(chat)}
+        chatId={chat.id}
+        chatTitle={title}
+        onSelectTopic={(topic) => insertInComposer(topic, 'append')}
+      />
+
+      {/* The AI bar: the quick replies and the summary. */}
+      <AIAssistantBar
+        smartReplies={smartReplies}
+        loadingReplies={loadingReplies}
+        encrypted={encrypted}
+        onSelectReply={(reply) => insertInComposer(reply, 'replace')}
+        onOpenSummary={() => setShowSummary(true)}
+      />
+
       {/* Input */}
       <MessageInput
         onSend={handleSend}
@@ -448,6 +620,8 @@ export default function ChatScreen({ chat, onBack }: Props) {
         onCreatePoll={() => setShowPollComposer(true)}
         onScheduleMessage={() => setShowSchedule(true)}
         onShowScheduled={() => setShowScheduled(true)}
+        onAskAI={handleAskAI}
+        composerInsert={composerInsert}
         replyTo={
           replyTo
             ? {
@@ -543,6 +717,26 @@ export default function ChatScreen({ chat, onBack }: Props) {
         visible={showSettings}
         chat={chat}
         onClose={() => setShowSettings(false)}
+      />
+
+      {/* The AI sheets. They show what the server answered — never more. */}
+      <AISummarySheet
+        visible={showSummary}
+        chatId={chat.id}
+        chatTitle={title}
+        onClose={() => setShowSummary(false)}
+      />
+
+      <AIModerationSheet
+        visible={showModeration}
+        chatTitle={title}
+        onClose={() => setShowModeration(false)}
+      />
+
+      <AITranslateSheet
+        visible={!!translateTarget}
+        text={translateTarget?.content_text ?? ''}
+        onClose={() => setTranslateTarget(null)}
       />
 
       {showBlockContact && chat.peer_user?.id ? (

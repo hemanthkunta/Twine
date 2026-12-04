@@ -542,6 +542,61 @@ mobile **560/560 across 57 suites** and the route-contract guard **17/17** — s
   `backend/src/test/route_contract.test.ts` (a constant resolves; a mutable variable does not; a
   name from another scope does not answer).
 
+### Mobile AI surface and an AI that stops over-claiming (2026-12-04)
+
+The phone had **no AI surface at all**, the browser's quick-reply reader never found the server's
+answer, and the backend's AI invented a summary, key points and topics for conversations it could
+not read. Written up in `QA_REPORT.md` § "Mobile AI surface and an AI that stops over-claiming".
+
+- **The phone's AI hub** — `mobile/src/services/ai.service.ts` (six routes) plus
+  `AIAssistantBar.tsx`, `AISummarySheet.tsx`, `AIModerationSheet.tsx`, `AITranslateSheet.tsx` and
+  `AITopicBar.tsx`. The scope mirrors the browser's **UI** surface: smart replies, summary,
+  moderation + moderation-on-send, translate, semantic search, group topics and the `@ai` trigger.
+  `transcribeVoice` (canned transcripts) and `getCallSummary` (no phone calls) are **excluded**.
+- **A quick reply fills the composer; it does not send.** The browser sends the suggestion straight
+  away; the phone puts the words in the composer — a suggestion the user never read is not theirs
+  to send. The insertion has a **mode**: a quick reply and an `@ai` trigger *replace* the composer,
+  a topic tag *appends* to the sentence being written.
+- **The server cannot read a sealed chat, and nobody pretends otherwise.** `generateSmartReplies`
+  returns `[]` when no message has readable `content_text`; `summarizeChat` returns an honest
+  "no readable messages" summary with **empty** key points and action items; `suggestGroupTopics`
+  returns no topics and derives them from the actual text (the unconditional
+  `#WebRTC`/`#Security`/`#MeshRelay`/`#Architecture` fallback is gone).
+- **A system notice is not a conversation.** A group starts with a greeting the server stores in the
+  clear (`Group "X" created.`, `type: 'SYSTEM'`). It is *readable*, so it used to pass the
+  readability check and the topics came out as `#Group #E2ee #Test #Created` — hashtags claiming the
+  group is about its own name. The AI now asks a second question ("did a **person** write this?")
+  before deriving anything. The greeting is still *counted* as readable, because "the server cannot
+  see this chat" is about visibility, not about who typed.
+- **The browser's AI reader was broken.** `GET /ai/smart-replies/:chatId` answers a **bare JSON
+  array** (`res.json(replies)`); the browser's `ApiService.getSmartReplies` declared
+  `{ replies: string[] }`, so the pills **never appeared at all**. The browser's `suggestedTopics`
+  also started as a hard-coded hashtag list and was only replaced by a non-empty answer — now it
+  starts **empty** and the server's answer is the only thing that fills it.
+- **The browser showed no typing indicator for a group.** The server broadcasts the typing state to
+  every member and the phone already showed the names; the browser header now does the same
+  (`ChatHeader` takes `typingText`). The agent selector `header >> text=typing` matched **any**
+  header text containing "typing" — including the group's own name — so the group-typing check was
+  green without an indicator ever appearing. It now points at
+  `[data-testid="typing-indicator"]`: the check is now **stricter** than it was.
+- **The Android attach menu silently dropped four entries.** React Native's `Alert.alert` keeps
+  only three buttons on Android (*"At most three buttons … Ignore rest."*) and the phone's menu has
+  seven — the poll composer, the scheduled-message composer, the pending-scheduled list and the
+  `@ai` trigger simply did not exist. `mobile/src/components/AttachMenuSheet.tsx` is now a real
+  `Modal` sheet on Android (iOS keeps `ActionSheetIOS`), and the "File" entry appears **only** when
+  a picker is wired up.
+- **Gates:** backend **383/383** across the fourteen suites of the default chain (407 with OTP) and
+  `npm --prefix backend run build` exit 0; client vitest **38/38 across 8 files** and
+  `npx tsc --noEmit -p client` exit 0; mobile **596/596 across 59 suites** and
+  `npx tsc --noEmit -p mobile` exit 0; the route-contract guard **17/17**; the Playwright agent
+  gate **73/73 — 0 failed, 0 flaky** against a fresh database (16.5 min, `--retries=1`, no retry
+  consumed). The gate's **first** run of this wave was **red** (3 failures) — the topics derived
+  from the group-creation greeting made `header >> text=E2EE` match two elements — and the fix was
+  in the **product**, not in the test.
+- **New suites:** `backend/src/test/ai_contract.test.ts` (89 checks),
+  `mobile/__tests__/aiSurface.test.tsx` (30 checks) and `mobile/__tests__/attachMenu.test.tsx`
+  (6 checks).
+
 ### Verification snapshot (2026-11-02)
 
 - Backend and client builds passed; schema 6/6, security 11/11, comprehensive 30/30, OTP 24/24, forwarding/FTS 12/12, live Phase 1 30/30 (113 checks total).

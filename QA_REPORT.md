@@ -1,16 +1,21 @@
 # QA_REPORT — Twine / "Aether" Messaging Platform
 
-**Status as of 2026-12-03:** the **app-gap audit is fully remediated** — Phases 0–6 of
+**Status as of 2026-12-04:** the **app-gap audit is fully remediated** — Phases 0–6 of
 `docs/APP_GAP_PLAN.md` are implemented, covering the backend's fabricated analytics, the browser's
 simulated features and the mobile client's feature parity and security gaps (see [App-gap audit and
-remediation](#app-gap-audit-and-remediation--2026-11-29)). The gates: backend **294/294** across the
-thirteen suites of the default chain (318 with OTP), mobile **560/560 across 57 suites**, client vitest
-**38/38** across 8 files and three typechecks/builds exit 0. The Playwright agent E2E run finished
-**73 passed / 0 failed / 0 flaky** across the ten suites. The latest work of 2026-12-03 was the
+remediation](#app-gap-audit-and-remediation--2026-11-29)). The gates: backend **383/383** across the
+fourteen suites of the default chain (407 with OTP), mobile **596/596 across 59 suites**, client vitest
+**38/38** across 8 files and three typechecks/builds exit 0. The latest work of 2026-12-04 was the
+**mobile AI surface and an AI that stops over-claiming** (see [Mobile AI surface and an AI that stops
+over-claiming](#mobile-ai-surface-and-an-ai-that-stops-over-claiming--2026-12-04)) — the phone had
+**no AI surface at all**, the browser's quick-reply reader never found the server's answer, the
+browser's group topics were a hard-coded list of hashtags, and driving the real app on the phone
+showed that Android's `Alert` had silently made **four** of the phone's attach-menu entries
+unreachable. Before it was the
 **mobile OTP sign-in and the route-contract guard** (see [Mobile OTP sign-in and the route-contract
 guard](#mobile-otp-sign-in-and-the-route-contract-guard--2026-12-03)) — the phone had no phone-code
 sign-in at all, and the guard that checks the clients' routes against the backend's could not read
-most of the phone's endpoints. Before it was the
+most of the phone's endpoints. Before that was the
 **group and channel moderation** (see [Group and channel moderation](#group-and-channel-moderation--2026-12-03))
 — the backend could ban a member and let an owner remove somebody else's message, and **neither
 client offered either** — and before that the **history paging and the roster/removal frames** (see
@@ -28,7 +33,7 @@ findings are closed in code and covered by `test:core` (28/28); two-factor authe
 implemented and verified (31/31 checks); the Playwright suite was green **67/67 across nine suites**
 on 2026-11-26 after fixing the real product defects behind its earlier failures (see [Browser agent E2E
 remediation](#browser-agent-e2e-remediation--2026-11-18)); the **mobile client has runtime
-verification** — a `jest-expo` suite that was 102/102 on 2026-11-28 and is 560/560 now (see [Mobile
+verification** — a `jest-expo` suite that was 102/102 on 2026-11-28 and is 596/596 now (see [Mobile
 client runtime verification](#mobile-client-runtime-verification--2026-11-28)) — the **"Mark as
 Verified" safety-number flow is ported** (MOBILE-01 closed, see [Mobile safety-number
 verification](#mobile-safety-number-verification--2026-11-28)) — and the app was **run on a real
@@ -728,10 +733,10 @@ preview query already skips deleted rows.
 | `client/tests/moderation.test.tsx` (7 checks) | the ban is offered to an owner and to an admin but not to a plain member; the ban route is called with the right arguments; a refused confirmation does not ban; the server's reason is shown verbatim; the ban list and the unban work; the moderator's delete button is there for a moderator and absent otherwise |
 | `mobile/__tests__/moderation.test.tsx` (9 checks) | the same rules on the phone, plus `canDeleteMessage` for the sender, a moderator, a plain member and an already-deleted message |
 | `tests/agents/moderation.test.ts` (4 checks, new Playwright suite) | the owner bans a member and the banned member loses the chat without a reload; a banned member cannot be added back until the ban is lifted and can be added afterwards; the owner removes a message another member sent and it is gone for everybody; a plain member is offered no moderation button |
-| `npm --prefix backend run test` | **289/289** across the thirteen suites of the default chain (313 with OTP) — *that wave's figure; the current count is 294/294 (318 with OTP), see [Mobile OTP sign-in and the route-contract guard](#mobile-otp-sign-in-and-the-route-contract-guard--2026-12-03)* |
+| `npm --prefix backend run test` | **289/289** across the thirteen suites of the default chain (313 with OTP) — *that wave's figure; the current count is 383/383 (407 with OTP), see [Mobile AI surface and an AI that stops over-claiming](#mobile-ai-surface-and-an-ai-that-stops-over-claiming--2026-12-04)* |
 | `npm --prefix backend run build` / `npx tsc --noEmit -p client` / `npx tsc --noEmit -p mobile` | exit 0 / exit 0 / exit 0 |
 | `npm --prefix client run test:ci` (vitest) | **38/38** across 8 files |
-| `npm --prefix mobile run test` (jest-expo) | **546/546** across 56 suites — *that wave's figure; the current count is 560/560 across 57 suites, see [Mobile OTP sign-in and the route-contract guard](#mobile-otp-sign-in-and-the-route-contract-guard--2026-12-03)* |
+| `npm --prefix mobile run test` (jest-expo) | **546/546** across 56 suites — *that wave's figure; the current count is 596/596 across 59 suites, see [Mobile AI surface and an AI that stops over-claiming](#mobile-ai-surface-and-an-ai-that-stops-over-claiming--2026-12-04)* |
 | The full Playwright agent gate (`tests/agents --project=chromium --retries=1`) on a **fresh** database | **73 passed / 0 failed / 0 flaky** |
 
 ### What is still open
@@ -867,10 +872,10 @@ rather than hidden.
 
 | Check | Result |
 |---|---|
-| `npm --prefix backend run test` | **294/294** across the thirteen suites of the default chain (318 with OTP) |
+| `npm --prefix backend run test` | **294/294** across the thirteen suites of the default chain (318 with OTP) — *that wave's figure; the current count is 383/383 (407 with OTP), see [Mobile AI surface and an AI that stops over-claiming](#mobile-ai-surface-and-an-ai-that-stops-over-claiming--2026-12-04)* |
 | `npm --prefix backend run build` / `npx tsc --noEmit -p mobile` | exit 0 / exit 0 |
 | `npm --prefix client run test:ci` (vitest) | **38/38** across 8 files |
-| `npm --prefix mobile run test` (jest-expo) | **560/560** across 57 suites |
+| `npm --prefix mobile run test` (jest-expo) | **560/560** across 57 suites — *that wave's figure; the current count is 596/596 across 59 suites, see [Mobile AI surface and an AI that stops over-claiming](#mobile-ai-surface-and-an-ai-that-stops-over-claiming--2026-12-04)* |
 | The live backend contract check (port 4455, a temporary database) | the three answers in the table above |
 | The Playwright agent gate | **not re-run** — no file under `client/` changed in this wave. The last green run is the moderation wave's **73/73**. |
 
@@ -882,6 +887,198 @@ rather than hidden.
   the request helpers' own pass-throughs and are listed on every run.
 - **The guard reads one directory level.** A client service in a subdirectory would not be
   scanned.
+
+---
+
+## Mobile AI surface and an AI that stops over-claiming — 2026-12-04
+
+The phone had **no AI surface at all**: it called no AI endpoint, while the browser had eight.
+And the AI the browser *did* call over-claimed in ways that were visible on the phone — a hard-coded
+set of group topics, a quick-reply reader that never found the server's answer, and a moderation
+classifier whose levels did not match the rules the server actually applied.
+
+### The phone gained the browser's AI surface
+
+The scope was deliberately the browser's **UI** surface, not every AI route: quick replies,
+conversation summary, on-demand content moderation, moderation-on-send, translation, semantic
+search, group topic suggestions and the `@ai` copilot trigger. Two routes were left out on purpose
+— `POST /ai/transcribe-voice` (a canned transcript) and `POST /ai/call-summary` (there are no
+calls on the phone to summarise).
+
+**What was added.**
+
+- `mobile/src/services/ai.service.ts` — six routes behind the phone's `ApiService.call` seam:
+  `getSmartReplies`, `summarizeChat`, `translateMessage`, `semanticSearch`, `moderateContent` and
+  `suggestGroupTopics`. The service refuses a blank translation **before** it reaches the server,
+  and it checks the shape of every answer: a quick-reply answer that is not a list, or a summary
+  that is missing its parts, is a failure rather than a half-empty sheet.
+- `mobile/src/components/AIAssistantBar.tsx` — the quick replies and the **Summarize** button,
+  above the composer.
+- `mobile/src/components/AISummarySheet.tsx` — the server's own summary, key points, action items
+  and tone.
+- `mobile/src/components/AIModerationSheet.tsx` — the on-demand content check, with the three
+  sensitivity levels the server really implements.
+- `mobile/src/components/AITranslateSheet.tsx` — the language picker and the server's answer.
+- `mobile/src/components/AITopicBar.tsx` — the topics the server derived from a group's readable
+  messages.
+- `mobile/src/screens/SearchScreen.tsx` — the search screen now has a keyword mode **and** an
+  "✨ AI" mode that asks the server for a semantic search and shows **why** each row matched
+  (the score and the matched concept).
+- `mobile/src/context/AppContext.tsx` — **moderation-on-send**, but only in a conversation the
+  server can read (`E2EEService.canSeal(chat)`, the browser's rule). A `DELETE` verdict refuses the
+  send and the composer keeps the text; a classifier failure is skipped and the send goes out.
+- `mobile/src/screens/ChatListScreen.tsx` + `mobile/src/navigation/AppNavigator.tsx` — a
+  **Search all messages** entry point, so the account-wide semantic search is reachable.
+
+**Two rules the phone follows that the browser does not have to.**
+
+1. **A quick reply fills the composer; it does not send.** The browser sends the suggestion
+   straight away. The phone puts the words in the composer instead — a suggestion the user never
+   read is not theirs to send.
+2. **The insertion has a mode.** A quick reply and an `@ai` trigger are **whole messages** and
+   *replace* the composer; a topic tag is a **fragment** and is *appended* to the sentence the
+   user is writing. The composer command carries the mode explicitly (`replace` / `append`).
+
+### The backend stopped over-claiming
+
+The AI service answered questions it could not actually answer, and both clients believed it.
+
+- **`summarizeChat`** invented a summary, key points and action items for a conversation the
+  server could not read. It now derives **everything** from the readable text: the key points
+  quote real messages and name their sender, the action items come from the action cues in the
+  text, and the tone comes from the cues that are actually there. A conversation it cannot read
+  gets an honest "no readable messages" summary with **empty** key points and action items.
+- **`generateSmartReplies`** answered with the canned `['👋 Hey there!', 'How can I help?',
+  'Looking good!']` for a conversation whose last message was the user's own. It now answers with
+  `[]` when there is nothing to answer, and with the canned list only for a genuinely **empty**
+  conversation.
+- **`suggestGroupTopics`** derived the topics from the chat's own words but fell back to a fixed
+  `#WebRTC, #Security, #MeshRelay, #Architecture` set. The fallback is gone: the topics come from
+  the readable text, and a conversation the server cannot read gets **no** topics.
+- **`moderateContent`** was rewritten around three levels that mean what they say:
+  - **LOW** — the phishing lures only. A match is a **delete**.
+  - **MEDIUM** — LOW plus the toxic language. A toxic line is a **warning**.
+  - **STRICT** — MEDIUM, but a toxic line becomes a **delete** and every external link is
+    flagged (warn / spam).
+
+  The clients' labels were wrong and are corrected on both: "Phishing only" / "Phishing + toxic
+  language" / "Every link, strict tone".
+
+- `backend/src/test/ai_contract.test.ts` — **89 checks** over the AI service and its routes: the
+  honest empty answers for an unreadable conversation, the membership rules (a non-member gets a
+  403 for the three chat-scoped routes), the classifier's three levels, the phrase that used
+  to be answered "ALLOW · CLEAN" — *"a won game is not a phishing lure"* — because it contains the
+  word "win", and the **system-notice rules**: a greeting-only group gets no topics, no key points
+  and no quick replies, and the greeting is not counted as a discussion.
+
+### The browser's own AI reader was broken
+
+`GET /ai/smart-replies/:chatId` answers a **bare JSON array** of strings
+(`backend/src/http/routes.ts` → `res.json(replies)`). The browser's `ApiService.getSmartReplies`
+declared `{ replies: string[] }`, so the caller read `replyRes.replies` from an array — got
+`undefined` — and the **pills never appeared at all**. The declaration now matches the route, and
+both call sites read the array.
+
+The browser's group topics had the same disease from the other side: `suggestedTopics` started as
+the hard-coded `['#WebRTC', '#Security', '#MeshRelay']` and was only **replaced** when the server
+answered with a non-empty list — so a conversation the server could not read kept showing three
+hashtags that claimed the group talks about them. The list now starts **empty** and the server's
+answer is the only thing that fills it.
+
+### What the gate caught: a system notice is not a conversation
+
+The Playwright gate went **red** on this wave — three failures, all strict-mode violations in the
+browser's header:
+
+```
+Locator: locator('header').locator('text=E2EE')
+strict mode violation: resolved to 2 elements:
+    1) <h2 …>E2EE Test Group</h2>
+    2) <span …>#E2ee</span>
+```
+
+The second element is a **suggested topic**. The topics came from the group-creation greeting
+(`Group "E2EE Test Group" created.`, `backend/src/services/group.service.ts`) — a `type: 'SYSTEM'`
+message the server stores in the clear so every client can render it. It is *readable*, so it passed
+the readability check, and the topics came out as `#Group #E2ee #Test #Created`: hashtags claiming
+the group is about its own name. The same greeting broke the typing check, because the group was
+named "Typing Group …" and the old selector `header >> text=typing` matched the **title**.
+
+Three fixes, all product fixes:
+
+- **A system notice is not a conversation.** The AI now asks a second question — "did a **person**
+  write this?" — before deriving anything. Topics, key points, action items, the tone and the
+  quick replies all come from the human messages only. A group whose only readable message is its
+  creation greeting reports **no topics** and says "there is no conversation in this chat yet". The
+  greeting is still *counted* as readable, because "the server cannot see this chat" is a statement
+  about visibility, not about who typed.
+- **The browser now shows a group's typing indicator.** The server broadcasts the typing state to
+  every member and the client already had the names, but the header showed a typing badge for a
+  **direct** chat only — a group showed nothing at all, while the phone showed "Bob Vance, Charlie
+  Smith typing…". The browser now does the same, and the names replace the member count for as long
+  as it lasts.
+- **The selector points at the indicator, not at the title.** `header >> text=typing` matched any
+  header text containing "typing"; the group-typing check was therefore green without a typing
+  indicator ever appearing. It now points at `[data-testid="typing-indicator"]`. **No assertion was
+  weakened** — the check is now stricter than it was.
+
+The browser's AI bar also learned the phone's honest empty reason: in a sealed conversation it says
+*"No suggestions — the server cannot read this conversation"*, and in a conversation the server can
+read it says *"No suggestions for now."* Telling a user that the server cannot read a conversation
+it reads perfectly well is a false explanation.
+
+### Two phone defects found by driving the real app
+
+**The Android attach menu silently dropped four entries.** The menu was an `Alert.alert` with one
+button per entry. React Native's Android implementation keeps only three buttons
+(`Alert.js`: *"At most three buttons (neutral, negative, positive). Ignore rest."*), and the
+phone's menu has seven: the dialog showed "Cancel / Photo / Video" and the **poll composer, the
+scheduled-message composer, the list of pending scheduled messages and the AI copilot trigger
+simply did not exist**. The code looked fine; the phone was the only place it showed.
+`mobile/src/components/AttachMenuSheet.tsx` is now a real `Modal` sheet on Android (iOS keeps the
+native `ActionSheetIOS`), and the "File" entry is offered **only** when a picker is wired up —
+the phone has no `expo-document-picker`, so an entry that could only fail is not shown.
+
+**The quick-reply bar went stale.** The phone fetched the suggestions **once per conversation
+open**, so the pills kept offering a reply to a message the peer had already moved past. The
+browser refetches on an incoming message
+(`client/src/hooks/useRealtimeSubscriptions.ts`); the phone now does the same, driven by the
+**incoming message itself** (`state.lastIncomingMessageId`) — not by the length of the message
+list, so the phone's own sends do not empty the bar and the history arriving after the
+conversation was opened is not mistaken for a new message.
+
+**The empty bar explained itself wrongly.** It said *"No suggestions — the server cannot read this
+conversation"* in **every** conversation. In an encrypted chat that is the true reason; in a
+conversation the server can read it is a **false explanation** (the newest message may simply be
+the user's own). The reason now depends on the conversation.
+
+### How it was verified
+
+| Check | Result |
+|---|---|
+| `npm --prefix backend run test` | **383/383** across the fourteen suites of the default chain (407 with OTP) |
+| `npm --prefix backend run build` / `npx tsc --noEmit -p mobile` / `npx tsc --noEmit -p client` | exit 0 / exit 0 / exit 0 |
+| `npm --prefix client run test:ci` (vitest) | **38/38** across 8 files |
+| `npm --prefix mobile run test` (jest-expo) | **596/596** across 59 suites |
+| The phone (vivo I2202, Expo Go SDK 57, over adb) | the summary sheet, the moderation sheet, the translate action, the keyword and semantic search, the `@ai` trigger in a plaintext chat and its refusal in an encrypted one, the moderation-on-send refusal (the server's own reason, the text kept in the composer), the attach sheet with all seven entries, and the poll composer |
+| The Playwright agent gate (`tests/agents --project=chromium --retries=1`) on a **fresh** database | **73 passed / 0 failed / 0 flaky** (16.5 min, no retry consumed). The wave's **first** run was red — three failures, the strict-mode violations quoted above — and the fix was in the **product** |
+
+**New suites:** `backend/src/test/ai_contract.test.ts` (89 checks),
+`mobile/__tests__/aiSurface.test.tsx` (30 checks) and `mobile/__tests__/attachMenu.test.tsx`
+(6 checks).
+
+### What is still open
+
+- **Every AI endpoint is deterministic string manipulation, not a model.** The summary picks
+  sentences, the quick replies are template strings, the translation only prefixes the text with
+  an `[ES]`-style tag, and the classifier is pattern matching. The work in this wave made them
+  **honest**; it did not make them smart.
+- **The `@ai` trigger cannot fire in a sealed chat.** The backend looks for the prefix in the
+  **plaintext**, and a sealed chat has none. The phone says so instead of pretending.
+- **The phone has no voice transcription and no call summary** — deliberately: there are no phone
+  calls to summarise and a canned transcript is not a transcription.
+- **The server cannot see an encrypted conversation at all**, so no AI feature can work there. The
+  blocker is the protocol, not the client.
 
 ---
 
@@ -1182,7 +1379,9 @@ remediation](#app-gap-audit-and-remediation--2026-11-29)), and to **528/528
 across 53 suites** after the 2026-12-01 open-race work, and to **537/537 across
 55 suites** after the 2026-12-03 paging and roster-frame work, and to **546/546
 across 56 suites** after the moderation work, and to **560/560 across 57 suites**
-after the mobile OTP sign-in work.
+after the mobile OTP sign-in work, and to **596/596 across 59 suites** after the
+2026-12-04 AI-surface work (the phone's AI surface, the attach menu and the
+quick-reply refresh).
 
 | Area | What is verified |
 |------|------------------|
@@ -1339,9 +1538,10 @@ are listed in the order they were found and fixed.
 | 11 | **A refused WebSocket handshake was retried about once a second, forever.** The reconnect backoff was reset in `onopen` — as soon as the TCP connection was *accepted* — so a server that **refused** the handshake restarted the delay at its shortest value on every attempt. The browser client resets the counter only on `auth:ack`; the mobile client did not | The backend log during the device run: a burst of `[WebSocket] CLOSED user=unauthenticated code=4001` — the server refusing the handshake over and over, about once a second | The backoff is now reset **only** when the server acknowledges the handshake (`auth:ack`), so a refusal backs off like any other failure (1.5 s → 2.25 s → 3.4 s → …, capped at 30 s — the browser's exact schedule). The close code and the reason are logged (`[WS] closed: code=4001 reason=Unauthorized`), so a refusal is diagnosable on the device instead of showing up as a bare "WebSocket error". The socket URL is derived from the API base URL as well, so the REST calls and the socket cannot end up on different hosts — on a phone `localhost` is the phone itself |
 
 **Verified result: 102/102 mobile checks** (`npm --prefix mobile run test`) —
-*that day's figure; the suite is 560/560 across 57 suites after the 2026-11-29
+*that day's figure; the suite is 596/596 across 59 suites after the 2026-11-29
 app-gap wave, the 2026-12-01 open-race work, the 2026-12-03 paging and
-roster-frame work, the moderation work and the mobile OTP sign-in work* —
+roster-frame work, the moderation work, the mobile OTP sign-in work and the
+2026-12-04 AI-surface work* —
 `npx tsc --noEmit -p mobile` exits 0. The new checks cover the polyfill
 (including that it does not touch the other encodings), the session renewal
 (renew + retry, one shared renewal, a refused refresh ends the session, a

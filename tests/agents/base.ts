@@ -21,7 +21,17 @@ export const SELECTORS = {
    * (reply button, timestamp, status ticks).
    */
   messageText: '[data-testid="message-text"]',
-  typingIndicator: 'header >> text=typing',
+  /**
+   * The typing indicator itself.
+   *
+   * This used to be `header >> text=typing`, which matched **any** text in
+   * the header containing "typing" — including the group's own name. The
+   * group-typing check was therefore green without a typing indicator ever
+   * appearing: the group was called "Typing Group …" and that title matched.
+   * The browser now shows a real typing indicator for a group (it used to
+   * show one for a direct chat only), and the locator points at it.
+   */
+  typingIndicator: 'header >> [data-testid="typing-indicator"]',
   onlineBadge: 'header >> text=online',
   lastSeenBadge: 'header >> text=/last seen/',
   statusTicks: 'span[title="Sent"], span[title="Delivered"], span[title="Read"]',

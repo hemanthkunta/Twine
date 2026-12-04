@@ -5,7 +5,7 @@ Read the exact versioned docs at https://docs.expo.dev/versions/v57.0.0/ before 
 ## Tests
 
 ```bash
-npm test          # jest-expo suite (560 checks) — no simulator, no device
+npm test          # jest-expo suite (596 checks) — no simulator, no device
 npx tsc --noEmit # typecheck (includes __tests__/ and test/)
 ```
 
@@ -20,7 +20,7 @@ semantics, the API client — is the real code.
 `maxWorkers: 2`). The component-render suites each render a full React tree;
 with Jest's default (`cpus - 1` workers) they competed for the CPU, blew the
 5-second per-test timeout and failed on *different* suites on *different* runs.
-Two workers make the gate deterministic (560/560, ~37 s). No assertion and no
+Two workers make the gate deterministic (596/596, ~50 s). No assertion and no
 timeout was changed.
 
 ## On-device reality (verified 2026-11-28 on a vivo I2202, Expo Go SDK 57)
@@ -302,6 +302,53 @@ with a phone number and a code.
   six, which would silently send the wrong code to the server.
 - **The regression suite is `__tests__/otpLogin.test.tsx`** (14 checks) — the
   service's contract and the screen's wiring. Keep it green.
+
+## The AI surface (2026-12-04)
+
+The phone had **no AI surface at all** — the browser had quick replies, a
+summary, moderation, translation, semantic search and group topics, and the
+phone had none of them. The phone now has all of them, with the same honest
+limits the browser states.
+
+- **Where it lives.** `src/services/ai.service.ts` is the phone's AI service
+  (six routes: summarize, smart-replies, suggest-topics, translate,
+  semantic-search, moderate). The screens are `AIAssistantBar.tsx` (the bar with
+  the quick-reply pills), `AISummarySheet.tsx`, `AIModerationSheet.tsx`,
+  `AITranslateSheet.tsx` and `AITopicBar.tsx`. `ChatScreen.tsx` is the hub.
+- **The scope mirrors the browser's *UI* surface, deliberately.** `transcribeVoice`
+  (canned transcripts) and `getCallSummary` (no phone calls exist) are **not**
+  on the phone — an entry point that can only lie is not shipped.
+- **A quick reply fills the composer; it does not send.** The browser sends the
+  suggestion straight away. The phone puts the words in the composer: a
+  suggestion the user never read is not theirs to send.
+- **The insertion has a mode.** A quick reply and an `@ai` trigger are **whole
+  messages** and *replace* the composer; a topic tag is a **fragment** and is
+  *appended* to the sentence being written. The command carries the mode
+  explicitly (`replace` / `append`).
+- **Moderation-on-send applies to plaintext chats only.** The gate is
+  `E2EEService.canSeal(chat)` — the browser's rule. A classifier failure is
+  **skipped** (the send continues), and a `DELETE` verdict refuses the send via
+  an `Alert` and returns `false`, so the composer's text is **kept**.
+- **The server cannot read a sealed chat, and the phone says so.** The `@ai`
+  trigger lives in the **plaintext**, so it cannot fire inside a sealed chat.
+  The AI bar's empty reason depends on the conversation: *"No suggestions — the
+  server cannot read this conversation."* only when the chat really is sealed,
+  otherwise *"No suggestions for now."* A false explanation is a defect.
+- **The quick replies are fetched again when a message arrives** (the browser's
+  behaviour), driven by `state.lastIncomingMessageId` — **not** by the length of
+  the message list, so the phone's own sends do not empty the bar and the
+  history arriving after the conversation was opened is not mistaken for a new
+  message.
+- **`Alert.alert` keeps only three buttons on Android.** React Native's
+  Android implementation ignores the rest (*"At most three buttons … Ignore
+  rest."*), and the phone's attach menu has seven — the poll composer, the
+  scheduled-message composer, the pending-scheduled list and the `@ai` trigger
+  were **unreachable**. `src/components/AttachMenuSheet.tsx` is now a real
+  `Modal` sheet on Android (iOS keeps `ActionSheetIOS`), and the "File" entry
+  is offered **only** when an `onSendFile` handler exists (the phone has no
+  `expo-document-picker`, so an entry that could only fail is not shown).
+- **The regression suites are `__tests__/aiSurface.test.tsx`** (30 checks) and
+  **`__tests__/attachMenu.test.tsx`** (6 checks). Keep them green.
 
 ## Trust model
 

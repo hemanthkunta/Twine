@@ -1,4 +1,5 @@
 ﻿import React, { createContext, useContext, useReducer, useCallback, ReactNode } from 'react';
+import { Alert } from 'react-native';
 import { User, Chat, Message, MessageType, MediaKind, WsFrame, ReceiptStatus, WsMessageAck, WsReceiptUpdate, WsNewMessagePayload, LoginSession, Reaction } from '../types';
 import WebSocketService from '../services/ws';
 import api, { isSessionGoneError } from '../services/api';
@@ -13,6 +14,7 @@ import { TwoFactorService } from '../services/twoFactor.service';
 import { ProfileService } from '../services/profile.service';
 import { VoiceNoteService, type VoiceRecording } from '../services/voiceNote.service';
 import { BlockService } from '../services/block.service';
+import AIService from '../services/ai.service';
 import { filterExpiredMessages } from '../services/messageExpiry';
 import {
   MessageActionsService,
@@ -83,6 +85,18 @@ interface AppState {
   historyCursor: Record<string, string | null>;
   hasOlderMessages: Record<string, boolean>;
   loadingOlderMessages: Record<string, boolean>;
+  /**
+   * The newest message that **arrived** in each conversation.
+   *
+   * The quick replies answer the newest message, so a conversation that
+   * receives one needs its suggestions fetched again — the browser does the
+   * same when a message arrives
+   * (`client/src/hooks/useRealtimeSubscriptions.ts`). The phone's own
+   * sends do not change it: the server answers "nothing" for a
+   * conversation whose newest message is the user's own, and emptying the
+   * bar would throw away the suggestions the user has not read yet.
+   */
+  lastIncomingMessageId: Record<string, string | null>;
 }
 
 const initialState: AppState = {
@@ -102,6 +116,7 @@ const initialState: AppState = {
   historyCursor: {},
   hasOlderMessages: {},
   loadingOlderMessages: {},
+  lastIncomingMessageId: {},
 };
 
 // ── Actions ──────────────────────────────────────────────────────────
@@ -127,6 +142,7 @@ type Action =
   | { type: 'REMOVE_CHAT'; chatId: string }
   | { type: 'SET_HISTORY_PAGE'; chatId: string; cursor: string | null; hasMore: boolean }
   | { type: 'SET_LOADING_OLDER'; chatId: string; loading: boolean }
+  | { type: 'SET_LAST_INCOMING_MESSAGE'; chatId: string; messageId: string }
   | { type: 'PREPEND_MESSAGES'; chatId: string; messages: Message[] };
 
 function reducer(state: AppState, action: Action): AppState {
@@ -158,6 +174,8 @@ function reducer(state: AppState, action: Action): AppState {
       delete hasOlderMessages[action.chatId];
       const loadingOlderMessages = { ...state.loadingOlderMessages };
       delete loadingOlderMessages[action.chatId];
+      const lastIncomingMessageId = { ...state.lastIncomingMessageId };
+      delete lastIncomingMessageId[action.chatId];
       return {
         ...state,
         chats: state.chats.filter((c) => c.id !== action.chatId),
@@ -167,6 +185,7 @@ function reducer(state: AppState, action: Action): AppState {
         historyCursor,
         hasOlderMessages,
         loadingOlderMessages,
+        lastIncomingMessageId,
       };
     }
     case 'SET_MESSAGES':
@@ -183,6 +202,14 @@ function reducer(state: AppState, action: Action): AppState {
         loadingOlderMessages: {
           ...state.loadingOlderMessages,
           [action.chatId]: action.loading,
+        },
+      };
+    case 'SET_LAST_INCOMING_MESSAGE':
+      return {
+        ...state,
+        lastIncomingMessageId: {
+          ...state.lastIncomingMessageId,
+          [action.chatId]: action.messageId,
         },
       };
     case 'PREPEND_MESSAGES': {
@@ -295,7 +322,19 @@ interface AppContextType {
   hasOlderMessages: (chatId: string) => boolean;
   /** Is that page being fetched right now? */
   loadingOlderMessages: (chatId: string) => boolean;
-  sendMessage: (chatId: string, content: string, replyToId?: string) => Promise<void>;
+  /**
+   * Send a text message.
+   *
+   * The result says whether the message **went out**. A send that was
+   * refused — the contact is blocked, the encryption keys are not ready, the
+   * content check blocked the text — answers `false`, and the composer keeps
+   * the words so the user can read them and try again.
+   */
+  sendMessage: (
+    chatId: string,
+    content: string,
+    replyToId?: string,
+  ) => Promise<boolean>;
   sendImageMessage: (chatId: string) => Promise<void>;
   sendMediaMessage: (chatId: string, kind: MediaKind) => Promise<void>;
   /**
@@ -564,6 +603,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
             await OfflineStorageService.saveMessageLocally(owner.id, msg);
           }
           dispatch({ type: 'ADD_MESSAGE', chatId: msg.chat_id, message: msg });
+          // The quick replies answer the **newest** message, so a message
+          // that arrives changes the answer. The browser refetches the
+          // suggestions on the same event
+          // (`client/src/hooks/useRealtimeSubscriptions.ts`); without this
+          // the phone kept offering replies to a message the peer had
+          // already moved past.
+          dispatch({
+            type: 'SET_LAST_INCOMING_MESSAGE',
+            chatId: msg.chat_id,
+            messageId: msg.id,
+          });
           dispatch({
             type: 'UPDATE_CHAT',
             chat: { id: msg.chat_id, last_message: msg, unread_count: 1 },
@@ -1114,10 +1164,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const sendMessageAction = useCallback(
-    async (chatId: string, content: string, replyToId?: string) => {
+    async (chatId: string, content: string, replyToId?: string): Promise<boolean> => {
       const user = stateRef.current.user;
       const chat = chatFor(chatId);
-      if (!user) return;
+      if (!user) return false;
 
       // A blocked conversation is refused before the body is sealed: blocking
       // is symmetric, so the other side would not receive the message either.
@@ -1139,10 +1189,40 @@ export function AppProvider({ children }: { children: ReactNode }) {
           type: 'SET_E2EE_ERROR',
           error: 'Message not sent: you blocked this contact.',
         });
-        return;
+        return false;
       }
 
-      if (!chat) return;
+      if (!chat) return false;
+
+      /**
+       * The content check, for a conversation the server can read.
+       *
+       * The backend's classifier (`POST /ai/moderate`) is a keyword matcher
+       * over a text the caller submits. It is applied here **only** to a
+       * conversation that is sent in the clear: in an encrypted chat the
+       * server never sees the body, so checking it there would mean handing
+       * the plaintext to the server — the very thing the encryption is for.
+       * That is the browser's rule (`client/src/App.tsx`), and the phone
+       * follows it.
+       *
+       * A classifier that cannot be reached must not swallow the message:
+       * the check is skipped and the send goes on, exactly as on the browser.
+       */
+      if (content.trim() && !E2EEService.canSeal(chat)) {
+        try {
+          const moderation = await AIService.moderateContent(content);
+          if (moderation.flagged && moderation.action === 'DELETE') {
+            Alert.alert(
+              'Message blocked by the content check',
+              moderation.reason ??
+                'The server classified this message as one that must not be sent.',
+            );
+            return false;
+          }
+        } catch (e) {
+          console.warn('Content check skipped (offline/error):', e);
+        }
+      }
 
       // Seal the body before anything leaves the device. An E2EE chat that
       // cannot be sealed fails closed: the plaintext is never sent.
@@ -1168,7 +1248,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const reason = e instanceof Error ? e.message : 'Encryption failed';
         console.error('E2EE sealing failed, aborting send:', e);
         dispatch({ type: 'SET_E2EE_ERROR', error: 'Message not sent: ' + reason });
-        return;
+        return false;
       }
 
       const isPlaintext = sealed === PLAINTEXT_MARKER;
@@ -1215,6 +1295,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
         OfflineStorageService.markChatRead(user.id, chatId);
         await OfflineStorageService.saveMessageLocally(user.id, optimisticMsg);
       }
+
+      // The message is on its way.
+      return true;
     },
     [chatFor],
   );

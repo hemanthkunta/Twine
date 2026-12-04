@@ -135,9 +135,15 @@ export function useRealtimeSubscriptions({
                     });
 
                     // Update smart replies
-                    ApiService.getSmartReplies(chat_id).then((replyRes) => {
-                        setSmartReplies(replyRes.replies || []);
-                    });
+                    //
+                    // The route answers a **bare array** of strings, so the
+                    // old `replyRes.replies` read `undefined` and emptied
+                    // the pills on every incoming message.
+                    ApiService.getSmartReplies(chat_id)
+                        .then((replies) => {
+                            setSmartReplies(Array.isArray(replies) ? replies : []);
+                        })
+                        .catch(() => setSmartReplies([]));
 
                     // Schedule Disappearing Message Self-Destruct if timer is active
                     const timerSeconds = disappearingService.getChatTimer(chat_id);

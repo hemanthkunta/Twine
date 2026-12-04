@@ -26,6 +26,8 @@ interface Props {
   onForward?: (msg: Message) => void;
   /** The side branch of the message is to be opened. */
   onThread?: (msg: Message) => void;
+  /** The message is to be translated — the shell opens the translate sheet. */
+  onTranslate?: (msg: Message) => void;
   /** A poll was voted in — the shell keeps the new counts. */
   onPollUpdated?: (msg: Message, poll: Poll) => void;
   /**
@@ -79,6 +81,7 @@ export default function MessageBubble({
   onPin,
   onForward,
   onThread,
+  onTranslate,
   onPollUpdated,
   encrypted,
   canModerate,
@@ -301,6 +304,7 @@ export default function MessageBubble({
         onReply={onReply ? () => onReply(message) : undefined}
         onForward={onForward ? () => onForward(message) : undefined}
         onThread={onThread ? () => onThread(message) : undefined}
+        onTranslate={onTranslate ? () => onTranslate(message) : undefined}
       />
     </View>
   );

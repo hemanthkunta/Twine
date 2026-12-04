@@ -15,7 +15,10 @@ export const UserStatusBadge: React.FC<UserStatusBadgeProps> = ({
 }) => {
   if (isTyping) {
     return (
-      <div className={`flex items-center space-x-1 text-[#3fc5f0] text-xs font-medium ${className}`}>
+      <div
+        data-testid="typing-indicator"
+        className={`flex items-center space-x-1 text-[#3fc5f0] text-xs font-medium ${className}`}
+      >
         <span>typing</span>
         <span className="flex space-x-0.5 items-center pl-0.5">
           <span className="typing-dot"></span>

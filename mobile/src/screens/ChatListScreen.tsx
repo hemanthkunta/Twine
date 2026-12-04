@@ -8,9 +8,11 @@ import NewChatModal from '../components/NewChatModal';
 interface Props {
   onChatPress: (chat: Chat) => void;
   onSettings: () => void;
+  /** Opens the search across every conversation. */
+  onSearch: () => void;
 }
 
-export default function ChatListScreen({ onChatPress, onSettings }: Props) {
+export default function ChatListScreen({ onChatPress, onSettings, onSearch }: Props) {
   const { state, loadChats } = useApp();
   const [newChatVisible, setNewChatVisible] = useState(false);
 
@@ -26,6 +28,14 @@ export default function ChatListScreen({ onChatPress, onSettings }: Props) {
           <View style={styles.connectionDot}>
             <Text style={{ fontSize: 10 }}>{state.isConnected ? '🟢' : '🔴'}</Text>
           </View>
+          <TouchableOpacity
+            onPress={onSearch}
+            style={styles.settingsBtn}
+            accessibilityRole="button"
+            accessibilityLabel="Search all messages"
+            testID="open-global-search">
+            <Text style={styles.settingsIcon}>🔍</Text>
+          </TouchableOpacity>
           <TouchableOpacity
             onPress={() => setNewChatVisible(true)}
             style={styles.newChatBtn}>

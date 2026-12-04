@@ -34,6 +34,15 @@ interface ChatHeaderProps {
   chat: Chat;
   isOnline?: boolean;
   isTyping?: boolean;
+  /**
+   * Who is typing in this chat, as a display name.
+   *
+   * The direct-chat header shows a typing badge; a **group** or a channel used
+   * to show nothing at all, even though the server broadcasts the typing
+   * state to every member and the client already has the names. The phone
+   * shows "Bob Vance, Charlie Smith typing…"; the browser now does the same.
+   */
+  typingText?: string;
   isBlocked?: boolean;
   isMuted?: boolean;
   transportMode?: TransportMode;
@@ -61,11 +70,20 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
   chat,
   isOnline,
   isTyping,
+  typingText,
   isBlocked = false,
   isMuted = false,
   transportMode = 'CLOUD',
   disappearingTimer = 0,
-  suggestedTopics = ['#WebRTC', '#Security', '#MeshRelay'],
+  /**
+   * The topics the server derived from the group's readable messages.
+   *
+   * The default is **empty**: a hard-coded set of hashtags would claim the
+   * group talks about them before the server had said anything, and would
+   * stay on screen when the server answered with no topics (a conversation
+   * it cannot read).
+   */
+  suggestedTopics = [],
   onBackMobile,
   onStartCall,
   onOpenSearch,
@@ -206,22 +224,42 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
               />
             ) : (
               <div className="flex items-center space-x-1.5 text-xs text-[#7f91a4] truncate">
-                <span>
-                  {isChannel
-                    ? `${chat.member_count || 4} subscribers`
-                    : `${chat.member_count || 5} members`}
-                </span>
-                <span className="text-[10px] text-[#5e6d7d] hidden lg:inline">•</span>
-                <div className="hidden lg:flex items-center space-x-1">
-                  {suggestedTopics.map((t) => (
-                    <span
-                      key={t}
-                      className="text-[10px] text-cyan-400 font-medium hover:underline cursor-pointer"
-                    >
-                      {t}
+                {typingText ? (
+                  // Someone in this group is typing. The names replace the
+                  // member count for as long as it lasts, the way the direct
+                  // chat's badge replaces the presence line.
+                  <div
+                    data-testid="typing-indicator"
+                    className="flex items-center space-x-1 text-[#3fc5f0] font-medium truncate"
+                  >
+                    <span className="truncate">{typingText}</span>
+                    <span>typing</span>
+                    <span className="flex space-x-0.5 items-center pl-0.5 flex-shrink-0">
+                      <span className="typing-dot"></span>
+                      <span className="typing-dot"></span>
+                      <span className="typing-dot"></span>
                     </span>
-                  ))}
-                </div>
+                  </div>
+                ) : (
+                  <>
+                    <span>
+                      {isChannel
+                        ? `${chat.member_count || 4} subscribers`
+                        : `${chat.member_count || 5} members`}
+                    </span>
+                    <span className="text-[10px] text-[#5e6d7d] hidden lg:inline">•</span>
+                    <div className="hidden lg:flex items-center space-x-1">
+                      {suggestedTopics.map((t) => (
+                        <span
+                          key={t}
+                          className="text-[10px] text-cyan-400 font-medium hover:underline cursor-pointer"
+                        >
+                          {t}
+                        </span>
+                      ))}
+                    </div>
+                  </>
+                )}
               </div>
             )}
           </div>

@@ -1022,7 +1022,15 @@ export class ApiService {
         });
     }
 
-    static async getSmartReplies(chatId: string): Promise<{ replies: string[] }> {
+    /**
+     * The quick replies the server suggests for a conversation.
+     *
+     * The route answers a **bare JSON array** of strings, not an object
+     * with a `replies` field. The old declaration claimed the object shape,
+     * so the caller read `replyRes.replies` from an array — `undefined` — and
+     * the pills never appeared. The declaration now matches the route.
+     */
+    static async getSmartReplies(chatId: string): Promise<string[]> {
         return this.request(`/ai/smart-replies/${chatId}`);
     }
 

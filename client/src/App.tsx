@@ -95,11 +95,16 @@ export function App() {
     const [currentTheme, setCurrentTheme] = useState<string>(ThemeService.getActiveTheme().id);
     const [transportMode, setTransportMode] = useState<TransportMode>('CLOUD');
     const [screenshotAlert, setScreenshotAlert] = useState<string | null>(null);
-    const [suggestedTopics, setSuggestedTopics] = useState<string[]>([
-        '#WebRTC',
-        '#Security',
-        '#MeshRelay',
-    ]);
+    /**
+     * The topics the server derived from the group's readable messages.
+     *
+     * The list starts **empty**. It used to start with a hard-coded
+     * `#WebRTC, #Security, #MeshRelay`, which claimed the group talks about
+     * those things before the server had said a word — and stayed on screen
+     * when the server answered with no topics at all (a conversation it
+     * cannot read). The server's answer is the only thing that fills it.
+     */
+    const [suggestedTopics, setSuggestedTopics] = useState<string[]>([]);
     const [mobileChatOpen, setMobileChatOpen] = useState<boolean>(false);
     const [mobileTab, setMobileTab] = useState<'chats' | 'calls' | 'mesh' | 'settings'>('chats');
     /**
@@ -530,13 +535,18 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
 
         // Fetch AI-suggested group topics. Best-effort: a failure here must not
         // surface as an unhandled promise rejection in the console.
+        //
+        // The server's answer is the whole truth: an **empty** list means the
+        // server cannot read the conversation, so the chips go away rather
+        // than the client keeping a hard-coded set that claims the group
+        // talks about something it does not.
         ApiService.suggestGroupTopics(activeChatId)
             .then((res) => {
-                if (res.suggestedTopics && res.suggestedTopics.length > 0) {
-                    setSuggestedTopics(res.suggestedTopics);
-                }
+                setSuggestedTopics(
+                    Array.isArray(res.suggestedTopics) ? res.suggestedTopics : [],
+                );
             })
-            .catch(() => {});
+            .catch(() => setSuggestedTopics([]));
 
         // Load local cached messages first for instant response
         offlineStorage.getLocalMessages(activeChatId).then(async (localMsgs) => {
@@ -659,9 +669,15 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
                 offlineStorage.saveMessagesLocally(loadedMessages);
 
                 // Fetch AI smart replies.
-                ApiService.getSmartReplies(activeChatId).then((replyRes) => {
-                    setSmartReplies(replyRes.replies || []);
-                });
+                //
+                // The route answers a **bare array** of strings. The old
+                // reader took `replyRes.replies` from it, got `undefined` and
+                // showed no pills at all.
+                ApiService.getSmartReplies(activeChatId)
+                    .then((replies) => {
+                        setSmartReplies(Array.isArray(replies) ? replies : []);
+                    })
+                    .catch(() => setSmartReplies([]));
             })
             .catch((err) => {
                 console.warn('Network offline or fetch error, using local messages:', err);
@@ -1296,6 +1312,7 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
                                             : false
                                     }
                                     isTyping={typingUsers.has(activeChat.id)}
+                                    typingText={typingUsers.get(activeChat.id)}
                                     isBlocked={Boolean(
                                         activeChat.peer_user &&
                                         blockedUserIds.has(activeChat.peer_user.id)
@@ -1373,6 +1390,7 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
                                     chatId={activeChat.id}
                                     smartReplies={smartReplies}
                                     onSelectReply={(replyText) => handleSendMessage(replyText)}
+                                    encrypted={E2EEService.canSeal(activeChat)}
                                 />
 
                                 {activeChat.peer_user &&

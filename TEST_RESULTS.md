@@ -1,13 +1,13 @@
 # Test Results & Progress Tracking
 
-**Last Updated:** 2026-12-03
+**Last Updated:** 2026-12-04
 **Project:** Twine/Aether Messaging Platform
 
 ---
 
 ## 📊 Test Suite Results Summary
 
-**Backend — `npm --prefix backend run test` (the default chain, 13 suites): 294 checks, all green**
+**Backend — `npm --prefix backend run test` (the default chain, 14 suites): 383 checks, all green**
 
 | Test Suite | Status | Passed | Failed | Last Run |
 |------------|--------|--------|--------|----------|
@@ -24,24 +24,25 @@
 | `npm run test:paging` | ✅ PASS | 19 | 0 | 2026-12-03 |
 | `npm run test:moderation` | ✅ PASS | 50 | 0 | 2026-12-03 |
 | `npm run test:route-contract` | ✅ PASS | 17 | 0 | 2026-12-03 |
-| **Default chain total** | ✅ PASS | **294** | **0** | 2026-12-03 |
+| `npm run test:ai` | ✅ PASS | 89 | 0 | 2026-12-04 |
+| **Default chain total** | ✅ PASS | **383** | **0** | 2026-12-04 |
 | `npm run test:otp` — *not in the default chain* | ✅ PASS | 24 | 0 | 2026-11-29 |
 | `npm run test:e2ee` — *not in the default chain* | ✅ PASS | 8 | 0 | 2026-11-26 |
 | `npm run test:phase1` — *not in the default chain, needs a live backend* | ✅ PASS | 30 | 0 | 2026-11-26 |
 | `npm run test:sync` — *not in the default chain, needs Redis* | ✅ PASS | 5 | 0 | 2026-11-26 |
-| `npm --prefix mobile run test` (jest-expo, 57 suites) | ✅ PASS | 560 | 0 | 2026-12-03 |
-| `npm --prefix client run test:ci` (vitest, 8 files) | ✅ PASS | 38 | 0 | 2026-12-03 |
-| `npx playwright test tests/agents --project=chromium` (ten suites) | ✅ PASS | 73 | 0 | 2026-12-03 |
+| `npm --prefix mobile run test` (jest-expo, 59 suites) | ✅ PASS | 596 | 0 | 2026-12-04 |
+| `npm --prefix client run test:ci` (vitest, 8 files) | ✅ PASS | 38 | 0 | 2026-12-04 |
+| `npx playwright test tests/agents --project=chromium` (ten suites) | ✅ PASS | 73 | 0 | 2026-12-04 |
 | `npm run verify:deploy` (deployment configuration, no Docker) | ✅ PASS | 36 | 0 | 2026-12-01 |
-| Mobile on-device run (real phone, Expo Go SDK 57) | ✅ PASS | 1 flow | 0 | 2026-11-28 |
+| Mobile on-device run (real phone, Expo Go SDK 57) | ✅ PASS | 1 flow | 0 | 2026-12-04 |
 
-**Total backend automated checks (default chain):** **294 passing** across thirteen suites.
-**With the OTP suite:** **318 passing** across fourteen suites — `npm run test:otp` is a
+**Total backend automated checks (default chain):** **383 passing** across fourteen suites.
+**With the OTP suite:** **407 passing** across fifteen suites — `npm run test:otp` is a
 separate command and is deliberately not part of the default chain, so the two
 figures are never conflated.
 
-**Mobile client checks:** 560/560 across 57 suites (see
-[Mobile client runtime verification](#-mobile-client-runtime-verification-jest-expo-560-checks-across-57-suites)
+**Mobile client checks:** 596/596 across 59 suites (see
+[Mobile client runtime verification](#-mobile-client-runtime-verification-jest-expo-596-checks-across-59-suites)
 below). The mobile client was typecheck-only until this suite was added — the
 parity fixes it mirrors were never executed, only compiled. The app was also
 run on a **real Android phone** on 2026-11-28 — see
@@ -51,7 +52,9 @@ blocking, profile editing, search, polls, threads, scheduled messages,
 forwarding, chat settings, link previews, voice notes, message actions, group
 and channel administration) are covered by the suite but were **not** driven on
 the phone in that wave. The phone's **phone-code sign-in** (added 2026-12-03)
-is covered by the suite too, but was **not** driven on the phone.
+and its **AI surface** (added 2026-12-04 — quick replies, summary, moderation,
+translation, semantic search, group topics and the `@ai` trigger) were driven on
+the phone as well.
 
 **Browser vitest:** 38/38 across 8 files (`npm --prefix client run test:ci`). The
 harness itself was red before the app-gap wave — Node ≥22 ships an experimental
@@ -119,16 +122,16 @@ consumed. See `QA_REPORT.md` §
 ## ▶️ How to run everything
 
 ```bash
-# Backend: the default chain — 294 checks across thirteen suites
+# Backend: the default chain — 383 checks across fourteen suites
 npm --prefix backend run test
 
-# Backend: the OTP suite on top of the chain — 24 more checks (318 across fourteen suites)
+# Backend: the OTP suite on top of the chain — 24 more checks (407 across fifteen suites)
 npm --prefix backend run test:otp
 
 # Backend build
 npm --prefix backend run build
 
-# Mobile: 560 checks across 57 suites — no device, no emulator
+# Mobile: 596 checks across 59 suites — no device, no emulator
 npm --prefix mobile run test
 npx tsc --noEmit -p mobile
 
@@ -181,8 +184,8 @@ reports the pre-existing demo accounts by name.
 
 Two numbers in this file are floors, not observations:
 
-- **The mobile suite must never shrink below 560 checks.** It was 102 checks across
-  16 test files before the 2026-11-29 app-gap wave and is 560 checks across 57
+- **The mobile suite must never shrink below 596 checks.** It was 102 checks across
+  16 test files before the 2026-11-29 app-gap wave and is 596 checks across 59
   test files now. (The root `AGENTS.md` says "102/102 across 32 suites" for the
   earlier figure — the file count does not support it: at the last commit before
   the wave (`f046868`) `mobile/__tests__/` held 16 test files and 102 checks; the
@@ -191,12 +194,12 @@ Two numbers in this file are floors, not observations:
   and in `QA_REPORT.md` — a suite that loses checks quietly is a regression that
   reads like a green run.
 - **The backend default chain must never drop a suite.**
-  `npm --prefix backend run test` runs all thirteen suites (294 checks). Before the
+  `npm --prefix backend run test` runs all fourteen suites (383 checks). Before the
   wave it ran four of them (78 checks), so a suite could be green and still never
   execute. The chain is now:
   `test:schema && test:security && test:comprehensive && test:2fa && test:core &&
   test:forward && test:analytics && test:poll && test:chat-admin && test:chat-removed &&
-  test:paging && test:moderation && test:route-contract`
+  test:paging && test:moderation && test:route-contract && test:ai`
   (`backend/package.json`). The OTP suite (24 checks) stays a separate command on
   purpose; it is reported separately everywhere so the two totals are never
   added up by accident.
@@ -291,9 +294,9 @@ VAPID_SUBJECT=mailto:admin@example.com
 
 ---
 
-## 📱 Mobile client runtime verification (jest-expo, 560 checks across 57 suites)
+## 📱 Mobile client runtime verification (jest-expo, 596 checks across 59 suites)
 
-**Last run: 2026-12-03 — 560 passed / 0 failed** (`npm --prefix mobile run test`).
+**Last run: 2026-12-04 — 596 passed / 0 failed** (`npm --prefix mobile run test`).
 
 > **The suite is pinned to two Jest workers** (`mobile/jest.config.js` →
 > `maxWorkers: 2`). The component-render suites (`historyPaging`,
@@ -302,7 +305,7 @@ VAPID_SUBJECT=mailto:admin@example.com
 > the CPU, blew the 5-second per-test timeout and failed on *different* suites on
 > *different* runs — a flake that hides real regressions and that no amount of
 > "run it alone" fixes, because the contention is inside Jest itself. Two
-> workers make the gate deterministic (560/560, ~34 s). No assertion and no
+> workers make the gate deterministic (596/596, ~50 s). No assertion and no
 > timeout was changed. The same discipline still applies: re-run a failing test
 > in isolation before you touch product code.
 
@@ -321,7 +324,12 @@ the cursor contract and the "load older" affordance), `rosterFrames.test.tsx`
 (6 checks — the roster and removal frames) and `moderation.test.tsx` (9 checks —
 the ban and moderator-delete rules on the phone). The mobile OTP sign-in grew it
 again to **560 checks across 57 files**: `otpLogin.test.tsx` (14 checks — the
-phone-code sign-in: the service's contract and the screen's wiring). The count
+phone-code sign-in: the service's contract and the screen's wiring). The
+2026-12-04 AI-surface work grew it to **596 checks across 59 files**:
+`aiSurface.test.tsx` (30 checks — the phone's AI service contract, the six AI
+components, the composer's insert semantics and the chat screen's wiring) and
+`attachMenu.test.tsx` (6 checks — the Android attach sheet, whose old `Alert`
+silently dropped four entries). The count
 must never shrink again — see the [count-monotonicity rule](#-count-monotonicity-rule).
 
 The mobile client was typecheck-only until this suite: the parity fixes it
@@ -352,13 +360,14 @@ The API client is exercised against a fake backend (`mobile/test/helpers/fakeSer
 that intercepts `fetch`, so request building, the `ApiError` mapping (status +
 code) and response parsing are all real code paths.
 
-**Suite inventory — 57 files, 560 checks.** The first 16 suites are the ones
+**Suite inventory — 59 files, 596 checks.** The first 16 suites are the ones
 added with the runtime-verification work on 2026-11-28 (102 checks then, 106
 today — `offlineStorage.test.ts` gained four checks for the disappearing-timer
 rule); 36 arrived with the 2026-11-29 app-gap wave (419 checks), one with the
 2026-12-01 open-race work (3 checks), three with the 2026-12-03 paging,
-roster-frame and moderation work (18 checks) and one with the 2026-12-03 mobile
-OTP sign-in work (13 checks). No file is skipped or focused —
+roster-frame and moderation work (18 checks), one with the 2026-12-03 mobile
+OTP sign-in work (14 checks) and two with the 2026-12-04 AI-surface work
+(36 checks). No file is skipped or focused —
 there is not one `.only` or `.skip` in `mobile/__tests__/`.
 
 | Suite | File | Checks | Covers |
@@ -430,7 +439,10 @@ there is not one `.only` or `.skip` in `mobile/__tests__/`.
 | Moderation | `mobile/__tests__/moderation.test.tsx` | 9 | The ban is offered to an owner and to an admin but not to a plain member; the ban route is called with the right arguments; a refused confirmation does not ban; the server's reason is shown verbatim; the ban list and the unban work; the moderator's delete button is there for a moderator and absent otherwise; `canDeleteMessage` answers for the sender, a moderator, a plain member and an already-deleted message |
 | **The suite added on 2026-12-03 (the mobile OTP sign-in):** | | | |
 | Phone-code sign-in | `mobile/__tests__/otpLogin.test.tsx` | 14 | The phone's OTP service asks for a code with the backend's contract and refuses an empty number before the request; a code is normalised (the whitespace a person types goes, a seven-digit number is **not** truncated into six); a code that is not six digits is refused before the request; the answer is told apart into a **session** and a **2FA challenge**, and a challenge is never handed to the session store; a 2xx answer with neither is a failure, not a session; the server's own refusal is surfaced; the screen offers the password and the phone-code mode; the code is sent and then verified; a 2FA challenge opens the same challenge sheet the password path uses; the answered challenge hands the session to the shell |
-| **Total** | **57 files** | **560** | |
+| **The suites added on 2026-12-04 (the phone's AI surface and the attach menu):** | | | |
+| AI surface | `mobile/__tests__/aiSurface.test.tsx` | 30 | The AI service reads the quick replies from the **bare array** the server sends, treats an empty list as an honest answer and refuses an answer that is not a list; the summary comes with all its parts; a blank translation is refused before it reaches the server; the semantic search asks for the account and the conversation; the classifier is asked with the chosen sensitivity; the topics are asked with the group's title; the components show exactly what the server sent, say when there is nothing to suggest, describe the three moderation sensitivities the way the server behaves, re-ask for another language, and hide the topic bar when there is no topic; the composer **replaces** with a whole message and **appends** a fragment; the chat screen puts a quick reply in the composer instead of sending it, replaces the half-written sentence with it, refuses the `@ai` trigger in an encrypted conversation, offers it in a readable one, and **asks again when a message arrives** so the suggestions answer it |
+| Attach menu | `mobile/__tests__/attachMenu.test.tsx` | 6 | On **Android** every entry of the attach menu is reachable (the old `Alert` kept three and dropped the rest without a word); the chosen entry runs; cancelling does nothing; the "File" entry is absent when no picker is wired up and present when one is; iOS keeps the native action sheet with every entry in it |
+| **Total** | **59 files** | **596** | |
 
 **The suite is not vacuous.** A mutation check made `discardDeferredWrites()`
 commit the held-back writes — the original defect, where the ratchet advanced
@@ -792,9 +804,9 @@ with OTP) · mobile **546/546** across 56 suites · client vitest **38/38** acro
 **73/73 — 0 failed, 0 flaky** against a fresh database (`--retries=1`, no retry
 consumed) · all three typechecks and the backend build exit 0.
 
-*Those are that wave's figures. The current counts are backend **294/294** (318
-with OTP), mobile **560/560** across 57 suites and the route-contract guard
-**17/17** — see the mobile OTP sign-in wave below.*
+*Those are that wave's figures. The current counts are backend **383/383** (407
+with OTP), mobile **596/596** across 59 suites and the route-contract guard
+**17/17** — see the AI-surface wave below.*
 
 **The browser gate was re-run because `client/` changed.** The moderation work
 touches the member modal, the message toolbar and the realtime layer, all of
@@ -827,7 +839,6 @@ wave touches the phone and the backend's test helper; the last green Playwright
 run is the moderation wave's **73/73**. The guard itself now checks **four more**
 browser endpoints than before (the two paths that were held in a constant), so
 the browser is covered more, not less.
-
 **The OTP contract was checked against the real backend**, not only against the
 fake one: a live server on port 4455 (a temporary database) answered
 `{ phoneNumber, expiresInSeconds: 300, resendAfterSeconds: 30, devCode }` for
@@ -836,6 +847,46 @@ fake one: a live server on port 4455 (a temporary database) answered
 
 Full detail: `QA_REPORT.md` §
 [Mobile OTP sign-in and the route-contract guard — 2026-12-03](#mobile-otp-sign-in-and-the-route-contract-guard--2026-12-03).
+
+---
+
+## 🤖 Mobile AI surface and an AI that stops over-claiming — 2026-12-04
+
+The phone had **no AI surface at all**, the browser's quick-reply reader never
+found the server's answer, the browser's group topics were a hard-coded list of
+hashtags, and the backend's AI invented a summary, key points and topics for
+conversations it could not read.
+
+| Suite | Checks | Covers |
+|-------|--------|--------|
+| `backend/src/test/ai_contract.test.ts` (new suite, wired into the default chain as `test:ai`) | 89 | The smart-replies route answers 200 for an encrypted chat and **no** replies for it; the summarize route answers 200 with an **honest** summary and **empty** key points and action items; the suggest-topics route answers 200 with **no** topics; a non-member gets a 403 for all three; the classifier's three levels (LOW = phishing lures only, MEDIUM = + toxic language as a warning, STRICT = toxicity as a delete and every link flagged); "a won game is not a phishing lure"; and the **system-notice rules** — a group whose only readable message is its creation greeting gets no topics, no key points and no quick replies, and the greeting is not counted as a discussion |
+| `mobile/__tests__/aiSurface.test.tsx` | 30 | The AI service contract, the six AI components, the composer's insert semantics (replace / append) and the chat screen's wiring — including that the quick replies are **fetched again when a message arrives** |
+| `mobile/__tests__/attachMenu.test.tsx` | 6 | Every entry of the Android attach menu is reachable (the old `Alert` kept three), the chosen entry runs, cancelling does nothing, the file entry appears only with a picker, and iOS keeps the native action sheet |
+
+**Gates:** backend **383/383** across the fourteen suites of the default chain (407
+with OTP) · mobile **596/596** across 59 suites · client vitest **38/38** across
+8 files · `npm --prefix backend run build` exit 0 · `npx tsc --noEmit -p mobile`
+exit 0 · `npx tsc --noEmit -p client` exit 0 · the route-contract guard **17/17**.
+
+**The browser gate was re-run, because `client/` changed** — the smart-reply
+reader, the group-topic default, the moderation labels, the AI bar's honest
+empty reason and the new group typing indicator are all in the browser. The
+**first** run of that gate was **red** (3 failures): the server's suggested topics
+came from the group-creation greeting, so the browser's header rendered `#E2ee`
+next to the group title "E2EE Test Group" and the locator `header >> text=E2EE`
+matched two elements. The **fix** is in the product, not in the test: a system
+notice is not a conversation, so the AI no longer derives topics, key points or
+quick replies from it. The gate also exposed that the browser showed a typing
+indicator for a **direct** chat only — a group showed nothing, while the phone
+showed the names. Both are fixed; the typing locator now points at the
+indicator itself rather than at any header text containing "typing", so the
+check is stricter than it was.
+
+The re-run is green: **73 passed / 0 failed / 0 flaky** (16.5 min, `--retries=1`,
+no retry consumed) against a **fresh** database.
+
+Full detail: `QA_REPORT.md` §
+[Mobile AI surface and an AI that stops over-claiming — 2026-12-04](#mobile-ai-surface-and-an-ai-that-stops-over-claiming--2026-12-04).
 
 ---
 
