@@ -7,7 +7,7 @@
 
 ## 📊 Test Suite Results Summary
 
-**Backend — `npm --prefix backend run test` (the default chain, 14 suites): 385 checks, all green**
+**Backend — `npm --prefix backend run test` (the default chain, 15 suites): 449 checks, all green**
 
 | Test Suite | Status | Passed | Failed | Last Run |
 |------------|--------|--------|--------|----------|
@@ -23,26 +23,27 @@
 | `npm run test:chat-removed` | ✅ PASS | 20 | 0 | 2026-12-03 |
 | `npm run test:paging` | ✅ PASS | 19 | 0 | 2026-12-03 |
 | `npm run test:moderation` | ✅ PASS | 50 | 0 | 2026-12-03 |
-| `npm run test:route-contract` | ✅ PASS | 17 | 0 | 2026-12-03 |
+| `npm run test:route-contract` | ✅ PASS | 17 | 0 | 2026-12-05 |
 | `npm run test:ai` | ✅ PASS | 89 | 0 | 2026-12-04 |
-| **Default chain total** | ✅ PASS | **385** | **0** | 2026-12-04 |
+| `npm run test:history-transfer` | ✅ PASS | 64 | 0 | 2026-12-05 |
+| **Default chain total** | ✅ PASS | **449** | **0** | 2026-12-05 |
 | `npm run test:otp` — *not in the default chain* | ✅ PASS | 24 | 0 | 2026-11-29 |
 | `npm run test:e2ee` — *not in the default chain* | ✅ PASS | 8 | 0 | 2026-11-26 |
 | `npm run test:phase1` — *not in the default chain, needs a live backend* | ✅ PASS | 30 | 0 | 2026-11-26 |
 | `npm run test:sync` — *not in the default chain, needs Redis* | ✅ PASS | 5 | 0 | 2026-11-26 |
-| `npm --prefix mobile run test` (jest-expo, 61 suites) | ✅ PASS | 628 | 0 | 2026-12-04 |
-| `npm --prefix client run test:ci` (vitest, 8 files) | ✅ PASS | 38 | 0 | 2026-12-04 |
-| `npx playwright test tests/agents --project=chromium` (ten suites) | ✅ PASS | 73 | 0 | 2026-12-04 |
+| `npm --prefix mobile run test` (jest-expo, 63 suites) | ✅ PASS | 709 | 0 | 2026-12-05 |
+| `npm --prefix client run test:ci` (vitest, 10 files) | ✅ PASS | 76 | 0 | 2026-12-05 |
+| `npx playwright test tests/agents --project=chromium` (ten suites) | ✅ PASS | 73 | 0 | 2026-12-05 |
 | `npm run verify:deploy` (deployment configuration, no Docker) | ✅ PASS | 36 | 0 | 2026-12-01 |
 | Mobile on-device run (real phone, Expo Go SDK 57) | ✅ PASS | 1 flow | 0 | 2026-12-04 |
 
-**Total backend automated checks (default chain):** **385 passing** across fourteen suites.
-**With the OTP suite:** **409 passing** across fifteen suites — `npm run test:otp` is a
+**Total backend automated checks (default chain):** **449 passing** across fifteen suites.
+**With the OTP suite:** **473 passing** across sixteen suites — `npm run test:otp` is a
 separate command and is deliberately not part of the default chain, so the two
 figures are never conflated.
 
-**Mobile client checks:** 628/628 across 61 suites (see
-[Mobile client runtime verification](#-mobile-client-runtime-verification-jest-expo-628-checks-across-61-suites)
+**Mobile client checks:** 709/709 across 63 suites (see
+[Mobile client runtime verification](#-mobile-client-runtime-verification-jest-expo-709-checks-across-63-suites)
 below. The mobile client was typecheck-only until this suite was added — the
 parity fixes it mirrors were never executed, only compiled. The app was also
 run on a **real Android phone** on 2026-11-28 — see
@@ -58,9 +59,15 @@ replies, summary, moderation, translation, semantic search, group topics and the
 the device was not connected for that wave. The **channel analytics dashboard**
 and the **federation bridge status** (both 2026-12-04) were driven on the
 phone: the dashboard was opened in a channel created *from* the phone, and the
-bridge sheet was opened in a group.
+bridge sheet was opened in a group. The **history transfer** (added 2026-12-05)
+**was** driven on a real phone — the second device, a **V2146**
+(`adb -s 1378543485000NN`, Expo Go SDK 57), in all three directions: the phone
+as the source, the phone as the destination against another account, and a
+same-account run that proved a recovered body is **visible** in the chat list
+and in the message bubble. See
+[Driven on a real phone](#-driven-on-a-real-phone-2026-12-05).
 
-**Browser vitest:** 38/38 across 8 files (`npm --prefix client run test:ci`). The
+**Browser vitest:** 76/76 across 10 files (`npm --prefix client run test:ci`). The
 harness itself was red before the app-gap wave — Node ≥22 ships an experimental
 `localStorage` global that shadows jsdom's, so the module import threw. Fixed in
 `552080f` (plan item P0.3); no product code was touched. The fifth file is
@@ -72,7 +79,10 @@ frames: `client/tests/historyPaging.test.tsx` (4 checks) and
 `client/tests/chatFrames.test.ts` (7 checks, driven through the production
 hook). The eighth file is `client/tests/moderation.test.tsx` (7 checks) — the
 browser's ban and moderator-delete UI, added on 2026-12-03 with the feature it
-covers.
+covers. Two more files joined on 2026-12-05 with the history transfer:
+`client/tests/historyTransferCrypto.test.ts` (21 checks — the cryptography,
+pinned to a fixed interop vector) and `client/tests/historyTransferFlow.test.ts`
+(17 checks — the source and destination halves against a stand-in server).
 
 **Playwright agent E2E:** 73/73 green across all ten suites (see
 [Browser Agent E2E](#browser-agent-e2e-playwright-73-tests) below). The earlier
@@ -135,7 +145,7 @@ npm --prefix backend run test:otp
 # Backend build
 npm --prefix backend run build
 
-# Mobile: 628 checks across 61 suites — no device, no emulator
+# Mobile: 709 checks across 63 suites — no device, no emulator
 npm --prefix mobile run test
 npx tsc --noEmit -p mobile
 
@@ -188,8 +198,8 @@ reports the pre-existing demo accounts by name.
 
 Two numbers in this file are floors, not observations:
 
-- **The mobile suite must never shrink below 628 checks.** It was 102 checks across
-  16 test files before the 2026-11-29 app-gap wave and is 628 checks across 61
+- **The mobile suite must never shrink below 709 checks.** It was 102 checks across
+  16 test files before the 2026-11-29 app-gap wave and is 709 checks across 63
   test files now. (The root `AGENTS.md` says "102/102 across 32 suites" for the
   earlier figure — the file count does not support it: at the last commit before
   the wave (`f046868`) `mobile/__tests__/` held 16 test files and 102 checks; the
@@ -198,12 +208,12 @@ Two numbers in this file are floors, not observations:
   and in `QA_REPORT.md` — a suite that loses checks quietly is a regression that
   reads like a green run.
 - **The backend default chain must never drop a suite.**
-  `npm --prefix backend run test` runs all fourteen suites (385 checks). Before the
+  `npm --prefix backend run test` runs all fifteen suites (449 checks). Before the
   wave it ran four of them (78 checks), so a suite could be green and still never
   execute. The chain is now:
   `test:schema && test:security && test:comprehensive && test:2fa && test:core &&
   test:forward && test:analytics && test:poll && test:chat-admin && test:chat-removed &&
-  test:paging && test:moderation && test:route-contract && test:ai`
+  test:paging && test:moderation && test:route-contract && test:ai && test:history-transfer`
   (`backend/package.json`). The OTP suite (24 checks) stays a separate command on
   purpose; it is reported separately everywhere so the two totals are never
   added up by accident.
@@ -298,9 +308,9 @@ VAPID_SUBJECT=mailto:admin@example.com
 
 ---
 
-## 📱 Mobile client runtime verification (jest-expo, 628 checks across 61 suites)
+## 📱 Mobile client runtime verification (jest-expo, 709 checks across 63 suites)
 
-**Last run: 2026-12-04 — 628 passed / 0 failed** (`npm --prefix mobile run test`).
+**Last run: 2026-12-05 — 709 passed / 0 failed** (`npm --prefix mobile run test`).
 
 > **The suite is pinned to two Jest workers** (`mobile/jest.config.js` →
 > `maxWorkers: 2`). The component-render suites (`historyPaging`,
@@ -309,7 +319,7 @@ VAPID_SUBJECT=mailto:admin@example.com
 > the CPU, blew the 5-second per-test timeout and failed on *different* suites on
 > *different* runs — a flake that hides real regressions and that no amount of
 > "run it alone" fixes, because the contention is inside Jest itself. Two
-> workers make the gate deterministic (628/628, ~35 s). No assertion and no
+> workers make the gate deterministic (709/709, ~40 s). No assertion and no
 > timeout was changed. The same discipline still applies: re-run a failing test
 > in isolation before you touch product code.
 
@@ -339,8 +349,14 @@ phone's channel dashboard: the service's contract, the sheet's rendering and
 the chat header's entry point). The same day's federation work grew it to
 **628 checks across 61 files**: `federationStatus.test.tsx` (17 checks — the
 phone's federation bridge status: the service's contract, the sheet's
-truthful rendering and the chat header's entry point). The count
-must never shrink again — see the [count-monotonicity rule](#-count-monotonicity-rule).
+truthful rendering and the chat header's entry point). The 2026-12-05
+history-transfer work grew it to **709 checks across 63 files**:
+`historyTransfer.test.ts` (65 checks — the cryptography, pinned to the same fixed
+interop vector the browser uses, the wire contract of all eleven routes, the
+source and destination halves end to end, the export policy and the import) and
+`historyTransferSheet.test.tsx` (16 checks — the sheet and the settings entry
+point). The count must never shrink again — see the
+[count-monotonicity rule](#-count-monotonicity-rule).
 
 The mobile client was typecheck-only until this suite: the parity fixes it
 mirrors (per-installation device id, per-device-link trust, deferred ratchet
@@ -370,15 +386,16 @@ The API client is exercised against a fake backend (`mobile/test/helpers/fakeSer
 that intercepts `fetch`, so request building, the `ApiError` mapping (status +
 code) and response parsing are all real code paths.
 
-**Suite inventory — 61 files, 628 checks.** The first 16 suites are the ones
+**Suite inventory — 63 files, 709 checks.** The first 16 suites are the ones
 added with the runtime-verification work on 2026-11-28 (102 checks then, 106
 today — `offlineStorage.test.ts` gained four checks for the disappearing-timer
 rule); 36 arrived with the 2026-11-29 app-gap wave (419 checks), one with the
 2026-12-01 open-race work (3 checks), three with the 2026-12-03 paging,
 roster-frame and moderation work (18 checks), one with the 2026-12-03 mobile
 OTP sign-in work (14 checks), two with the 2026-12-04 AI-surface work
-(36 checks), one with the same day's channel-dashboard work (15 checks) and
-one with the same day's federation work (17 checks).
+(36 checks), one with the same day's channel-dashboard work (15 checks), one
+with the same day's federation work (17 checks) and two with the 2026-12-05
+history-transfer work (81 checks).
 No file is skipped or focused —
 there is not one `.only` or `.skip` in `mobile/__tests__/`.
 
@@ -458,7 +475,10 @@ there is not one `.only` or `.skip` in `mobile/__tests__/`.
 | Channel analytics | `mobile/__tests__/channelAnalytics.test.tsx` | 15 | The dashboard reads the numbers from the channel route with the access token attached; a channel with no posts keeps its engagement rate **unknown** (`null`), never a rounded-down zero; an answer that is not the shape the route promises is **refused** (a string subscriber count, a string engagement rate, non-numeric hourly buckets); the server's own refusal is surfaced; the sheet shows the numbers it was given, shows a **dash** where the server had no engagement rate, lists the posts with their views and reactions, says when there are no views and when there are no posts, shows the failure **instead of** an empty dashboard, and fetches nothing while it is closed; the chat header offers the dashboard in a **channel** and does not offer it in a group |
 | **The suite added on 2026-12-04 (the federation bridge status):** | | | |
 | Federation status | `mobile/__tests__/federationStatus.test.tsx` | 17 | The service reads the bridge status from the federation route with the access token attached; an answer that is not the shape the route promises is **refused** (`FEDERATION_STATUS_RESPONSE_INVALID`), not read as an unconfigured bridge; the server's own refusal is surfaced; the sheet shows the **NOT CONFIGURED** badge while the bridge is off, reads a `null` as **"Not configured"** (never as a zero or an empty server), shows **"Never"** for a `null` last sync, shows the event count as it is, lists the protocols the server names, repeats the server's **note** verbatim, shows the warning, shows the failure instead of an unconfigured bridge, and fetches nothing while it is closed; the chat header offers the bridge in a **group-like** chat and not in a one-to-one conversation |
-| **Total** | **61 files** | **628** | |
+| **The suites added on 2026-12-05 (the history transfer):** | | | |
+| History transfer service | `mobile/__tests__/historyTransfer.test.ts` | 65 | The cryptography against the **same fixed interop vector** the browser uses (the ephemeral X25519 agreement with the RFC 7748 clamp, the HKDF derivation, the AES-256-GCM envelope, the Ed25519 challenge signature); the wire contract of all **eleven** routes; the source and destination halves end to end with the real crypto in between — the source's signature is checked against the identity key the directory publishes, the destination refuses a status that names a **different** destination, the batch is imported and acknowledged; the export policy really filters and a body that could not be opened is **left out and counted**; the receive loop has a **deadline**; the imported chats are **marked read first**, so the local cache does not refuse the write and throw the recovered bodies away; the destination reports **which chats** it imported so the screen can reload them |
+| History-transfer sheet | `mobile/__tests__/historyTransferSheet.test.tsx` | 16 | The sheet and the settings entry point: the two modes, the paste/copy affordance, the fingerprint, the progress line, the server's refusal shown verbatim, and the callback the sheet fires after a successful destination run |
+| **Total** | **63 files** | **709** | |
 
 **The suite is not vacuous.** A mutation check made `discardDeferredWrites()`
 commit the held-back writes — the original defect, where the ratchet advanced
@@ -963,6 +983,99 @@ planned protocols — exactly what the suite asserts.
 
 Full detail: `QA_REPORT.md` §
 [The phone gets the federation bridge status — 2026-12-04](#the-phone-gets-the-federation-bridge-status--2026-12-04).
+
+---
+
+## 📦 History transfer between devices — 2026-12-05
+
+The backend had eight `history-transfer` routes and the browser had a modal, but
+the flow **could not work**: the server threw the batch envelope away, the
+server generated the source's ephemeral key pair (so the source held no private
+half), the browser signed the challenge with ECDSA P-256 while the server
+verified Ed25519, and the browser fed an Ed25519 identity private key into an
+X25519 ECDH, which WebCrypto refuses outright. The phone did not implement the
+feature at all, and the "export" policy was a set of placeholders.
+
+| Suite | Checks | Covers |
+|-------|--------|--------|
+| `backend/src/test/history_transfer.test.ts` (new suite, wired into the default chain as `test:history-transfer`) | 64 | The challenge is issued by the server and the source signs it; the source's signature is stored (64 bytes) and read back; the destination's approval is checked against the source's ephemeral key and the challenge; the **envelope is kept** and comes back byte for byte; the source cannot read a batch (`TRANSFER_013`), the destination cannot send one (`TRANSFER_009`), the source cannot acknowledge one (`TRANSFER_010`); a closed transfer **refuses another batch** (`TRANSFER_006`) — the late batch did not reopen the acknowledged one and was not stored; the completion is idempotent for both participants; the authorization stays `approved` while the **session** reports `completed` |
+| `client/tests/historyTransferCrypto.test.ts` | 21 | The ephemeral key agreement, the HKDF derivation, the AES-256-GCM envelope (`IV ‖ ciphertext ‖ tag`, AAD `transferId:batchSeq`), the tamper checks, the Ed25519 signature — pinned to a **fixed interop vector** so the browser and the phone are known to agree |
+| `client/tests/historyTransferFlow.test.ts` | 17 | The source half and the destination half against a stand-in server: the code that is published, the private half that never leaves the device, the policy that really filters, a body that could not be opened is **left out and counted**, the import that lands in the local cache, the acknowledgement and the completion |
+| `mobile/__tests__/historyTransfer.test.ts` | 65 | The same cryptography **against the same fixed vector**, the wire contract of all eleven routes, the source and destination halves end to end with the real crypto in between, the export policy and the placeholder skipping, the import and the acknowledgement, the **read mark before the write** (otherwise the local cache refuses the write and the recovered bodies are dropped), and the list of imported chats the screen reloads |
+| `mobile/__tests__/historyTransferSheet.test.tsx` | 16 | The sheet and the settings entry point: the two modes, the paste/copy affordance, the fingerprint, the progress line, the server's refusal shown verbatim, and the callback after a successful destination run |
+
+**Gates:** backend **449/449** across the fifteen suites of the default chain (473
+with OTP) · mobile **709/709** across 63 suites · client vitest **76/76** across
+10 files · `npm --prefix backend run build` exit 0 · `npx tsc --noEmit -p mobile`
+exit 0 · `npx tsc --noEmit -p client` exit 0 · the route-contract guard **17/17**
+(browser **87** endpoints scanned, the phone's seam **22**, the phone's feature
+services **83**).
+
+**The browser gate was re-run, because `client/` changed** — the transfer block
+in `client/src/services/e2ee.ts`, the rewritten modal, the new crypto module and
+the dead helpers in `signalClient.ts` are all in the browser. The run is green:
+**73 passed / 0 failed / 0 flaky** (11.8 min, `--retries=1`, no retry consumed)
+against a **fresh** `backend/messaging.db`.
+
+**A live end-to-end run, not only the suites.** A temporary probe drove the
+**browser's own crypto module** against the **running backend** — the join the
+unit suites cannot make, because the backend suite drives the server's half and
+the browser suites drive the client against a stand-in. It registered two real
+devices with real libsignal Ed25519 identity keys, published their pre-key
+bundles and ran the whole protocol: **27 checks, all green**, including "the
+source's signature holds against the published identity key", "the two ends
+agree on the transfer key", "the envelope came back unchanged" and "the source
+cannot read a batch". The probe was deleted before the commit.
+
+Full detail: `QA_REPORT.md` §
+[History transfer between devices — 2026-12-05](#history-transfer-between-devices--2026-12-05).
+
+---
+
+## 📱 Driven on a real phone — 2026-12-05
+
+The phone's half of the history transfer was driven on a **real Android device** —
+the second one, a **V2146** (`adb -s 1378543485000NN`), with **Expo Go SDK 57**
+and the backend and Metro reversed over adb (`adb reverse tcp:4000` / `tcp:8081`).
+It was signed in as **Alice** and registered as **Alice device 56**, and both
+device identities were published so the directory could serve the source's key for
+the local verification.
+
+| Transfer | Source → destination | What it proved |
+|---|---|---|
+| `e9242261-3624-4738-a774-bcadbdfe1786` | the **phone** → the script's Bob | The phone's own source half: it published the code, signed the server's challenge with its Ed25519 identity key, sealed **35 messages in one batch** and reported `completed — batch 1 of 1`, `35 messages transferred`, `109 messages could not be opened on this device and were left out` |
+| `00527b40-bd5f-4d2e-8eb2-7491ac153752` | the script's Alice → the **phone** (Bob device 45) | The phone's destination half against another account: it authorized the transfer, the batch was `acknowledged` (1 message, 328 bytes) and the session reported `completed` |
+| `63feda76-9c26-4783-ad27-a0f0f27147f1` | the script's Alice (device 55) → the **phone** (Alice device 56, same account) | The **visibility** of a recovered body — the same account on two installations is the only case where the server already has the chat rows for the destination account, so the cached body can replace the placeholder |
+
+**The recovered body was visible on the device.** After the same-account run and an
+**app restart**, the chat-list row read `Diana Prince, 8:51 AM, TRANSFERRED BODY —
+recovered on this device by the history transfer (same-account run), 1, ✓✓`, and
+opening `dm_e7663e34fbcdf4ef7f18828f` showed the bubble itself. The server row
+`msg_e371cc6ed42a4207` is **ciphertext only** (`content_text` is empty), so the
+body came from the **local cache**.
+
+**Three product defects the device run found and closed:**
+
+1. **"Bundle Splitting — Metro disconnected" crash.** The phone's crypto module
+   reached libsignal through an **async** `import()`, which Metro splits into a
+   second chunk. It now uses a **synchronous** `require` inside `getSignalCrypto()`,
+   after `await loadLibsignal()`.
+2. **The imported body was written and then silently dropped.** The local cache
+   refuses a write to a chat read before the last sign-out, so
+   `importHistoryMessages` now calls `markChatRead` for every imported chat first.
+3. **The imported body was invisible even when it was cached.** The chat list and an
+   open conversation are server-driven, so `HistoryTransferSummary` now carries
+   `importedChatIds`, the sheet takes an optional `onImported`, and the settings
+   screen reloads the list and the open conversation.
+
+**Two things about the device that are not defects:** the **settings screen has no
+back control** (the Android back gesture leaves the app), and Android `fill` of a
+long JSON string can **fail its verification while the text still reaches the
+field** — the destination never starts by itself, so the approval can only have
+come from an explicit press of "Receive the history".
+
+Full detail: `QA_REPORT.md` §
+[Driven on a real phone](#driven-on-a-real-phone--2026-12-05).
 
 ---
 

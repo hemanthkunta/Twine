@@ -1,4 +1,4 @@
-﻿import React, { useState } from 'react';
+﻿import React, { useCallback, useState } from 'react';
 import {
   View,
   Text,
@@ -15,10 +15,12 @@ import TwoFactorSetupSheet from '../components/TwoFactorSetupSheet';
 import ProfileEditorSheet from '../components/ProfileEditorSheet';
 import DeviceManagementSheet from '../components/DeviceManagementSheet';
 import BlockedContactsSheet from '../components/BlockedContactsSheet';
+import HistoryTransferSheet from '../components/HistoryTransferSheet';
 import api from '../services/api';
 
 export default function SettingsScreen() {
-  const { state, logout, updateProfile, unblockUser } = useApp();
+  const { state, logout, updateProfile, unblockUser, loadChats, loadMessages } =
+    useApp();
   const user = state.user;
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -26,6 +28,28 @@ export default function SettingsScreen() {
   const [showProfileEditor, setShowProfileEditor] = useState(false);
   const [showDevices, setShowDevices] = useState(false);
   const [showBlocked, setShowBlocked] = useState(false);
+  const [showHistoryTransfer, setShowHistoryTransfer] = useState(false);
+
+  /**
+   * A history transfer recovered bodies for some conversations.
+   *
+   * The bodies are in the local cache, but the chat list and an open
+   * conversation are **server-driven**: they are read from the server and
+   * decrypted on the way in, and the cache is only consulted for a message
+   * the server still knows. A conversation whose messages were imported has
+   * to be read again, or it keeps showing the placeholder the transfer just
+   * replaced.
+   */
+  const handleHistoryImported = useCallback(
+    (chatIds: string[]) => {
+      void loadChats();
+      const activeChatId = state.activeChatId;
+      if (activeChatId && chatIds.includes(activeChatId)) {
+        void loadMessages(activeChatId);
+      }
+    },
+    [loadChats, loadMessages, state.activeChatId],
+  );
 
   const handleChangePhoto = async () => {
     if (uploading) return;
@@ -172,6 +196,15 @@ export default function SettingsScreen() {
               People you blocked — blocking stops delivery on both sides
             </Text>
           </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.securityRow}
+            onPress={() => setShowHistoryTransfer(true)}
+            testID="open-history-transfer">
+            <Text style={styles.securityLabel}>Transfer history</Text>
+            <Text style={styles.securityHint}>
+              Move your message history to another device with a one-time code
+            </Text>
+          </TouchableOpacity>
         </View>
 
         {/* Info */}
@@ -231,6 +264,14 @@ export default function SettingsScreen() {
           await unblockUser(userId);
           return userId;
         }}
+      />
+
+      <HistoryTransferSheet
+        visible={showHistoryTransfer}
+        onClose={() => setShowHistoryTransfer(false)}
+        userId={user?.id ?? ''}
+        deviceId={state.e2eeDeviceId}
+        onImported={handleHistoryImported}
       />
     </View>
   );

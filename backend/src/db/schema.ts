@@ -313,6 +313,7 @@ CREATE TABLE IF NOT EXISTS blocked_users (
             dest_device_id INTEGER NOT NULL,
             challenge BLOB NOT NULL,                    -- 32-byte random challenge
             challenge_signature BLOB,                   -- Ed25519 signature from dest device
+            source_challenge_signature BLOB,            -- Ed25519 signature from the source device
             source_ephemeral_pubkey BLOB NOT NULL,      -- X25519 ephemeral public key (32 bytes)
             dest_ephemeral_pubkey BLOB,                 -- X25519 ephemeral public key (optional, for mutual auth)
             policy TEXT NOT NULL DEFAULT '{}',          -- JSON: {include_groups, include_direct, date_range}
@@ -345,6 +346,7 @@ CREATE TABLE IF NOT EXISTS blocked_users (
             batch_seq INTEGER NOT NULL,
             message_count INTEGER NOT NULL,
             byte_size INTEGER NOT NULL,
+            envelope BLOB,                              -- the AES-256-GCM envelope, opaque to the server
             status TEXT NOT NULL DEFAULT 'pending',     -- pending/acknowledged/failed
             sent_at TEXT,
             acked_at TEXT,
@@ -510,6 +512,17 @@ export const SCHEMA_MIGRATIONS: string[] = [
     // Existing rows stay usable: they have always been deleted on handout, so
     // NULL means "not handed out yet" for rows created under the old scheme.
     'ALTER TABLE one_time_prekeys ADD COLUMN consumed_at TEXT',
+
+    // The history-transfer relay: the server has to KEEP the batch envelope.
+    // The row used to record only the batch's size, so the encrypted payload
+    // was discarded on arrival and the destination device could never read a
+    // batch — the transfer could not complete no matter what the clients did.
+    'ALTER TABLE history_transfer_batches ADD COLUMN envelope BLOB',
+
+    // The source device signs the challenge too, so the destination can
+    // authenticate the source locally against the source device's published
+    // identity key instead of trusting a pasted blob.
+    'ALTER TABLE history_transfer_auth ADD COLUMN source_challenge_signature BLOB',
 
     // Scheduled messages plus supporting indexes (CREATE IF NOT EXISTS is
     // a no-op on current-schema databases).

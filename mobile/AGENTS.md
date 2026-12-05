@@ -5,7 +5,7 @@ Read the exact versioned docs at https://docs.expo.dev/versions/v57.0.0/ before 
 ## Tests
 
 ```bash
-npm test          # jest-expo suite (628 checks) — no simulator, no device
+npm test          # jest-expo suite (709 checks) — no simulator, no device
 npx tsc --noEmit # typecheck (includes __tests__/ and test/)
 ```
 
@@ -20,7 +20,7 @@ semantics, the API client — is the real code.
 `maxWorkers: 2`). The component-render suites each render a full React tree;
 with Jest's default (`cpus - 1` workers) they competed for the CPU, blew the
 5-second per-test timeout and failed on *different* suites on *different* runs.
-Two workers make the gate deterministic (628/628, ~35 s). No assertion and no
+Two workers make the gate deterministic (709/709, ~40 s). No assertion and no
 timeout was changed.
 
 ## On-device reality (verified 2026-11-28 on a vivo I2202, Expo Go SDK 57)
@@ -413,6 +413,85 @@ at all**, so the honest answer was only visible on the desktop.
 - **The regression suite is `__tests__/federationStatus.test.tsx`** (17 checks)
   — the service's contract, the sheet's rendering and the header's wiring.
   Keep it green.
+
+## The history transfer (2026-12-05)
+
+The capability matrix listed the device-to-device history transfer as **partial
+in the browser and absent on the phone** — and the phone's half of it could not
+have worked either: the server discarded the batch envelope, the server
+generated the source's ephemeral key pair (so the source held no private half),
+the browser signed the challenge with ECDSA P-256 while the server verifies
+Ed25519, and the browser fed an Ed25519 identity private key into an X25519
+ECDH, which WebCrypto refuses outright. The phone now has the feature, with the
+same cryptography as the browser.
+
+- **Where it lives.** `src/services/historyTransferCrypto.ts` is the
+  cryptography; `src/services/historyTransfer.service.ts` is the flow (the
+  eleven routes, the pairing code, the source and destination halves and the
+  export); `src/components/HistoryTransferSheet.tsx` is the sheet; the entry
+  point is the settings screen's `open-history-transfer` row.
+- **The key agreement is the ephemeral exchange, not the identity keys.** An
+  Ed25519 key cannot do X25519, so the two devices exchange a fresh ephemeral
+  pair: `shared = X25519(my_ephemeral_private, peer_ephemeral_public)` and
+  `transfer = HKDF-SHA256(salt = transfer_id, IKM = shared, info =
+  "history-transfer-v1", 64 bytes)` — the first 32 bytes are the AES-256-GCM key
+  and the last 32 the authentication key. **The X25519 scalar is clamped per
+  RFC 7748** in both clients — libsignal's curve does not clamp during ECDHE.
+- **The identity keys authenticate the exchange.** Both devices sign the
+  **server's** challenge with their Ed25519 identity key; the destination
+  checks the source's signature **locally** against the key the directory
+  publishes for that device (`api.getDeviceIdentity`) instead of trusting the
+  pasted blob. The server issues the challenge, so a self-generated one cannot
+  be replayed.
+- **`total_batches` travels inside the encrypted plaintext.** The envelope is
+  sealed as it is (`IV ‖ ciphertext ‖ tag`, AAD `transferId:batchSeq`) —
+  mutating it after the encryption would change bytes the receiver cannot
+  authenticate. The batch sequence is bound to the AAD anyway.
+- **The export policy is real.** The actual chat list decides what is included
+  (`DIRECT` is a direct chat, everything else is a group) and the date range
+  filters on the message timestamp. A body that could not be opened is **left
+  out and counted** — shipping a placeholder would put a message on the new
+  device that reads like a real one.
+- **The destination fails closed.** It checks the pasted code against its own
+  account **and** the server's status against `destUserId` — the status is the
+  authority, and a status naming a different destination is refused
+  (`HISTORY_TRANSFER_PAYLOAD_INVALID`).
+- **Every wait has a deadline.** The approval wait, the acknowledgement wait and
+  the batch-receive loop are all bounded; the receive loop stops after ten
+  minutes with `HISTORY_TRANSFER_TIMEOUT` instead of polling forever.
+- **The pairing is manual by design.** There is no QR scanner in this build, so
+  the code is pasted or copied through `expo-clipboard`, and both clients show
+  a **fingerprint** — ten groups of five digits over `transferId:challenge` — so
+  the two devices can be compared out of band.
+- **The regression suites are `__tests__/historyTransfer.test.ts`** (65 checks —
+  the cryptography against the **same fixed interop vector** the browser uses,
+  the wire contract, both halves end to end, the export and the import) and
+  **`__tests__/historyTransferSheet.test.tsx`** (16 checks — the sheet and the
+  settings entry point). Keep them green.
+- **Driven on a real phone (2026-12-05, a V2146, `adb -s 1378543485000NN`,
+  Expo Go SDK 57).** The phone's half was exercised in all three directions: the
+  phone as the **source**, the phone as the **destination** against another
+  account, and a **same-account** run that proved a recovered body is **visible**
+  in the chat list and in the message bubble. Three defects came out of it and
+  are fixed — keep them fixed:
+  - **No async `import()` for libsignal in the transfer crypto.** An async
+    `import()` is split by Metro into a second chunk, and the phone crashed with
+    "Bundle Splitting — Metro disconnected". `historyTransferCrypto.ts` uses a
+    **synchronous** `require('libsignal-protocol-typescript/lib/internal/index.js')`
+    inside `getSignalCrypto()`, after `await loadLibsignal()`.
+  - **`markChatRead` before `saveMessagesLocally` on the import.** The local
+    cache refuses a write to a chat read before the last sign-out, so the
+    recovered bodies were dropped without a word.
+  - **The import must be announced.** The chat list and an open conversation are
+    server-driven, so `HistoryTransferSummary` carries `importedChatIds`, the
+    sheet takes an optional `onImported`, and the settings screen reloads the
+    list (and the open conversation when it is one of the imported chats).
+- **Two device facts that are not defects.** The **settings screen has no back
+  control** — `SettingsScreen` takes no `onBack` prop, so the Android back
+  gesture leaves the app. And Android `fill` of a long JSON string can **fail
+  its verification while the text still reaches the field**; the destination
+  never starts by itself, so the run needs an explicit press of
+  `history-transfer-start-dest` ("Receive the history").
 
 ## Trust model
 

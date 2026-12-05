@@ -167,6 +167,98 @@ export interface FederationStatus {
   note?: string;
 }
 
+// ─── History transfer ────────────────────────────────────────────────────────
+
+/**
+ * What a history transfer may include.
+ *
+ * `include_groups` and `include_direct` are read against the **real** chat
+ * list: a `DIRECT` conversation is a direct chat and everything else (a
+ * group, a supergroup, a channel) is a group. `date_range` filters on the
+ * timestamp of the *message*, not on the timestamp of the conversation.
+ */
+export interface HistoryTransferPolicy {
+  include_groups: boolean;
+  include_direct: boolean;
+  date_range: { start?: string; end?: string } | null;
+}
+
+/** One batch of a transfer, as the server reports it. */
+export interface HistoryTransferBatch {
+  batchSeq: number;
+  status: string;
+  messageCount: number;
+  byteSize: number;
+  sentAt: string | null;
+  ackedAt: string | null;
+}
+
+/** The session the server opened when the destination approved the transfer. */
+export interface HistoryTransferSession {
+  status: string;
+  totalBatches: number;
+}
+
+/**
+ * The state of a transfer, exactly as the server reports it.
+ *
+ * The two ephemeral public keys travel with the status: the source needs the
+ * destination's key (the destination generated it and only handed the public
+ * half to the server) and the destination needs the source's key. The
+ * **server's** copy is authoritative — a pasted code is only a hint.
+ */
+export interface HistoryTransferStatus {
+  transferId: string;
+  status: string;
+  isSource: boolean;
+  isDest: boolean;
+  sourceUserId: string;
+  sourceDeviceId: number;
+  destUserId: string;
+  destDeviceId: number;
+  createdAt: string;
+  approvedAt: string | null;
+  expiresAt: string;
+  cancelledAt: string | null;
+  sourceEphemeralPubKey: string | null;
+  destEphemeralPubKey: string | null;
+  sourceChallengeSignature: string | null;
+  session: HistoryTransferSession | null;
+  batches: HistoryTransferBatch[];
+}
+
+/** One sealed batch, as the destination reads it. */
+export interface HistoryTransferEnvelope {
+  batchSeq: number;
+  /** The sealed batch: `IV || ciphertext || tag`, base64. */
+  envelope: string;
+  messageCount: number;
+  byteSize: number;
+  status: string;
+}
+
+/**
+ * A transfer this device takes part in.
+ *
+ * The record is bookkeeping — ids, roles and counters. It never holds a body
+ * and it never holds a key: the ephemeral private key and the transfer key
+ * live in memory for the duration of the transfer and are gone afterwards.
+ */
+export interface HistoryTransferRecord {
+  transferId: string;
+  userId: string;
+  role: 'source' | 'dest';
+  status: string;
+  partnerUserId: string;
+  partnerDeviceId: number;
+  myDeviceId: number;
+  policy: HistoryTransferPolicy;
+  totalBatches: number;
+  currentBatch: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface MediaMetadata {
   width?: number;
   height?: number;

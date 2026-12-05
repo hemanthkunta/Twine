@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import QRCode from 'qrcode';
 import { QrCode, Check, X, Loader2, AlertTriangle, ChevronLeft, ChevronRight, Smartphone, ScanLine, ShieldCheck, AlertCircle, WifiOff, RotateCcw, Trash2 } from 'lucide-react';
-import { UserSummary, MessageType } from '../types/index';
+import { UserSummary } from '../types/index';
 import { SignalClientService } from '../services/signalClient';
 import { E2EEService } from '../services/e2ee';
 import { ApiService } from '../services/api';
@@ -78,10 +78,40 @@ export function parseTransferAuthPayload(raw: string): TransferAuthPayload {
   };
 }
 
+/** How long the client waits between two polls of the server. */
+const POLL_INTERVAL_MS = 1500;
+/** How long the client waits between two polls for a batch acknowledgement. */
+const ACK_POLL_INTERVAL_MS = 1000;
+/** How long the source waits for the destination to approve. */
+const AUTHORIZATION_POLL_INTERVAL_MS = 2000;
+
+/**
+ * A short fingerprint of the transfer, shown on both devices.
+ *
+ * It is derived from the transfer id and the server's challenge, so both
+ * devices show the same number. It does **not** authenticate anybody — the
+ * authentication is the Ed25519 signature over the challenge, checked against
+ * the identity key the key directory publishes for the source device — but it
+ * lets a person confirm that the two devices are talking about the same
+ * transfer before approving it.
+ */
+export async function computeTransferFingerprint(transferId: string, challenge: string): Promise<string> {
+  const material = new TextEncoder().encode(`${transferId}:${challenge}`);
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', material));
+  const groups: string[] = [];
+  for (let i = 0; i < 10; i++) {
+    const chunk = (digest[i * 3] << 16) | (digest[i * 3 + 1] << 8) | digest[i * 3 + 2];
+    groups.push(String(chunk % 100000).padStart(5, '0'));
+  }
+  return groups.join(' ');
+}
+
+const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
 export const HistoryTransferModal: React.FC<HistoryTransferModalProps> = ({ onClose, currentUser, currentDeviceId }) => {
-  const [step, setStep] = useState<'idle' | 'source_init' | 'source_waiting' | 'dest_scan' | 'dest_verify' | 'dest_approve' | 'transferring' | 'complete' | 'error'>('idle');
+  const [step, setStep] = useState<'idle' | 'source_init' | 'source_waiting' | 'dest_scan' | 'dest_verify' | 'transferring' | 'complete' | 'error'>('idle');
   const [role, setRole] = useState<'source' | 'dest' | null>(null);
-  
+
   // Source state
   const [sourceDevices, setSourceDevices] = useState<Array<{deviceId: number; deviceName: string | null; publicKey: string; isRevoked: boolean}>>([]);
   const [selectedSourceDevice, setSelectedSourceDevice] = useState<number | null>(null);
@@ -89,7 +119,7 @@ export const HistoryTransferModal: React.FC<HistoryTransferModalProps> = ({ onCl
   const [destDevices, setDestDevices] = useState<Array<{deviceId: number; deviceName: string | null; publicKey: string; isRevoked: boolean}>>([]);
   const [selectedDestDevice, setSelectedDestDevice] = useState<number | null>(null);
   const [transferPolicy, setTransferPolicy] = useState({ include_groups: true, include_direct: true, date_range: { start: '', end: '' } });
-  
+
   // Transfer state
   const [transferId, setTransferId] = useState<string>('');
   const [challenge, setChallenge] = useState<string>('');
@@ -99,30 +129,33 @@ export const HistoryTransferModal: React.FC<HistoryTransferModalProps> = ({ onCl
   const [transferKey, setTransferKey] = useState<Uint8Array | null>(null);
   const [transferStatus, setTransferStatus] = useState<string>('pending');
   const [expiresAt, setExpiresAt] = useState<string>('');
-  
+  const [fingerprint, setFingerprint] = useState<string>('');
+
   // Progress
   const [currentBatch, setCurrentBatch] = useState(0);
   const [totalBatches, setTotalBatches] = useState(0);
   const [transferProgress, setTransferProgress] = useState(0);
   const [transferError, setTransferError] = useState<string | null>(null);
-  
+  const [skippedMessages, setSkippedMessages] = useState(0);
+  const [receivedMessages, setReceivedMessages] = useState(0);
+
   // Dest device info
   const [destUser, setDestUser] = useState<UserSummary | null>(null);
   const [destDeviceId, setDestDeviceId] = useState<number | null>(null);
-  
+
   const [loading, setLoading] = useState(false);
   const [qrStatus, setQrStatus] = useState<'idle' | 'ready' | 'error'>('idle');
   const [pastedAuthPayload, setPastedAuthPayload] = useState('');
   const [transferCodeCopied, setTransferCodeCopied] = useState(false);
   const qrCodeRef = useRef<HTMLCanvasElement>(null);
-  const progressIntervalRef = useRef<NodeJS.Timeout | null>(null);
+  /** Set when the modal is closed or the transfer is cancelled, so the poll
+   *  loops stop touching state that nobody is watching any more. */
+  const stoppedRef = useRef(false);
 
   // Cleanup on unmount
   useEffect(() => {
     return () => {
-      if (progressIntervalRef.current) {
-        clearInterval(progressIntervalRef.current);
-      }
+      stoppedRef.current = true;
     };
   }, []);
 
@@ -204,16 +237,21 @@ export const HistoryTransferModal: React.FC<HistoryTransferModalProps> = ({ onCl
     if (step === 'source_init') loadDevices();
   }, [step]);
 
+  // ===========================================================================
+  // Source flow
+  // ===========================================================================
+
   const handleSourceInit = async () => {
     if (!currentUser || !selectedSourceDevice || !destUserId || !selectedDestDevice) return;
-    
+
     setLoading(true);
     setTransferError(null);
-    
+    stoppedRef.current = false;
+
     try {
       setStep('source_waiting');
       setRole('source');
-      
+
       const result = await E2EEService.initiateHistoryTransfer(
         currentUser.id,
         selectedSourceDevice,
@@ -221,17 +259,19 @@ export const HistoryTransferModal: React.FC<HistoryTransferModalProps> = ({ onCl
         selectedDestDevice!,
         transferPolicy
       );
-      
+      if (stoppedRef.current) return;
+
       setTransferId(result.transferId);
       setChallenge(result.challenge);
       setSourceEphemeralPubKey(result.sourceEphemeralPubKey);
       setExpiresAt(result.expiresAt);
       setTransferStatus('pending');
-      
-      // Poll for authorization
-      pollForAuthorization(result.transferId);
-      
+      setFingerprint(await computeTransferFingerprint(result.transferId, result.challenge));
+
+      // Wait for the destination to approve.
+      void pollForAuthorization(result.transferId, selectedSourceDevice);
     } catch (err) {
+      if (stoppedRef.current) return;
       setTransferError(err instanceof Error ? err.message : 'Failed to initiate transfer');
       setStep('error');
     } finally {
@@ -239,33 +279,156 @@ export const HistoryTransferModal: React.FC<HistoryTransferModalProps> = ({ onCl
     }
   };
 
-  const pollForAuthorization = async (tid: string) => {
-    const poll = async () => {
+  /**
+   * Wait until the destination has approved the transfer.
+   *
+   * The approval is the server's state, not the pasted code's: the code only
+   * tells the destination what to sign. Once the server says `approved`, the
+   * destination's ephemeral public key is on the server and the source can
+   * derive the transfer key.
+   */
+  const pollForAuthorization = async (tid: string, sourceDeviceId: number) => {
+    while (!stoppedRef.current) {
       try {
         const status = await ApiService.getHistoryTransferStatus(tid);
+        if (stoppedRef.current) return;
         setTransferStatus(status.status);
-        
+
         if (status.status === 'approved') {
-          setStep('transferring');
-          await startTransfer(tid);
-        } else if (status.status === 'expired' || status.status === 'cancelled' || status.status === 'revoked') {
+          await runSourceTransfer(tid, sourceDeviceId);
+          return;
+        }
+        if (status.status === 'expired' || status.status === 'cancelled' || status.status === 'revoked') {
           setTransferError(`Transfer ${status.status}`);
           setStep('error');
-        } else {
-          setTimeout(poll, 2000);
+          return;
         }
       } catch {
-        setTimeout(poll, 2000);
+        // A dropped request is not a failed transfer: the server may simply
+        // be unreachable for a moment.
       }
-    };
-    poll();
+      await delay(AUTHORIZATION_POLL_INTERVAL_MS);
+    }
   };
+
+  /**
+   * The source half of the transfer: export what this device can read, seal
+   * it batch by batch and wait for the destination to acknowledge each batch.
+   */
+  const runSourceTransfer = async (tid: string, sourceDeviceId: number) => {
+    if (!currentUser) return;
+
+    setStep('transferring');
+    setTransferError(null);
+
+    try {
+      const key = await E2EEService.deriveHistoryTransferKey(
+        currentUser.id,
+        sourceDeviceId,
+        tid,
+        true
+      );
+      if (stoppedRef.current) return;
+      setTransferKey(key);
+
+      const { batches, skipped } = await E2EEService.exportHistoryForTransfer(
+        currentUser.id,
+        sourceDeviceId,
+        tid,
+        {
+          include_groups: transferPolicy.include_groups,
+          include_direct: transferPolicy.include_direct,
+          date_range: transferPolicy.date_range.start || transferPolicy.date_range.end
+            ? {
+                start: transferPolicy.date_range.start || undefined,
+                end: transferPolicy.date_range.end || undefined
+              }
+            : null
+        }
+      );
+      if (stoppedRef.current) return;
+
+      setSkippedMessages(skipped);
+      setTotalBatches(batches.length);
+
+      if (batches.length === 0) {
+        // Nothing this device can read — there is no batch to send, so the
+        // transfer is finished. The destination is told through the session
+        // status rather than through an empty batch.
+        await E2EEService.completeHistoryTransfer(currentUser.id, sourceDeviceId, tid);
+        if (stoppedRef.current) return;
+        setTransferProgress(100);
+        setTransferStatus('completed');
+        setStep('complete');
+        return;
+      }
+
+      for (let i = 0; i < batches.length; i++) {
+        if (stoppedRef.current) return;
+        const batch = batches[i];
+
+        setCurrentBatch(i);
+        setTransferProgress(Math.round((i / batches.length) * 100));
+
+        await E2EEService.sendHistoryBatch(
+          currentUser.id,
+          sourceDeviceId,
+          tid,
+          batch.batch_seq,
+          batch,
+          key
+        );
+        if (stoppedRef.current) return;
+
+        await waitForBatchAck(tid, batch.batch_seq);
+      }
+
+      await E2EEService.completeHistoryTransfer(currentUser.id, sourceDeviceId, tid);
+      if (stoppedRef.current) return;
+
+      setCurrentBatch(batches.length);
+      setTransferProgress(100);
+      setTransferStatus('completed');
+      setStep('complete');
+    } catch (err) {
+      if (stoppedRef.current) return;
+      setTransferError(err instanceof Error ? err.message : 'Transfer failed');
+      setStep('error');
+    }
+  };
+
+  /**
+   * Wait until the destination has acknowledged **this** batch.
+   *
+   * The old code waited for `session.totalBatches` to grow past the batch
+   * number, which is the *total* count and not an acknowledgement: the source
+   * moved on before the destination had the batch. The server records an
+   * acknowledgement per batch, so the source waits for that row.
+   */
+  const waitForBatchAck = async (tid: string, batchSeq: number): Promise<void> => {
+    for (;;) {
+      if (stoppedRef.current) throw new Error('Transfer cancelled');
+      try {
+        const { batches } = await ApiService.getHistoryTransferBatches(tid);
+        const row = batches.find((b) => b.batchSeq === batchSeq);
+        if (row && (row.status === 'acknowledged' || row.ackedAt)) return;
+      } catch {
+        // Keep waiting: a dropped poll is not a lost batch.
+      }
+      await delay(ACK_POLL_INTERVAL_MS);
+    }
+  };
+
+  // ===========================================================================
+  // Destination flow
+  // ===========================================================================
 
   const handleDestScan = async () => {
     if (!currentUser) return;
 
     setLoading(true);
     setTransferError(null);
+    stoppedRef.current = false;
 
     try {
       // The authorization payload is read from the field below, not from a
@@ -275,18 +438,18 @@ export const HistoryTransferModal: React.FC<HistoryTransferModalProps> = ({ onCl
       if (!scannedData) throw new Error('Paste the transfer code from the source device first');
 
       const data = parseTransferAuthPayload(scannedData);
-      
+
       if (data.destUserId && data.destUserId !== currentUser.id) {
         throw new Error('This transfer code was issued for a different account');
       }
-      
+
       if (data.expiresAt) {
         const expiry = new Date(data.expiresAt.includes('T') ? data.expiresAt : `${data.expiresAt.replace(' ', 'T')}Z`);
         if (!Number.isNaN(expiry.getTime()) && expiry.getTime() < Date.now()) {
           throw new Error('Transfer code has expired');
         }
       }
-      
+
       setTransferId(data.transferId);
       setChallenge(data.challenge);
       setSourceEphemeralPubKey(data.sourceEphemeralPubKey);
@@ -300,32 +463,42 @@ export const HistoryTransferModal: React.FC<HistoryTransferModalProps> = ({ onCl
           ? { start: data.policy.date_range.start ?? '', end: data.policy.date_range.end ?? '' }
           : { start: '', end: '' }
       });
+      setFingerprint(await computeTransferFingerprint(data.transferId, data.challenge));
       setStep('dest_verify');
       setRole('dest');
-      
+
       // Fetch dest user info
       if (data.sourceUserId) {
         const user = await ApiService.searchUsers(data.sourceUserId);
         setDestUser(user.users[0] || null);
       }
-      
     } catch (err) {
-      setTransferError(err instanceof Error ? err.message : 'Failed to scan QR code');
+      if (stoppedRef.current) return;
+      setTransferError(err instanceof Error ? err.message : 'Failed to read the transfer code');
       setStep('error');
     } finally {
       setLoading(false);
     }
   };
 
+  /**
+   * Approve the transfer on the destination device.
+   *
+   * The destination signs the server's challenge with its own Ed25519 identity
+   * key and publishes its ephemeral public key. The source's signature is
+   * checked against the identity key the directory publishes for the source
+   * device inside `authorizeHistoryTransfer`, so an impostor source is refused
+   * before a single batch is read.
+   */
   const handleDestApprove = async () => {
     if (!currentUser || !currentDeviceId || !transferId || !challenge || !sourceEphemeralPubKey) return;
-    
+
     setLoading(true);
     setTransferError(null);
-    
+
     try {
-      setStep('dest_approve');
-      
+      setStep('dest_verify');
+
       const result = await E2EEService.authorizeHistoryTransfer(
         currentUser.id,
         currentDeviceId,
@@ -333,16 +506,15 @@ export const HistoryTransferModal: React.FC<HistoryTransferModalProps> = ({ onCl
         challenge,
         sourceEphemeralPubKey
       );
-      
+      if (stoppedRef.current) return;
+
       setSignature(result.signature);
       setDestEphemeralPubKey(result.destEphemeralPubKey);
       setTransferStatus('approved');
-      setStep('transferring');
-      
-      // Derive transfer key and start transfer
-      await startTransfer(transferId);
-      
+
+      await runDestTransfer(transferId);
     } catch (err) {
+      if (stoppedRef.current) return;
       setTransferError(err instanceof Error ? err.message : 'Failed to approve transfer');
       setStep('error');
     } finally {
@@ -350,136 +522,121 @@ export const HistoryTransferModal: React.FC<HistoryTransferModalProps> = ({ onCl
     }
   };
 
-  const startTransfer = async (tid: string) => {
-    if (!currentUser || !currentDeviceId || !transferKey) {
-      // Derive transfer key
-      try {
-        // Get identity keys
-        const sourceIdentityKey = await SignalClientService.getLocalIdentityKey(currentUser!.id, currentDeviceId);
-        // The destination may have several installations linked; the transfer
-        // key has to be derived with the identity key of the installation that
-        // is actually taking the transfer.
-        const destDeviceId = await SignalClientService.resolvePeerDeviceForLink(destUser?.id || '');
-        const destIdentityKey = destDeviceId
-          ? await SignalClientService.getPeerIdentityKey(currentUser!.id, currentDeviceId, destUser?.id || '', destDeviceId)
-          : null;
-        
-        if (!sourceEphemeralPubKey || !destEphemeralPubKey || !sourceIdentityKey || !destIdentityKey) {
-          throw new Error('Missing keys for key derivation');
-        }
-        
-        const { transferKey: derivedKey } = await E2EEService.beginHistoryTransfer(
-          currentUser!.id,
-          currentDeviceId,
-          tid,
-          sourceEphemeralPubKey,
-          destEphemeralPubKey,
-          Buffer.from(sourceIdentityKey).toString('base64'),
-          Buffer.from(destIdentityKey).toString('base64')
-        );
-        
-        setTransferKey(derivedKey);
-      } catch (err) {
-        setTransferError(err instanceof Error ? err.message : 'Failed to derive transfer key');
-        setStep('error');
-        return;
-      }
-    }
-    
-    // Export and send history
+  /**
+   * The destination half of the transfer: read the batches the source sealed,
+   * open them, import the messages and acknowledge every batch.
+   */
+  const runDestTransfer = async (tid: string) => {
+    if (!currentUser) return;
+
+    setStep('transferring');
+    setTransferError(null);
+
     try {
-      const batches = await E2EEService.exportHistoryForTransfer(
-        currentUser!.id,
+      const key = await E2EEService.deriveHistoryTransferKey(
+        currentUser.id,
         currentDeviceId,
         tid,
-        { include_groups: true, include_direct: true, date_range: null }
+        false
       );
-      
-      setTotalBatches(batches.length);
-      
-      for (let i = 0; i < batches.length; i++) {
-        setCurrentBatch(i);
-        setTransferProgress((i / batches.length) * 100);
-        
-        // Cast message types to MessageType
-const batch = {
-          ...batches[i],
-          messages: batches[i].messages.map(m => ({
-            ...m,
-            type: m.type as MessageType
-          })),
-        };
-        
-        await E2EEService.sendHistoryBatch(
-          currentUser!.id,
-          currentDeviceId,
-          tid,
-          batch.batch_seq,
-          batch,
-          transferKey!
-        );
-        
-        // Wait for ACK
-        await waitForAck(tid, i);
+      if (stoppedRef.current) return;
+      setTransferKey(key);
+
+      const handled = new Set<number>();
+      let knownTotal = 0;
+      let importedMessages = 0;
+
+      for (;;) {
+        if (stoppedRef.current) return;
+
+        const status = await ApiService.getHistoryTransferStatus(tid);
+        if (stoppedRef.current) return;
+
+        const serverTotal = status.session?.totalBatches ?? 0;
+        knownTotal = Math.max(knownTotal, serverTotal);
+
+        for (const row of status.batches) {
+          if (handled.has(row.batchSeq)) continue;
+          if (row.status !== 'pending') {
+            handled.add(row.batchSeq);
+            continue;
+          }
+
+          const envelope = await ApiService.getHistoryTransferBatch(tid, row.batchSeq);
+          const batch = await E2EEService.receiveHistoryBatch(
+            currentUser.id,
+            currentDeviceId,
+            tid,
+            envelope.envelope,
+            row.batchSeq,
+            key
+          );
+          await E2EEService.importHistoryBatch(currentUser.id, currentDeviceId, batch);
+          await E2EEService.acknowledgeHistoryBatch(tid, row.batchSeq, true);
+
+          handled.add(row.batchSeq);
+          importedMessages += batch.messages.length;
+          knownTotal = Math.max(knownTotal, batch.total_batches);
+        }
+
+        if (stoppedRef.current) return;
+
+        setCurrentBatch(handled.size);
+        setTotalBatches(knownTotal);
+        setReceivedMessages(importedMessages);
+        setTransferProgress(knownTotal > 0 ? Math.round((handled.size / knownTotal) * 100) : 0);
+
+        if (knownTotal > 0 && handled.size >= knownTotal) break;
+        // A transfer with nothing to send completes on the source side; the
+        // session status is how the destination learns that.
+        if (status.session?.status === 'completed' && handled.size === status.batches.length) break;
+
+        await delay(POLL_INTERVAL_MS);
       }
-      
-      await E2EEService.completeHistoryTransfer(currentUser!.id, currentDeviceId, tid);
+
+      await E2EEService.completeHistoryTransfer(currentUser.id, currentDeviceId, tid);
+      if (stoppedRef.current) return;
+
+      setTransferProgress(100);
       setTransferStatus('completed');
       setStep('complete');
-      setTransferProgress(100);
-      
     } catch (err) {
+      if (stoppedRef.current) return;
       setTransferError(err instanceof Error ? err.message : 'Transfer failed');
       setStep('error');
     }
   };
 
-  const waitForAck = (tid: string, batchSeq: number): Promise<void> => {
-    return new Promise((resolve, reject) => {
-      const poll = async () => {
-        try {
-          const status = await ApiService.getHistoryTransferStatus(tid);
-          if (status.session?.totalBatches != null && status.session.totalBatches > batchSeq) {
-            // Check if this batch was acknowledged
-            // In a real implementation, we'd track individual batch ACKs
-            resolve();
-          } else {
-            setTimeout(poll, 1000);
-          }
-        } catch {
-          setTimeout(poll, 1000);
-        }
-      };
-      poll();
-    });
-  };
+  // ===========================================================================
+  // Shared actions
+  // ===========================================================================
 
   const handleClose = () => {
-    if (progressIntervalRef.current) {
-      clearInterval(progressIntervalRef.current);
-    }
+    stoppedRef.current = true;
     onClose();
   };
 
   const handleCancel = async () => {
     if (!transferId) return;
-    
+
+    stoppedRef.current = true;
     try {
       await E2EEService.cancelHistoryTransfer(currentUser?.id || '', currentDeviceId, transferId);
-      setStep('idle');
-      setTransferId('');
-      setTransferStatus('cancelled');
     } catch (err) {
       setTransferError(err instanceof Error ? err.message : 'Failed to cancel');
     }
+    setStep('idle');
+    setTransferId('');
+    setTransferStatus('cancelled');
+    setRole(null);
   };
 
   const handleRetry = () => {
     setTransferError(null);
     if (role === 'source') {
-      handleSourceInit();
+      void handleSourceInit();
     } else {
-      handleDestScan();
+      void handleDestScan();
     }
   };
 
@@ -523,7 +680,7 @@ const batch = {
               <X className="w-5 h-5" />
             </button>
           </div>
-          
+
           <div className="p-6 space-y-4">
             <div className="flex space-x-4">
               <button
@@ -560,7 +717,7 @@ const batch = {
           <div className="p-6 space-y-4">
             <h3 className="text-sm font-bold text-white">Select Source Device</h3>
             <p className="text-xs text-[#7f91a4]">Choose which of your devices will send the history</p>
-            
+
             <div className="space-y-2 max-h-60 overflow-y-auto">
 {sourceDevices.length === 0 ? (
                 <>
@@ -597,7 +754,7 @@ const batch = {
                 </>
               )}
             </div>
-            
+
             <div className="pt-2">
               <div className="space-y-2">
                 <label className="text-xs text-[#7f91a4]">Destination user ID</label>
@@ -647,7 +804,7 @@ const batch = {
                   </div>
                 )}
               </div>
-              
+
               <button
                 onClick={() => { setStep('dest_scan'); setRole('dest'); }}
                 className="w-full py-2.5 mt-3 bg-[#1e2a38] hover:bg-[#28384b] text-white font-semibold text-xs rounded-xl border border-[rgba(255,255,255,0.08)] flex items-center justify-center space-x-1.5 transition-all"
@@ -655,7 +812,7 @@ const batch = {
                 <RotateCcw className="w-4 h-4" />
                 <span>I'm setting up a new device instead</span>
               </button>
-              
+
               <button
                 onClick={handleSourceInit}
                 disabled={!selectedSourceDevice || !selectedDestDevice || !destUserId.trim() || loading}
@@ -717,6 +874,15 @@ const batch = {
                   <p className="text-[10px] uppercase tracking-wide text-[#7f91a4]">Expires</p>
                   <p className="text-xs font-mono text-white">{formatExpiry(expiresAt)}</p>
                 </div>
+                {fingerprint && (
+                  <div>
+                    <p className="text-[10px] uppercase tracking-wide text-[#7f91a4]">Transfer fingerprint</p>
+                    <p className="text-xs font-mono text-emerald-300 break-all select-all">{fingerprint}</p>
+                    <p className="text-[10px] text-[#7f91a4]">
+                      The new device shows the same fingerprint. Check that they match before you approve there.
+                    </p>
+                  </div>
+                )}
                 <p className="text-[10px] text-[#7f91a4]">If the QR code cannot be scanned, enter these values on the destination device.</p>
               </div>
             </div>
@@ -827,23 +993,42 @@ const batch = {
             <div className="p-2 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-400 w-fit mx-auto">
               <AlertTriangle className="w-6 h-6" />
             </div>
-            <h3 className="text-sm font-bold text-white">Verify Safety Number</h3>
+            <h3 className="text-sm font-bold text-white">Check the transfer</h3>
             <p className="text-xs text-[#7f91a4] leading-relaxed">
-              Compare the safety number below with the one shown on <strong className="text-white">{destUser?.display_name || 'the other device'}</strong>.
-              They must match exactly to ensure no one is intercepting the transfer.
+              <strong className="text-white">{destUser?.display_name || 'The other device'}</strong> is sending its
+              message history to this device. When you approve, this device signs the server's
+              challenge with its own identity key and the sender's signature is checked against
+              the key directory - a sender that cannot prove who it is is refused.
             </p>
-            
-            <div className="bg-[#0f1822] p-3 rounded-xl text-xs font-mono text-amber-300">
-              Safety Number: {signature.slice(0, 20)}... (compare on both devices)
+
+            <div className="bg-[#0f1822] p-3 rounded-xl space-y-1 text-left">
+              {fingerprint && (
+                <div>
+                  <p className="text-[10px] uppercase tracking-wide text-[#7f91a4]">Transfer fingerprint</p>
+                  <p className="text-xs font-mono text-emerald-300 break-all select-all">{fingerprint}</p>
+                </div>
+              )}
+              <div>
+                <p className="text-[10px] uppercase tracking-wide text-[#7f91a4]">Transfer ID</p>
+                <p className="text-xs font-mono text-white break-all select-all">{transferId}</p>
+              </div>
+              <div>
+                <p className="text-[10px] uppercase tracking-wide text-[#7f91a4]">Expires</p>
+                <p className="text-xs font-mono text-white">{formatExpiry(expiresAt)}</p>
+              </div>
             </div>
-            
+
+            <p className="text-[11px] text-[#7f91a4]">
+              Compare the fingerprint with the one on the sending device. If they differ, do not approve.
+            </p>
+
             <div className="flex space-x-2 pt-2">
               <button onClick={handleClose} className="flex-1 py-2.5 bg-[#1e2a38] hover:bg-[#28384b] text-white font-semibold text-xs rounded-xl border border-[rgba(255,255,255,0.08)]">
                 Cancel
               </button>
-              <button onClick={handleDestApprove} className="flex-1 py-2.5 bg-gradient-to-r from-emerald-500 to-emerald-600 hover:opacity-95 text-white font-semibold text-sm rounded-xl flex items-center justify-center space-x-1.5 shadow-lg shadow-emerald-500/25 transition-all">
+              <button onClick={handleDestApprove} disabled={loading} className="flex-1 py-2.5 bg-gradient-to-r from-emerald-500 to-emerald-600 hover:opacity-95 disabled:opacity-50 text-white font-semibold text-sm rounded-xl flex items-center justify-center space-x-1.5 shadow-lg shadow-emerald-500/25 transition-all">
                 <ShieldCheck className="w-4 h-4" />
-                <span>Numbers Match - Approve</span>
+                <span>{loading ? 'Approving…' : 'Approve transfer'}</span>
               </button>
             </div>
           </div>
@@ -853,29 +1038,46 @@ const batch = {
   }
 
   if (step === 'transferring') {
+    const isSource = role === 'source';
     return (
       <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
         <div className="w-full max-w-md glass-modal rounded-3xl overflow-hidden shadow-2xl border border-[rgba(255,255,255,0.12)]">
           <div className="p-4 px-6 bg-[#17212b] border-b border-[rgba(255,255,255,0.06)] flex items-center justify-between">
             {renderStepIndicator()}
-            <button onClick={handleCancel} className="p-1.5 rounded-lg text-[#7f91a4] hover:text-white hover:bg-[#242f3d]" disabled><X className="w-5 h-5" /></button>
+            <button onClick={handleCancel} className="p-1.5 rounded-lg text-[#7f91a4] hover:text-white hover:bg-[#242f3d]"><X className="w-5 h-5" /></button>
           </div>
           <div className="p-6 space-y-4 text-center">
             <div className="p-2 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 w-fit mx-auto">
               <Loader2 className="w-6 h-6 animate-spin" />
             </div>
-            <h3 className="text-sm font-bold text-white">Transferring History</h3>
-            <p className="text-xs text-[#7f91a4]">Batch {currentBatch + 1} of {totalBatches}</p>
-            
+            <h3 className="text-sm font-bold text-white">
+              {isSource ? 'Sending History' : 'Receiving History'}
+            </h3>
+            <p className="text-xs text-[#7f91a4]">
+              {totalBatches > 0
+                ? `Batch ${Math.min(currentBatch + (isSource ? 1 : 0), totalBatches)} of ${totalBatches}`
+                : 'Waiting for the first batch…'}
+            </p>
+
             <div className="w-full bg-[#0f1822] rounded-xl h-2 overflow-hidden">
-              <div 
+              <div
                 className="h-full bg-gradient-to-r from-emerald-500 to-emerald-400 transition-all duration-300"
                 style={{ width: `${transferProgress}%` }}
               />
             </div>
-            
+
             <p className="text-xs text-[#7f91a4]">{Math.round(transferProgress)}% complete</p>
-            
+
+            {!isSource && receivedMessages > 0 && (
+              <p className="text-xs text-[#7f91a4]">{receivedMessages} message(s) received</p>
+            )}
+
+            {isSource && skippedMessages > 0 && (
+              <div className="p-3 bg-amber-500/20 border border-amber-500/30 rounded-lg text-amber-300 text-xs">
+                {skippedMessages} message(s) could not be read on this device and were left out.
+              </div>
+            )}
+
             {transferError && (
               <div className="p-3 bg-red-500/20 border border-red-500/30 rounded-lg text-red-300 text-xs">
                 {transferError}
@@ -888,6 +1090,7 @@ const batch = {
   }
 
   if (step === 'complete') {
+    const isSource = role === 'source';
     return (
       <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
         <div className="w-full max-w-md glass-modal rounded-3xl overflow-hidden shadow-2xl border border-[rgba(255,255,255,0.12)]">
@@ -898,7 +1101,9 @@ const batch = {
               </div>
               <div>
                 <h3 className="text-sm font-bold text-white">Transfer Complete</h3>
-                <p className="text-[11px] text-[#7f91a4]">Your message history has been transferred</p>
+                <p className="text-[11px] text-[#7f91a4]">
+                  {isSource ? 'Your message history has been transferred' : 'The message history is now on this device'}
+                </p>
               </div>
             </div>
           </div>
@@ -908,14 +1113,29 @@ const batch = {
             </div>
             <h3 className="text-sm font-bold text-white">All Done!</h3>
             <p className="text-xs text-[#7f91a4] leading-relaxed">
-              Successfully transferred <strong className="text-white">{totalBatches}</strong> batch(es) containing your message history.
-              Your new device is now ready to use.
+              {isSource ? (
+                <>
+                  Successfully transferred <strong className="text-white">{totalBatches}</strong> batch(es)
+                  containing your message history.
+                </>
+              ) : (
+                <>
+                  Imported <strong className="text-white">{receivedMessages}</strong> message(s)
+                  from <strong className="text-white">{totalBatches}</strong> batch(es).
+                </>
+              )}
             </p>
-            
+
+            {isSource && skippedMessages > 0 && (
+              <div className="p-3 bg-amber-500/20 border border-amber-500/30 rounded-lg text-amber-300 text-xs">
+                {skippedMessages} message(s) could not be read on this device and were not sent.
+              </div>
+            )}
+
             <div className="bg-[#0f1822] p-3 rounded-xl text-xs text-[#7f91a4]">
               Transfer ID: {transferId.slice(0, 8)}...
             </div>
-            
+
             <button
               onClick={handleClose}
               className="w-full py-2.5 bg-gradient-to-r from-[#2f88ff] to-[#3fc5f0] hover:opacity-95 text-white font-semibold text-sm rounded-xl flex items-center justify-center space-x-1.5 shadow-lg shadow-[#2f88ff]/25 transition-all"
@@ -952,7 +1172,7 @@ const batch = {
             <p className="text-xs text-[#7f91a4] leading-relaxed">
               {transferError || 'An unknown error occurred'}
             </p>
-            
+
             <div className="flex space-x-2">
               <button onClick={handleRetry} className="flex-1 py-2.5 bg-gradient-to-r from-[#2f88ff] to-[#3fc5f0] hover:opacity-95 text-white font-semibold text-sm rounded-xl flex items-center justify-center space-x-1.5 shadow-lg shadow-[#2f88ff]/25 transition-all">
                 <RotateCcw className="w-4 h-4" />

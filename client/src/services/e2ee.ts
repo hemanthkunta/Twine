@@ -8,6 +8,19 @@ import { SignalProtocolStore } from './signalStore';
 import { offlineStorage } from './storage';
 import { openWithRetry } from './openRetry';
 import { Chat, Message, MessageType } from '../types/index';
+import {
+    base64ToBytes,
+    bytesToBase64,
+    computeTransferSharedSecret,
+    decryptTransferBatch,
+    deriveTransferKey,
+    encryptTransferBatch,
+    generateTransferEphemeralKeyPair,
+    signTransferChallenge,
+    verifyTransferChallengeSignature,
+    type TransferBatchPayload,
+    type TransferMessage,
+} from './historyTransferCrypto';
 
 /**
  * Error thrown when a peer has not published their pre-key bundle yet.
@@ -847,8 +860,56 @@ export class E2EEService {
     // =============================================================================
 
     /**
+     * The private half of the ephemeral key pair of a transfer.
+     *
+     * The private half never leaves this device — not to the server, not to
+     * the peer. It is what lets the device derive the transfer key later,
+     * after the peer has published its own ephemeral public key.
+     */
+    private static async getTransferEphemeralPrivateKey(
+        transferId: string,
+        isSource: boolean
+    ): Promise<Uint8Array | null> {
+        const record = await offlineStorage.getHistoryTransfer(transferId);
+        if (!record) return null;
+        const raw = isSource ? record.sourceEphemeralPrivKey : record.destEphemeralPrivKey;
+        if (!raw) return null;
+        const bytes = raw instanceof Uint8Array ? new Uint8Array(raw) : new Uint8Array(raw as number[]);
+        return bytes.length === 32 ? bytes : null;
+    }
+
+    /**
+     * The Ed25519 identity private key of this installation.
+     *
+     * The identity key is the *signing* key of the account; the ephemeral
+     * key pair of a transfer is the *key-agreement* key. They are different
+     * keys for different jobs and must not be confused: an Ed25519 identity
+     * key cannot be used for X25519 agreement.
+     */
+    private static async getIdentityPrivateKey(
+        myUserId: string,
+        myDeviceId: number
+    ): Promise<ArrayBuffer> {
+        const deviceId = DeviceService.getResolvedDeviceId(myUserId) ?? myDeviceId;
+        const store = SignalProtocolStore.getInstance(myUserId, deviceId);
+        const identityKeyPair = await store.getIdentityKeyPair();
+        if (!identityKeyPair) {
+            throw new Error('Identity key not found');
+        }
+        return identityKeyPair.privKey;
+    }
+
+    /**
      * Initiate a history transfer from this device to another device.
-     * Returns the transfer ID and challenge for the destination device to sign.
+     *
+     * The source device generates its **own** ephemeral X25519 key pair and
+     * hands the server the public half. The server never sees a private
+     * half, so it cannot open a batch even though it relays them.
+     *
+     * The source also signs the server's challenge with its Ed25519 identity
+     * key. The destination signs the same challenge, so the server
+     * authenticates both ends — and the destination can check the source's
+     * signature locally instead of trusting a pasted blob.
      */
     static async initiateHistoryTransfer(
         myUserId: string,
@@ -862,30 +923,52 @@ export class E2EEService {
         sourceEphemeralPubKey: string; // base64
         expiresAt: string;
     }> {
-        // Generate ephemeral X25519 key pair for this transfer
-        const ephemeralKeyPair = await crypto.subtle.generateKey(
-            { name: 'ECDH', namedCurve: 'X25519' },
-            true,
-            ['deriveKey', 'deriveBits']
-        );
-        const ephemeralPubKey = await crypto.subtle.exportKey('raw', ephemeralKeyPair.publicKey);
-        const ephemeralPrivKey = await crypto.subtle.exportKey('pkcs8', ephemeralKeyPair.privateKey);
+        const deviceId = DeviceService.getResolvedDeviceId(myUserId) ?? myDeviceId;
 
-        const response = await ApiService.initiateHistoryTransfer(myUserId, myDeviceId, destUserId, destDeviceId, {
-            include_groups: policy.include_groups ?? true,
-            include_direct: policy.include_direct ?? true,
-            date_range: policy.date_range ?? null
+        const ephemeral = await generateTransferEphemeralKeyPair();
+        const sourceEphemeralPubKey = bytesToBase64(ephemeral.publicKey);
+
+        const response = await ApiService.initiateHistoryTransfer(
+            myUserId,
+            deviceId,
+            destUserId,
+            destDeviceId,
+            {
+                include_groups: policy.include_groups ?? true,
+                include_direct: policy.include_direct ?? true,
+                date_range: policy.date_range ?? null
+            },
+            sourceEphemeralPubKey
+        );
+
+        const now = new Date().toISOString();
+        await offlineStorage.saveHistoryTransfer({
+            transferId: response.transferId,
+            userId: myUserId,
+            role: 'source',
+            status: 'pending',
+            partnerUserId: destUserId,
+            partnerDeviceId: destDeviceId,
+            myDeviceId: deviceId,
+            sourceEphemeralPubKey: Array.from(ephemeral.publicKey),
+            sourceEphemeralPrivKey: Array.from(ephemeral.privateKey),
+            policy: {
+                include_groups: policy.include_groups ?? true,
+                include_direct: policy.include_direct ?? true,
+                date_range: policy.date_range ?? null
+            },
+            totalBatches: 0,
+            currentBatch: 0,
+            createdAt: now,
+            updatedAt: now
         });
 
-        // Store ephemeral private key for later key derivation
-        await SignalClientService.storeTransferEphemeralKeys(
-            response.transferId,
-            myUserId,
-            myDeviceId,
-            true, // isSource
-            ephemeralPrivKey,
-            undefined // dest ephemeral pub key will be added after authorization
-        );
+        // Sign the server's challenge with the identity key, so the server
+        // authenticates the source as well as the destination.
+        const identityPrivateKey = await E2EEService.getIdentityPrivateKey(myUserId, deviceId);
+        const challenge = base64ToBytes(response.challenge);
+        const signature = await signTransferChallenge(identityPrivateKey, challenge);
+        await ApiService.signHistoryTransferChallenge(response.transferId, bytesToBase64(signature));
 
         return {
             transferId: response.transferId,
@@ -897,7 +980,17 @@ export class E2EEService {
 
     /**
      * Authorize a history transfer on the destination device.
-     * Signs the challenge with the destination device's identity key.
+     *
+     * The destination generates its own ephemeral key pair, signs the
+     * challenge with its Ed25519 identity key and publishes the **public**
+     * half. The source reads that public half from the server's status and
+     * derives the same transfer key from its own private half.
+     *
+     * The source's ephemeral public key is read from the **server**, not from
+     * the pasted code: the server's copy is the one the source actually
+     * published, and a pasted blob is only a hint. The source's signature
+     * over the challenge is checked against the identity key the directory
+     * publishes for the source device, so a substituted blob is refused.
      */
     static async authorizeHistoryTransfer(
         myUserId: string,
@@ -908,244 +1001,271 @@ export class E2EEService {
     ): Promise<{
         signature: string; // base64
         destEphemeralPubKey: string; // base64
+        sourceEphemeralPubKey: string; // base64
     }> {
-        // Generate our ephemeral key pair for mutual key derivation
-        const ephemeralKeyPair = await crypto.subtle.generateKey(
-            { name: 'ECDH', namedCurve: 'X25519' },
-            true,
-            ['deriveKey', 'deriveBits']
-        );
-        const ephemeralPubKey = await crypto.subtle.exportKey('raw', ephemeralKeyPair.publicKey);
-        const ephemeralPrivKey = await crypto.subtle.exportKey('pkcs8', ephemeralKeyPair.privateKey);
+        const deviceId = DeviceService.getResolvedDeviceId(myUserId) ?? myDeviceId;
 
-        // Sign the challenge with our identity key (Ed25519)
-        const challenge = Buffer.from(challengeB64, 'base64');
-        
-        // Use the Signal identity key to sign (Ed25519)
-        const store = SignalProtocolStore.getInstance(myUserId, myDeviceId);
-        const identityKeyPair = await store.getIdentityKeyPair();
-        if (!identityKeyPair) {
-            throw new Error('Identity key not found');
+        const status = await ApiService.getHistoryTransferStatus(transferId);
+        if (!status) {
+            throw new Error('Transfer not found');
+        }
+        if (status.destUserId !== myUserId) {
+            throw new Error('This transfer is not addressed to this account');
+        }
+        if (!status.sourceEphemeralPubKey) {
+            throw new Error('The source did not publish an ephemeral key');
+        }
+        if (!status.sourceChallengeSignature) {
+            throw new Error('The source has not signed the challenge yet');
         }
 
-        // Import identity private key for Ed25519 signing
-        // Signal identity keys are Ed25519 (X25519), so we use Ed25519 for signing
-        const identityPrivKey = await crypto.subtle.importKey(
-            'pkcs8',
-            identityKeyPair.privKey,
-            { name: 'ECDSA', namedCurve: 'P-256' }, // Note: Web Crypto doesn't support Ed25519 for sign/verify directly
-            true,
-            ['sign']
+        // Authenticate the source locally: the signature over the challenge
+        // must hold against the identity key the directory publishes for the
+        // source device.
+        const sourceIdentity = await ApiService.getDeviceIdentity(
+            status.sourceUserId,
+            status.sourceDeviceId
         );
-
-        const signature = await crypto.subtle.sign(
-            { name: 'ECDSA', hash: 'SHA-256' },
-            identityPrivKey,
-            challenge
+        const sourceIdentityKey = base64ToBytes(sourceIdentity.identity.identityKey);
+        const sourceSignature = base64ToBytes(status.sourceChallengeSignature);
+        const sourceIsAuthentic = await verifyTransferChallengeSignature(
+            sourceIdentityKey,
+            base64ToBytes(challengeB64),
+            sourceSignature
         );
+        if (!sourceIsAuthentic) {
+            throw new Error('The source device did not sign this transfer correctly');
+        }
 
-        // Store our ephemeral keys for this transfer
-        const sourceEphemeralPubKey = Buffer.from(sourceEphemeralPubKeyB64, 'base64');
-        await SignalClientService.storeTransferEphemeralKeys(
-            transferId,
-            myUserId,
-            myDeviceId,
-            false, // isSource = false (we're the destination)
-            undefined, // source ephemeral priv key not known
-            Buffer.from(sourceEphemeralPubKeyB64, 'base64')
-        );
+        const ephemeral = await generateTransferEphemeralKeyPair();
+        const destEphemeralPubKey = bytesToBase64(ephemeral.publicKey);
 
-        // Store our ephemeral private key for key derivation
+        const identityPrivateKey = await E2EEService.getIdentityPrivateKey(myUserId, deviceId);
+        const signature = await signTransferChallenge(identityPrivateKey, base64ToBytes(challengeB64));
+        const signatureB64 = bytesToBase64(signature);
+
+        const now = new Date().toISOString();
         await offlineStorage.saveHistoryTransfer({
-            transferId: '', // will be filled by authorize call
+            transferId,
             userId: myUserId,
             role: 'dest',
             status: 'approved',
-            partnerUserId: '', // will be filled
-            partnerDeviceId: 0, // will be filled
-            myDeviceId: myDeviceId,
-            destEphemeralPrivKey: Array.from(new Uint8Array(await crypto.subtle.exportKey('pkcs8', ephemeralKeyPair.privateKey))),
-            destEphemeralPubKey: Array.from(new Uint8Array(ephemeralPubKey)),
-            transferKey: [],
-            policy: { include_groups: true, include_direct: true, date_range: null },
+            partnerUserId: status.sourceUserId,
+            partnerDeviceId: status.sourceDeviceId,
+            myDeviceId: deviceId,
+            sourceEphemeralPubKey: Array.from(base64ToBytes(status.sourceEphemeralPubKey)),
+            destEphemeralPubKey: Array.from(ephemeral.publicKey),
+            destEphemeralPrivKey: Array.from(ephemeral.privateKey),
+            challengeSignature: Array.from(signature),
+            policy: {
+                include_groups: true,
+                include_direct: true,
+                date_range: null
+            },
             totalBatches: 0,
             currentBatch: 0,
-            createdAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString()
+            createdAt: now,
+            updatedAt: now
         });
 
-        const signatureB64 = Buffer.from(signature).toString('base64');
-        const destEphemeralPubKeyB64 = Buffer.from(ephemeralPubKey).toString('base64');
+        await ApiService.authorizeHistoryTransfer(transferId, signatureB64, destEphemeralPubKey);
 
-        // Submit authorization to server
-        await ApiService.authorizeHistoryTransfer(transferId, signatureB64, destEphemeralPubKeyB64);
-
-        return { signature: signatureB64, destEphemeralPubKey: destEphemeralPubKeyB64 };
+        return {
+            signature: signatureB64,
+            destEphemeralPubKey,
+            sourceEphemeralPubKey: status.sourceEphemeralPubKey
+        };
     }
 
     /**
-     * Derive the transfer key and begin pulling/encrypting history.
-     * This is called on the source device after authorization is complete.
+     * Derive the transfer key of a transfer.
+     *
+     * Both devices derive the same key from their own ephemeral private key
+     * and the peer's ephemeral public key:
+     *
+     *   shared   = X25519(my_ephemeral_private, peer_ephemeral_public)
+     *   transfer = HKDF-SHA256(salt = transfer_id, IKM = shared,
+     *                          info = "history-transfer-v1", length = 64)
+     *
+     * The identity keys take no part in the agreement — an Ed25519 identity
+     * key cannot be used for X25519. They authenticate the exchange instead.
      */
-    static async beginHistoryTransfer(
+    static async deriveHistoryTransferKey(
         myUserId: string,
         myDeviceId: number,
         transferId: string,
-        sourceEphemeralPubKeyB64: string,
-        destEphemeralPubKeyB64: string,
-        sourceIdentityPubKeyB64: string,
-        destIdentityPubKeyB64: string
-    ): Promise<{ transferKey: Uint8Array }> {
-        // Derive the transfer key
-        const { encKey, authKey } = await SignalClientService.deriveTransferKey(
-            myUserId,
-            myDeviceId, // myDeviceId - need to get from store
-            transferId,
-            Buffer.from(sourceEphemeralPubKeyB64, 'base64'),
-            Buffer.from(destEphemeralPubKeyB64, 'base64'),
-            Buffer.from(sourceIdentityPubKeyB64, 'base64'),
-            Buffer.from(destIdentityPubKeyB64, 'base64'),
-            true // isSource
+        isSource: boolean
+    ): Promise<Uint8Array> {
+        const deviceId = DeviceService.getResolvedDeviceId(myUserId) ?? myDeviceId;
+
+        const ownPrivateKey = await E2EEService.getTransferEphemeralPrivateKey(transferId, isSource);
+        if (!ownPrivateKey) {
+            throw new Error('The ephemeral key of this transfer is not available on this device');
+        }
+
+        const status = await ApiService.getHistoryTransferStatus(transferId);
+        if (!status) {
+            throw new Error('Transfer not found');
+        }
+
+        const peerPublicKeyB64 = isSource ? status.destEphemeralPubKey : status.sourceEphemeralPubKey;
+        if (!peerPublicKeyB64) {
+            throw new Error('The other device has not published its ephemeral key yet');
+        }
+
+        const sharedSecret = await computeTransferSharedSecret(
+            ownPrivateKey,
+            base64ToBytes(peerPublicKeyB64)
         );
+        const transferKey = await deriveTransferKey(transferId, sharedSecret);
 
-        const transferKey = new Uint8Array([...encKey, ...authKey]);
+        const record = await offlineStorage.getHistoryTransfer(transferId);
+        if (record) {
+            await offlineStorage.saveHistoryTransfer({
+                ...record,
+                transferKey: Array.from(transferKey),
+                updatedAt: new Date().toISOString()
+            });
+        }
 
-        // Update transfer state with key
-        await SignalClientService.updateTransferProgress(transferId, { transferKey });
-
-        return { transferKey };
+        return transferKey;
     }
 
     /**
      * Export message history for transfer.
-     * Queries local message database, decrypts messages, and returns them
-     * in a format suitable for transfer encryption.
+     *
+     * The local cache is the source: only the bodies this device can actually
+     * read are exported. A message whose body is still a placeholder — a
+     * group whose sender chain is not published here, a message addressed to
+     * another installation — is **left out** and counted, because shipping
+     * the placeholder would put a message on the new device that reads like a
+     * real one.
      */
     static async exportHistoryForTransfer(
         myUserId: string,
         myDeviceId: number,
         transferId: string,
         policy: { include_groups?: boolean; include_direct?: boolean; date_range?: { start?: string; end?: string } | null }
-    ): Promise<Array<{
-        batch_seq: number;
-        messages: Array<{
-            message_id: string;
-            chat_id: string;
-            sender_id: string;
-            type: string;
-            content: string;
-            timestamp: string;
-            reply_to: string | null;
-            forwarded_from: { message_id: string; sender_id: string } | null;
-        }>;
-        total_batches: number;
-    }>> {
-        // Get all local messages
-        const localMessages = await offlineStorage.getLocalMessages(''); // get all
-        
-        // Filter by policy
-        let filtered = localMessages;
-        
-        if (policy.date_range?.start) {
-            const start = new Date(policy.date_range.start).getTime();
-            filtered = filtered.filter(m => new Date(m.created_at).getTime() >= start);
-        }
-        if (policy.date_range?.end) {
-            const end = new Date(policy.date_range.end).getTime();
-            filtered = filtered.filter(m => new Date(m.created_at).getTime() <= end);
-        }
-        
-        if (!policy.include_groups) {
-            filtered = filtered.filter(m => {
-                // Need to check chat type - for now assume we can check
-                return true; // simplified
-            });
-        }
-        
-        if (!policy.include_direct) {
-            filtered = filtered.filter(m => false); // simplified
-        }
+    ): Promise<{ batches: TransferBatchPayload[]; skipped: number }> {
+        const includeGroups = policy.include_groups ?? true;
+        const includeDirect = policy.include_direct ?? true;
 
-        // Decrypt all messages
-        const decrypted = await E2EEService.decryptAll(
-            filtered,
-            myUserId,
-            myDeviceId,
-            null,
-            null
+        // The chat list carries the type of every conversation, which is what
+        // the groups/direct policy is about.
+        const { chats } = await ApiService.getChats();
+        const wanted = chats.filter((chat) =>
+            chat.type === 'DIRECT' ? includeDirect : includeGroups
         );
 
-        // Convert to transfer format
-        const transferMessages = decrypted.map(m => ({
-            message_id: m.id,
-            chat_id: m.chat_id,
-            sender_id: m.sender_id,
-            type: m.type || 'TEXT',
-            content: m.content_text || '',
-            timestamp: m.created_at,
-            reply_to: m.reply_to_message_id || null,
-            forwarded_from: m.forwardedFrom ? {
-                message_id: m.forwardedFrom.messageId!,
-                sender_id: m.forwardedFrom.senderId!
-            } : null
-        }));
+        const start = policy.date_range?.start
+            ? new Date(policy.date_range.start).getTime()
+            : null;
+        const end = policy.date_range?.end
+            ? new Date(policy.date_range.end).getTime()
+            : null;
 
-        // Batch into chunks of 100
+        const transferMessages: TransferMessage[] = [];
+        let skipped = 0;
+
+        for (const chat of wanted) {
+            let local: Message[];
+            try {
+                local = await offlineStorage.getLocalMessages(chat.id);
+            } catch {
+                continue;
+            }
+
+            const inRange = local.filter((m) => {
+                const at = new Date(m.created_at).getTime();
+                if (Number.isNaN(at)) return false;
+                if (start !== null && at < start) return false;
+                if (end !== null && at > end) return false;
+                return true;
+            });
+            if (inRange.length === 0) continue;
+
+            // Open what is still sealed. A message the cache already holds a
+            // body for is returned untouched.
+            await E2EEService.decryptAll(
+                inRange,
+                myUserId,
+                myDeviceId,
+                chat.type === 'DIRECT' ? chat.peer_user?.id ?? null : null,
+                chat
+            );
+
+            for (const m of inRange) {
+                const body = m.content_text;
+                if (!isPlaintext(body)) {
+                    skipped += 1;
+                    continue;
+                }
+                transferMessages.push({
+                    message_id: m.id,
+                    chat_id: m.chat_id,
+                    sender_id: m.sender_id,
+                    type: m.type || 'TEXT',
+                    content: body,
+                    timestamp: m.created_at,
+                    reply_to: m.reply_to_message_id ?? null,
+                    forwarded_from: m.forwardedFrom?.messageId
+                        ? {
+                            message_id: m.forwardedFrom.messageId,
+                            sender_id: m.forwardedFrom.senderId ?? m.sender_id
+                        }
+                        : null
+                });
+            }
+        }
+
         const batchSize = 100;
-        const batches = [];
+        const totalBatches = Math.ceil(transferMessages.length / batchSize);
+        const batches: TransferBatchPayload[] = [];
         for (let i = 0; i < transferMessages.length; i += batchSize) {
-            const batchMessages = transferMessages.slice(i, i + batchSize);
             batches.push({
                 batch_seq: Math.floor(i / batchSize),
-                messages: batchMessages,
-                total_batches: Math.ceil(transferMessages.length / batchSize)
+                total_batches: totalBatches,
+                messages: transferMessages.slice(i, i + batchSize)
             });
         }
 
-        return batches;
+        return { batches, skipped };
     }
 
     /**
      * Encrypt and send a history batch to the destination device.
+     *
+     * The envelope is sealed as it is: `total_batches` travels **inside** the
+     * encrypted plaintext, because mutating the envelope after the
+     * encryption would change bytes the receiver cannot authenticate.
      */
     static async sendHistoryBatch(
         myUserId: string,
         myDeviceId: number,
         transferId: string,
         batchSeq: number,
-        batch: {
-            messages: Array<{
-                message_id: string;
-                chat_id: string;
-                sender_id: string;
-                type: MessageType;
-                content: string;
-                timestamp: string;
-                reply_to: string | null;
-                forwarded_from: { message_id: string; sender_id: string } | null;
-            }>;
-            total_batches: number;
-        },
+        batch: TransferBatchPayload,
         transferKey: Uint8Array
     ): Promise<void> {
-        const envelope = await SignalClientService.encryptHistoryBatch(
+        const envelope = await encryptTransferBatch(transferId, batchSeq, batch, transferKey);
+
+        await ApiService.sendHistoryBatch(
             transferId,
             batchSeq,
-            batch.messages,
-            transferKey
+            envelope,
+            batch.messages.length,
+            batch.total_batches
         );
 
-        // Update batch with total_batches
-        const envelopeObj = JSON.parse(atob(envelope));
-        envelopeObj.total_batches = batch.total_batches;
-        const updatedEnvelope = btoa(JSON.stringify(envelopeObj));
-
-        await ApiService.sendHistoryBatch(transferId, batchSeq, updatedEnvelope);
-
-        // Update progress
-        await SignalClientService.updateTransferProgress(transferId, {
-            currentBatch: batchSeq + 1
-        });
+        const record = await offlineStorage.getHistoryTransfer(transferId);
+        if (record) {
+            await offlineStorage.saveHistoryTransfer({
+                ...record,
+                currentBatch: batchSeq + 1,
+                totalBatches: batch.total_batches,
+                updatedAt: new Date().toISOString()
+            });
+        }
     }
 
     /**
@@ -1158,26 +1278,8 @@ export class E2EEService {
         envelopeB64: string,
         expectedBatchSeq: number,
         transferKey: Uint8Array
-    ): Promise<{
-        batchSeq: number;
-        messages: Array<{
-            message_id: string;
-            chat_id: string;
-            sender_id: string;
-            type: MessageType;
-            content: string;
-            timestamp: string;
-            reply_to: string | null;
-            forwarded_from: { message_id: string; sender_id: string } | null;
-        }>;
-        totalBatches: number;
-    }> {
-        return SignalClientService.decryptHistoryBatch(
-            envelopeB64,
-            transferId,
-            expectedBatchSeq,
-            transferKey
-        );
+    ): Promise<TransferBatchPayload> {
+        return decryptTransferBatch(envelopeB64, transferId, expectedBatchSeq, transferKey);
     }
 
     /**
@@ -1186,25 +1288,14 @@ export class E2EEService {
     static async importHistoryBatch(
         myUserId: string,
         myDeviceId: number,
-        batch: {
-            messages: Array<{
-                message_id: string;
-                chat_id: string;
-                sender_id: string;
-                type: MessageType;
-                content: string;
-                timestamp: string;
-                reply_to: string | null;
-                forwarded_from: { message_id: string; sender_id: string } | null;
-            }>;
-        }
+        batch: { messages: TransferMessage[] }
     ): Promise<void> {
         const messages = batch.messages.map(m => ({
             id: m.message_id,
             chat_id: m.chat_id,
             sender_id: m.sender_id,
             reply_to_message_id: m.reply_to ?? undefined,
-            type: m.type,
+            type: m.type as MessageType,
             content_text: m.content,
             created_at: m.timestamp,
             forwardedFrom: m.forwarded_from ? {
@@ -1241,12 +1332,15 @@ export class E2EEService {
         transferId: string
     ): Promise<void> {
         await ApiService.completeHistoryTransfer(transferId);
-        
-        // Update transfer state
-        await SignalClientService.updateTransferProgress(transferId, {
-            status: 'completed',
-            currentBatch: -1
-        });
+
+        const record = await offlineStorage.getHistoryTransfer(transferId);
+        if (record) {
+            await offlineStorage.saveHistoryTransfer({
+                ...record,
+                status: 'completed',
+                updatedAt: new Date().toISOString()
+            });
+        }
     }
 
     /**
@@ -1258,7 +1352,7 @@ export class E2EEService {
         transferId: string
     ): Promise<void> {
         await ApiService.cancelHistoryTransfer(transferId);
-        
+
         // Clean up local transfer state
         await offlineStorage.deleteHistoryTransfer(transferId);
     }

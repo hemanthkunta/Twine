@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Message } from '../types';
+import type { HistoryTransferRecord } from '../types';
 import { messageHasExpired } from './messageExpiry';
 
 /**
@@ -41,6 +42,16 @@ import { messageHasExpired } from './messageExpiry';
  *    `clearAll` deleted it.
  */
 const KEY_PREFIX = 'offline.messages.v1:';
+
+/**
+ * The history-transfer records live under their **own** prefix.
+ *
+ * They are not messages: a record holds ids, roles and counters, never a body
+ * and never a key. A separate prefix keeps the two namespaces apart, so
+ * clearing the message cache cannot sweep a transfer record up by accident —
+ * and clearing a transfer record cannot touch a cached body.
+ */
+const HISTORY_TRANSFER_KEY_PREFIX = 'history.transfer.v1:';
 
 /** How many messages are kept per chat. */
 const MAX_MESSAGES_PER_CHAT = 300;
@@ -550,6 +561,116 @@ export class OfflineStorageService {
 
   private static cacheKey(userId: string, chatId: string): string {
     return `${userId}:${chatId}`;
+  }
+
+  // ── History transfers ──────────────────────────────────────────────────────
+
+  /**
+   * Remember a transfer this device takes part in.
+   *
+   * The record is bookkeeping only: ids, roles, counters and the policy. It
+   * never holds a body and it never holds a key — the ephemeral private key
+   * and the transfer key live in memory for the duration of the transfer and
+   * are gone when it ends.
+   */
+  static async saveHistoryTransfer(record: HistoryTransferRecord): Promise<void> {
+    if (!record?.transferId) return;
+    await AsyncStorage.setItem(
+      `${HISTORY_TRANSFER_KEY_PREFIX}${record.transferId}`,
+      JSON.stringify(record),
+    );
+  }
+
+  /** The record of one transfer, or `null` when there is none. */
+  static async getHistoryTransfer(
+    transferId: string,
+  ): Promise<HistoryTransferRecord | null> {
+    if (!transferId) return null;
+    try {
+      const raw = await AsyncStorage.getItem(
+        `${HISTORY_TRANSFER_KEY_PREFIX}${transferId}`,
+      );
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as HistoryTransferRecord;
+      if (!parsed || typeof parsed !== 'object') return null;
+      if (typeof parsed.transferId !== 'string') return null;
+      return parsed;
+    } catch (err) {
+      console.warn('History transfer record could not be read', err);
+      return null;
+    }
+  }
+
+  /** Every transfer of one account, newest first. */
+  static async getHistoryTransfersByUser(
+    userId: string,
+  ): Promise<HistoryTransferRecord[]> {
+    if (!userId) return [];
+    try {
+      const keys = await AsyncStorage.getAllKeys();
+      const ours = keys.filter((key) =>
+        key.startsWith(HISTORY_TRANSFER_KEY_PREFIX),
+      );
+      const records: HistoryTransferRecord[] = [];
+      for (const key of ours) {
+        const raw = await AsyncStorage.getItem(key);
+        if (!raw) continue;
+        try {
+          const parsed = JSON.parse(raw) as HistoryTransferRecord;
+          if (parsed && parsed.userId === userId) records.push(parsed);
+        } catch {
+          // A record that cannot be read is not a record.
+        }
+      }
+      records.sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''));
+      return records;
+    } catch (err) {
+      console.warn('History transfer records could not be listed', err);
+      return [];
+    }
+  }
+
+  /** Forget one transfer. */
+  static async deleteHistoryTransfer(transferId: string): Promise<void> {
+    if (!transferId) return;
+    try {
+      await AsyncStorage.removeItem(
+        `${HISTORY_TRANSFER_KEY_PREFIX}${transferId}`,
+      );
+    } catch (err) {
+      console.warn('History transfer record could not be deleted', err);
+    }
+  }
+
+  /**
+   * Forget every transfer of one account.
+   *
+   * The records of *other* accounts are left alone — the prefix is shared by
+   * every account on the phone, so the account id is checked before a record
+   * is removed.
+   */
+  static async clearHistoryTransfers(userId: string): Promise<void> {
+    if (!userId) return;
+    try {
+      const keys = await AsyncStorage.getAllKeys();
+      const ours = keys.filter((key) =>
+        key.startsWith(HISTORY_TRANSFER_KEY_PREFIX),
+      );
+      for (const key of ours) {
+        const raw = await AsyncStorage.getItem(key);
+        if (!raw) continue;
+        try {
+          const parsed = JSON.parse(raw) as HistoryTransferRecord;
+          if (parsed?.userId === userId) {
+            await AsyncStorage.removeItem(key);
+          }
+        } catch {
+          // A record that cannot be read cannot belong to this account.
+        }
+      }
+    } catch (err) {
+      console.warn('History transfer records could not be cleared', err);
+    }
   }
 
   /** Write the chats whose cache changed. */

@@ -25,7 +25,7 @@ import {
 } from '../services/keyDirectory.service.js';
 import { SenderKeyService, BadRequestError, ForbiddenError } from '../services/senderKey.service.js';
 import { ScheduledMessageService } from '../services/scheduledMessage.service.js';
-import { HistoryTransferService } from '../services/historyTransfer.service.js';
+import { HistoryTransferService, TransferError } from '../services/historyTransfer.service.js';
 import { RateLimiter } from '../middleware/rateLimiter.js';
 import { TurnService } from '../services/turn.service.js';
 import { MetricsService } from '../services/metrics.service.js';
@@ -1973,7 +1973,8 @@ router.post('/history-transfer/initiate', authMiddleware, async (req: Request, r
         sourceDeviceId,
         destDeviceId,
         destUserId,
-        policy
+        policy,
+        sourceEphemeralPubKey
     } = req.body ?? {};
 
     if (!sourceDeviceId || !destDeviceId || !destUserId) {
@@ -1987,12 +1988,26 @@ router.post('/history-transfer/initiate', authMiddleware, async (req: Request, r
         return;
     }
 
+    // The source's ephemeral X25519 public key travels with the request: the
+    // server keeps the public half only, so a server-generated key would
+    // leave the source unable to derive the transfer key.
+    if (typeof sourceEphemeralPubKey !== 'string' || sourceEphemeralPubKey.length === 0) {
+        res.status(400).json({ error: 'Missing required fields: sourceEphemeralPubKey', code: 'TRANSFER_011' });
+        return;
+    }
+    const sourceEphemeralKey = Buffer.from(sourceEphemeralPubKey, 'base64');
+    if (sourceEphemeralKey.length !== 32) {
+        res.status(400).json({ error: 'Invalid sourceEphemeralPubKey', code: 'TRANSFER_011' });
+        return;
+    }
+
     try {
         const result = await HistoryTransferService.initiateTransfer(
             userId,
             sourceDeviceId,
             destUserId,
             destDeviceId,
+            sourceEphemeralKey,
             policy || { include_groups: true, include_direct: true, date_range: null }
         );
 
@@ -2003,7 +2018,8 @@ router.post('/history-transfer/initiate', authMiddleware, async (req: Request, r
             expiresAt: result.expiresAt,
         });
     } catch (err: any) {
-        res.status(400).json({ error: err.message || 'Failed to initiate transfer', code: 'TRANSFER_003' });
+        const code = err instanceof TransferError ? err.code : 'TRANSFER_003';
+        res.status(400).json({ error: err.message || 'Failed to initiate transfer', code });
     }
 });
 
@@ -2026,7 +2042,32 @@ router.post('/history-transfer/authorize', authMiddleware, async (req: Request, 
         );
         res.json(result);
     } catch (err: any) {
-        res.status(400).json({ error: err.message || 'Failed to authorize transfer', code: 'TRANSFER_005' });
+        const code = err instanceof TransferError ? err.code : 'TRANSFER_005';
+        const status = code === 'TRANSFER_404' ? 404 : 400;
+        res.status(status).json({ error: err.message || 'Failed to authorize transfer', code });
+    }
+});
+
+// The source device signs the challenge with its Ed25519 identity key.
+// The server verifies it against the identity key registered for that
+// device, so the destination can authenticate the source locally instead of
+// trusting a pasted blob.
+router.post('/history-transfer/sign', authMiddleware, async (req: Request, res: Response) => {
+    const userId = (req as any).user.id;
+    const { transferId, signature } = req.body ?? {};
+
+    if (!transferId || !signature) {
+        res.status(400).json({ error: 'Missing required fields: transferId, signature', code: 'TRANSFER_001' });
+        return;
+    }
+
+    try {
+        const result = await HistoryTransferService.signTransferChallenge(userId, transferId, signature);
+        res.json(result);
+    } catch (err: any) {
+        const code = err instanceof TransferError ? err.code : 'TRANSFER_005';
+        const status = code === 'TRANSFER_404' ? 404 : 400;
+        res.status(status).json({ error: err.message || 'Failed to sign transfer challenge', code });
     }
 });
 
@@ -2081,7 +2122,7 @@ router.post('/history-transfer/complete/:transferId', authMiddleware, (req: Requ
 router.post('/history-transfer/batch/:transferId', authMiddleware, (req: Request, res: Response) => {
     const userId = (req as any).user.id;
     const { transferId } = req.params;
-    const { batchSeq, envelope } = req.body ?? {};
+    const { batchSeq, envelope, messageCount, totalBatches } = req.body ?? {};
 
     if (typeof batchSeq !== 'number' || !Number.isInteger(batchSeq) || batchSeq < 0) {
         res.status(400).json({ error: 'Invalid batchSeq', code: 'TRANSFER_007' });
@@ -2089,6 +2130,14 @@ router.post('/history-transfer/batch/:transferId', authMiddleware, (req: Request
     }
     if (typeof envelope !== 'string' || envelope.length === 0) {
         res.status(400).json({ error: 'Missing envelope', code: 'TRANSFER_008' });
+        return;
+    }
+    if (messageCount !== undefined && (typeof messageCount !== 'number' || !Number.isInteger(messageCount) || messageCount < 0)) {
+        res.status(400).json({ error: 'Invalid messageCount', code: 'TRANSFER_007' });
+        return;
+    }
+    if (totalBatches !== undefined && (typeof totalBatches !== 'number' || !Number.isInteger(totalBatches) || totalBatches < 0)) {
+        res.status(400).json({ error: 'Invalid totalBatches', code: 'TRANSFER_007' });
         return;
     }
 
@@ -2105,11 +2154,82 @@ router.post('/history-transfer/batch/:transferId', authMiddleware, (req: Request
         res.status(400).json({ error: 'Transfer is not active or has expired', code: 'TRANSFER_006' });
         return;
     }
+    // The authorization stays `approved` after the transfer is closed — the
+    // pairing was granted and the record says so — but the *session* is what
+    // carries the history. A closed session must not take another batch: the
+    // destination has already imported what it was given, and a late batch
+    // would reset its status to `pending` and leave the source waiting for an
+    // acknowledgement that will never come.
+    if (!HistoryTransferService.isSessionOpen(transferId)) {
+        res.status(400).json({ error: 'Transfer is not active or has expired', code: 'TRANSFER_006' });
+        return;
+    }
 
     const envelopeBytes = Buffer.from(envelope, 'base64');
-    HistoryTransferService.recordBatchSent(transferId, batchSeq, 0, envelopeBytes.length);
+    HistoryTransferService.recordBatchSent(
+        transferId,
+        batchSeq,
+        typeof messageCount === 'number' ? messageCount : 0,
+        envelopeBytes.length,
+        envelopeBytes,
+        typeof totalBatches === 'number' ? totalBatches : undefined
+    );
 
     res.json({ success: true });
+});
+
+// The batches of a transfer, without their envelopes. Both participants may
+// read it: the destination learns what is waiting for it, the source sees
+// which batches have been acknowledged.
+router.get('/history-transfer/batches/:transferId', authMiddleware, (req: Request, res: Response) => {
+    const userId = (req as any).user.id;
+    const { transferId } = req.params;
+
+    const status = HistoryTransferService.getTransferStatus(userId, transferId);
+    if (!status) {
+        res.status(404).json({ error: 'Transfer not found', code: 'TRANSFER_404' });
+        return;
+    }
+
+    res.json({ batches: status.batches, totalBatches: status.session?.totalBatches ?? 0 });
+});
+
+// Read one batch envelope. Destination only: the envelope is the encrypted
+// payload the source sealed for the destination, and the source already holds
+// the plaintext.
+router.get('/history-transfer/batch/:transferId/:batchSeq', authMiddleware, (req: Request, res: Response) => {
+    const userId = (req as any).user.id;
+    const { transferId } = req.params;
+    const batchSeq = Number(req.params.batchSeq);
+
+    if (!Number.isInteger(batchSeq) || batchSeq < 0) {
+        res.status(400).json({ error: 'Invalid batchSeq', code: 'TRANSFER_007' });
+        return;
+    }
+
+    const status = HistoryTransferService.getTransferStatus(userId, transferId);
+    if (!status) {
+        res.status(404).json({ error: 'Transfer not found', code: 'TRANSFER_404' });
+        return;
+    }
+    if (!status.isDest) {
+        res.status(403).json({ error: 'Only the destination device can read batches', code: 'TRANSFER_013' });
+        return;
+    }
+
+    const batch = HistoryTransferService.getBatchEnvelope(transferId, batchSeq);
+    if (!batch) {
+        res.status(404).json({ error: 'Batch not found', code: 'TRANSFER_404' });
+        return;
+    }
+
+    res.json({
+        batchSeq: batch.batchSeq,
+        envelope: batch.envelope.toString('base64'),
+        messageCount: batch.messageCount,
+        byteSize: batch.byteSize,
+        status: batch.status,
+    });
 });
 
 // Acknowledge receipt of a history batch

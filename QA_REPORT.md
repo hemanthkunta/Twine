@@ -1,11 +1,19 @@
 # QA_REPORT — Twine / "Aether" Messaging Platform
 
-**Status as of 2026-12-04:** the **app-gap audit is fully remediated** — Phases 0–6 of
+**Status as of 2026-12-05:** the **app-gap audit is fully remediated** — Phases 0–6 of
 `docs/APP_GAP_PLAN.md` are implemented, covering the backend's fabricated analytics, the browser's
 simulated features and the mobile client's feature parity and security gaps (see [App-gap audit and
-remediation](#app-gap-audit-and-remediation--2026-11-29)). The gates: backend **385/385** across the
-fourteen suites of the default chain (409 with OTP), mobile **628/628 across 61 suites**, client vitest
-**38/38** across 8 files and three typechecks/builds exit 0. The latest work of 2026-12-04 was the
+remediation](#app-gap-audit-and-remediation--2026-11-29)). The gates: backend **449/449** across the
+fifteen suites of the default chain (473 with OTP), mobile **709/709 across 63 suites**, client vitest
+**76/76** across 10 files and three typechecks/builds exit 0. The latest work of 2026-12-05 was the
+**history transfer between devices** (see [History transfer between devices](#history-transfer-between-devices--2026-12-05))
+— the flow **could not work**: the server discarded the batch envelope, the server generated the
+source's ephemeral key pair (so the source held no private half), the browser signed the challenge
+with ECDSA P-256 while the server verifies Ed25519, and the browser fed an Ed25519 identity private
+key into an X25519 ECDH, which WebCrypto refuses; the **phone had no implementation at all** and the
+export policy was a set of placeholders. All four breaks are closed, the phone has the same
+cryptography and a sheet of its own, and the "1 posts" grammar was fixed in both clients. Before it
+was the
 **phone's federation bridge status** (see [The phone gets the federation bridge status](#the-phone-gets-the-federation-bridge-status--2026-12-04))
 — the backend reports the bridge honestly and the browser showed it, while the phone had no federation
 surface at all — and the **channel dashboard that rendered a ciphertext blob** (see [The dashboard showed
@@ -41,12 +49,12 @@ findings are closed in code and covered by `test:core` (28/28); two-factor authe
 implemented and verified (31/31 checks); the Playwright suite was green **67/67 across nine suites**
 on 2026-11-26 after fixing the real product defects behind its earlier failures (see [Browser agent E2E
 remediation](#browser-agent-e2e-remediation--2026-11-18)); the **mobile client has runtime
-verification** — a `jest-expo` suite that was 102/102 on 2026-11-28 and is 628/628 now (see [Mobile
+verification** — a `jest-expo` suite that was 102/102 on 2026-11-28 and is 709/709 now (see [Mobile
 client runtime verification](#mobile-client-runtime-verification--2026-11-28)) — the **"Mark as
 Verified" safety-number flow is ported** (MOBILE-01 closed, see [Mobile safety-number
 verification](#mobile-safety-number-verification--2026-11-28)) — and the app was **run on a real
 Android phone**, which closed MOBILE-02 and MOBILE-03 and surfaced eleven product defects that are now
-fixed — the refused-handshake backoff was proven **on the device** as well ([proof](#the-refused-handshake-was-proven-on-the-device-not-just-in-a-test)) — plus **eight more** that a review of the committed changes found (see [Mobile on-device verification](#mobile-on-device-verification--2026-11-28) and [What a code review of the committed changes found](#what-a-code-review-of-the-committed-changes-found)). What remains unverified is external delivery (real SMS and push receipt) and the **release build** of the mobile app (the device run used Expo Go). Read the 2026-11-02 section as the pre-fix baseline, not as current state.
+fixed — the refused-handshake backoff was proven **on the device** as well ([proof](#the-refused-handshake-was-proven-on-the-device-not-just-in-a-test)) — plus **eight more** that a review of the committed changes found (see [Mobile on-device verification](#mobile-on-device-verification--2026-11-28) and [What a code review of the committed changes found](#what-a-code-review-of-the-committed-changes-found)). What remains unverified is external delivery (real SMS and push receipt), the **release build** of the mobile app (the device runs used Expo Go), the **release build of the Docker image**, and the phone's **file attachments, push and calls** (no `expo-document-picker`, no `expo-notifications`, and `react-native-webrtc` needs a custom dev build). The **history transfer was driven on a real phone as well** (the second device, V2146 — see [Driven on a real phone](#driven-on-a-real-phone--2026-12-05)). Read the 2026-11-02 section as the pre-fix baseline, not as current state.
 
 **Latest targeted audit:** 2026-11-02 (Phases 1–2; see below). **Historical full-report verification:** 2026-09-15. Findings outside the latest audit's scope retain their earlier verification status.
 
@@ -1255,6 +1263,215 @@ Both clients benefit — it is the same backend data, and the browser's dashboar
 
 The dashboard was reopened in the same channel after the fix: the post preview reads as the decoded
 greeting text, `Channel "Device Test Channel" created.`, not as base64.
+
+---
+
+## History transfer between devices — 2026-12-05
+
+### The finding
+
+The backend had eight `history-transfer` routes and the browser had a modal, but **the flow could not
+work** — and `docs/CAPABILITY_MATRIX.md` said so in four independent breaks:
+
+1. **The server discarded the batch envelope.** `POST /history-transfer/batch/:transferId` recorded
+   the envelope's *length* and threw the bytes away, and no route could read a batch back. The
+   destination could never get the payload the source sealed for it.
+2. **The server generated the source's ephemeral key pair.** `initiateTransfer` created an X25519
+   pair on the server and kept only the public half, so the source held no private half and could
+   never derive the transfer key from its own ephemeral key. The browser generated a *different*
+   pair client-side and mismatched it with the returned public key.
+3. **The browser signed the challenge with ECDSA P-256 while the server verified Ed25519.**
+   `KeyDirectoryService.verifySignedPreKey` verifies Ed25519, so every authorization was rejected
+   as "Invalid signature".
+4. **The browser fed an Ed25519 identity private key into an X25519 ECDH.** WebCrypto refuses the
+   import outright, so the key derivation threw before a byte was sealed.
+
+On top of that the mobile client did not implement the feature at all, and the "export" policy was
+a set of placeholders — the server stored a `policy` JSON and nobody read it.
+
+### What the protocol is now
+
+The server is the **challenge authority and the relay**; it never holds a key that can open a batch.
+
+```
+source device                                   server                                   destination device
+─────────────                                   ──────                                   ─────────────────
+initiate(sourceEphemeralPubKey) ───────────▶   challenge (32 random bytes)
+sign(challenge, Ed25519 identity key) ──────▶   stores the signature
+                                                status ─────────────────────────────────▶  reads the source's
+                                                                                                    signature + ephemeral key
+                                                status ─────────────────────────────────▶  GET /keys/identity/:user/:device
+authorize(Ed25519 signature, destEphemeralPubKey) ◀───────────────────────────────────────────  approves
+                                                                                                    derives the key
+batch(envelope) ────────────────────────────▶   stores the envelope ◀───────────────────────  reads the batch
+ack(batchSeq, success) ◀────────────────────   records the acknowledgement
+complete ◀──────────────────────────────────   closes the session
+```
+
+- **The key agreement is the ephemeral exchange, not the identity keys.** An Ed25519 identity key
+  cannot do X25519, so the two devices exchange a fresh ephemeral X25519 pair instead:
+  `shared = X25519(my_ephemeral_private, peer_ephemeral_public)` and
+  `transfer = HKDF-SHA256(salt = transfer_id, IKM = shared, info = "history-transfer-v1", 64 bytes)`
+  — the first 32 bytes are the AES-256-GCM key, the last 32 the authentication key. The private
+  halves never leave the devices; the server only ever holds public halves.
+- **The identity keys authenticate the exchange.** Both devices sign the **server's** challenge with
+  their Ed25519 identity key. The source's signature is stored server-side, so the destination
+  verifies it **locally** against the identity key the directory publishes for the source device
+  (`GET /keys/identity/:userId/:deviceId`, the non-consuming read) instead of trusting the pasted
+  blob. The server issues the challenge rather than letting the source make one up, so a
+  self-generated challenge cannot be replayed.
+- **The batches are sealed with AES-256-GCM**: `IV || ciphertext || tag`, with
+  `transferId:batchSeq` as the additional data. `total_batches` travels **inside** the encrypted
+  plaintext — mutating the envelope after the encryption would change bytes the receiver cannot
+  authenticate, and the batch sequence is bound to the AAD anyway.
+- **The export policy is real.** The actual chat list decides what is included (`DIRECT` is a direct
+  chat, everything else is a group) and the date range filters on the message timestamp. A body that
+  could not be opened is **left out and counted** — shipping a placeholder would put a message on
+  the new device that reads like a real one, and the count tells the user exactly how much is
+  missing.
+
+### The backend
+
+- **Eleven routes** now: `POST /history-transfer/initiate`, `POST /history-transfer/sign`,
+  `POST /history-transfer/authorize`, `GET /history-transfer/status/:transferId`,
+  `GET /history-transfer/list`, `GET /history-transfer/batches/:transferId`,
+  `GET /history-transfer/batch/:transferId/:batchSeq`, `POST /history-transfer/batch/:transferId`,
+  `POST /history-transfer/ack/:transferId`, `POST /history-transfer/cancel/:transferId`,
+  `POST /history-transfer/complete/:transferId`.
+- **The envelope is kept.** `history_transfer_batches.envelope` is a BLOB and the byte route reads
+  it back; the destination-only rule is enforced (`TRANSFER_013` when the source reads a batch,
+  `TRANSFER_009` when the destination sends one, `TRANSFER_010` when the source acknowledges one).
+- **A BLOB read through `node:sqlite` is a `Uint8Array`**, and `Uint8Array.toString('base64')`
+  returns a comma-separated byte list — so every challenge signature was verified over the wrong
+  bytes and was rejected. Every BLOB → base64 conversion now goes through `Buffer.from(...)`.
+- **The server's session keys are placeholders.** The real transfer key is derived client-side; the
+  server's `session_enc_key`/`session_auth_key` columns exist for the shape of the record, not for
+  anything it could decrypt.
+- **A closed transfer refuses another batch.** The authorization stays `approved` after the
+  transfer is closed (the pairing was granted and the record says so), so the **session** is what
+  refuses it: a late batch used to reset that batch's status to `pending` and push the counter
+  forward, leaving the source waiting for an acknowledgement that nobody was going to give.
+
+### The browser
+
+- **`client/src/services/historyTransferCrypto.ts` (new)** — the cryptography: libsignal's
+  X25519/Ed25519 and WebCrypto's HKDF/AES-GCM. The X25519 private scalar is **clamped** per
+  RFC 7748 (libsignal's curve does not clamp during ECDHE; its key generator does, so in practice
+  nothing changes — but the agreement no longer depends on the caller pre-clamping).
+- **`client/src/services/e2ee.ts`** — the transfer block: `initiateHistoryTransfer`,
+  `authorizeHistoryTransfer` (which verifies the source's signature against
+  `ApiService.getDeviceIdentity` before it approves), `exportHistoryForTransfer`,
+  `sendHistoryBatch`, `receiveHistoryBatch`, `importHistoryBatch`, `acknowledgeHistoryBatch`,
+  `completeHistoryTransfer`, `cancelHistoryTransfer`.
+- **`client/src/components/HistoryTransferModal.tsx`** — rewritten as two flows (source and
+  destination) with a paste-code UI (this build has no camera scanner) and a **fingerprint** — ten
+  groups of five digits over `transferId:challenge` — so the two devices can be compared out of
+  band.
+- **The dead helpers were removed** from `client/src/services/signalClient.ts`: that file carried a
+  second, older history-transfer implementation that no longer agreed with the server.
+
+### The phone
+
+- **`mobile/src/services/historyTransferCrypto.ts`** — the same cryptography, byte-compatible with
+  the browser's.
+- **`mobile/src/services/historyTransfer.service.ts`** — the phone's service: `initiate`,
+  `signChallenge`, `authorize`, `getStatus`, `getBatches`, `getBatch`, `sendBatch`,
+  `acknowledgeBatch`, `cancel`, `complete`, `list`, plus `runAsSource` / `runAsDestination` and
+  `exportHistory`.
+- **`mobile/src/components/HistoryTransferSheet.tsx`** — the sheet, with the source and
+  destination flows, and **`mobile/src/screens/SettingsScreen.tsx`** as the entry point.
+- The phone's export walks the real chat list, takes the bodies this device already opened from
+  the local cache (a Signal message key is single-use, so opening the same message twice fails and
+  would turn a readable body into a placeholder) and leaves the rest out with a count.
+- **Two defects the phone's own half had, found and fixed while it was being written.** (1) The
+  destination checked the **pasted code** against its own account but checked the **server's status**
+  only for `isDest` — so a status naming a *different* destination was approved. It now fails closed
+  with `HISTORY_TRANSFER_PAYLOAD_INVALID`. (2) The batch-receive loop had **no deadline** (only the
+  approval and the acknowledgement waits were bounded), so a source that stopped sending left the
+  destination polling forever; it now has a ten-minute deadline and a `HISTORY_TRANSFER_TIMEOUT`
+  refusal.
+
+### A live end-to-end run
+
+A temporary probe drove the **browser's own crypto module** against the **running backend** — the
+join the unit suites cannot make, because the backend suite drives the server's half and the browser
+suites drive the client against stand-ins. It registered two real devices with real libsignal
+Ed25519 identity keys, published their pre-key bundles, ran the whole protocol and checked every
+step: **27 checks, all green** — including "the source's signature holds against the published
+identity key", "the two ends agree on the transfer key", "the envelope came back unchanged" and
+"the source cannot read a batch". The probe was deleted before the commit.
+
+### How it was verified
+
+| Check | Result |
+|---|---|
+| `npm --prefix backend run test:history-transfer` | **64/64** — the suite grew from 59 with "a completed transfer refuses another batch", "the late batch did not reopen the acknowledged one", "the late batch was not stored" and "the source can close the transfer too" |
+| `npm --prefix backend run test` (default chain) | **449/449** across fifteen suites (**473** with the OTP suite) |
+| `npm --prefix backend run build` | exit 0 |
+| `npm --prefix client run test:ci` | **76/76** across ten files (the typecheck, the test typecheck and vitest) |
+| `npx tsc --noEmit -p mobile` | exit 0 |
+| `npm --prefix mobile run test` (jest-expo) | **709/709** across 63 suites (the two new suites are `mobile/__tests__/historyTransfer.test.ts`, **65** checks, and `mobile/__tests__/historyTransferSheet.test.tsx`, **16** checks — 81 checks in the history-transfer suites) |
+| `npx playwright test tests/agents --project=chromium` | **73/73 — 0 failed, 0 flaky**, 11.8 min against a **fresh** `backend/messaging.db`, `--retries=1` and **no retry consumed** |
+| The live interop probe | **27/27** — the browser's crypto module against the running backend |
+
+### Driven on a real phone
+
+The phone's half was driven on a **real Android device** — the second one, a **V2146**
+(`adb -s 1378543485000NN`), with **Expo Go SDK 57** and the backend and Metro reversed over adb
+(`adb reverse tcp:4000` / `tcp:8081`). It was signed in as **Alice** and registered as **Alice device
+56** (`installId mobile_a134bbfb0254de88988b9c3b7da1b925`), and both device identities were published,
+so the directory could serve the source's key for the local verification.
+
+**Three runs, one in each direction, plus the same-account run:**
+
+| Transfer | Source | Destination | What it proved |
+|---|---|---|---|
+| `e9242261-3624-4738-a774-bcadbdfe1786` | the **phone** (Alice → the script's Bob) | the script (Bob device 44) | The phone's own source half: it published the code, signed the server's challenge with its Ed25519 identity key, sealed **35 messages in one batch** and reported `completed — batch 1 of 1`, `35 messages transferred`, `109 messages could not be opened on this device and were left out` |
+| `00527b40-bd5f-4d2e-8eb2-7491ac153752` | the script (Alice) | the **phone** (Bob device 45) | The phone's destination half against another account: it authorized the transfer, the batch was `acknowledged` (1 message, 328 bytes) and the session reported `completed` |
+| `63feda76-9c26-4783-ad27-a0f0f27147f1` | the script (Alice device 55) | the **phone** (Alice device 56, same account) | The **visibility** of a recovered body — the same account on two installations is the only case where the server already has the chat rows for the destination account, so the cached body can replace the placeholder |
+
+**The recovered body was visible on the device.** After the same-account run and an **app restart**,
+the chat-list row read `Diana Prince, 8:51 AM, TRANSFERRED BODY — recovered on this device by the
+history transfer (same-account run), 1, ✓✓`, and opening `dm_e7663e34fbcdf4ef7f18828f` showed the
+bubble itself. The server row `msg_e371cc6ed42a4207` is **ciphertext only** (`content_text` is
+empty), so the body came from the **local cache** — `E2EEService.decryptIncomingOnce` asks
+`OfflineStorageService.findKnownBody` first and uses the cached body matched by the message id, so
+the transferred body wins over the placeholder without anything having to be decrypted.
+
+**Three product defects the device run found and closed:**
+
+1. **The phone crashed with "Bundle Splitting — Metro disconnected".** `mobile/src/services/historyTransferCrypto.ts`
+   reached libsignal through an **async** `import()`, which Metro splits into a second chunk; the
+   chunk was fetched while the module graph was still settling. The crypto module now uses a
+   **synchronous** `require('libsignal-protocol-typescript/lib/internal/index.js')` inside
+   `getSignalCrypto()`, after `await loadLibsignal()` — no async chunk, and no early evaluation of
+   `curve25519-ts` before the utf-16le polyfill is installed.
+2. **The imported body was written and then silently dropped.** `importHistoryMessages` calls
+   `OfflineStorageService.markChatRead(userId, chatId)` for every chat in the batch before
+   `saveMessagesLocally` — the cache refuses a write to a chat that was read before the last
+   sign-out, so the recovered bodies were thrown away without a word. The read mark is now written
+   first.
+3. **The imported body was invisible even when it was cached.** The chat list and an open
+   conversation are **server-driven**, so the freshly imported body was not on screen.
+   `HistoryTransferSummary` now carries `importedChatIds`, `HistoryTransferSheet` takes an optional
+   `onImported`, and `SettingsScreen` reloads the chat list (and the open conversation when it is one
+   of the imported chats) after a successful destination run.
+
+**Two things about the device that are worth knowing and are not defects:**
+
+- **The settings screen has no back control.** `SettingsScreen` takes no `onBack` prop and the
+  navigator renders it without one, so the Android back gesture leaves the app. The sheet's state is
+  in memory only, so the workaround on the device was `adb shell am force-stop host.exp.exponent`
+  followed by a relaunch of `exp://127.0.0.1:8081`, which returns to the chat list.
+- **Android `fill` of a long JSON string can fail its verification while the text still reaches the
+  field.** `agent-device fill` reported `COMMAND_FAILED: Android fill verification failed` for a
+  429-character pairing code on the first device, and the code was in the field anyway — the
+  transfer approved three seconds later. The **destination never starts by itself**: the sheet has
+  exactly one `useEffect`, and it only cancels a run when the sheet closes, so the approval can only
+  have come from an explicit press of `history-transfer-start-dest` ("Receive the history"). On the
+  V2146 the same `fill` succeeded ("Filled 431 chars") and the start still needed the explicit
+  press. **The pairing step is manual by design** — there is no QR scanner in this build.
+
 
 ---
 

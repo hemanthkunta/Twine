@@ -649,7 +649,9 @@ class OfflineStorageService {
           challenge: result.challenge ? Buffer.from(result.challenge) : undefined,
           challengeSignature: result.challengeSignature ? Buffer.from(result.challengeSignature) : undefined,
           sourceEphemeralPubKey: result.sourceEphemeralPubKey ? Buffer.from(result.sourceEphemeralPubKey) : undefined,
+          sourceEphemeralPrivKey: result.sourceEphemeralPrivKey ? Buffer.from(result.sourceEphemeralPrivKey) : undefined,
           destEphemeralPubKey: result.destEphemeralPubKey ? Buffer.from(result.destEphemeralPubKey) : undefined,
+          destEphemeralPrivKey: result.destEphemeralPrivKey ? Buffer.from(result.destEphemeralPrivKey) : undefined,
           transferKey: result.transferKey ? Buffer.from(result.transferKey) : undefined,
         });
       };
@@ -671,7 +673,9 @@ class OfflineStorageService {
           if (r.challenge) result.challenge = Buffer.from(r.challenge);
           if (r.challengeSignature) result.challengeSignature = Buffer.from(r.challengeSignature);
           if (r.sourceEphemeralPubKey) result.sourceEphemeralPubKey = Buffer.from(r.sourceEphemeralPubKey);
+          if (r.sourceEphemeralPrivKey) result.sourceEphemeralPrivKey = Buffer.from(r.sourceEphemeralPrivKey);
           if (r.destEphemeralPubKey) result.destEphemeralPubKey = Buffer.from(r.destEphemeralPubKey);
+          if (r.destEphemeralPrivKey) result.destEphemeralPrivKey = Buffer.from(r.destEphemeralPrivKey);
           if (r.transferKey) result.transferKey = Buffer.from(r.transferKey);
           return result;
         });
@@ -696,7 +700,9 @@ class OfflineStorageService {
           if (r.challenge) result.challenge = Buffer.from(r.challenge);
           if (r.challengeSignature) result.challengeSignature = Buffer.from(r.challengeSignature);
           if (r.sourceEphemeralPubKey) result.sourceEphemeralPubKey = Buffer.from(r.sourceEphemeralPubKey);
+          if (r.sourceEphemeralPrivKey) result.sourceEphemeralPrivKey = Buffer.from(r.sourceEphemeralPrivKey);
           if (r.destEphemeralPubKey) result.destEphemeralPubKey = Buffer.from(r.destEphemeralPubKey);
+          if (r.destEphemeralPrivKey) result.destEphemeralPrivKey = Buffer.from(r.destEphemeralPrivKey);
           if (r.transferKey) result.transferKey = Buffer.from(r.transferKey);
           return result;
         });

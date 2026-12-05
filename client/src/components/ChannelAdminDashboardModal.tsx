@@ -200,7 +200,7 @@ export const ChannelAdminDashboardModal: React.FC<ChannelAdminDashboardModalProp
                 <div>Views (24h) — the views of the posts published in the last day.</div>
                 <div>
                   Engagement — reactions per 100 posts
-                  {analytics ? ` (${analytics.totalReactions} reactions on ${analytics.messageCount} posts)` : ''}.
+                  {analytics ? ` (${analytics.totalReactions} reactions on ${analytics.messageCount} ${analytics.messageCount === 1 ? 'post' : 'posts'})` : ''}.
                 </div>
                 <div className="flex items-center space-x-1.5 pt-1">
                   <Shield className="w-3 h-3" />

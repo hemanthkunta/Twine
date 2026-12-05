@@ -231,7 +231,8 @@ export default function ChannelAnalyticsSheet({
                   </Text>
                   <Text style={styles.explainerText}>
                     Engagement — reactions per 100 posts ({analytics.totalReactions}{' '}
-                    reactions on {analytics.messageCount} posts).
+                    reactions on {analytics.messageCount}{' '}
+                    {analytics.messageCount === 1 ? 'post' : 'posts'}).
                   </Text>
                   <Text style={styles.explainerText}>
                     Every figure comes from this channel's own data.

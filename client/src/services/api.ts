@@ -1215,13 +1215,18 @@ export class ApiService {
 
     /**
      * Initiate a history transfer from this device to another device.
+     *
+     * The source device generates its **own** ephemeral X25519 key pair and
+     * sends the public half here: the server must never hold a private half,
+     * because it relays the batches and could otherwise open them.
      */
     static async initiateHistoryTransfer(
         sourceUserId: string,
         sourceDeviceId: number,
         destUserId: string,
         destDeviceId: number,
-        policy: { include_groups?: boolean; include_direct?: boolean; date_range?: { start?: string; end?: string } | null }
+        policy: { include_groups?: boolean; include_direct?: boolean; date_range?: { start?: string; end?: string } | null },
+        sourceEphemeralPubKey: string
     ): Promise<{
         transferId: string;
         challenge: string; // base64
@@ -1230,7 +1235,25 @@ export class ApiService {
     }> {
         return this.request('/history-transfer/initiate', {
             method: 'POST',
-            body: JSON.stringify({ sourceDeviceId, destDeviceId, destUserId, policy }),
+            body: JSON.stringify({ sourceDeviceId, destDeviceId, destUserId, policy, sourceEphemeralPubKey }),
+        });
+    }
+
+    /**
+     * Sign the server's challenge with the **source** device's Ed25519
+     * identity key.
+     *
+     * The destination signs the same challenge, so the server authenticates
+     * both ends. The source's signature is what lets the destination check
+     * the source's identity locally instead of trusting a pasted blob.
+     */
+    static async signHistoryTransferChallenge(
+        transferId: string,
+        signature: string
+    ): Promise<{ success: boolean }> {
+        return this.request('/history-transfer/sign', {
+            method: 'POST',
+            body: JSON.stringify({ transferId, signature }),
         });
     }
 
@@ -1250,19 +1273,78 @@ export class ApiService {
 
     /**
      * Check the status of a history transfer.
+     *
+     * The two ephemeral public keys travel with the status: the source needs
+     * the destination's key (the destination generated it and only handed the
+     * public half to the server) and the destination needs the source's key.
+     * The **server's** copy is authoritative — a pasted payload is only a hint.
      */
     static async getHistoryTransferStatus(transferId: string): Promise<{
         transferId: string;
         status: string;
         isSource: boolean;
         isDest: boolean;
+        sourceUserId: string;
+        sourceDeviceId: number;
+        destUserId: string;
+        destDeviceId: number;
         createdAt: string;
         approvedAt: string | null;
         expiresAt: string;
         cancelledAt: string | null;
+        sourceEphemeralPubKey: string | null;
+        destEphemeralPubKey: string | null;
+        sourceChallengeSignature: string | null;
         session: { status: string; totalBatches: number } | null;
+        batches: Array<{
+            batchSeq: number;
+            status: string;
+            messageCount: number;
+            byteSize: number;
+            sentAt: string | null;
+            ackedAt: string | null;
+        }>;
     }> {
         return this.request(`/history-transfer/status/${transferId}`);
+    }
+
+    /**
+     * The batches of a transfer, without their envelopes.
+     *
+     * Both participants may read the list: the destination uses it to learn
+     * what is waiting for it, the source to see what was acknowledged.
+     */
+    static async getHistoryTransferBatches(transferId: string): Promise<{
+        batches: Array<{
+            batchSeq: number;
+            status: string;
+            messageCount: number;
+            byteSize: number;
+            sentAt: string | null;
+            ackedAt: string | null;
+        }>;
+        totalBatches: number;
+    }> {
+        return this.request(`/history-transfer/batches/${transferId}`);
+    }
+
+    /**
+     * Read one batch envelope.
+     *
+     * Only the destination may read it — the source already holds the
+     * plaintext it sealed, and the server cannot open it either.
+     */
+    static async getHistoryTransferBatch(
+        transferId: string,
+        batchSeq: number
+    ): Promise<{
+        batchSeq: number;
+        envelope: string; // base64
+        messageCount: number;
+        byteSize: number;
+        status: string;
+    }> {
+        return this.request(`/history-transfer/batch/${transferId}/${batchSeq}`);
     }
 
     /**
@@ -1281,15 +1363,21 @@ export class ApiService {
 
     /**
      * Send a history batch to the destination device.
+     *
+     * `totalBatches` travels **inside** the encrypted plaintext, so the
+     * receiver reads the real total from the batch it decrypts — the field
+     * here is the server's bookkeeping, not the receiver's source of truth.
      */
     static async sendHistoryBatch(
         transferId: string,
         batchSeq: number,
-        envelopeB64: string
+        envelopeB64: string,
+        messageCount?: number,
+        totalBatches?: number
     ): Promise<{ success: boolean }> {
         return this.request(`/history-transfer/batch/${transferId}`, {
             method: 'POST',
-            body: JSON.stringify({ batchSeq, envelope: envelopeB64 }),
+            body: JSON.stringify({ batchSeq, envelope: envelopeB64, messageCount, totalBatches }),
         });
     }
 

@@ -314,6 +314,7 @@ CREATE TABLE IF NOT EXISTS blocked_users (
             dest_device_id INTEGER NOT NULL,
             challenge BLOB NOT NULL,                    -- 32-byte random challenge
             challenge_signature BLOB,                   -- Ed25519 signature from dest device
+            source_challenge_signature BLOB,            -- Ed25519 signature from the source device
             source_ephemeral_pubkey BLOB NOT NULL,      -- X25519 ephemeral public key (32 bytes)
             dest_ephemeral_pubkey BLOB,                 -- X25519 ephemeral public key (optional, for mutual auth)
             policy TEXT NOT NULL DEFAULT '{}',          -- JSON: {include_groups, include_direct, date_range}
@@ -346,6 +347,7 @@ CREATE TABLE IF NOT EXISTS blocked_users (
             batch_seq INTEGER NOT NULL,
             message_count INTEGER NOT NULL,
             byte_size INTEGER NOT NULL,
+            envelope BLOB,                              -- the AES-256-GCM envelope, opaque to the server
             status TEXT NOT NULL DEFAULT 'pending',     -- pending/acknowledged/failed
             sent_at TEXT,
             acked_at TEXT,
