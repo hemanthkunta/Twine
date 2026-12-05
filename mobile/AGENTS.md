@@ -5,23 +5,32 @@ Read the exact versioned docs at https://docs.expo.dev/versions/v57.0.0/ before 
 ## Tests
 
 ```bash
-npm test          # jest-expo suite (709 checks) — no simulator, no device
+npm test          # jest-expo suite (727 checks) — no simulator, no device
 npx tsc --noEmit # typecheck (includes __tests__/ and test/)
 ```
 
 The suite uses the `jest-expo` preset that ships with SDK 57 (see the
 "Unit testing with Jest" guide in the versioned Expo docs). `expo-secure-store`,
-`expo-crypto`, `@react-native-async-storage/async-storage`, `expo-audio` and
-`expo-file-system` are replaced by in-memory stand-ins under
-`mobile/test/mocks/`; everything else — the Signal protocol, the keystore
-semantics, the API client — is the real code.
+`expo-crypto`, `@react-native-async-storage/async-storage`, `expo-audio`,
+`expo-file-system` and `expo-document-picker` are replaced by in-memory
+stand-ins under `mobile/test/mocks/`; everything else — the Signal protocol, the
+keystore semantics, the API client — is the real code.
 
 **The suite is pinned to two Jest workers** (`mobile/jest.config.js` →
 `maxWorkers: 2`). The component-render suites each render a full React tree;
 with Jest's default (`cpus - 1` workers) they competed for the CPU, blew the
 5-second per-test timeout and failed on *different* suites on *different* runs.
-Two workers make the gate deterministic (709/709, ~40 s). No assertion and no
+Two workers make the gate deterministic (727/727, ~40 s). No assertion and no
 timeout was changed.
+
+**The suite's discovery must not depend on where the checkout lives.**
+`mobile/jest.config.js` matches `**/__tests__/**/*.test.ts?(x)` — a
+location-independent glob. A `<rootDir>`-anchored pattern is expanded with
+the root's own path, and a checkout under a dot-directory (say
+`~/.local/share/opencode/worktree/…`) makes the expansion ask for a literal
+backslash before the dot, so the pattern matches **nothing** and Jest reports
+"No tests found". Keep the glob relative to the test files, not to the
+checkout's path.
 
 ## On-device reality (verified 2026-11-28 on a vivo I2202, Expo Go SDK 57)
 
@@ -345,8 +354,10 @@ limits the browser states.
   scheduled-message composer, the pending-scheduled list and the `@ai` trigger
   were **unreachable**. `src/components/AttachMenuSheet.tsx` is now a real
   `Modal` sheet on Android (iOS keeps `ActionSheetIOS`), and the "File" entry
-  is offered **only** when an `onSendFile` handler exists (the phone has no
-  `expo-document-picker`, so an entry that could only fail is not shown).
+  is offered **only** when an `onSendFile` handler exists (the conversation
+  screen passes one — the phone can pick a file now, see "File attachments"
+  below; an entry with no picker behind it could only fail, so it is not
+  shown).
 - **The regression suites are `__tests__/aiSurface.test.tsx`** (30 checks) and
   **`__tests__/attachMenu.test.tsx`** (6 checks). Keep them green.
 
@@ -492,6 +503,58 @@ same cryptography as the browser.
   its verification while the text still reaches the field**; the destination
   never starts by itself, so the run needs an explicit press of
   `history-transfer-start-dest` ("Receive the history").
+
+## File attachments (2026-12-05)
+
+The capability matrix called the phone's file attachments **absent** and the
+send path said so out loud: *"File attachments are unavailable:
+expo-document-picker is not installed"*. The attach menu did not even offer
+the entry. The phone now picks a document, uploads it and sends a `FILE`
+message — the same message the browser sends.
+
+- **Where it lives.** `src/services/documentPicker.service.ts` is the whole
+  flow (the picker, the read, the pre-checks, the upload, the message);
+  `src/context/AppContext.tsx` → `sendFileMessage` drives it and
+  `src/screens/ChatScreen.tsx` passes `onSendFile` to the composer.
+- **The dependency is `expo-document-picker` ~57.0.3** — the version the
+  SDK 57 docs recommend. The picker is called with
+  `getDocumentAsync({ type: '*/*', copyToCacheDirectory: true, multiple: false })`.
+  The **cache copy** is what makes the file readable straight away: without it
+  the file system may not be able to open the picked URI yet.
+- **The read is `new File(uri).base64()`** — the SDK 54+ `expo-file-system`
+  `File` class, not the legacy `readAsStringAsync`.
+- **A cancelled pick is a quiet no-op.** `pick()` answers `null`, nothing is
+  uploaded, nothing is sent and nothing appears in the conversation. The user
+  changed their mind; the app must not shout at them for it.
+- **The server's limits are applied before the upload, in the server's own
+  words.** The phone refuses a file that is too big (*"File exceeds the 50 MB
+  upload limit"*), a type the server does not accept (*"File type not
+  allowed: …"*) and an empty file (*"Uploaded file is empty"*) — so a file the
+  server will not take never travels over the network. The list is a **copy**
+  of `backend/src/services/media.service.ts`, and
+  `__tests__/fileAttachments.test.tsx` checks the copy against the backend's
+  source, so a widened server list fails the phone's suite until the phone
+  follows.
+- **The upload happens before the optimistic message.** A refused upload
+  therefore leaves **no bubble**: the user is told why (the server's own
+  words, via the `ApiError`) and the conversation does not carry a message that
+  was never sent.
+- **The body is empty.** An attachment has no text body to seal: the browser
+  sends an empty body for a file without a caption too, and the browser seals
+  a body that *is* there. The phone has no caption, so it sends nothing — a
+  plaintext body in a conversation that is supposed to be encrypted would be
+  exactly the leak the seal exists to prevent. The file's name and size travel
+  in `media_metadata`, which is where the browser puts them.
+- **The media itself travels unencrypted** — the file is on the server's
+  disk, not in the ciphertext, in the phone and in the browser alike.
+- **The regression suite is `__tests__/fileAttachments.test.tsx`** (18 checks —
+  the picker, the limits, the upload, the message and the three
+  conversation-level rules: a cancelled pick changes nothing, a refused upload
+  leaves no bubble). Keep it green.
+- **Not verified on a device.** The native picker dialog was **not** driven in
+  this change — the phone suite exercises the service with an in-memory
+  stand-in, and the native dialog needs a real device. Do not claim an
+  on-device run that did not happen.
 
 ## Trust model
 

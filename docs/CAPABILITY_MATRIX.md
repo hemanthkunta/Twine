@@ -122,7 +122,7 @@ Rows are sorted alphabetically by feature name inside each section.
 | AI smart replies | partial | yes | yes | `GET /ai/smart-replies/:chatId` returns template strings chosen by keyword rules, and it answers a **bare JSON array**. The browser's reader was wrong (it declared `{ replies: string[] }`, so the pills **never appeared**) and is fixed. The mobile client calls the same route from `mobile/src/services/ai.service.ts` and refetches when an incoming message lands — the phone's own sends do not empty the bar. A quick reply on the phone **fills the composer** instead of sending straight away. An empty list is honest: `[]` for a chat the server cannot read and `[]` when the newest message is the user's own. |
 | AI translation | partial | yes | yes | `POST /ai/translate` prefixes the text with the target-language tag (`[ES] …`) — it does not translate. The browser's `MessageArea` has a "translate" action that calls it (through both `translateMessage` and `translateText`, which hit the same endpoint). The mobile client has the same action in `MessageActionMenu` → `MessageBubble` → `mobile/src/components/AITranslateSheet.tsx`. |
 | AI voice transcription | partial | yes | no | `POST /ai/transcribe-voice` returns a canned transcript. The browser calls it via `ApiService.transcribeVoice`; the mobile client **deliberately** has no entry point — a canned transcript is not a transcription. |
-| File attachments | yes | yes | no | `POST /media/upload` accepts any base64 payload with a MIME type. The browser attaches files from `MessageInput`. The mobile client's attachment sheet lists "File", but `expo-document-picker` is **not** a dependency, so `AppContext.sendMediaMessage` throws "File attachments are unavailable: expo-document-picker is not installed". |
+| File attachments | yes | yes | yes | `POST /media/upload` accepts any base64 payload with a MIME type. The browser attaches files from `MessageInput`; the mobile client from `mobile/src/services/documentPicker.service.ts` (`expo-document-picker` ~57.0.3, `getDocumentAsync` with `copyToCacheDirectory`, read through the SDK 54+ `File.base64()`), then sends the same `type: 'FILE'` message with `media_metadata { file_name, mime_type, size }`. A cancelled pick is a quiet no-op and a refused upload leaves **no bubble**; the server's 50 MB / type limits are applied on the phone **before** the upload. Media is **not encrypted** (same as the browser). |
 | Image and video attachments | yes | yes | yes | The same upload endpoint. The browser uploads from `MessageInput`; the mobile client uses `expo-image-picker` for images and videos. |
 | Link previews | yes | yes | yes | `POST /links/preview` fetches and caches the page metadata. The browser renders it in `LinkPreview`; the mobile client in `mobile/src/services/linkPreview.service.ts` + `mobile/src/components/LinkPreviewCard.tsx`. |
 | Voice notes | yes | yes | yes | The upload endpoint stores audio and an optional waveform. The browser records with `MediaRecorder` plus an `AudioContext` waveform; the mobile client with `expo-audio` (`mobile/src/services/voiceNote.service.ts` + `VoiceRecorder.tsx` / `VoiceNotePlayer.tsx`) and the same upload contract: `{ base64Data, fileName, mimeType, waveform }`, then `type: 'VOICE'` with `media_metadata { duration, waveform, mime_type, file_name }`. Media is **not encrypted**. |
@@ -143,10 +143,10 @@ Rows are sorted alphabetically by feature name inside each section.
 
 ## The honest gaps
 
-- **Mobile file attachments do not work.** The attachment sheet offers "File", but `expo-document-picker`
-  is not a dependency, so the send path throws "File attachments are unavailable: expo-document-picker is
-  not installed". Voice notes are *not* affected — `expo-audio` is installed and the recording path
-  works. The blocker is the one dependency.
+- **The phone's file picker has not been driven on a device.** The picker service and the whole
+  send path are covered by the phone's suite (18 checks, in-memory stand-in), but the native system
+  dialog was never opened on real hardware. That is a verification gap, not a missing capability —
+  unlike push and calls, nothing is absent from the build.
 
 - **The phone has no push notifications.** The mobile client calls the real push routes and reports
   the real error codes, but `expo-notifications` is absent and Expo Go does not deliver remote push

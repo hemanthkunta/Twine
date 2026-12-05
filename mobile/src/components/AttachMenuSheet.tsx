@@ -30,9 +30,8 @@ import {
  * ## The menu never offers what the app cannot do
  *
  * An entry appears only when the caller can actually carry it out. The
- * "File" entry needs `onSendFile`; the phone has no document picker
- * (`expo-document-picker` is not installed) and its media handler refuses a
- * file outright, so the entry is not offered at all rather than offered and
+ * "File" entry needs `onSendFile`: without a handler there is no picker
+ * behind it, so the entry is not offered at all rather than offered and
  * then failed.
  */
 export interface AttachMenuOption {

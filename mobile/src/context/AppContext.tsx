@@ -13,6 +13,7 @@ import { resolveWsUrl } from '../services/endpoints';
 import { TwoFactorService } from '../services/twoFactor.service';
 import { ProfileService } from '../services/profile.service';
 import { VoiceNoteService, type VoiceRecording } from '../services/voiceNote.service';
+import FileAttachmentService from '../services/documentPicker.service';
 import { BlockService } from '../services/block.service';
 import AIService from '../services/ai.service';
 import { filterExpiredMessages } from '../services/messageExpiry';
@@ -1307,10 +1308,68 @@ export function AppProvider({ children }: { children: ReactNode }) {
     wsRef.current?.send('chat:typing', { chat_id: chatId, is_typing: isTyping });
   }, []);
 
+  /**
+   * Attach a **file** to a conversation.
+   *
+   * A file is a document the user picks from the device
+   * (`expo-document-picker`), not a photo or a video (`expo-image-picker`).
+   * The flow is the attachment flow: upload the file, show the message at
+   * once, then send it over the socket.
+   *
+   * Two rules make this honest:
+   *
+   *   * A **cancelled** pick is a quiet no-op. Nothing is uploaded, nothing
+   *     is sent and nothing appears in the conversation — the user changed
+   *     their mind, and the app must not leave a ghost behind.
+   *   * The upload happens **before** the optimistic message. A refused
+   *     upload therefore leaves **no bubble**: the user is told why, and
+   *     the conversation does not carry a message that was never sent.
+   */
+  const sendFileMessage = useCallback(async (chatId: string) => {
+    const picked = await FileAttachmentService.pick();
+    if (!picked) return;
+
+    // A refusal here throws with the server's own words, before anything
+    // has been added to the conversation.
+    const uploaded = await FileAttachmentService.upload(picked);
+    const payload = FileAttachmentService.buildMessage(uploaded);
+
+    const user = stateRef.current.user;
+    const tempId = 'temp_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
+    const optimisticMsg: Message = {
+      id: tempId,
+      chat_id: chatId,
+      sender_id: user?.id || '',
+      type: payload.type,
+      content_text: payload.content,
+      media_url: payload.media_url,
+      media_metadata: payload.media_metadata,
+      status: 'SENT',
+      is_deleted: false,
+      is_edited: false,
+      isSending: true,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    };
+    dispatch({ type: 'ADD_MESSAGE', chatId, message: optimisticMsg });
+
+    // An attachment carries no text body to seal: the media itself travels
+    // unencrypted, exactly as it does in the browser client.
+    wsRef.current?.send('chat:send_message', {
+      temp_id: tempId,
+      chat_id: chatId,
+      type: payload.type,
+      content: payload.content,
+      media_url: payload.media_url,
+      media_metadata: payload.media_metadata,
+    });
+  }, []);
+
   const sendMediaMessage = useCallback(
     async (chatId: string, kind: MediaKind) => {
       if (kind === 'file') {
-        throw new Error('File attachments are unavailable: expo-document-picker is not installed');
+        await sendFileMessage(chatId);
+        return;
       }
 
       try {
@@ -1387,7 +1446,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         throw e;
       }
     },
-    [],
+    [sendFileMessage],
   );
 
   const sendImageMessage = useCallback(

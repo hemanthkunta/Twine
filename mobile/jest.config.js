@@ -44,8 +44,22 @@ module.exports = {
     // recorder and the player behave as they do on a phone.
     '^expo-audio$': '<rootDir>/test/mocks/expo-audio.ts',
     '^expo-file-system$': '<rootDir>/test/mocks/expo-file-system.ts',
+    // The system document picker cannot open on a test machine. The
+    // stand-in answers what the test says the picker would have returned.
+    '^expo-document-picker$': '<rootDir>/test/mocks/expo-document-picker.ts',
   },
-  testMatch: ['<rootDir>/__tests__/**/*.test.ts?(x)'],
+  // The pattern is location-independent on purpose.
+  //
+  // A `<rootDir>`-anchored glob breaks wherever the checkout's path contains a
+  // dot-directory (`C:\Users\<name>\.local\...`): Jest expands `<rootDir>`
+  // into the absolute path and its glob escaping keeps the sequence `\.`
+  // intact, so the pattern asks for a **literal backslash** before the dot —
+  // and the real path has none. The suites then silently do not run ("No
+  // tests found"), which is the worst possible outcome for a gate.
+  //
+  // `**/__tests__/**` matches the same suites from any checkout location. The
+  // `node_modules` directory stays excluded by Jest's default ignore pattern.
+  testMatch: ['**/__tests__/**/*.test.ts?(x)'],
   collectCoverageFrom: ['src/**/*.{ts,tsx}', '!src/**/*.d.ts'],
   // Two workers, not Jest's default (`cpus - 1`). The component-render suites
   // (`historyPaging`, `deviceManagementSheet`, `scheduledMessagesSheet`,

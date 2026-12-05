@@ -106,7 +106,7 @@ A full-stack, cloud-first messaging platform architecture inspired by Telegram w
 | **Free SMS/OTP** | **Adapters ready** | Webhook + devCode verified; real provider delivery unverified |
 | **TURN/WebRTC Config** | **Configured** | coturn compose + credential endpoint ready; not load-tested |
 | **Extensibility (Phase 4)** | **Partial** | AI routes exist but are keyword/rule matching, not a model; federation reports `enabled: false` — no bridge is configured and none is claimed; mesh/LoRa transport moves no bytes |
-| **Mobile Platform** | **Messaging-feature parity** | Expo/React Native app, **709/709 checks** (jest-expo), **run on a real Android phone**, now carrying the browser's messaging surface: 2FA, devices/sessions, blocking, profile editing, search, polls, threads, scheduled messages, forwarding, disappearing timers, clear history, mute, link previews, voice notes, reactions, edit/delete/pin, group & channel administration (including **bans and the moderator's message removal**), channel creation, the **channel analytics dashboard**, the **federation bridge status**, full history paging, **phone-code sign-in**, the **AI surface** (quick replies, summary, moderation, translation, semantic search, group topics, the `@ai` trigger) and the **history transfer between devices** (a device-to-device move of decrypted history, sealed with a fresh ephemeral X25519 agreement — **driven on the device** in all three directions). The phone still has **no** file attachments, push or calls — see the known limits below |
+| **Mobile Platform** | **Messaging-feature parity** | Expo/React Native app, **727/727 checks** (jest-expo), **run on a real Android phone**, now carrying the browser's messaging surface: 2FA, devices/sessions, blocking, profile editing, search, polls, threads, scheduled messages, forwarding, disappearing timers, clear history, mute, link previews, voice notes, reactions, edit/delete/pin, group & channel administration (including **bans and the moderator's message removal**), channel creation, the **channel analytics dashboard**, the **federation bridge status**, full history paging, **phone-code sign-in**, the **AI surface** (quick replies, summary, moderation, translation, semantic search, group topics, the `@ai` trigger), the **history transfer between devices** (a device-to-device move of decrypted history, sealed with a fresh ephemeral X25519 agreement — **driven on the device** in all three directions) and **file attachments** (a document picked from the device with the system picker, uploaded and sent as a `FILE` message). The phone still has **no** push or calls — see the known limits below |
 | **Cloud Deployment** | **Configured, not started** | `Dockerfile` + Compose + Redis + volumes; the config passes `npm run verify:deploy` (32 file-level checks + 4 production-seed scenarios). The image has **never been built** — Docker is not installed on the development machine |
 | **Enterprise (Phase 5)** | **Planned** | Org controls, compliance, plugins |
 
@@ -133,7 +133,7 @@ suite) — verified 2026-12-05; Playwright agent E2E **73/73** the same day
 | **Total (default chain)** | **449** | **449** |
 | otp (not in the default chain) | 24 | 24 |
 
-**Mobile client: 709/709 checks passing across 63 suites** (`npm run test:mobile`,
+**Mobile client: 727/727 checks passing across 64 suites** (`npm run test:mobile`,
 jest-expo, verified 2026-12-05) — the service layer, including a real Signal
 round trip, plus the whole feature set above. No emulator or device is needed
 for the suite. The app was additionally **run on a real Android phone**
@@ -150,14 +150,17 @@ the source, the phone as the destination, and a same-account run that proved a
 recovered body is visible in the chat list and in the message bubble; see
 `QA_REPORT.md` § "Driven on a real phone"). The **phone-code sign-in** is still
 covered by the suite only — real carrier delivery needs live SMS credentials.
+The **file attachments** are covered by the suite only too: the native picker
+dialog was **not** driven on a device in that change.
 
-**Known limits, stated plainly:** mobile file attachments need
-`expo-document-picker`, mobile push needs `expo-notifications` and a custom
-build (Expo Go delivers no remote push on Android), mobile calls need a custom
-build with `react-native-webrtc`, and **every AI endpoint — on both clients —
-is keyword/rule matching rather than a model**; the phone says so rather than
-pretending, and it says plainly that a sealed conversation is one the server
-cannot read. The browser
+**Known limits, stated plainly:** mobile push needs `expo-notifications` and a
+custom build (Expo Go delivers no remote push on Android), mobile calls need a
+custom build with `react-native-webrtc`, and **every AI endpoint — on both
+clients — is keyword/rule matching rather than a model**; the phone says so
+rather than pretending, and it says plainly that a sealed conversation is one
+the server cannot read. **Uploaded media travels unencrypted** and lives on the
+server's local disk — there is no S3/CDN yet — in the browser and on the phone
+alike. The browser
 loads the *whole* chat list, so an
 account with hundreds of conversations feels it — the server already pages; the
 client simply asks for all of it. The **Docker stack has never been started**:
@@ -265,7 +268,7 @@ messagingproject/
 │   │   ├── navigation/AppNavigator.tsx
 │   │   ├── screens/                   # Login, ChatList, Chat, Settings
 │   │   └── types/index.ts
-│   ├── __tests__/                     # jest-expo suite (63 files, 709 checks)
+│   ├── __tests__/                     # jest-expo suite (64 files, 727 checks)
 │   ├── test/                          # In-memory mocks & the utf-8-only TextDecoder stand-in
 │   └── package.json
 │

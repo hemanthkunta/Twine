@@ -35,10 +35,10 @@ interface Props {
   /**
    * Attaches a **file** from the device.
    *
-   * The entry is only offered when this handler exists. The phone has no
-   * document picker (`expo-document-picker` is not installed) and its media
-   * handler refuses a file outright, so a "File" entry that could only fail
-   * was never worth showing — the menu says what the phone can do.
+   * The entry is only offered when this handler exists, and the phone now
+   * has one: the conversation screen picks the document with
+   * `expo-document-picker` and uploads it. A handler that fails says why
+   * instead of the menu closing on nothing.
    */
   onSendFile?: () => Promise<void>;
   /** Sends a finished recording as a voice note. */
@@ -160,9 +160,10 @@ export default function MessageInput({
   /**
    * Attaches a file from the device.
    *
-   * The phone has no document picker yet, so the entry is only shown when a
-   * handler was passed in. The refusal is still handled here — a handler that
-   * fails says why instead of the menu closing on nothing.
+   * The phone picks the document with `expo-document-picker`, uploads it and
+   * sends a `FILE` message. A **cancelled** pick is not a failure: the
+   * handler simply does nothing, and the menu closes on nothing because
+   * nothing happened.
    */
   const pickFile = async () => {
     if (!onSendFile) {
@@ -191,9 +192,7 @@ export default function MessageInput({
    * The poll and the scheduled message live in the same menu as the
    * attachments: they are all the things a message can be besides text. An
    * entry appears only when the caller can actually carry it out — the
-   * "File" entry needs `onSendFile`, and the phone has no document picker
-   * (`expo-document-picker` is not installed) and its media handler refuses
-   * a file outright, so a "File" entry that could only fail is not shown.
+   * "File" entry needs `onSendFile`, and without one it could only fail.
    */
   const attachOptions: AttachMenuOption[] = [];
   if (onSendMedia || onSendImage) {

@@ -12,11 +12,14 @@ export class File {
   readonly uri: string;
   readonly name: string;
   readonly size: number;
+  /** The mime type the file system reports for the file. */
+  readonly type: string;
 
   constructor(uri: string) {
     this.uri = uri;
     this.name = uri.split('/').pop() || 'file';
-    this.size = __fileSystemController.contentFor(uri).length;
+    this.size = __fileSystemController.sizeFor(uri);
+    this.type = __fileSystemController.typeFor(uri);
   }
 
   /** The file's content, base64-encoded. */

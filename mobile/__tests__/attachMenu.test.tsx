@@ -123,9 +123,9 @@ describe('mobile attach menu', () => {
 
     await fireEvent.press(screen.getByTestId('open-attach-menu'));
 
-    // The phone has no document picker (`expo-document-picker` is not
-    // installed) and its media handler refuses a file outright. An entry
-    // that could only fail is not shown.
+    // The phone can pick a file now, but only through a handler: without
+    // one there is no picker behind the entry, and an entry that could only
+    // fail is not shown.
     expect(screen.queryByTestId('attach-menu-option-file')).toBeNull();
   });
 

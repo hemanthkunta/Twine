@@ -31,7 +31,7 @@
 | `npm run test:e2ee` — *not in the default chain* | ✅ PASS | 8 | 0 | 2026-11-26 |
 | `npm run test:phase1` — *not in the default chain, needs a live backend* | ✅ PASS | 30 | 0 | 2026-11-26 |
 | `npm run test:sync` — *not in the default chain, needs Redis* | ✅ PASS | 5 | 0 | 2026-11-26 |
-| `npm --prefix mobile run test` (jest-expo, 63 suites) | ✅ PASS | 709 | 0 | 2026-12-05 |
+| `npm --prefix mobile run test` (jest-expo, 64 suites) | ✅ PASS | 727 | 0 | 2026-12-05 |
 | `npm --prefix client run test:ci` (vitest, 10 files) | ✅ PASS | 76 | 0 | 2026-12-05 |
 | `npx playwright test tests/agents --project=chromium` (ten suites) | ✅ PASS | 73 | 0 | 2026-12-05 |
 | `npm run verify:deploy` (deployment configuration, no Docker) | ✅ PASS | 36 | 0 | 2026-12-01 |
@@ -42,8 +42,8 @@
 separate command and is deliberately not part of the default chain, so the two
 figures are never conflated.
 
-**Mobile client checks:** 709/709 across 63 suites (see
-[Mobile client runtime verification](#-mobile-client-runtime-verification-jest-expo-709-checks-across-63-suites)
+**Mobile client checks:** 727/727 across 64 suites (see
+[Mobile client runtime verification](#-mobile-client-runtime-verification-jest-expo-727-checks-across-64-suites)
 below. The mobile client was typecheck-only until this suite was added — the
 parity fixes it mirrors were never executed, only compiled. The app was also
 run on a **real Android phone** on 2026-11-28 — see
@@ -65,7 +65,10 @@ bridge sheet was opened in a group. The **history transfer** (added 2026-12-05)
 as the source, the phone as the destination against another account, and a
 same-account run that proved a recovered body is **visible** in the chat list
 and in the message bubble. See
-[Driven on a real phone](#-driven-on-a-real-phone-2026-12-05).
+[Driven on a real phone](#-driven-on-a-real-phone-2026-12-05). The **file
+attachments** (added 2026-12-05) are covered by the suite but were **not**
+driven on a real phone — the native picker dialog was never opened on a
+device.
 
 **Browser vitest:** 76/76 across 10 files (`npm --prefix client run test:ci`). The
 harness itself was red before the app-gap wave — Node ≥22 ships an experimental
@@ -145,7 +148,7 @@ npm --prefix backend run test:otp
 # Backend build
 npm --prefix backend run build
 
-# Mobile: 709 checks across 63 suites — no device, no emulator
+# Mobile: 727 checks across 64 suites — no device, no emulator
 npm --prefix mobile run test
 npx tsc --noEmit -p mobile
 
@@ -199,8 +202,10 @@ reports the pre-existing demo accounts by name.
 Two numbers in this file are floors, not observations:
 
 - **The mobile suite must never shrink below 709 checks.** It was 102 checks across
-  16 test files before the 2026-11-29 app-gap wave and is 709 checks across 63
-  test files now. (The root `AGENTS.md` says "102/102 across 32 suites" for the
+  16 test files before the 2026-11-29 app-gap wave and is 727 checks across 64
+  test files now (the history-transfer wave made it 709/63; the file-attachment
+  wave added 18 checks in one suite). (The root `AGENTS.md` says "102/102 across
+  32 suites" for the
   earlier figure — the file count does not support it: at the last commit before
   the wave (`f046868`) `mobile/__tests__/` held 16 test files and 102 checks; the
   number 32 is the count of `describe` blocks in a mid-wave tree. The check count
@@ -308,9 +313,9 @@ VAPID_SUBJECT=mailto:admin@example.com
 
 ---
 
-## 📱 Mobile client runtime verification (jest-expo, 709 checks across 63 suites)
+## 📱 Mobile client runtime verification (jest-expo, 727 checks across 64 suites)
 
-**Last run: 2026-12-05 — 709 passed / 0 failed** (`npm --prefix mobile run test`).
+**Last run: 2026-12-05 — 727 passed / 0 failed** (`npm --prefix mobile run test`).
 
 > **The suite is pinned to two Jest workers** (`mobile/jest.config.js` →
 > `maxWorkers: 2`). The component-render suites (`historyPaging`,
@@ -319,9 +324,18 @@ VAPID_SUBJECT=mailto:admin@example.com
 > the CPU, blew the 5-second per-test timeout and failed on *different* suites on
 > *different* runs — a flake that hides real regressions and that no amount of
 > "run it alone" fixes, because the contention is inside Jest itself. Two
-> workers make the gate deterministic (709/709, ~40 s). No assertion and no
+> workers make the gate deterministic (727/727, ~40 s). No assertion and no
 > timeout was changed. The same discipline still applies: re-run a failing test
 > in isolation before you touch product code.
+
+> **The suite's discovery must not depend on the checkout's path.**
+> `mobile/jest.config.js` matches `**/__tests__/**/*.test.ts?(x)` — a
+> location-independent glob. A `<rootDir>`-anchored pattern is expanded with
+> the root's own path, and a checkout under a dot-directory
+> (`~/.local/share/opencode/worktree/…`) makes the expansion ask for a literal
+> backslash before the dot, so the pattern matches **nothing** and Jest reports
+> "No tests found". This was found and fixed on 2026-12-05, when the
+> file-attachment work was developed in a worktree under such a path.
 
 **History of this suite.** It was added on 2026-11-28 and passed **102 checks
 across 16 test files**, three consecutive runs, zero retries (~8 s per run). The
@@ -355,7 +369,12 @@ history-transfer work grew it to **709 checks across 63 files**:
 interop vector the browser uses, the wire contract of all eleven routes, the
 source and destination halves end to end, the export policy and the import) and
 `historyTransferSheet.test.tsx` (16 checks — the sheet and the settings entry
-point). The count must never shrink again — see the
+point). The same day's file-attachment work grew it to **727 checks across 64
+files**: `fileAttachments.test.tsx` (18 checks — the document picker, the
+server's own limits before the upload, the upload itself, the `FILE` message
+and the three conversation-level rules: a cancelled pick changes nothing, a
+refused upload leaves no bubble, a sent file carries the right metadata). The
+count must never shrink again — see the
 [count-monotonicity rule](#-count-monotonicity-rule).
 
 The mobile client was typecheck-only until this suite: the parity fixes it
@@ -386,7 +405,7 @@ The API client is exercised against a fake backend (`mobile/test/helpers/fakeSer
 that intercepts `fetch`, so request building, the `ApiError` mapping (status +
 code) and response parsing are all real code paths.
 
-**Suite inventory — 63 files, 709 checks.** The first 16 suites are the ones
+**Suite inventory — 64 files, 727 checks.** The first 16 suites are the ones
 added with the runtime-verification work on 2026-11-28 (102 checks then, 106
 today — `offlineStorage.test.ts` gained four checks for the disappearing-timer
 rule); 36 arrived with the 2026-11-29 app-gap wave (419 checks), one with the
@@ -394,8 +413,9 @@ rule); 36 arrived with the 2026-11-29 app-gap wave (419 checks), one with the
 roster-frame and moderation work (18 checks), one with the 2026-12-03 mobile
 OTP sign-in work (14 checks), two with the 2026-12-04 AI-surface work
 (36 checks), one with the same day's channel-dashboard work (15 checks), one
-with the same day's federation work (17 checks) and two with the 2026-12-05
-history-transfer work (81 checks).
+with the same day's federation work (17 checks), two with the 2026-12-05
+history-transfer work (81 checks) and one with the same day's file-attachment
+work (18 checks).
 No file is skipped or focused —
 there is not one `.only` or `.skip` in `mobile/__tests__/`.
 
@@ -478,7 +498,9 @@ there is not one `.only` or `.skip` in `mobile/__tests__/`.
 | **The suites added on 2026-12-05 (the history transfer):** | | | |
 | History transfer service | `mobile/__tests__/historyTransfer.test.ts` | 65 | The cryptography against the **same fixed interop vector** the browser uses (the ephemeral X25519 agreement with the RFC 7748 clamp, the HKDF derivation, the AES-256-GCM envelope, the Ed25519 challenge signature); the wire contract of all **eleven** routes; the source and destination halves end to end with the real crypto in between — the source's signature is checked against the identity key the directory publishes, the destination refuses a status that names a **different** destination, the batch is imported and acknowledged; the export policy really filters and a body that could not be opened is **left out and counted**; the receive loop has a **deadline**; the imported chats are **marked read first**, so the local cache does not refuse the write and throw the recovered bodies away; the destination reports **which chats** it imported so the screen can reload them |
 | History-transfer sheet | `mobile/__tests__/historyTransferSheet.test.tsx` | 16 | The sheet and the settings entry point: the two modes, the paste/copy affordance, the fingerprint, the progress line, the server's refusal shown verbatim, and the callback the sheet fires after a successful destination run |
-| **Total** | **63 files** | **709** | |
+| **The suite added on 2026-12-05 (the file attachments):** | | | |
+| File attachments | `mobile/__tests__/fileAttachments.test.tsx` | 18 | A **cancelled** pick is a quiet no-op (nothing is uploaded) and a pick that produced no asset is one too; the system picker is asked for a **cache copy** of a single document; a picker that fails says why; a file that is **too big**, a file whose **type the server does not accept** and an **empty** file are refused **before** they leave the device, in the server's own words; the phone's copy of the server's limits is checked against the backend's source; the upload carries the file's name, type and size and answers an **absolute** URL; the server's own refusal is surfaced; a 2xx answer without a file is a failure; the message carries the browser's metadata and an **empty body** (an attachment has no text body to seal); the type is normalised the way the server normalises it and the extension is the fallback; a provider that names no type is read from the file system; and at the conversation level: the file is **shown and sent**, a cancelled pick **changes nothing**, and a **refused upload leaves no bubble** |
+| **Total** | **64 files** | **727** | |
 
 **The suite is not vacuous.** A mutation check made `discardDeferredWrites()`
 commit the held-back writes — the original defect, where the ratchet advanced
@@ -498,7 +520,10 @@ pin the behaviour down.
   installed.
 - **Media, calls and group key provisioning were not driven on the phone.**
   The upload path, WebRTC, the group sender-key exchange and the safety-number
-  sheet remain covered by the service-layer suite only.
+  sheet remain covered by the service-layer suite only. The **file attachments**
+  (added 2026-12-05) are in the same category: the native document picker was
+  never opened on a device — the service is covered by the suite through an
+  in-memory stand-in (`mobile/test/mocks/expo-document-picker.ts`).
 - **The 2026-11-29 app-gap features were not driven on the phone.** The
   on-device run predates them. The 2FA sheets, device and session management,
   blocking, profile editing, search, polls, threads, scheduled messages,
@@ -1079,6 +1104,37 @@ Full detail: `QA_REPORT.md` §
 
 ---
 
+## 📎 File attachments on the phone — 2026-12-05
+
+The capability matrix called the phone's file attachments **absent** and the send path said so out
+loud: *"File attachments are unavailable: expo-document-picker is not installed"*. The attach menu
+did not even offer the entry. The phone now picks a document with the **system picker**, uploads it
+and sends a `FILE` message — the same message the browser sends.
+
+| Suite | Checks | Covers |
+|-------|--------|--------|
+| `mobile/__tests__/fileAttachments.test.tsx` (new suite) | 18 | A **cancelled** pick is a quiet no-op (nothing is uploaded) and a pick that produced no asset is one too; the system picker is asked for a **cache copy** of a single document; a picker that fails says why; a file that is **too big**, a file whose **type the server does not accept** and an **empty** file are refused **before** they leave the device, in the server's own words; the phone's copy of the server's limits is checked against the backend's source; the upload carries the file's name, type and size and answers an **absolute** URL; the server's own refusal is surfaced; a 2xx answer without a file is a failure; the message carries the browser's metadata and an **empty body** (an attachment has no text body to seal); the type is normalised the way the server normalises it and the extension is the fallback; a provider that names no type is read from the file system; and at the conversation level: the file is **shown and sent**, a cancelled pick **changes nothing**, and a **refused upload leaves no bubble** |
+
+**Gates:** mobile **727/727** across 64 suites (was 709/63) · `npx tsc --noEmit -p mobile` exit 0 ·
+the route-contract guard **17/17** (the phone's feature services grew from **83** to **84** scanned
+endpoints — the new `/media/upload` call). The backend and the browser were **not** re-run: no file
+under `backend/src` or `client/` changed. The Playwright agent gate was **not** re-run for the same
+reason — its last green run is the history-transfer wave's **73/73**.
+
+**Jest's discovery was fixed on the way.** The suite's `testMatch` was anchored at `<rootDir>`, and
+Jest expands it with the checkout's own path — under a dot-directory (`~/.local/share/…`) the
+expansion asks for a literal backslash before the dot and matches **nothing** ("No tests found").
+`mobile/jest.config.js` now matches `**/__tests__/**/*.test.ts?(x)`, which is location-independent.
+
+**Not verified on a device.** The native picker dialog was **not** driven in this change — the
+phone's suite exercises the service with an in-memory stand-in
+(`mobile/test/mocks/expo-document-picker.ts`), and the native dialog needs a real device.
+
+Full detail: `QA_REPORT.md` §
+[The phone gets file attachments — 2026-12-05](#the-phone-gets-file-attachments--2026-12-05).
+
+---
+
 ## 📝 Steps Completed (Chronological)
 
 ### 1. Free SMS Setup (2026-11-16)
@@ -1148,7 +1204,7 @@ Full detail: `QA_REPORT.md` §
 | E2EE incognito test | **COMPLETE** | 10 tests in tests/agents/e2ee-incognito.test.ts (incognito contexts) |
 | Free SMS documentation | **COMPLETE** | docs/FREE_SMS_SETUP.md, README.md, .env.example, package.json |
 | TURN server | **CONFIGURED** | Docker compose + config ready (coturn needs Docker to run) |
-| Mobile file attachments | **NOT BUILT** | `expo-document-picker` is absent; the mobile send path throws instead of uploading |
+| Mobile file attachments | **COMPLETE (2026-12-05)** | `expo-document-picker` ~57.0.3 is a dependency; the phone picks a document with the system picker, reads it with `expo-file-system`, applies the server's own limits before the upload and sends a `FILE` message — 18 phone checks in `mobile/__tests__/fileAttachments.test.tsx`. **Not driven on a device**: the native picker dialog was never opened on real hardware, and the media itself travels unencrypted to a local-disk store (no S3/CDN) |
 | Mobile push | **NOT BUILT** | `expo-notifications` is absent and Expo Go delivers no remote push on Android; the backend also needs VAPID keys |
 | Mobile calls | **NEEDS A CUSTOM BUILD** | `react-native-webrtc` cannot run in Expo Go; the app shows an honest "not available in Expo Go" notice instead of a call screen |
 | Mobile OTP sign-in | **COMPLETE (2026-12-03)** | The phone has its own phone-code mode (`mobile/src/services/otp.service.ts` + `mobile/src/screens/LoginScreen.tsx`); 14 checks in `mobile/__tests__/otpLogin.test.tsx`, and the contract was checked against the **real** backend. Real carrier delivery still needs live SMS credentials, and the flow was not driven on the phone |

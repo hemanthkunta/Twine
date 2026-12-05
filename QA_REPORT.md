@@ -4,8 +4,14 @@
 `docs/APP_GAP_PLAN.md` are implemented, covering the backend's fabricated analytics, the browser's
 simulated features and the mobile client's feature parity and security gaps (see [App-gap audit and
 remediation](#app-gap-audit-and-remediation--2026-11-29)). The gates: backend **449/449** across the
-fifteen suites of the default chain (473 with OTP), mobile **709/709 across 63 suites**, client vitest
+fifteen suites of the default chain (473 with OTP), mobile **727/727 across 64 suites**, client vitest
 **76/76** across 10 files and three typechecks/builds exit 0. The latest work of 2026-12-05 was the
+**phone's file attachments** (see [The phone gets file attachments](#the-phone-gets-file-attachments--2026-12-05))
+— the capability matrix called them **absent** and the phone's send path said so out loud (*"File
+attachments are unavailable: expo-document-picker is not installed"*), while the attach menu did not
+even offer the entry; the phone now picks a document with the **system picker**, uploads it and sends
+a `FILE` message, with the server's own limits applied **before** the upload and a refused upload
+leaving **no bubble**. Before it was the
 **history transfer between devices** (see [History transfer between devices](#history-transfer-between-devices--2026-12-05))
 — the flow **could not work**: the server discarded the batch envelope, the server generated the
 source's ephemeral key pair (so the source held no private half), the browser signed the challenge
@@ -49,12 +55,12 @@ findings are closed in code and covered by `test:core` (28/28); two-factor authe
 implemented and verified (31/31 checks); the Playwright suite was green **67/67 across nine suites**
 on 2026-11-26 after fixing the real product defects behind its earlier failures (see [Browser agent E2E
 remediation](#browser-agent-e2e-remediation--2026-11-18)); the **mobile client has runtime
-verification** — a `jest-expo` suite that was 102/102 on 2026-11-28 and is 709/709 now (see [Mobile
+verification** — a `jest-expo` suite that was 102/102 on 2026-11-28 and is 727/727 now (see [Mobile
 client runtime verification](#mobile-client-runtime-verification--2026-11-28)) — the **"Mark as
 Verified" safety-number flow is ported** (MOBILE-01 closed, see [Mobile safety-number
 verification](#mobile-safety-number-verification--2026-11-28)) — and the app was **run on a real
 Android phone**, which closed MOBILE-02 and MOBILE-03 and surfaced eleven product defects that are now
-fixed — the refused-handshake backoff was proven **on the device** as well ([proof](#the-refused-handshake-was-proven-on-the-device-not-just-in-a-test)) — plus **eight more** that a review of the committed changes found (see [Mobile on-device verification](#mobile-on-device-verification--2026-11-28) and [What a code review of the committed changes found](#what-a-code-review-of-the-committed-changes-found)). What remains unverified is external delivery (real SMS and push receipt), the **release build** of the mobile app (the device runs used Expo Go), the **release build of the Docker image**, and the phone's **file attachments, push and calls** (no `expo-document-picker`, no `expo-notifications`, and `react-native-webrtc` needs a custom dev build). The **history transfer was driven on a real phone as well** (the second device, V2146 — see [Driven on a real phone](#driven-on-a-real-phone--2026-12-05)). Read the 2026-11-02 section as the pre-fix baseline, not as current state.
+fixed — the refused-handshake backoff was proven **on the device** as well ([proof](#the-refused-handshake-was-proven-on-the-device-not-just-in-a-test)) — plus **eight more** that a review of the committed changes found (see [Mobile on-device verification](#mobile-on-device-verification--2026-11-28) and [What a code review of the committed changes found](#what-a-code-review-of-the-committed-changes-found)). What remains unverified is external delivery (real SMS and push receipt), the **release build** of the mobile app (the device runs used Expo Go), the **release build of the Docker image**, the phone's **push and calls** (no `expo-notifications`, and `react-native-webrtc` needs a custom dev build), and the phone's **native file picker** — the attachment flow is covered by the suite through an in-memory stand-in, but the system dialog was never opened on real hardware. The **history transfer was driven on a real phone as well** (the second device, V2146 — see [Driven on a real phone](#driven-on-a-real-phone--2026-12-05)). Read the 2026-11-02 section as the pre-fix baseline, not as current state.
 
 **Latest targeted audit:** 2026-11-02 (Phases 1–2; see below). **Historical full-report verification:** 2026-09-15. Findings outside the latest audit's scope retain their earlier verification status.
 
@@ -240,8 +246,11 @@ It is split below into what exists but is limited, and what was never built.
 
 **Not yet built**
 
-- **Mobile file attachments** — `expo-document-picker` is absent; the mobile send path throws instead of
-  uploading.
+- **Mobile file attachments** — **closed 2026-12-05**: the phone picks a document with the system
+  picker (`expo-document-picker` ~57.0.3), reads it with `expo-file-system`, applies the server's own
+  limits before the upload and sends a `FILE` message. What is still unproven is the **native dialog**
+  — the system picker was never opened on real hardware, and the media itself travels unencrypted to a
+  local-disk store (no S3/CDN).
 - **Mobile push** — `expo-notifications` is absent and Expo Go delivers no remote push on Android; the
   backend also still needs VAPID keys.
 - **Mobile calls** — need a custom dev build with `react-native-webrtc`. The phone shows an honest
@@ -1053,7 +1062,8 @@ scheduled-message composer, the list of pending scheduled messages and the AI co
 simply did not exist**. The code looked fine; the phone was the only place it showed.
 `mobile/src/components/AttachMenuSheet.tsx` is now a real `Modal` sheet on Android (iOS keeps the
 native `ActionSheetIOS`), and the "File" entry is offered **only** when a picker is wired up —
-the phone has no `expo-document-picker`, so an entry that could only fail is not shown.
+without a handler there is no picker behind the entry, so an entry that could only fail is not shown.
+*(The phone gained a real picker on 2026-12-05 — see [The phone gets file attachments](#the-phone-gets-file-attachments--2026-12-05).)*
 
 **The quick-reply bar went stale.** The phone fetched the suggestions **once per conversation
 open**, so the pills kept offering a reply to a message the peer had already moved past. The
@@ -1410,7 +1420,7 @@ identity key", "the two ends agree on the transfer key", "the envelope came back
 | `npm --prefix backend run build` | exit 0 |
 | `npm --prefix client run test:ci` | **76/76** across ten files (the typecheck, the test typecheck and vitest) |
 | `npx tsc --noEmit -p mobile` | exit 0 |
-| `npm --prefix mobile run test` (jest-expo) | **709/709** across 63 suites (the two new suites are `mobile/__tests__/historyTransfer.test.ts`, **65** checks, and `mobile/__tests__/historyTransferSheet.test.tsx`, **16** checks — 81 checks in the history-transfer suites) |
+| `npm --prefix mobile run test` (jest-expo) | **709/709** across 63 suites (the two new suites are `mobile/__tests__/historyTransfer.test.ts`, **65** checks, and `mobile/__tests__/historyTransferSheet.test.tsx`, **16** checks — 81 checks in the history-transfer suites) *(that day's figure; the suite is **727/727 across 64 suites** now — see [The phone gets file attachments](#the-phone-gets-file-attachments--2026-12-05))* |
 | `npx playwright test tests/agents --project=chromium` | **73/73 — 0 failed, 0 flaky**, 11.8 min against a **fresh** `backend/messaging.db`, `--retries=1` and **no retry consumed** |
 | The live interop probe | **27/27** — the browser's crypto module against the running backend |
 

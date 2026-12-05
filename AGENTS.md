@@ -26,7 +26,7 @@ This file provides guidance to agents working with this Telegram-style real-time
 
 ### Mobile (from `mobile/`)
 - `npm run dev` — Expo dev server
-- `npm test` — jest-expo suite (709 checks) — no simulator, no device
+- `npm test` — jest-expo suite (727 checks) — no simulator, no device
 - `npx tsc --noEmit` — typecheck (includes `__tests__/` and `test/`)
 
 ### Root
@@ -138,10 +138,10 @@ What is actually open:
 - **The mobile's parity wave is done; its remaining gaps are capability gaps, not missing screens.**
   `docs/APP_GAP_PLAN.md` Phases 0–6 closed the browser-to-phone differences on 2026-11-29 — the phone
   now has the 2FA UI, device/session management, blocking and profile editing, plus the fifteen
-  Phase 5 parity items. What is genuinely still missing on the phone is **capability**, not UI: file
-  attachments (`expo-document-picker` absent), push (`expo-notifications` absent, and Expo Go
-  delivers no remote push on Android), calls (need a custom dev build with `react-native-webrtc`),
-  OTP sign-in, and any AI surface.
+  Phase 5 parity items. What is genuinely still missing on the phone is **capability**, not UI: push
+  (`expo-notifications` absent, and Expo Go delivers no remote push on Android) and calls (need a
+  custom dev build with `react-native-webrtc`). **File attachments closed on 2026-12-05** — see "The
+  phone gets file attachments (2026-12-05)" below.
 - **Calls need a custom dev build.** `react-native-webrtc` cannot run in Expo Go, so the phone shows an
   honest "not available in Expo Go" state rather than a fake call screen.
 - **Groups/channels admin is done** — member management landed in the browser on 2026-12-02 and the
@@ -301,7 +301,8 @@ weakened: no assertion was relaxed and no browser behaviour changed.
   (need a custom dev build with `react-native-webrtc`), mobile OTP sign-in (no screen), any AI
   surface on mobile, the `@ai` copilot inside a sealed chat (the trigger lives in the plaintext),
   the unsigned group sender-key wraps, and real SMS/push provider delivery (production credentials —
-  operational, not code).
+  operational, not code). *(Mobile file attachments, mobile OTP sign-in and the mobile AI surface have
+  all closed since — see the waves below. Mobile push and calls remain open.)*
 - **Not repeated:** the on-device phone run. The 2026-11-28 run covered login, chat list,
   conversation, send, receive, restart, outage, reconnect and token renewal; the features added
   after it are covered by the 525-check suite but were **not** driven on the real phone in this wave.
@@ -715,7 +716,8 @@ Written up in `QA_REPORT.md` § "History transfer between devices".
   `npx tsc --noEmit -p client` exit 0 · the route-contract guard **17/17** (the browser grew to
   **87** scanned endpoints, the phone's feature services to **83**) · the Playwright agent gate
   **73/73 — 0 failed, 0 flaky** (11.8 min against a **fresh** `backend/messaging.db`, `--retries=1`,
-  no retry consumed).
+  no retry consumed). *(That day's figure; the mobile suite is **727/727 across 64 suites** now — see
+  "The phone gets file attachments (2026-12-05)" below.)*
 - **A live end-to-end run, not only the suites.** A temporary probe drove the **browser's own crypto
   module** against the **running backend** — the join the unit suites cannot make, because the backend
   suite drives the server's half and the browser suites drive the client against a stand-in. Two real
@@ -767,6 +769,63 @@ stores it through the legacy path — and the legacy path puts the encoded text 
 - **New checks:** `backend/src/test/analytics_truth.test.ts` grew from 17 to **19**.
 - **Verified on the phone** — the dashboard was reopened after the fix and the greeting reads as its
   text.
+
+### The phone gets file attachments (2026-12-05)
+
+The capability matrix called the phone's file attachments **absent** and the send path said so out
+loud: *"File attachments are unavailable: expo-document-picker is not installed"*. The attach menu
+did not even offer the entry. The phone now picks a document, uploads it and sends a `FILE` message —
+the same message the browser sends. Written up in `QA_REPORT.md` § "The phone gets file attachments".
+
+- **The dependency is `expo-document-picker` ~57.0.3** — the version the SDK 57 docs recommend, added
+  with `npx expo install expo-document-picker` so the package and the lockfile agree.
+- **The picker** is `getDocumentAsync({ type: '*/*', copyToCacheDirectory: true, multiple: false })`.
+  The **cache copy** is what makes the file readable straight away — without it the file system may
+  not be able to open the picked URI yet.
+- **The read** is `new File(uri).base64()` — the SDK 54+ `expo-file-system` `File` class, not the
+  legacy `readAsStringAsync`.
+- **A cancelled pick is a quiet no-op.** `pick()` answers `null`, nothing is uploaded, nothing is
+  sent and nothing appears in the conversation. The user changed their mind; the app must not shout at
+  them for it.
+- **The server's limits are applied before the upload, in the server's own words.** The phone refuses
+  a file that is too big (*"File exceeds the 50 MB upload limit"*), a type the server does not accept
+  (*"File type not allowed: …"*) and an empty file (*"Uploaded file is empty"*) — so a file the server
+  will not take never travels over the network. The list is a **copy** of
+  `backend/src/services/media.service.ts`, and the phone's suite checks the copy against the
+  backend's source, so a widened server list fails the phone's suite until the phone follows.
+- **The upload happens before the optimistic message.** A refused upload therefore leaves **no
+  bubble**: the user is told why (the server's own words, through the `ApiError`) and the conversation
+  does not carry a message that was never sent.
+- **The body is empty.** An attachment has no text body to seal: the browser sends an empty body for
+  a file without a caption too, and the browser seals a body that *is* there. The phone has no
+  caption, so it sends nothing — a plaintext body in a conversation that is supposed to be encrypted
+  would be exactly the leak the seal exists to prevent. The file's name and size travel in
+  `media_metadata`, which is where the browser puts them.
+- **The media itself travels unencrypted** — the file is on the server's disk, not in the ciphertext,
+  in the phone and in the browser alike.
+- **Where it lives:** `mobile/src/services/documentPicker.service.ts` (the picker, the read, the
+  pre-checks, the upload, the message), `mobile/src/context/AppContext.tsx` → `sendFileMessage`, and
+  `mobile/src/screens/ChatScreen.tsx` → `onSendFile`.
+- **The attach menu's rule is unchanged:** an entry appears only when the app can carry it out. The
+  "File" entry needs `onSendFile`; the conversation screen passes one now, and without one the entry
+  is not shown rather than shown and then failed.
+- **Gates:** mobile **727/727 across 64 suites** (was 709/63 — the new suite adds **18** checks) and
+  `npx tsc --noEmit -p mobile` exit 0 · the route-contract guard **17/17** (the phone's feature
+  services grew from **83** to **84** scanned endpoints — the new `/media/upload` call). The backend
+  and the browser were **not** re-run: no file under `backend/src` or `client/` changed. The Playwright
+  agent gate was **not** re-run for the same reason — its last green run is the history-transfer wave's
+  **73/73**.
+- **New suite:** `mobile/__tests__/fileAttachments.test.tsx` (18 checks — the picker, the limits, the
+  upload, the message, and the three conversation-level rules: a cancelled pick changes nothing, a
+  refused upload leaves no bubble, a sent file carries the right metadata).
+- **Jest's discovery was fixed on the way.** The suite's `testMatch` was anchored at `<rootDir>`, and
+  Jest expands it with the checkout's own path — under a dot-directory (`~/.local/share/…`) the
+  expansion asks for a literal backslash before the dot and matches **nothing** ("No tests found").
+  `mobile/jest.config.js` now matches `**/__tests__/**/*.test.ts?(x)`, which is location-independent.
+- **Not verified on a device.** The native picker dialog was **not** driven in this change — the
+  phone's suite exercises the service with an in-memory stand-in (`mobile/test/mocks/
+  expo-document-picker.ts`), and the native dialog needs a real device. Do not claim an on-device run
+  that did not happen.
 
 ### Verification snapshot (2026-11-02)
 
