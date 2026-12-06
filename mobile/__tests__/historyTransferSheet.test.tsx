@@ -510,6 +510,7 @@ describe('the history-transfer entry point in the settings', () => {
       isConnected: true,
       e2eeDeviceId: ALICE_DEVICE,
       e2eeError: null,
+      sendError: null,
       wsError: null,
       authError: null,
       blockedUserIds: [],

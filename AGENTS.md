@@ -26,7 +26,7 @@ This file provides guidance to agents working with this Telegram-style real-time
 
 ### Mobile (from `mobile/`)
 - `npm run dev` — Expo dev server
-- `npm test` — jest-expo suite (770 checks) — no simulator, no device
+- `npm test` — jest-expo suite (786 checks) — no simulator, no device
 - `npx tsc --noEmit` — typecheck (includes `__tests__/` and `test/`)
 
 ### Root
@@ -717,9 +717,9 @@ Written up in `QA_REPORT.md` § "History transfer between devices".
   `npx tsc --noEmit -p client` exit 0 · the route-contract guard **17/17** (the browser grew to
   **87** scanned endpoints, the phone's feature services to **83**) · the Playwright agent gate
   **73/73 — 0 failed, 0 flaky** (11.8 min against a **fresh** `backend/messaging.db`, `--retries=1`,
-  no retry consumed). *(That day's figure; the mobile suite is **770/770 across 68 suites**, the backend
-  chain **456/456 across 15 suites** and the browser vitest **80/80 across 11 files** now — see
-  "Gates (2026-12-05)" below.)*
+  no retry consumed). *(That day's figure; the mobile suite is **786/786 across 71 suites**, the backend
+  chain **462/462 across 16 suites** and the browser vitest **80/80 across 11 files** now — see
+  "Gates (2026-12-06)" below.)*
 - **A live end-to-end run, not only the suites.** A temporary probe drove the **browser's own crypto
   module** against the **running backend** — the join the unit suites cannot make, because the backend
   suite drives the server's half and the browser suites drive the client against a stand-in. Two real
@@ -933,7 +933,81 @@ and a CRLF checkout produced four false failures — the guard read `\r` as part
 guard's `normalize()` now strips `\r` first. A test that fails on Windows and passes on Linux is a
 broken test, not a broken schema.
 
+### The phone never loses a message without a word (2026-12-06)
+
+The phone's send path dropped a message on the floor **silently**. The socket
+answered a frame it could not deliver with a `console.warn` and carried on: the
+optimistic bubble was added, the frame went nowhere, and the bubble sat there
+claiming a delivery that never happened. The browser had two answers to this
+(a queued outbox, and a `FAILED` bubble after ten seconds without an
+acknowledgement); the phone had none.
+
+- **The transport tells the truth.** `mobile/src/services/ws.ts` — `send()`
+  returns a `boolean` (did the frame leave the device?) and the service exposes
+  `connected`. A send made while the socket is closed is **refused before the
+  body is sealed**: the composer keeps the text, `SET_SEND_ERROR` carries the
+  reason (`OFFLINE_SEND_ERROR`), and nothing is sealed for a message that
+  cannot go out.
+- **A frame that fails to leave takes its bubble back.** The optimistic
+  message is removed (`REMOVE_MESSAGE`) and the reason is shown
+  (`DROPPED_SEND_ERROR`) — a bubble that claims to be sent is a lie.
+- **A send that leaves but is never acknowledged is marked failed.** Ten
+  seconds after the frame went out, the bubble is `isSending: false`,
+  `status: 'FAILED'` (`ACK_TIMEOUT_MS`, browser parity). The server's
+  `chat:message_ack` clears the timer.
+- **The refusals have their own slot.** `state.sendError` is separate from
+  `state.e2eeError`, so a **background** encryption failure can no longer
+  overwrite the user's own refusal. The banner is `send-error-banner`; the
+  encryption banner is `e2ee-error-banner`.
+- **A refusal without a word is the same defect as a lost message.** A send to
+  a conversation that is not loaded (the chat list has not arrived, or its load
+  failed) now says *"Message not sent: this conversation is not loaded. Reopen
+  it and try again."* instead of returning `false` in silence.
+- **The server now notices a dead connection.** `backend/src/ws/gateway.ts`
+  pings every socket every 30 s (`HEARTBEAT_INTERVAL_MS`) and **terminates**
+  the ones that do not answer: a half-open connection (a lift, a dropped
+  network) used to stay "open" on both sides for ever, so a send was handed to
+  a socket that went nowhere. The interval is `unref`'d and cleared on close.
+- **The Signal library is never a second bundle chunk.** `mobile/src/services/
+  crypto.ts` loads libsignal with a **synchronous** `require`; the two
+  remaining dynamic `import()`s in `mobile/src/services/e2ee.ts` now go
+  through the same `loadLibsignal()`. A dynamic `import()` asks Metro for a
+  second chunk, and a chunk the phone cannot fetch makes the Expo Go
+  development runtime try to reload — where `DevSettings` is undefined, and
+  the phone dies with *"Cannot read property 'reload' of undefined"*. That is
+  the exact message the device showed, and it is now pinned by
+  `mobile/__tests__/libsignalBundle.test.ts`.
+- **The key publication's failure is a human sentence.** The banner reads
+  *"Encryption keys could not be published — this device may not be able to
+  encrypt messages. Try again."*; the raw exception goes to `console.warn` only.
+- **Driven on the phone (2026-12-06, a vivo I2202, `adb -s 10BCA20PL6000EG`,
+  Expo Go SDK 57).** With the backend stopped, the send is refused: the banner
+  reads *"Message not sent: you are offline. Check the connection and try
+  again."*, the composer keeps the text and **no bubble appears**.
+- **New suites:** `mobile/__tests__/offlineSend.test.tsx` (9 checks — the
+  transport contract of the real `WebSocketService`, the refused send, the
+  removed bubble, the unreadable conversation, the background failure that
+  must not overwrite the refusal, the ten-second acknowledgement deadline and
+  the acknowledged message), `mobile/__tests__/sendErrorBanner.test.tsx` (4)
+  and `mobile/__tests__/libsignalBundle.test.ts` (3); the backend's
+  `backend/src/test/ws_heartbeat.test.ts` (6) drives the real gateway with a
+  fast heartbeat.
+
+### Gates (2026-12-06)
+
+- backend **462/462** across the sixteen suites of the default chain (486 with the OTP suite) and
+  `npm --prefix backend run build` exit 0
+- mobile **786/786** across 71 suites and `npx tsc --noEmit -p mobile` exit 0
+- client vitest **80/80** across 11 files and `npx tsc --noEmit -p client` exit 0
+- the route-contract guard **17/17**
+- the Playwright agent gate was **not** re-run for this wave: no file under `client/` changed. Its last
+  green run is the history-transfer wave's **73/73**. *(Re-run it before the next release.)*
+
 ### Gates (2026-12-05)
+
+*(Those were that wave's figures; the current gates are backend **462/462** across the sixteen suites
+of the default chain (486 with the OTP suite), mobile **786/786** across 71 suites, client vitest
+**80/80** across 11 files and the route-contract guard **17/17** — see "Gates (2026-12-06)" above.)*
 
 - backend **456/456** across the fifteen suites of the default chain (480 with the OTP suite) and
   `npm --prefix backend run build` exit 0

@@ -268,6 +268,23 @@ let libsignalModule: any = null;
  * evaluates it while its module body runs, so it is only loaded once the app
  * actually needs encryption. A failure here is reported to the user instead of
  * taking the whole app down at start-up.
+ *
+ * The library is pulled in with a **synchronous** `require`, on purpose.
+ *
+ * A dynamic `import()` asks Metro for a *second chunk*. When that chunk
+ * cannot be fetched, the development runtime falls back to a reload — and in
+ * Expo Go `DevSettings` is undefined, so the app dies with "Cannot read
+ * property 'reload' of undefined". The phone hit exactly that on a real
+ * device: the key publication needed libsignal late (the module was not in
+ * the initial bundle), Metro bundled it on demand, and the phone reported
+ * "Encryption keys could not be published: Cannot read property 'reload' of
+ * undefined" instead of publishing its keys. The same trap is already
+ * documented and avoided in `historyTransferCrypto.ts`.
+ *
+ * A static `require` keeps the library in the ordinary dependency graph — no
+ * chunk, no split, no reload fallback — and the polyfill below is installed
+ * *before* the require, so the curve is still evaluated with a UTF-16 decoder
+ * in place.
  */
 export async function loadLibsignal(): Promise<any> {
   if (!libsignalModule) {
@@ -276,7 +293,8 @@ export async function loadLibsignal(): Promise<any> {
     // evaluated. The platform decoder (Expo's winter runtime) only knows
     // utf-8 — see `textDecoderPolyfill`.
     ensureTextDecoderSupportsUtf16Le();
-    const mod: any = await import('libsignal-protocol-typescript');
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const mod: any = require('libsignal-protocol-typescript');
     mod.setWebCrypto(webCryptoShim);
     libsignalModule = mod;
   }

@@ -348,6 +348,7 @@ describe('the channel dashboard in the conversation', () => {
       onlineUsers: new Set<string>(),
       e2eeDeviceId: 0,
       e2eeError: null,
+      sendError: null,
       wsError: null,
       authError: null,
       blockedUserIds: [],

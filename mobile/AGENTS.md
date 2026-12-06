@@ -5,7 +5,7 @@ Read the exact versioned docs at https://docs.expo.dev/versions/v57.0.0/ before 
 ## Tests
 
 ```bash
-npm test          # jest-expo suite (770 checks) — no simulator, no device
+npm test          # jest-expo suite (786 checks) — no simulator, no device
 npx tsc --noEmit # typecheck (includes __tests__/ and test/)
 ```
 
@@ -20,7 +20,7 @@ keystore semantics, the API client — is the real code.
 `maxWorkers: 2`). The component-render suites each render a full React tree;
 with Jest's default (`cpus - 1` workers) they competed for the CPU, blew the
 5-second per-test timeout and failed on *different* suites on *different* runs.
-Two workers make the gate deterministic (770/770, ~50 s). No assertion and no
+Two workers make the gate deterministic (786/786, ~55 s). No assertion and no
 timeout was changed.
 
 **The suite's discovery must not depend on where the checkout lives.**
@@ -686,6 +686,66 @@ disappearing at the oldest page had the same effect.
   where it was.
 - **The regression suite is `__tests__/conversationScroll.test.ts`** (9 checks).
   Keep it green.
+
+## A message is never lost without a word (2026-12-06)
+
+The phone's send path dropped a message on the floor **silently**. The socket
+answered a frame it could not deliver with a `console.warn` and carried on: the
+optimistic bubble was added, the frame went nowhere, and the bubble sat there
+claiming a delivery that never happened. The browser had two answers to this
+(a queued outbox, and a `FAILED` bubble after ten seconds without an
+acknowledgement); the phone had none.
+
+- **The transport tells the truth.** `src/services/ws.ts` — `send()` returns a
+  `boolean` (did the frame leave the device?) and the service exposes
+  `connected`. A send made while the socket is closed is **refused before the
+  body is sealed**: the composer keeps the text, `SET_SEND_ERROR` carries the
+  reason (`OFFLINE_SEND_ERROR`), and nothing is sealed for a message that
+  cannot go out.
+- **A frame that fails to leave takes its bubble back.** The optimistic
+  message is removed (`REMOVE_MESSAGE`) and the reason is shown
+  (`DROPPED_SEND_ERROR`) — a bubble that claims to be sent is a lie.
+- **A send that leaves but is never acknowledged is marked failed.** Ten
+  seconds after the frame went out, the bubble is `isSending: false`,
+  `status: 'FAILED'` (`ACK_TIMEOUT_MS`, browser parity). The server's
+  `chat:message_ack` clears the timer.
+- **The refusals have their own slot.** `state.sendError` is separate from
+  `state.e2eeError`, so a **background** encryption failure can no longer
+  overwrite the user's own refusal. The banner is `send-error-banner`; the
+  encryption banner is `e2ee-error-banner`.
+- **A refusal without a word is the same defect as a lost message.** A send to
+  a conversation that is not loaded (the chat list has not arrived, or its load
+  failed) now says *"Message not sent: this conversation is not loaded. Reopen
+  it and try again."* instead of returning `false` in silence.
+- **The key publication's failure is a human sentence.** The banner reads
+  *"Encryption keys could not be published — this device may not be able to
+  encrypt messages. Try again."*; the raw exception goes to `console.warn` only.
+  Nobody can act on *"Cannot read property 'reload' of undefined"*.
+- **The Signal library is never a second bundle chunk.** `src/services/
+  crypto.ts` loads libsignal with a **synchronous** `require`; the two
+  remaining dynamic `import()`s in `src/services/e2ee.ts` now go through the
+  same `loadLibsignal()`. A dynamic `import()` asks Metro for a second chunk,
+  and a chunk the phone cannot fetch makes the Expo Go development runtime try
+  to reload — where `DevSettings` is undefined, and the phone dies with
+  *"Cannot read property 'reload' of undefined"*. That is the exact message
+  the device showed. **Never write `await import('libsignal-protocol-typescript')`
+  in this package** — `__tests__/libsignalBundle.test.ts` fails the build when
+  you do.
+- **The server now notices a dead connection.**
+  `backend/src/ws/gateway.ts` pings every socket every 30 s and **terminates**
+  the ones that do not answer: a half-open connection (a lift, a dropped
+  network) used to stay "open" on both sides for ever, so a send was handed to
+  a socket that went nowhere. The phone's own reconnect then does its work.
+- **Driven on the phone (2026-12-06, a vivo I2202, `adb -s 10BCA20PL6000EG`,
+  Expo Go SDK 57).** With the backend stopped, the send is refused: the banner
+  reads *"Message not sent: you are offline. Check the connection and try
+  again."*, the composer keeps the text and **no bubble appears**.
+- **The regression suites are `__tests__/offlineSend.test.tsx`** (9 checks — the
+  transport contract of the real `WebSocketService`, the refused send, the
+  removed bubble, the unreadable conversation, the background failure that must
+  not overwrite the refusal, the ten-second acknowledgement deadline and the
+  acknowledged message), **`__tests__/sendErrorBanner.test.tsx`** (4) and
+  **`__tests__/libsignalBundle.test.ts`** (3). Keep them green.
 
 ## Trust model
 

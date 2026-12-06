@@ -1,5 +1,12 @@
 import api from './api';
-import { base64ToBytes, bytesToBase64, parseGroupEnvelope, utf8Decode, utf8Encode } from './crypto';
+import {
+  base64ToBytes,
+  bytesToBase64,
+  loadLibsignal,
+  parseGroupEnvelope,
+  utf8Decode,
+  utf8Encode,
+} from './crypto';
 import { ensureTextDecoderSupportsUtf16Le } from './textDecoderPolyfill';
 import { GroupE2EEService } from './e2eeGroup.service';
 import { IdentityService } from './identity';
@@ -283,7 +290,13 @@ export class E2EEService {
 
     try {
       ensureTextDecoderSupportsUtf16Le();
-      const libsignal = await import('libsignal-protocol-typescript');
+      // The library is pulled in with a **synchronous** `require` inside
+      // `loadLibsignal()`. A dynamic `import()` asks Metro for a *second
+      // chunk*, and a chunk that cannot be fetched makes the Expo Go
+      // development runtime try to reload — where `DevSettings` is undefined
+      // and the phone dies with "Cannot read property 'reload' of
+      // undefined". The phone hit exactly that on a real device.
+      const libsignal = await loadLibsignal();
       const sealTargets: typeof activePeerDevices = [];
 
       // A device that was removed while the list was cached must not wedge the
@@ -592,7 +605,9 @@ export class E2EEService {
 
     try {
       ensureTextDecoderSupportsUtf16Le();
-      const libsignal = await import('libsignal-protocol-typescript');
+      // The same synchronous `require` as the seal path above — a dynamic
+      // `import()` here would split the bundle a second time.
+      const libsignal = await loadLibsignal();
       const remoteAddress = new libsignal.SignalProtocolAddress(
         keyOwnerId,
         senderDeviceId,

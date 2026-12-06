@@ -1,12 +1,23 @@
 # QA_REPORT — Twine / "Aether" Messaging Platform
 
-**Status as of 2026-12-05:** the **app-gap audit is fully remediated** — Phases 0–6 of
+**Status as of 2026-12-06:** the **app-gap audit is fully remediated** — Phases 0–6 of
 `docs/APP_GAP_PLAN.md` are implemented, covering the backend's fabricated analytics, the browser's
 simulated features and the mobile client's feature parity and security gaps (see [App-gap audit and
-remediation](#app-gap-audit-and-remediation--2026-11-29)). The gates: backend **456/456** across the
-fifteen suites of the default chain (480 with OTP), mobile **770/770 across 68 suites**, client vitest
-**80/80** across 11 files and three typechecks/builds exit 0. The latest work of 2026-12-05 was the
-**device pass on the phone** — five defects closed and each one proved on real hardware:
+remediation](#app-gap-audit-and-remediation--2026-11-29)). The gates: backend **462/462** across the
+sixteen suites of the default chain (486 with OTP), mobile **786/786 across 71 suites**, client vitest
+**80/80** across 11 files and three typechecks/builds exit 0. The latest work of 2026-12-06 was the
+**silent-message-loss wave** (see [The phone never loses a message without a word](#the-phone-never-loses-a-message-without-a-word--2026-12-06))
+— the phone's send path dropped a message on the floor **silently**: the socket answered a frame it
+could not deliver with a `console.warn` and carried on, so the optimistic bubble sat there claiming a
+delivery that never happened. The socket now **says whether a frame left the device**
+(`send()` → `boolean`), a send made while the socket is closed is **refused before the body is
+sealed**, a frame that fails to leave **takes its bubble back**, a send that is never acknowledged is
+marked `FAILED` after ten seconds, and the refusals have **their own slot** so a background
+encryption failure can no longer overwrite the user's own reason. The **server** now notices a dead
+connection too (a 30-second ping/pong heartbeat that terminates the sockets which never answer).
+Three defects came out of the device run and are fixed: the Metro chunk split, the raw JavaScript
+exception in the banner, and the shared error slot. Before it was the
+**device pass on the phone** (2026-12-05) — five defects closed and each one proved on real hardware:
 the **honest failure states** (see [The phone says what happened](#the-phone-says-what-happened--2026-12-05))
 — the phone answered a server it could not reach with *"No chats yet"* and *"No messages yet"*, two
 false claims about the user's data; it now says **"Connection lost"** with a **Retry** and keeps what
@@ -72,7 +83,7 @@ findings are closed in code and covered by `test:core` (28/28); two-factor authe
 implemented and verified (31/31 checks); the Playwright suite was green **67/67 across nine suites**
 on 2026-11-26 after fixing the real product defects behind its earlier failures (see [Browser agent E2E
 remediation](#browser-agent-e2e-remediation--2026-11-18)); the **mobile client has runtime
-verification** — a `jest-expo` suite that was 102/102 on 2026-11-28 and is 770/770 now (see [Mobile
+verification** — a `jest-expo` suite that was 102/102 on 2026-11-28 and is 786/786 now (see [Mobile
 client runtime verification](#mobile-client-runtime-verification--2026-11-28)) — the **"Mark as
 Verified" safety-number flow is ported** (MOBILE-01 closed, see [Mobile safety-number
 verification](#mobile-safety-number-verification--2026-11-28)) — and the app was **run on a real
@@ -1446,7 +1457,7 @@ identity key", "the two ends agree on the transfer key", "the envelope came back
 | `npm --prefix backend run build` | exit 0 |
 | `npm --prefix client run test:ci` | **76/76** across ten files (the typecheck, the test typecheck and vitest) *(that day's figure; it is **80/80** across 11 files now)* |
 | `npx tsc --noEmit -p mobile` | exit 0 |
-| `npm --prefix mobile run test` (jest-expo) | **709/709** across 63 suites (the two new suites are `mobile/__tests__/historyTransfer.test.ts`, **65** checks, and `mobile/__tests__/historyTransferSheet.test.tsx`, **16** checks — 81 checks in the history-transfer suites) *(that day's figure; the suite is **770/770 across 68 suites** now — see [The phone gets file attachments](#the-phone-gets-file-attachments--2026-12-05))* |
+| `npm --prefix mobile run test` (jest-expo) | **709/709** across 63 suites (the two new suites are `mobile/__tests__/historyTransfer.test.ts`, **65** checks, and `mobile/__tests__/historyTransferSheet.test.tsx`, **16** checks — 81 checks in the history-transfer suites) *(that day's figure; the suite is **786/786 across 71 suites** now — see [The phone never loses a message without a word](#the-phone-never-loses-a-message-without-a-word--2026-12-06))* |
 | `npx playwright test tests/agents --project=chromium` | **73/73 — 0 failed, 0 flaky**, 11.8 min against a **fresh** `backend/messaging.db`, `--retries=1` and **no retry consumed** |
 | The live interop probe | **27/27** — the browser's crypto module against the running backend |
 
@@ -1747,6 +1758,108 @@ The schema-consistency guard compared `backend/src/db/schema.sql` with the migra
 line**, and a CRLF checkout produced four false failures — the guard read `\r` as part of every line.
 The guard's `normalize()` now strips `\r` first. **A test that fails on Windows and passes on Linux is
 a broken test, not a broken schema.**
+
+---
+
+## The phone never loses a message without a word — 2026-12-06
+
+The phone's send path dropped a message on the floor **silently**. The socket answered a frame it
+could not deliver with a `console.warn` and carried on: the optimistic bubble was added, the frame
+went nowhere, and the bubble sat there claiming a delivery that never happened. The browser had two
+answers to this — a queued outbox, and a `FAILED` bubble after ten seconds without an
+acknowledgement — and the phone had none.
+
+### The defect
+
+`mobile/src/services/ws.ts` — `send()` returned `void`. A caller could not tell a delivered frame
+from a dropped one, so the send path assumed success. The send path also **sealed** the body before
+the frame left the device, so an offline send spent the Signal ratchet on a message nobody would
+ever receive. And nothing ever told the user: the composer emptied (or did not), the bubble sat
+there, and the message was simply gone.
+
+### The fix
+
+- **The transport tells the truth.** `send()` returns a `boolean` — did the frame leave the device?
+  — and the service exposes `connected`. A send made while the socket is closed is **refused
+  before the body is sealed**: the composer keeps the text, `SET_SEND_ERROR` carries the reason
+  (`OFFLINE_SEND_ERROR`), and nothing is sealed for a message that cannot go out.
+- **A frame that fails to leave takes its bubble back.** The optimistic message is removed
+  (`REMOVE_MESSAGE`) and the reason is shown (`DROPPED_SEND_ERROR`) — a bubble that claims to be
+  sent is a lie.
+- **A send that leaves but is never acknowledged is marked failed.** Ten seconds after the frame
+  went out, the bubble is `isSending: false`, `status: 'FAILED'` (`ACK_TIMEOUT_MS`, browser
+  parity). The server's `chat:message_ack` clears the timer.
+- **The refusals have their own slot.** `state.sendError` is separate from `state.e2eeError`, so a
+  **background** encryption failure can no longer overwrite the user's own refusal. The banner is
+  `send-error-banner`; the encryption banner is `e2ee-error-banner`.
+- **A refusal without a word is the same defect as a lost message.** A send to a conversation that
+  is not loaded (the chat list has not arrived, or its load failed) now says *"Message not sent:
+  this conversation is not loaded. Reopen it and try again."* instead of returning `false` in
+  silence.
+- **The server now notices a dead connection.** `backend/src/ws/gateway.ts` pings every socket every
+  30 s (`HEARTBEAT_INTERVAL_MS`) and **terminates** the ones that do not answer: a half-open
+  connection (a phone in a lift, a network that dropped the packets without closing the TCP
+  stream) used to stay "open" on both sides for ever, so a send was handed to a socket that went
+  nowhere and the client never got an answer. The interval is `unref`'d (it must not hold the
+  process open) and cleared on close. The gateway takes an optional `heartbeatIntervalMs` so the
+  regression suite can drive it in milliseconds — the production default is untouched.
+
+### Three defects the device run found
+
+1. **The Metro chunk split.** The phone showed *"Encryption keys could not be published: Cannot
+   read property 'reload' of undefined"*. A dynamic `import()` asks Metro for a **second chunk**;
+   when that chunk cannot be fetched, the Expo Go development runtime falls back to a reload —
+   where `DevSettings` is undefined. `mobile/src/services/crypto.ts` already used a synchronous
+   `require`, but `mobile/src/services/e2ee.ts` still had **two** dynamic imports of libsignal (the
+   seal path and the decrypt path). Both now go through the same `loadLibsignal()`. The Metro log
+   proved the split (*"Android Bundled 478ms node_modules\libsignal-protocol-typescript\lib\index.js
+   (43 modules)"*), and `mobile/__tests__/libsignalBundle.test.ts` now fails the build if anyone
+   writes a dynamic import again.
+2. **The raw exception in the banner.** The publication failure showed the raw JavaScript error to
+   the user. The banner now reads *"Encryption keys could not be published — this device may not be
+   able to encrypt messages. Try again."*; the raw exception goes to `console.warn` only. Nobody can
+   act on *"Cannot read property 'reload' of undefined"*.
+3. **One error slot for two different failures.** The encryption failure and the user's own refusal
+   shared `state.e2eeError`, so a background publication failure could overwrite the reason a
+   message was refused — the phone said "Encryption keys could not be published" where the truth was
+   "you are offline". The two now have their own slots.
+
+### Driven on the phone (2026-12-06, a vivo I2202, `adb -s 10BCA20PL6000EG`, Expo Go SDK 57)
+
+The backend was stopped, the phone was signed in as Alice and a message was typed into the Bob Vance
+conversation (`chat_alice_bob_101`, which is sealable by the browser's rule). The send was refused:
+the banner read **"Message not sent: you are offline. Check the connection and try again."**, the
+composer **kept the text** and **no bubble appeared**. Nothing was sent and nothing was claimed to
+have been sent — the exact defect the wave set out to close.
+
+One thing the run showed about the harness, not the product: the phone's WebSocket reconnect logs a
+warning per attempt, and React Native's LogBox toast lands **on top of the send button** and
+swallows the tap. The toast has to be dismissed before the screenshot, or the press reads as a
+no-op — a false negative that cost a run.
+
+### The suites
+
+| Suite | Checks | Covers |
+|-------|--------|--------|
+| `mobile/__tests__/offlineSend.test.tsx` | 9 | The **real** `WebSocketService` says whether a frame left the device; the refused send (nothing on the wire, no bubble, the text kept, the reason shown); the bubble that is taken back; the conversation that is not loaded; the background failure that must not overwrite the refusal; the ten-second acknowledgement deadline; the acknowledged message |
+| `mobile/__tests__/sendErrorBanner.test.tsx` | 4 | The refusal has its own banner and its own slot; the reason is shown and it can be dismissed |
+| `mobile/__tests__/libsignalBundle.test.ts` | 3 | No dynamic libsignal import anywhere in the phone's source; the loader uses a synchronous `require`; the UTF-16 decoder is installed before the library is evaluated |
+| `backend/src/test/ws_heartbeat.test.ts` | 6 | The 30-second default; the ping reaches a live client and it stays connected; a client that never answers is terminated; the terminated client is closed; a closed client is not pinged again and the server shuts down cleanly |
+
+---
+
+## Gates (2026-12-06)
+
+| Gate | Result |
+|---|---|
+| `npm --prefix backend run test` (default chain, 16 suites) | **462/462** — schema 6, security 11, comprehensive 30, 2FA 31, core 28, forward 12, analytics 19, poll 13, chat-admin 40, chat-removed 20, paging 19, moderation 50, route-contract 17, ai 96, history-transfer 64, ws-heartbeat 6 |
+| `npm --prefix backend run test:otp` (not in the default chain) | **24/24** — 486 with it |
+| `npm --prefix backend run build` | exit 0 |
+| `npm --prefix mobile run test` (jest-expo, 71 suites) | **786/786** |
+| `npx tsc --noEmit -p mobile` | exit 0 |
+| `npm --prefix client run test:ci` (vitest, 11 files) | **80/80** |
+| `npx tsc --noEmit -p client` | exit 0 |
+| The Playwright agent gate | **not re-run** for this wave: no file under `client/` changed. Its last green run is the history-transfer wave's **73/73**. *(Re-run it before the next release.)* |
 
 ---
 

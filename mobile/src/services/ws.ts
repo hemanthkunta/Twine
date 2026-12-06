@@ -211,10 +211,21 @@ class WebSocketService {
     this.token = null;
   }
 
-  send(type: string, payload: any = {}, correlation_id?: string) {
+  /**
+   * Hand a frame to the socket.
+   *
+   * The answer says whether the frame actually left the device: `false`
+   * means the socket was not open and the frame went nowhere.
+   *
+   * The caller has to know. A frame that was dropped on the floor is a
+   * message that was never sent, and a bubble that spins for ever in front
+   * of such a message is a lie: the phone used to `console.warn` and carry
+   * on, so a send during a socket outage vanished without a word.
+   */
+  send(type: string, payload: any = {}, correlation_id?: string): boolean {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
       console.warn('WS not open, cannot send:', type);
-      return;
+      return false;
     }
     const frame: WsFrame = {
       seq: ++this.seq,
@@ -224,6 +235,7 @@ class WebSocketService {
       timestamp: new Date().toISOString(),
     };
     this.ws.send(JSON.stringify(frame));
+    return true;
   }
 
   on(type: string, handler: MessageHandler) {

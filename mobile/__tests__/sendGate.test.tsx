@@ -37,8 +37,12 @@ jest.mock('../src/services/ws', () => {
     onDisconnect() {}
     on() { return () => {}; }
     getIsConnected() { return true; }
+    /** The service's own answer: is the socket open? */
+    get connected() { return true; }
     send(type: string, payload: any = {}) {
       (globalThis as any).__sentFrames.push({ type, payload });
+      // The frame left the device.
+      return true;
     }
   }
   return { __esModule: true, default: MockWebSocketService };
@@ -188,7 +192,7 @@ describe('mobile send gate follows the browser sealability rule', () => {
       expect(frame.payload.content).toBe('');
       expect(frame.payload.ciphertext_payload).toBeTruthy();
     }
-    expect(ctx().state.e2eeError).toContain('Message not sent');
+    expect(ctx().state.sendError).toContain('Message not sent');
   });
 
   it('treats the server flag as irrelevant: is_e2ee false still encrypts', async () => {
@@ -209,7 +213,7 @@ describe('mobile send gate follows the browser sealability rule', () => {
     expect(
       messageFrames().every((f) => f.payload.content === ''),
     ).toBe(true);
-    expect(ctx().state.e2eeError).toContain('Message not sent');
+    expect(ctx().state.sendError).toContain('Message not sent');
   });
 
   it('sends the plaintext of a saved-messages chat, which cannot be sealed', async () => {
@@ -239,7 +243,7 @@ describe('mobile send gate follows the browser sealability rule', () => {
     const frame = messageFrames()[0];
     expect(frame.payload.content).toBe('a note');
     expect(frame.payload.ciphertext_payload).toBeUndefined();
-    expect(ctx().state.e2eeError).toBeNull();
+    expect(ctx().state.sendError).toBeNull();
   });
 
   it('never sends the plaintext of a group chat', async () => {
@@ -267,6 +271,6 @@ describe('mobile send gate follows the browser sealability rule', () => {
       expect(frame.payload.content).toBe('');
       expect(frame.payload.ciphertext_payload).toBeTruthy();
     }
-    expect(ctx().state.e2eeError).toContain('Message not sent');
+    expect(ctx().state.sendError).toContain('Message not sent');
   });
 });

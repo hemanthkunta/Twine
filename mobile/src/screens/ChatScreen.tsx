@@ -64,6 +64,7 @@ export default function ChatScreen({ chat, onBack }: Props) {
     sendTyping,
     markRead,
     clearE2eeError,
+    clearSendError,
     clearWsError,
     reactToMessage,
     editMessage,
@@ -607,8 +608,26 @@ export default function ChatScreen({ chat, onBack }: Props) {
       {/* Encryption failure notice */}
       {state.e2eeError && (
         <View style={styles.errorBanner}>
-          <Text style={styles.errorText}>{state.e2eeError}</Text>
+          <Text style={styles.errorText} testID="e2ee-error-banner">
+            {state.e2eeError}
+          </Text>
           <TouchableOpacity onPress={clearE2eeError}>
+            <Text style={styles.errorDismiss}>✕</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+
+      {/* The send was refused — the socket was closed, the frame was dropped
+          or the body could not be sealed. This is the user's own message and
+          the reason belongs to it alone, so it has its own banner: a
+          background failure of the encryption subsystem must not take the
+          place of the reason the message was refused. */}
+      {state.sendError && (
+        <View style={styles.errorBanner}>
+          <Text style={styles.errorText} testID="send-error-banner">
+            {state.sendError}
+          </Text>
+          <TouchableOpacity onPress={clearSendError}>
             <Text style={styles.errorDismiss}>✕</Text>
           </TouchableOpacity>
         </View>

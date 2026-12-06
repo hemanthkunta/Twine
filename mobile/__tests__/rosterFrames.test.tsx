@@ -54,7 +54,12 @@ jest.mock('../src/services/ws', () => {
       };
     }
     getIsConnected() { return true; }
-    send() {}
+    /** The service's own answer: is the socket open? */
+    get connected() { return true; }
+    send() {
+      // The frame left the device.
+      return true;
+    }
   }
   return { __esModule: true, default: MockWebSocketService };
 });

@@ -43,6 +43,7 @@ function makeContext() {
       isConnected: true,
       e2eeDeviceId: 3,
       e2eeError: null,
+      sendError: null,
       wsError: null,
       authError: null,
       blockedUserIds: [],

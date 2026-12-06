@@ -37,6 +37,47 @@ import {
  */
 const HISTORY_PAGE_SIZE = 50;
 
+/**
+ * How long a send may wait for the server's acknowledgement.
+ *
+ * The server answers a `chat:send_message` with a `chat:message_ack` that
+ * carries the real message id. Without that answer the bubble would sit
+ * there for ever, so it is marked as failed after ten seconds — the same
+ * deadline the browser uses (`client/src/App.tsx`).
+ */
+const ACK_TIMEOUT_MS = 10_000;
+
+/** The refusal for a send that was never attempted — the socket was closed. */
+const OFFLINE_SEND_ERROR =
+  'Message not sent: you are offline. Check the connection and try again.';
+
+/** The refusal for a send whose frame never left the device. */
+const DROPPED_SEND_ERROR =
+  'Message not sent: the connection dropped. Check the connection and try again.';
+
+/**
+ * Fail a message that the server never acknowledged.
+ *
+ * The timer is `unref`'d where the runtime supports it, so a pending
+ * acknowledgement cannot keep a test process alive.
+ */
+function scheduleAckTimeout(
+  dispatch: (action: Action) => void,
+  chatId: string,
+  tempId: string,
+) {
+  const timer = setTimeout(() => {
+    dispatch({
+      type: 'UPDATE_MESSAGE',
+      chatId,
+      messageId: tempId,
+      updates: { isSending: false, status: 'FAILED' },
+    });
+  }, ACK_TIMEOUT_MS);
+  const maybeUnref = timer as unknown as { unref?: () => void };
+  if (typeof maybeUnref?.unref === 'function') maybeUnref.unref();
+}
+
 function deriveMessageType(mimeType: string): MessageType {
   if (mimeType.startsWith('image/')) return 'IMAGE';
   if (mimeType.startsWith('video/')) return 'VIDEO';
@@ -58,6 +99,18 @@ interface AppState {
   e2eeDeviceId: number;
   /** Last E2EE failure, shown to the user. */
   e2eeError: string | null;
+  /**
+   * Why the last send was refused, shown to the user.
+   *
+   * This is a **separate** slot from `e2eeError` on purpose. The encryption
+   * subsystem reports its own failures in the background (the key
+   * publication, for instance), and a background failure must not overwrite
+   * the reason the user's own message was refused — the phone was caught
+   * showing "Encryption keys could not be published" where the truth was
+   * "Message not sent: you are offline". Two slots, two banners, two
+   * reasons.
+   */
+  sendError: string | null;
   /**
    * The last refusal the server sent over the WebSocket.
    *
@@ -129,6 +182,7 @@ const initialState: AppState = {
   isConnected: false,
   e2eeDeviceId: 0,
   e2eeError: null,
+  sendError: null,
   wsError: null,
   authError: null,
   blockedUserIds: [],
@@ -151,12 +205,14 @@ type Action =
   | { type: 'SET_MESSAGES'; chatId: string; messages: Message[] }
   | { type: 'ADD_MESSAGE'; chatId: string; message: Message }
   | { type: 'UPDATE_MESSAGE'; chatId: string; messageId: string; updates: Partial<Message> }
+  | { type: 'REMOVE_MESSAGE'; chatId: string; messageId: string }
   | { type: 'SET_CONNECTED'; connected: boolean }
   | { type: 'SET_ONLINE'; userId: string; online: boolean }
   | { type: 'SET_TYPING'; chatId: string; users: { user_id: string; display_name: string }[] }
   | { type: 'CLEAR_TYPING'; chatId: string }
   | { type: 'SET_E2EE_DEVICE'; deviceId: number }
   | { type: 'SET_E2EE_ERROR'; error: string | null }
+  | { type: 'SET_SEND_ERROR'; error: string | null }
   | { type: 'SET_WS_ERROR'; error: string | null }
   | { type: 'SET_AUTH_ERROR'; error: string | null }
   | { type: 'SET_BLOCKED_USER_IDS'; userIds: string[] }
@@ -285,6 +341,19 @@ function reducer(state: AppState, action: Action): AppState {
         },
       };
     }
+    case 'REMOVE_MESSAGE': {
+      // A message that never left the device must not stay on the screen:
+      // the bubble would claim a delivery that never happened.
+      const msgs = state.messages[action.chatId];
+      if (!msgs) return state;
+      return {
+        ...state,
+        messages: {
+          ...state.messages,
+          [action.chatId]: msgs.filter((m) => m.id !== action.messageId),
+        },
+      };
+    }
     case 'SET_CONNECTED':
       return { ...state, isConnected: action.connected };
     case 'SET_ONLINE': {
@@ -307,6 +376,8 @@ function reducer(state: AppState, action: Action): AppState {
       return { ...state, e2eeDeviceId: action.deviceId };
     case 'SET_E2EE_ERROR':
       return { ...state, e2eeError: action.error };
+    case 'SET_SEND_ERROR':
+      return { ...state, sendError: action.error };
     case 'SET_WS_ERROR':
       return { ...state, wsError: action.error };
     case 'SET_AUTH_ERROR':
@@ -412,6 +483,14 @@ interface AppContextType {
    */
   unblockUser: (userId: string) => Promise<void>;
   clearE2eeError: () => void;
+  /**
+   * Dismiss the reason the last send was refused.
+   *
+   * The send refusal lives in its own slot: a background failure of the
+   * encryption subsystem must not take the place of the reason the user's
+   * own message was refused.
+   */
+  clearSendError: () => void;
   /**
    * Dismiss the last refusal the server sent over the WebSocket.
    */
@@ -556,11 +635,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
       dispatch({ type: 'SET_E2EE_DEVICE', deviceId });
       await E2EEService.ensureIdentityPublished(user.id, deviceId);
     } catch (e) {
-      const reason = e instanceof Error ? e.message : 'unknown error';
+      // The technical reason stays in the console. A raw exception message
+      // ("Cannot read property 'reload' of undefined") is not something a
+      // person can act on — the phone was caught showing exactly that.
       console.warn('E2EE key publication failed:', e);
       dispatch({
         type: 'SET_E2EE_ERROR',
-        error: 'Encryption keys could not be published: ' + reason,
+        error:
+          'Encryption keys could not be published — this device may not be able to encrypt messages. Try again.',
       });
     }
   }, []);
@@ -661,7 +743,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
           type: 'UPDATE_MESSAGE',
           chatId: ack.chat_id,
           messageId: ack.temp_id,
-          updates: { id: ack.message_id, status: ack.status, created_at: ack.created_at },
+          // The message is no longer on its way: the acknowledgement is the
+          // server's proof that it arrived.
+          updates: {
+            id: ack.message_id,
+            status: ack.status,
+            created_at: ack.created_at,
+            isSending: false,
+          },
         });
         // Also update by real message id if temp_id didn't match
         if (ack.message_id) {
@@ -1238,13 +1327,40 @@ export function AppProvider({ children }: { children: ReactNode }) {
         stateRef.current.blockedUserIds.includes(blockedPeerId)
       ) {
         dispatch({
-          type: 'SET_E2EE_ERROR',
+          type: 'SET_SEND_ERROR',
           error: 'Message not sent: you blocked this contact.',
         });
         return false;
       }
 
-      if (!chat) return false;
+      if (!chat) {
+        // The conversation is not in the state — the chat list has not been
+        // loaded yet, or it failed to load. A refusal without a word is the
+        // same defect as a lost message: the person is left with a composer
+        // that will not empty and no idea why.
+        dispatch({
+          type: 'SET_SEND_ERROR',
+          error:
+            'Message not sent: this conversation is not loaded. Reopen it and try again.',
+        });
+        return false;
+      }
+
+      /**
+       * The socket is the only way a message leaves the phone.
+       *
+       * When it is closed the frame is dropped on the floor, so the send is
+       * refused **before** the body is sealed and the composer keeps the
+       * text: the user presses send again when the connection is back. The
+       * phone has no outbox, so a "sent" bubble would be a message that
+       * never left — the old path added the bubble, warned in the console
+       * and returned, and the message was lost without a word.
+       */
+      const socket = wsRef.current;
+      if (!socket || socket.connected !== true) {
+        dispatch({ type: 'SET_SEND_ERROR', error: OFFLINE_SEND_ERROR });
+        return false;
+      }
 
       /**
        * The content check, for a conversation the server can read.
@@ -1299,7 +1415,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       } catch (e) {
         const reason = e instanceof Error ? e.message : 'Encryption failed';
         console.error('E2EE sealing failed, aborting send:', e);
-        dispatch({ type: 'SET_E2EE_ERROR', error: 'Message not sent: ' + reason });
+        dispatch({ type: 'SET_SEND_ERROR', error: 'Message not sent: ' + reason });
         return false;
       }
 
@@ -1321,10 +1437,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
         updated_at: new Date().toISOString(),
       };
       dispatch({ type: 'ADD_MESSAGE', chatId, message: optimisticMsg });
+      // A new attempt supersedes the previous refusal, and the encryption
+      // subsystem's own complaint is cleared with it — the two live in
+      // separate slots, so neither can hide the other.
+      dispatch({ type: 'SET_SEND_ERROR', error: null });
       dispatch({ type: 'SET_E2EE_ERROR', error: null });
 
       // Send via WebSocket (backend expects chat:send_message)
-      wsRef.current?.send('chat:send_message', {
+      const sent = socket.send('chat:send_message', {
         temp_id: tempId,
         chat_id: chatId,
         type: 'TEXT',
@@ -1334,6 +1454,22 @@ export function AppProvider({ children }: { children: ReactNode }) {
         ciphertext_payload: isPlaintext ? undefined : sealed,
         reply_to_id: replyToId,
       });
+
+      if (!sent) {
+        // The socket closed between the check above and the frame. The
+        // bubble is taken off the screen again — it was never sent, and a
+        // bubble that claims otherwise is a lie — and the composer keeps the
+        // text.
+        dispatch({ type: 'REMOVE_MESSAGE', chatId, messageId: tempId });
+        dispatch({ type: 'SET_SEND_ERROR', error: DROPPED_SEND_ERROR });
+        return false;
+      }
+
+      // The server answers a send with an ack. Without one the bubble would
+      // sit there for ever, so it is marked as failed after ten seconds.
+      // The ack replaces the temporary id with the real one, so a message
+      // that *was* acknowledged is never touched by this timer.
+      scheduleAckTimeout(dispatch, chatId, tempId);
 
       // The body of a sealed message is single-use, and this installation is
       // the only one that can read it: keep it, or the message is unreadable
@@ -1377,6 +1513,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
    *     the conversation does not carry a message that was never sent.
    */
   const sendFileMessage = useCallback(async (chatId: string) => {
+    // The socket is the only way a message leaves the phone. A file that is
+    // uploaded while the socket is closed would be stored on the server and
+    // never delivered, so the pick is refused before it starts.
+    if (!wsRef.current || wsRef.current.connected !== true) {
+      dispatch({ type: 'SET_SEND_ERROR', error: OFFLINE_SEND_ERROR });
+      return;
+    }
+
     const picked = await FileAttachmentService.pick();
     if (!picked) return;
 
@@ -1403,10 +1547,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
       updated_at: new Date().toISOString(),
     };
     dispatch({ type: 'ADD_MESSAGE', chatId, message: optimisticMsg });
+    dispatch({ type: 'SET_SEND_ERROR', error: null });
 
     // An attachment carries no text body to seal: the media itself travels
     // unencrypted, exactly as it does in the browser client.
-    wsRef.current?.send('chat:send_message', {
+    const sent = wsRef.current?.send('chat:send_message', {
       temp_id: tempId,
       chat_id: chatId,
       type: payload.type,
@@ -1414,12 +1559,27 @@ export function AppProvider({ children }: { children: ReactNode }) {
       media_url: payload.media_url,
       media_metadata: payload.media_metadata,
     });
+
+    if (!sent) {
+      dispatch({ type: 'REMOVE_MESSAGE', chatId, messageId: tempId });
+      dispatch({ type: 'SET_SEND_ERROR', error: DROPPED_SEND_ERROR });
+      return;
+    }
+    scheduleAckTimeout(dispatch, chatId, tempId);
   }, []);
 
   const sendMediaMessage = useCallback(
     async (chatId: string, kind: MediaKind) => {
       if (kind === 'file') {
         await sendFileMessage(chatId);
+        return;
+      }
+
+      // The socket is the only way a message leaves the phone — a photo
+      // picked while the socket is closed would be uploaded and never
+      // delivered.
+      if (!wsRef.current || wsRef.current.connected !== true) {
+        dispatch({ type: 'SET_SEND_ERROR', error: OFFLINE_SEND_ERROR });
         return;
       }
 
@@ -1481,10 +1641,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
           updated_at: new Date().toISOString(),
         };
         dispatch({ type: 'ADD_MESSAGE', chatId, message: optimisticMsg });
+        dispatch({ type: 'SET_SEND_ERROR', error: null });
 
         // Attachments carry no text body, so there is nothing to seal. The
         // media itself is not encrypted, exactly as in the browser client.
-        wsRef.current?.send('chat:send_message', {
+        const sent = wsRef.current?.send('chat:send_message', {
           temp_id: tempId,
           chat_id: chatId,
           type: messageType,
@@ -1492,6 +1653,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
           media_url: absoluteUrl,
           media_metadata: mediaMetadata,
         });
+
+        if (!sent) {
+          dispatch({ type: 'REMOVE_MESSAGE', chatId, messageId: tempId });
+          dispatch({ type: 'SET_SEND_ERROR', error: DROPPED_SEND_ERROR });
+          return;
+        }
+        scheduleAckTimeout(dispatch, chatId, tempId);
       } catch (e) {
         console.warn('Failed to send media:', e);
         throw e;
@@ -1612,6 +1780,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const user = stateRef.current.user;
       if (!user) return;
 
+      // The socket is the only way a message leaves the phone — a recording
+      // uploaded while the socket is closed would be stored and never
+      // delivered.
+      if (!wsRef.current || wsRef.current.connected !== true) {
+        dispatch({ type: 'SET_SEND_ERROR', error: OFFLINE_SEND_ERROR });
+        return;
+      }
+
       const uploaded = await VoiceNoteService.upload(recording);
       const payload = VoiceNoteService.buildMessage(uploaded);
 
@@ -1632,8 +1808,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
         updated_at: new Date().toISOString(),
       };
       dispatch({ type: 'ADD_MESSAGE', chatId, message: optimisticMsg });
+      dispatch({ type: 'SET_SEND_ERROR', error: null });
 
-      wsRef.current?.send('chat:send_message', {
+      const sent = wsRef.current?.send('chat:send_message', {
         temp_id: tempId,
         chat_id: chatId,
         type: 'VOICE',
@@ -1641,6 +1818,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
         media_url: payload.media_url,
         media_metadata: payload.media_metadata,
       });
+
+      if (!sent) {
+        dispatch({ type: 'REMOVE_MESSAGE', chatId, messageId: tempId });
+        dispatch({ type: 'SET_SEND_ERROR', error: DROPPED_SEND_ERROR });
+        return;
+      }
+      scheduleAckTimeout(dispatch, chatId, tempId);
     },
     [],
   );
@@ -1680,6 +1864,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
     dispatch({ type: 'SET_E2EE_ERROR', error: null });
   }, []);
 
+  /** Dismiss the reason the last send was refused. */
+  const clearSendError = useCallback(() => {
+    dispatch({ type: 'SET_SEND_ERROR', error: null });
+  }, []);
+
   const clearWsError = useCallback(() => {
     dispatch({ type: 'SET_WS_ERROR', error: null });
   }, []);
@@ -1713,6 +1902,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     blockUser,
     unblockUser,
     clearE2eeError,
+    clearSendError,
     clearWsError,
   };
 

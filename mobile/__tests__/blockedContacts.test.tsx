@@ -33,8 +33,12 @@ jest.mock('../src/services/ws', () => {
     onDisconnect() {}
     on() { return () => {}; }
     getIsConnected() { return true; }
+    /** The service's own answer: is the socket open? */
+    get connected() { return true; }
     send(type: string, payload: any = {}) {
       (globalThis as any).__sentFrames.push({ type, payload });
+      // The frame left the device.
+      return true;
     }
   }
   return { __esModule: true, default: MockWebSocketService };
@@ -182,7 +186,7 @@ describe('a blocked contact leaves the chat list and cannot be written to', () =
 
     // Nothing left the device: the refusal happens before the seal.
     expect(sentFrames.filter((f) => f.type === 'chat:send_message')).toHaveLength(0);
-    expect(ctx().state.e2eeError).toContain('blocked this contact');
+    expect(ctx().state.sendError).toContain('blocked this contact');
   });
 
   it('still shows the conversation when the contact is not blocked', async () => {

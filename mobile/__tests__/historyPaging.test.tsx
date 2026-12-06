@@ -59,6 +59,7 @@ describe('mobile history paging', () => {
       onlineUsers: new Set<string>(),
       e2eeDeviceId: 0,
       e2eeError: null,
+      sendError: null,
       authError: null,
       blockedUserIds: [],
       /** A failed load is reported per chat; none failed here. */
