@@ -242,6 +242,29 @@ export interface MatrixBridgeStatus {
 }
 
 /**
+ * Why the smart-reply list is what it is.
+ *
+ * The server says why, because a client cannot work it out: a chat the client
+ * seals *now* can still hold an older plaintext history, and a chat the client
+ * does not seal can still hold sealed messages. The encryption flag is a fact
+ * about the client's send path, not about what the server can read.
+ */
+export type SmartReplyReason =
+    | 'available'
+    | 'no_messages'
+    | 'unreadable'
+    | 'no_human_message'
+    | 'own_message'
+    /** The server did not say — the reason is unknown, so nothing is claimed. */
+    | 'unknown';
+
+/** The quick replies the server suggests, and why the list is what it is. */
+export interface SmartRepliesAnswer {
+    replies: string[];
+    reason: SmartReplyReason;
+}
+
+/**
  * The channel dashboard's numbers.
  *
  * Every value is computed by the server from the channel's own data. A

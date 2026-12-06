@@ -8,6 +8,8 @@
     UserSession,
     ChannelAnalytics,
     UserRole,
+    SmartRepliesAnswer,
+    SmartReplyReason,
 } from '../types/index';
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL?.replace(/\/$/, '') || '/api';
@@ -1023,15 +1025,37 @@ export class ApiService {
     }
 
     /**
-     * The quick replies the server suggests for a conversation.
+     * The quick replies the server suggests for a conversation, and the reason
+     * the list is what it is.
      *
-     * The route answers a **bare JSON array** of strings, not an object
-     * with a `replies` field. The old declaration claimed the object shape,
-     * so the caller read `replyRes.replies` from an array — `undefined` — and
-     * the pills never appeared. The declaration now matches the route.
+     * The route answers `{ replies: string[], reason }`. The **reason** is
+     * what tells the bar why there is nothing to show: an empty list has more
+     * than one cause, and only the server knows which messages it can read.
+     * A client that guessed from the chat's own encryption flag told the user
+     * "the server cannot read this conversation" about a conversation the
+     * server reads perfectly well.
+     *
+     * An answer that is not the promised shape is a **failure**, not an empty
+     * list: the caller must not fall back to a reason it made up.
      */
-    static async getSmartReplies(chatId: string): Promise<string[]> {
-        return this.request(`/ai/smart-replies/${chatId}`);
+    static async getSmartReplies(chatId: string): Promise<SmartRepliesAnswer> {
+        const answer = await this.request<unknown>(`/ai/smart-replies/${chatId}`);
+
+        const replies = (answer as { replies?: unknown })?.replies;
+        const reason = (answer as { reason?: unknown })?.reason;
+
+        if (
+            !Array.isArray(replies) ||
+            !replies.every((reply: unknown) => typeof reply === 'string') ||
+            typeof reason !== 'string'
+        ) {
+            throw new Error('The server did not return smart replies');
+        }
+
+        return {
+            replies: replies as string[],
+            reason: reason as SmartReplyReason,
+        };
     }
 
     static async translateMessage(

@@ -16,9 +16,22 @@ import ProfileEditorSheet from '../components/ProfileEditorSheet';
 import DeviceManagementSheet from '../components/DeviceManagementSheet';
 import BlockedContactsSheet from '../components/BlockedContactsSheet';
 import HistoryTransferSheet from '../components/HistoryTransferSheet';
+import PushUnavailableNotice from '../components/PushUnavailableNotice';
+import { PushService } from '../services/push.service';
 import api from '../services/api';
 
-export default function SettingsScreen() {
+interface Props {
+  /**
+   * Called when the user leaves the settings.
+   *
+   * The settings are a **full screen**, not a sheet, so they need a way
+   * back. Without one the screen is a dead end: the Android back gesture
+   * leaves the app entirely, and the only other way out is signing out.
+   */
+  onBack?: () => void;
+}
+
+export default function SettingsScreen({ onBack }: Props = {}) {
   const { state, logout, updateProfile, unblockUser, loadChats, loadMessages } =
     useApp();
   const user = state.user;
@@ -29,6 +42,17 @@ export default function SettingsScreen() {
   const [showDevices, setShowDevices] = useState(false);
   const [showBlocked, setShowBlocked] = useState(false);
   const [showHistoryTransfer, setShowHistoryTransfer] = useState(false);
+  /**
+   * The push notice.
+   *
+   * A build without the push SDK never shows a notification, so the phone
+   * says so where the user looks for notification settings — instead of
+   * leaving them to wonder why a message that arrived while the app was
+   * closed was silent.
+   */
+  const [showPushNotice, setShowPushNotice] = useState(false);
+  /** What this build can deliver. */
+  const pushCapability = PushService.capability();
 
   /**
    * A history transfer recovered bodies for some conversations.
@@ -98,6 +122,22 @@ export default function SettingsScreen() {
   return (
     <View style={styles.container}>
       <View style={styles.header}>
+        {/*
+          The way back. The settings are a full screen, so they carry their
+          own back control — the same shape as the conversation's, so the
+          gesture is learnable: press the arrow and you are where you came
+          from.
+        */}
+        {onBack ? (
+          <TouchableOpacity
+            onPress={onBack}
+            style={styles.backBtn}
+            accessibilityRole="button"
+            accessibilityLabel="Back to chats"
+            testID="settings-back">
+            <Text style={styles.backIcon}>←</Text>
+          </TouchableOpacity>
+        ) : null}
         <Text style={styles.headerTitle}>Settings</Text>
       </View>
 
@@ -207,6 +247,22 @@ export default function SettingsScreen() {
           </TouchableOpacity>
         </View>
 
+        {/* Notifications */}
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>Notifications</Text>
+          <TouchableOpacity
+            style={styles.securityRow}
+            onPress={() => setShowPushNotice(true)}
+            testID="open-push-notice">
+            <Text style={styles.securityLabel}>Push notifications</Text>
+            <Text style={styles.securityHint}>
+              {pushCapability.available
+                ? 'A notification is sent for a message that arrives while the app is closed'
+                : 'Not available in this build — tap to see what this build can deliver'}
+            </Text>
+          </TouchableOpacity>
+        </View>
+
         {/* Info */}
         <View style={styles.section}>
           <View style={styles.row}>
@@ -273,6 +329,18 @@ export default function SettingsScreen() {
         deviceId={state.e2eeDeviceId}
         onImported={handleHistoryImported}
       />
+
+      {/*
+        The push answer. It promises nothing it cannot keep: messages still
+        arrive while the app is open (they come over the WebSocket), and a
+        message that arrives while the app is closed produces no notification
+        in this build.
+      */}
+      <PushUnavailableNotice
+        visible={showPushNotice}
+        reason={pushCapability.reason}
+        onClose={() => setShowPushNotice(false)}
+      />
     </View>
   );
 }
@@ -289,6 +357,19 @@ const styles = StyleSheet.create({
     backgroundColor: '#17212B',
     borderBottomWidth: 1,
     borderBottomColor: '#242F3D',
+  },
+  backBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#1E2A38',
+    marginBottom: 8,
+  },
+  backIcon: {
+    color: '#E8ECEF',
+    fontSize: 18,
   },
   headerTitle: {
     fontSize: 24,

@@ -1,6 +1,36 @@
 import { Message } from '../types/protocol.js';
 
 /**
+ * Why the smart-reply list is what it is.
+ *
+ * An empty list has more than one cause, and only one of them is "the server
+ * cannot read this conversation":
+ *
+ *  - `available` — the server produced suggestions.
+ *  - `no_messages` — the conversation is empty; there is nothing to answer.
+ *  - `unreadable` — the messages exist, but their text is sealed: the server
+ *    never sees it.
+ *  - `no_human_message` — the only readable messages are system notices; nobody
+ *    has said anything.
+ *  - `own_message` — the newest readable human message is the caller's own;
+ *    there is nothing to answer.
+ *
+ * The reason travels with the list because a **client cannot work it out**.
+ * A chat the client seals *now* can still hold an older plaintext history,
+ * and a chat the client does not seal can still hold sealed messages: the
+ * encryption flag is a fact about the client's send path, not about what the
+ * server can read. Only the server knows which messages it can read, so the
+ * server says why — otherwise a client that guesses tells the user a
+ * falsehood about a conversation the server reads perfectly well.
+ */
+export type SmartReplyReason =
+    | 'available'
+    | 'no_messages'
+    | 'unreadable'
+    | 'no_human_message'
+    | 'own_message';
+
+/**
  * The common English words that carry no topic signal on their own. A
  * suggested topic has to name something the chat is actually about, so the
  * frequent words are filtered through this set before they are turned into
@@ -256,11 +286,22 @@ export class AIService {
   }
 
   /**
-   * Suggests 3-4 intelligent, contextual quick-reply chips
+   * Suggests 3-4 intelligent, contextual quick-reply chips, and says why the
+   * list is what it is.
+   *
+   * The reason is the point of this method: the list alone cannot tell a
+   * client whether the server was unable to read the conversation or simply
+   * had nothing to answer. See {@link SmartReplyReason}.
    */
-  static generateSmartReplies(messages: Message[], currentUserId: string): string[] {
+  static generateSmartRepliesWithReason(
+    messages: Message[],
+    currentUserId: string
+  ): { replies: string[]; reason: SmartReplyReason } {
     if (!messages || messages.length === 0) {
-      return ['👋 Hey there!', 'How can I help?', 'Looking good!'];
+      return {
+        replies: ['👋 Hey there!', 'How can I help?', 'Looking good!'],
+        reason: 'no_messages',
+      };
     }
 
     // There is a conversation, but the server cannot read a word of it: the
@@ -270,7 +311,7 @@ export class AIService {
     // list is the honest answer — the client shows nothing rather than a
     // canned set that pretends to understand the chat.
     if (!messages.some(isReadable)) {
-      return [];
+      return { replies: [], reason: 'unreadable' };
     }
 
     const lastMsg = messages.filter(isHumanMessage).slice(-1)[0];
@@ -278,33 +319,57 @@ export class AIService {
       // The only readable messages are system notices — the greeting a group
       // starts with, for instance. There is nothing for the suggestions to
       // answer, so there are no suggestions.
-      return [];
+      return { replies: [], reason: 'no_human_message' };
     }
     if (lastMsg.sender_id === currentUserId) {
-      return [];
+      return { replies: [], reason: 'own_message' };
     }
 
-    const text = (lastMsg.content_text || '').toLowerCase();
+    return {
+      replies: AIService.repliesFor(lastMsg.content_text || ''),
+      reason: 'available',
+    };
+  }
 
-    if (text.includes('?')) {
-      if (text.includes('when') || text.includes('time')) {
+  /**
+   * Suggests 3-4 intelligent, contextual quick-reply chips.
+   *
+   * The list on its own — kept for the callers that only want the pills.
+   */
+  static generateSmartReplies(messages: Message[], currentUserId: string): string[] {
+    return AIService.generateSmartRepliesWithReason(messages, currentUserId).replies;
+  }
+
+  /**
+   * The suggestions that fit one message.
+   *
+   * The message is the newest thing a person said, so the suggestions answer
+   * that. The branches are the ones the service has always used; only the
+   * *reason* the list can be empty moved out to
+   * {@link generateSmartRepliesWithReason}.
+   */
+  private static repliesFor(text: string): string[] {
+    const lower = text.toLowerCase();
+
+    if (lower.includes('?')) {
+      if (lower.includes('when') || lower.includes('time')) {
         return ['🕒 Let me check the schedule', 'Sounds good for 3 PM', 'Whenever works best!'];
       }
-      if (text.includes('where') || text.includes('link')) {
+      if (lower.includes('where') || lower.includes('link')) {
         return ['🔗 Sending the link now', 'Check the pinned message', 'Let me find it'];
       }
       return ['👍 Yes, sounds great!', 'Let me check on that', 'Definitely agree!'];
     }
 
-    if (text.includes('welcome') || text.includes('hello') || text.includes('hi') || text.includes('hey')) {
+    if (lower.includes('welcome') || lower.includes('hello') || lower.includes('hi') || lower.includes('hey')) {
       return ['👋 Thanks! Excited to be here!', 'Hey! Great to connect 🚀', 'Hello! How are things going?'];
     }
 
-    if (text.includes('thanks') || text.includes('thank you')) {
+    if (lower.includes('thanks') || lower.includes('thank you')) {
       return ['You are very welcome! 🙌', 'Anytime! 👍', 'Glad to help!'];
     }
 
-    if (text.includes('test') || text.includes('working') || text.includes('deploy')) {
+    if (lower.includes('test') || lower.includes('working') || lower.includes('deploy')) {
       return ['⚡ Performance looks blazing fast!', 'Everything is working smoothly 👍', 'Great progress! 🚀'];
     }
 

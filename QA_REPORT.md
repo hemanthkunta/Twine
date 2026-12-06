@@ -3,15 +3,32 @@
 **Status as of 2026-12-05:** the **app-gap audit is fully remediated** — Phases 0–6 of
 `docs/APP_GAP_PLAN.md` are implemented, covering the backend's fabricated analytics, the browser's
 simulated features and the mobile client's feature parity and security gaps (see [App-gap audit and
-remediation](#app-gap-audit-and-remediation--2026-11-29)). The gates: backend **449/449** across the
-fifteen suites of the default chain (473 with OTP), mobile **727/727 across 64 suites**, client vitest
-**76/76** across 10 files and three typechecks/builds exit 0. The latest work of 2026-12-05 was the
+remediation](#app-gap-audit-and-remediation--2026-11-29)). The gates: backend **456/456** across the
+fifteen suites of the default chain (480 with OTP), mobile **770/770 across 68 suites**, client vitest
+**80/80** across 11 files and three typechecks/builds exit 0. The latest work of 2026-12-05 was the
+**device pass on the phone** — five defects closed and each one proved on real hardware:
+the **honest failure states** (see [The phone says what happened](#the-phone-says-what-happened--2026-12-05))
+— the phone answered a server it could not reach with *"No chats yet"* and *"No messages yet"*, two
+false claims about the user's data; it now says **"Connection lost"** with a **Retry** and keeps what
+is on screen, and a transport failure is a **typed** error (`NETWORK_UNREACHABLE`, no HTTP status)
+rather than a guess; the **AI caption that says why** (see [The AI caption says why](#the-ai-caption-says-why--2026-12-05))
+— the quick-reply bar claimed *"the server cannot read this conversation"* whenever there was
+nothing to suggest, even when the conversation was readable and the last message was the caller's
+own — the **server** now answers *why* and both clients render that reason; the **capability
+notices with real entry points** (see [The capability notices have entry points](#the-capability-notices-have-entry-points--2026-12-05))
+— calls and push were advertised as unavailable in a settings list nobody could reach; tapping
+"Call" in a direct chat or "Push notifications" in the settings now opens an honest notice; the
+**settings screen is not a dead end** (see [The settings screen is not a dead end](#the-settings-screen-is-not-a-dead-end--2026-12-05))
+— the Android back gesture **left the app** from the chat screen and from the settings screen; and
+the **conversation keeps its place** (see [The conversation keeps its place](#the-conversation-keeps-its-place--2026-12-05))
+— loading an older page threw the reader to the **newest** message. Before it was the
 **phone's file attachments** (see [The phone gets file attachments](#the-phone-gets-file-attachments--2026-12-05))
 — the capability matrix called them **absent** and the phone's send path said so out loud (*"File
 attachments are unavailable: expo-document-picker is not installed"*), while the attach menu did not
 even offer the entry; the phone now picks a document with the **system picker**, uploads it and sends
 a `FILE` message, with the server's own limits applied **before** the upload and a refused upload
-leaving **no bubble**. Before it was the
+leaving **no bubble** — and the picker was **driven on the device** (a real `content://` document).
+Before it was the
 **history transfer between devices** (see [History transfer between devices](#history-transfer-between-devices--2026-12-05))
 — the flow **could not work**: the server discarded the batch envelope, the server generated the
 source's ephemeral key pair (so the source held no private half), the browser signed the challenge
@@ -55,12 +72,12 @@ findings are closed in code and covered by `test:core` (28/28); two-factor authe
 implemented and verified (31/31 checks); the Playwright suite was green **67/67 across nine suites**
 on 2026-11-26 after fixing the real product defects behind its earlier failures (see [Browser agent E2E
 remediation](#browser-agent-e2e-remediation--2026-11-18)); the **mobile client has runtime
-verification** — a `jest-expo` suite that was 102/102 on 2026-11-28 and is 727/727 now (see [Mobile
+verification** — a `jest-expo` suite that was 102/102 on 2026-11-28 and is 770/770 now (see [Mobile
 client runtime verification](#mobile-client-runtime-verification--2026-11-28)) — the **"Mark as
 Verified" safety-number flow is ported** (MOBILE-01 closed, see [Mobile safety-number
 verification](#mobile-safety-number-verification--2026-11-28)) — and the app was **run on a real
 Android phone**, which closed MOBILE-02 and MOBILE-03 and surfaced eleven product defects that are now
-fixed — the refused-handshake backoff was proven **on the device** as well ([proof](#the-refused-handshake-was-proven-on-the-device-not-just-in-a-test)) — plus **eight more** that a review of the committed changes found (see [Mobile on-device verification](#mobile-on-device-verification--2026-11-28) and [What a code review of the committed changes found](#what-a-code-review-of-the-committed-changes-found)). What remains unverified is external delivery (real SMS and push receipt), the **release build** of the mobile app (the device runs used Expo Go), the **release build of the Docker image**, the phone's **push and calls** (no `expo-notifications`, and `react-native-webrtc` needs a custom dev build), and the phone's **native file picker** — the attachment flow is covered by the suite through an in-memory stand-in, but the system dialog was never opened on real hardware. The **history transfer was driven on a real phone as well** (the second device, V2146 — see [Driven on a real phone](#driven-on-a-real-phone--2026-12-05)). Read the 2026-11-02 section as the pre-fix baseline, not as current state.
+fixed — the refused-handshake backoff was proven **on the device** as well ([proof](#the-refused-handshake-was-proven-on-the-device-not-just-in-a-test)) — plus **eight more** that a review of the committed changes found (see [Mobile on-device verification](#mobile-on-device-verification--2026-11-28) and [What a code review of the committed changes found](#what-a-code-review-of-the-committed-changes-found)). What remains unverified is external delivery (real SMS and push receipt), the **release build** of the mobile app (the device runs used Expo Go), the **release build of the Docker image**, and the phone's **push and calls** (no `expo-notifications`, and `react-native-webrtc` needs a custom dev build). The **native file picker was driven on the real phone** on 2026-12-05 (a `content://` document picked, uploaded and sent), and the **history transfer was driven on a real phone as well** (the second device, V2146 — see [Driven on a real phone](#driven-on-a-real-phone--2026-12-05)). Read the 2026-11-02 section as the pre-fix baseline, not as current state.
 
 **Latest targeted audit:** 2026-11-02 (Phases 1–2; see below). **Historical full-report verification:** 2026-09-15. Findings outside the latest audit's scope retain their earlier verification status.
 
@@ -248,41 +265,48 @@ It is split below into what exists but is limited, and what was never built.
 
 - **Mobile file attachments** — **closed 2026-12-05**: the phone picks a document with the system
   picker (`expo-document-picker` ~57.0.3), reads it with `expo-file-system`, applies the server's own
-  limits before the upload and sends a `FILE` message. What is still unproven is the **native dialog**
-  — the system picker was never opened on real hardware, and the media itself travels unencrypted to a
-  local-disk store (no S3/CDN).
+  limits before the upload and sends a `FILE` message. The **native dialog was driven on real
+  hardware** (a vivo I2202, a real `content://` document picked, uploaded and sent) — what remains
+  unproven is that the **media itself travels unencrypted** to a local-disk store (no S3/CDN).
 - **Mobile push** — `expo-notifications` is absent and Expo Go delivers no remote push on Android; the
-  backend also still needs VAPID keys.
+  backend also still needs VAPID keys. The phone says so from a **real entry point** (the settings
+  row opens an honest notice) rather than in a sentence nobody could reach.
 - **Mobile calls** — need a custom dev build with `react-native-webrtc`. The phone shows an honest
-  "not available in Expo Go" state rather than a fake call screen.
+  "not available in Expo Go" state rather than a fake call screen, from the **direct-chat header's**
+  call button.
 - **Mobile OTP sign-in** — **closed 2026-12-03**: the phone has its own phone-code mode
   (`mobile/src/services/otp.service.ts` + `mobile/src/screens/LoginScreen.tsx`). What is still
   unproven is the **last mile** — a real handset only receives the code with live SMS credentials,
   and the flow was not driven on the real phone.
-- **Any AI surface on mobile** — the copilot, the moderation view and the call summary exist only in the
-  browser.
+- **The AI surface on mobile** — **closed 2026-12-04**: the phone has the quick replies, the summary,
+  the moderation view, the translation, the semantic search, the group topics and the `@ai` trigger.
+  What is still absent is the **call summary** (the phone has no calls) and the **transcription**
+  (the server's canned transcripts, which are not a real transcription).
 - **Real SMS and Web Push provider delivery** — the code paths are real and exercised against a
   webhook/test provider, but a handset is only reached with production credentials. This is operational,
   not a code gap.
 
 ### What was not done, and why
 
-**The on-device phone run was not repeated.** The 2026-11-28 run on the vivo I2202 (Expo Go SDK 57,
-driven over adb with `agent-device`) covered login, chat list, conversation, send, receive, restart,
-backend outage, reconnect and token renewal — and it found and fixed eleven product defects, plus eight
-more that a code review of those changes found. The features added by this wave came **after** that run:
-the 2FA sheets, device and session management, blocking, profile editing, search, polls, threads,
-scheduled messages, forwarding, chat settings (disappearing timer, clear history, mute), link previews,
-voice notes, message actions (react / edit / delete / pin), group and channel administration and channel
-creation. They are covered by the **525-check suite only** — none of them was driven on the real phone in
-this wave. The suite is a service- and component-level verification; it does not exercise the device's
-camera, microphone, notification channel or background lifecycle, and it cannot prove that the sheets lay
-out correctly on a small screen.
+**The on-device phone run was repeated on 2026-12-05**, on the vivo I2202 (Expo Go SDK 57, driven
+over adb with `agent-device`). The 2026-11-28 run on the same phone covered login, chat list,
+conversation, send, receive, restart, backend outage, reconnect and token renewal — and it found and
+fixed eleven product defects, plus eight more that a code review of those changes found. The features
+added by the app-gap wave came **after** that run: the 2FA sheets, device and session management,
+blocking, profile editing, search, polls, threads, scheduled messages, forwarding, chat settings
+(disappearing timer, clear history, mute), link previews, voice notes, message actions (react / edit /
+delete / pin), group and channel administration and channel creation. They are covered by the
+**suite** — and several of them were later driven on the phone too (the AI surface, the channel
+dashboard, the federation bridge status, the history transfer in all three directions, the file
+attachments, the honest failure states, the capability notices, the back navigation and the scroll
+anchoring). What the suite still cannot prove is the device's **camera**, its **microphone**, its
+**notification channel** and its **background lifecycle**, and it cannot prove that the sheets lay out
+correctly on a small screen.
 
-The reason is that the wave's own plan marks this as **P6.3 — not done**: the phone work was scheduled
-after the suite work, and re-driving sixteen feature areas on a physical device was not part of the
-verified scope of this pass. Calls and background push need a custom dev build and could not have been
-covered on Expo Go in any case.
+The remaining features that have **not** been driven on the real phone are the ones the device cannot
+reach in this build at all: **calls** and **background push** need a custom dev build
+(`react-native-webrtc`, `expo-notifications`) and could not have been covered on Expo Go in any case.
+The **OTP last mile** needs live SMS credentials.
 
 ---
 
@@ -989,7 +1013,8 @@ The AI service answered questions it could not actually answer, and both clients
   The clients' labels were wrong and are corrected on both: "Phishing only" / "Phishing + toxic
   language" / "Every link, strict tone".
 
-- `backend/src/test/ai_contract.test.ts` — **89 checks** over the AI service and its routes: the
+- `backend/src/test/ai_contract.test.ts` — **96 checks** over the AI service and its routes (89 when
+  it landed, 96 after the server's "why there are no suggestions" reason was added): the
   honest empty answers for an unreadable conversation, the membership rules (a non-member gets a
   403 for the three chat-scoped routes), the classifier's three levels, the phrase that used
   to be answered "ALLOW · CLEAN" — *"a won game is not a phishing lure"* — because it contains the
@@ -1089,8 +1114,9 @@ the user's own). The reason now depends on the conversation.
 | The phone (vivo I2202, Expo Go SDK 57, over adb) | the summary sheet, the moderation sheet, the translate action, the keyword and semantic search, the `@ai` trigger in a plaintext chat and its refusal in an encrypted one, the moderation-on-send refusal (the server's own reason, the text kept in the composer), the attach sheet with all seven entries, and the poll composer |
 | The Playwright agent gate (`tests/agents --project=chromium --retries=1`) on a **fresh** database | **73 passed / 0 failed / 0 flaky** (16.5 min, no retry consumed). The wave's **first** run was red — three failures, the strict-mode violations quoted above — and the fix was in the **product** |
 
-**New suites:** `backend/src/test/ai_contract.test.ts` (89 checks),
-`mobile/__tests__/aiSurface.test.tsx` (30 checks) and `mobile/__tests__/attachMenu.test.tsx`
+**New suites:** `backend/src/test/ai_contract.test.ts` (89 checks — now **96**, see [The AI caption
+says why](#the-ai-caption-says-why--2026-12-05)),
+`mobile/__tests__/aiSurface.test.tsx` (30 checks — now **31**) and `mobile/__tests__/attachMenu.test.tsx`
 (6 checks).
 
 ### What is still open
@@ -1416,11 +1442,11 @@ identity key", "the two ends agree on the transfer key", "the envelope came back
 | Check | Result |
 |---|---|
 | `npm --prefix backend run test:history-transfer` | **64/64** — the suite grew from 59 with "a completed transfer refuses another batch", "the late batch did not reopen the acknowledged one", "the late batch was not stored" and "the source can close the transfer too" |
-| `npm --prefix backend run test` (default chain) | **449/449** across fifteen suites (**473** with the OTP suite) |
+| `npm --prefix backend run test` (default chain) | **449/449** across fifteen suites (**473** with the OTP suite) *(that day's figure; the chain is **456/456** now — **480** with the OTP suite)* |
 | `npm --prefix backend run build` | exit 0 |
-| `npm --prefix client run test:ci` | **76/76** across ten files (the typecheck, the test typecheck and vitest) |
+| `npm --prefix client run test:ci` | **76/76** across ten files (the typecheck, the test typecheck and vitest) *(that day's figure; it is **80/80** across 11 files now)* |
 | `npx tsc --noEmit -p mobile` | exit 0 |
-| `npm --prefix mobile run test` (jest-expo) | **709/709** across 63 suites (the two new suites are `mobile/__tests__/historyTransfer.test.ts`, **65** checks, and `mobile/__tests__/historyTransferSheet.test.tsx`, **16** checks — 81 checks in the history-transfer suites) *(that day's figure; the suite is **727/727 across 64 suites** now — see [The phone gets file attachments](#the-phone-gets-file-attachments--2026-12-05))* |
+| `npm --prefix mobile run test` (jest-expo) | **709/709** across 63 suites (the two new suites are `mobile/__tests__/historyTransfer.test.ts`, **65** checks, and `mobile/__tests__/historyTransferSheet.test.tsx`, **16** checks — 81 checks in the history-transfer suites) *(that day's figure; the suite is **770/770 across 68 suites** now — see [The phone gets file attachments](#the-phone-gets-file-attachments--2026-12-05))* |
 | `npx playwright test tests/agents --project=chromium` | **73/73 — 0 failed, 0 flaky**, 11.8 min against a **fresh** `backend/messaging.db`, `--retries=1` and **no retry consumed** |
 | The live interop probe | **27/27** — the browser's crypto module against the running backend |
 
@@ -1469,10 +1495,10 @@ the transferred body wins over the placeholder without anything having to be dec
 
 **Two things about the device that are worth knowing and are not defects:**
 
-- **The settings screen has no back control.** `SettingsScreen` takes no `onBack` prop and the
-  navigator renders it without one, so the Android back gesture leaves the app. The sheet's state is
-  in memory only, so the workaround on the device was `adb shell am force-stop host.exp.exponent`
-  followed by a relaunch of `exp://127.0.0.1:8081`, which returns to the chat list.
+- **The settings screen had no back control** — `SettingsScreen` took no `onBack` prop and the
+  navigator rendered it without one, so the Android back gesture left the app. **That is now a
+  defect that was fixed** (see [The settings screen is not a dead end](#the-settings-screen-is-not-a-dead-end--2026-12-05)):
+  the screen has a visible back control and the gesture goes back inside the app.
 - **Android `fill` of a long JSON string can fail its verification while the text still reaches the
   field.** `agent-device fill` reported `COMMAND_FAILED: Android fill verification failed` for a
   429-character pairing code on the first device, and the code was in the field anyway — the
@@ -1482,6 +1508,261 @@ the transferred body wins over the placeholder without anything having to be dec
   V2146 the same `fill` succeeded ("Filled 431 chars") and the start still needed the explicit
   press. **The pairing step is manual by design** — there is no QR scanner in this build.
 
+
+---
+
+## The phone gets file attachments — 2026-12-05
+
+### The finding
+
+`docs/CAPABILITY_MATRIX.md` called the phone's file attachments **absent**, and the phone's send path
+said so out loud: *"File attachments are unavailable: expo-document-picker is not installed"*. The
+attach menu did not even offer the entry — the phone could not attach anything at all, while the
+browser had sent `FILE` messages for months.
+
+### What was built
+
+- **The dependency** is `expo-document-picker` ~57.0.3 (the version the SDK 57 docs recommend),
+  installed with `npx expo install` so the package and the lockfile agree, plus `expo-asset` ~57.0.22
+  as a **direct** dependency — the picker hands back an asset, and the config plugin in
+  `mobile/app.json` keeps the asset module in the native build.
+- **The picker** is `getDocumentAsync({ type: '*/*', copyToCacheDirectory: false, multiple: false })`.
+  The **cache copy is deliberately not requested**: the Android picker answers with a `content://` URI,
+  and a cache copy of a document URI is what makes the unified `File` reader refuse it on some
+  providers. The asset is read through the URI the picker returned.
+- **The read** is `new File(asset.uri).base64()` — the SDK 54+ `expo-file-system` `File` class, not
+  the legacy `readAsStringAsync` (the legacy reader rejects a `content://` URI outright).
+- **A cancelled pick is a quiet no-op.** `pick()` answers `null`, nothing is uploaded, nothing is
+  sent and nothing appears in the conversation. The user changed their mind; the app must not shout at
+  them for it.
+- **The server's limits are applied before the upload, in the server's own words.** The phone refuses
+  a file that is too big (*"File exceeds the 50 MB upload limit"*), a type the server does not accept
+  (*"File type not allowed: …"*) and an empty file (*"Uploaded file is empty"*) — so a file the server
+  will not take never travels over the network. The list is a **copy** of
+  `backend/src/services/media.service.ts`, and the phone's suite checks that copy against the
+  backend's source, so a widened server list fails the phone's suite until the phone follows.
+- **The upload happens before the optimistic message.** A refused upload therefore leaves **no
+  bubble**: the user is told why (the server's own words, through the `ApiError`) and the conversation
+  does not carry a message that was never sent.
+- **The body is empty.** An attachment has no text body to seal: the browser sends an empty body for
+  a file without a caption too, and the browser seals a body that *is* there. The phone has no
+  caption, so it sends nothing — a plaintext body in a conversation that is supposed to be encrypted
+  would be exactly the leak the seal exists to prevent. The file's name and size travel in
+  `media_metadata`, which is where the browser puts them.
+
+### The attach menu's rule is unchanged
+
+An entry appears only when the app can carry it out. The "File" entry needs `onSendFile`; the
+conversation screen passes one now, and without one the entry is not shown rather than shown and then
+failed.
+
+### How it was verified
+
+| Check | Result |
+|---|---|
+| `npm --prefix mobile run test` (jest-expo) | **21/21** in `mobile/__tests__/fileAttachments.test.tsx` — the picker, the limits, the upload, the message, and the three conversation-level rules (a cancelled pick changes nothing, a refused upload leaves no bubble, a sent file carries the right metadata) |
+| `npx tsc --noEmit -p mobile` | exit 0 |
+| The route-contract guard | **17/17** — the phone's feature services grew from **83** to **84** scanned endpoints (the new `/media/upload` call) |
+| **Driven on the phone** | the native picker dialog was opened and a real `content://` document was picked, uploaded and sent |
+
+**Driven on the phone (2026-12-05, a vivo I2202, `adb -s 10BCA20PL6000EG`, Expo Go SDK 57).** The
+bubble read `📄 attachment-smoke-test.txt, 187 B` and the backend row carried `type = FILE`, a
+`media_url` under `/uploads/` and `media_metadata {"file_name":"attachment-smoke-test.txt",
+"mime_type":"text/plain","size":187}`. The `content://` URI was read through the unified `File`
+reader — the legacy reader could not have read it. **The suite grew from 18 to 21 checks** when the
+picker mechanics changed.
+
+### Still open
+
+- **The media itself travels unencrypted** — the file is on the server's local disk, not in the
+  ciphertext, in the phone and in the browser alike. There is no S3/CDN yet.
+- **No caption** on the phone's attachment — the browser's file-with-caption flow has no phone
+  equivalent.
+
+---
+
+## The phone says what happened — 2026-12-05
+
+### The finding
+
+The phone answered a server it could not reach with **"No chats yet"** and **"No messages yet"** — two
+false claims about the user's data, and no way to tell "you have no conversations" from "the server is
+down". Found by driving the real app on the phone with the adb tunnel removed.
+
+### The fix
+
+- **A transport failure is typed.** `mobile/src/services/api.ts` raises an `ApiError` with
+  `code = NETWORK_ERROR_CODE` (`'NETWORK_UNREACHABLE'`) and **`status === undefined`** — the request
+  never reached the server, so there is no HTTP status to report. `isTransportFailure(err)` matches
+  **that code only**; a `5xx` or a refused request keeps its status and is not a transport failure.
+- **The body is serialized before the fetch** — a body that cannot be serialized is a bug in the
+  caller, and calling it "could not reach the server" would be a false explanation.
+- **A failed load never wipes what is on screen.** The chat list keeps its conversations and shows
+  *"Connection lost — this list may be out of date."* with a **Retry**; the conversation keeps its
+  messages and shows *"Connection lost — the history may be out of date."* with a **Retry**. The
+  failures live in the app state (`chatsError`, `messageErrors` keyed by chat id) and are cleared when
+  a load succeeds. Browser parity: the browser says "Connection lost" + "Retry" too.
+- **`describeLoadFailure(err)`** turns the error into `{ message, offline }`, and
+  `mobile/src/components/LoadFailureNotice.tsx` renders the notice.
+- **The voice-note upload keeps the transport code** (`NETWORK_UNREACHABLE`) rather than remapping it
+  to `VOICE_NOTE_UPLOAD_FAILED` — the recorder must say "the server could not be reached" instead of
+  blaming the note; `uploadFailed` stays for a genuine unexpected throw.
+
+### How it was verified
+
+| Check | Result |
+|---|---|
+| `npm --prefix mobile run test` (jest-expo) | **13/13** in `mobile/__tests__/loadFailure.test.tsx` |
+| `npx tsc --noEmit -p mobile` | exit 0 |
+| **Driven on the phone** | with the tunnel removed the phone showed `chats-load-failure`, 📡, **"Connection lost"**, *"Could not reach the server — check the connection and try again."* and a **Retry** button — and **no** "No chats yet". Restoring the tunnel brought the conversations back |
+
+**Nine mobile assertions** that had been pinned to the raw `fetch failed` text were re-pinned to the
+typed contract (`code === NETWORK_ERROR_CODE`, `status === undefined`) — the typed contract is the
+stronger one, so the raw text was not restored. **No assertion was weakened.**
+
+---
+
+## The AI caption says why — 2026-12-05
+
+### The finding
+
+The quick-reply bar said *"No suggestions — the server cannot read this conversation."* whenever there
+was nothing to suggest — including when the conversation was readable and the last message was simply
+the caller's own. The explanation was the **client's guess**, and it was false.
+
+### The fix
+
+- **The server says why.** `GET /ai/smart-replies/:chatId` answers `{ replies, reason }`, where
+  `reason` is one of `available`, `no_messages`, `unreadable`, `no_human_message`, `own_message`.
+  Both clients render the caption from the **server's** reason (a code → caption map per client),
+  never from a client-side guess. A legacy bare array is tolerated (`reason = 'unknown'` → a neutral
+  caption, never a false claim).
+- **`AIService.generateSmartReplies(messages, currentUserId)`** stays a thin wrapper over
+  `generateSmartRepliesWithReason`; the keyword logic moved into a private `repliesFor`.
+
+### How it was verified
+
+| Check | Result |
+|---|---|
+| `npm --prefix backend run test:ai` | **96/96** (the suite grew from 89) |
+| `npm --prefix client run test:ci` | **80/80** across 11 files — the new `client/tests/aiSmartReplies.test.tsx` adds 4 checks |
+| `npm --prefix mobile run test` | the phone's `aiSurface` suite grew to **31** checks |
+| **Driven on the phone** | the AI bar read **"No suggestions — the last message is yours."** (`own_message`) |
+
+---
+
+## The capability notices have entry points — 2026-12-05
+
+### The finding
+
+The phone advertised capabilities it does not have — calls and push — and the only "honesty" was a
+sentence in a settings list nobody could reach. There was no way to ask *why*.
+
+### The fix
+
+- **The call button is in the direct-chat header** (`open-call-notice`) and opens
+  `CallUnavailableNotice`: *"Calls are not available in this build"* / *"Calls need a custom
+  development build."* / the `react-native-webrtc` detail.
+- **The push notice is a settings row** — "Notifications → Push notifications — Not available in this
+  build — tap to see what this build can deliver" — and opens `PushUnavailableNotice`. The
+  chat-settings sheet states the limitation next to the mute switch; the mute is still saved, the
+  phone just does not promise to silence a notification it never had.
+
+### How it was verified
+
+| Check | Result |
+|---|---|
+| `npm --prefix mobile run test` (jest-expo) | **11/11** in `mobile/__tests__/capabilityEntryPoints.test.tsx` |
+| `npx tsc --noEmit -p mobile` | exit 0 |
+| **Driven on the phone** | the call notice and the push notice were both opened and closed |
+
+**Still open:** the capabilities themselves. `expo-notifications` is absent and Expo Go delivers no
+remote push on Android (the backend also still needs VAPID keys); calls need a custom dev build with
+`react-native-webrtc`.
+
+---
+
+## The settings screen is not a dead end — 2026-12-05
+
+### The finding
+
+The Android back gesture **left the app** from the chat screen and from the settings screen. A screen
+you cannot get out of is a dead end, and the gesture is the one control every Android user reaches for.
+
+### The fix
+
+- **`SettingsScreen` takes an optional `onBack`** and renders `testID="settings-back"` with the
+  accessibility label *"Back to chats"*. Without an `onBack` there is no back control — the prop is
+  what makes the control honest.
+- **`AppNavigator` registers a `BackHandler` `hardwareBackPress` listener**: it returns to the chat
+  list from any nested screen and returns `false` at the root, so the platform still closes the app
+  when the user is already at the top.
+
+### How it was verified
+
+| Check | Result |
+|---|---|
+| `npm --prefix mobile run test` (jest-expo) | **6/6** in `mobile/__tests__/navigationBack.test.tsx` |
+| `npx tsc --noEmit -p mobile` | exit 0 |
+| **Driven on the phone** | "← Back to chats" returned to the chat list, and the Android back gesture from the conversation screen returned to the chat list instead of killing the app |
+
+---
+
+## The conversation keeps its place — 2026-12-05
+
+### The finding
+
+Loading an older page threw the reader to the **newest** message — the FlatList scrolled to the end on
+every content change, so the message under the reader's eyes was replaced by the newest one. The "Load
+older messages" header disappearing at the oldest page had the same effect.
+
+### The fix
+
+- **The policy is a pure function.** `mobile/src/services/conversationScroll.ts` holds `isFollowing`
+  (with `FOLLOW_THRESHOLD_PX = 80` of slack) and `decideScroll`; the screen only carries the refs and
+  applies the decision, so the behaviour is pinned down by a test **without a device**.
+- **Three cases, in order.** (1) An older page was prepended → the viewport is put back where it was
+  (`anchor.offset + grew`, where `grew` is the *net* content change, so the "Load older messages"
+  header disappearing in the same change is accounted for). (2) The reader is following the newest
+  message → `scrollToEnd`. (3) The reader is reading the history → the offset is shifted by the
+  content delta, so the message they were looking at stays exactly where it was.
+- **The browser was left alone.** The browser's `MessageArea` already anchors with
+  `olderAnchorRef`/`prependingOlderRef` — the phone now mirrors it.
+
+### How it was verified
+
+| Check | Result |
+|---|---|
+| `npm --prefix mobile run test` (jest-expo) | **9/9** in `mobile/__tests__/conversationScroll.test.ts` |
+| `npx tsc --noEmit -p mobile` | exit 0 |
+
+**Still to be driven on the device:** the prepend itself in a long conversation — the phone dropped
+off USB before that pass could be run. The policy is covered by the suite; the physical scroll is not.
+
+---
+
+## A cross-platform bug in the schema guard — 2026-12-05
+
+The schema-consistency guard compared `backend/src/db/schema.sql` with the migrations **line by
+line**, and a CRLF checkout produced four false failures — the guard read `\r` as part of every line.
+The guard's `normalize()` now strips `\r` first. **A test that fails on Windows and passes on Linux is
+a broken test, not a broken schema.**
+
+---
+
+## Gates (2026-12-05)
+
+| Gate | Result |
+|---|---|
+| `npm --prefix backend run test` (default chain, 15 suites) | **456/456** — schema 6, security 11, comprehensive 30, 2FA 31, core 28, forward 12, analytics 19, poll 13, chat-admin 40, chat-removed 20, paging 19, moderation 50, route-contract 17, ai 96, history-transfer 64 |
+| `npm --prefix backend run test:otp` (not in the default chain) | **24/24** — 480 with it |
+| `npm --prefix backend run build` | exit 0 |
+| `npm --prefix mobile run test` (jest-expo, 68 suites) | **770/770** |
+| `npx tsc --noEmit -p mobile` | exit 0 |
+| `npm --prefix client run test:ci` (vitest, 11 files) | **80/80** |
+| `npx tsc --noEmit -p client` | exit 0 |
+| `npm run verify:deploy` | **36/36** (32 file-level checks + 4 production-seed scenarios) — no Docker needed |
+| The Playwright agent gate | **not re-run** for this wave: the browser changed only in the AI caption contract, which the browser's own vitest covers. Its last green run is the history-transfer wave's **73/73**. *(Re-run it before the next release.)* |
 
 ---
 

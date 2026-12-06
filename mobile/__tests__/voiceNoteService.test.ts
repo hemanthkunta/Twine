@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
-import api, { ApiError } from '../src/services/api';
+import api, { ApiError, NETWORK_ERROR_CODE } from '../src/services/api';
 import {
   buildWaveform,
   extensionForMimeType,
@@ -197,12 +197,16 @@ describe('mobile voice note service', () => {
     });
   });
 
-  it('reports a network failure as an upload failure', async () => {
+  it('reports an unreachable server as a failure, keeping the transport code', async () => {
     server.fail('POST', '/media/upload', 'Network request failed');
 
+    // The request never reached the server: the failure carries the
+    // transport code and **no** HTTP status, so the recorder can say
+    // "the server could not be reached" instead of blaming the note.
     await expect(VoiceNoteService.upload(recording())).rejects.toBeInstanceOf(ApiError);
     await expect(VoiceNoteService.upload(recording())).rejects.toMatchObject({
-      code: VOICE_NOTE_ERROR_CODES.uploadFailed,
+      code: NETWORK_ERROR_CODE,
+      status: undefined,
     });
   });
 

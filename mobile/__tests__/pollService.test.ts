@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
-import api, { ApiError } from '../src/services/api';
+import api, { ApiError, NETWORK_ERROR_CODE } from '../src/services/api';
 import { isPollClosedError, PollService } from '../src/services/poll.service';
 import type { Poll } from '../src/types';
 import { FakeServer, uninstallFakeServer } from '../test/helpers/fakeServer';
@@ -201,9 +201,13 @@ describe('mobile poll service', () => {
   it('reports a network failure as a failure, not as an empty poll', async () => {
     server.fail('POST', '/polls/vote');
 
-    await expect(PollService.votePoll(POLL_ID, OPTION_A)).rejects.toThrow(
-      'fetch failed',
-    );
+    // The request never reached the server: the failure carries the
+    // transport code and **no** HTTP status, so the caller can tell it
+    // apart from a refusal the server actually wrote.
+    await expect(PollService.votePoll(POLL_ID, OPTION_A)).rejects.toMatchObject({
+      code: NETWORK_ERROR_CODE,
+      status: undefined,
+    });
   });
 
   it('treats a vote the server answers without a poll as a failure', async () => {

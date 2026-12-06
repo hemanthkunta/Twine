@@ -1133,8 +1133,13 @@ router.get('/ai/smart-replies/:chatId', authMiddleware, async (req: Request, res
 
     try {
         const messages = await MessageService.getChatMessages(chatId, 10);
-        const replies = AIService.generateSmartReplies(messages, userId);
-        res.json(replies);
+        // The answer carries the **reason** as well as the list: an empty
+        // list has more than one cause, and only the server knows which
+        // messages it can read. A client that guessed from the chat's own
+        // encryption flag told the user "the server cannot read this
+        // conversation" about a conversation the server reads perfectly well.
+        const answer = AIService.generateSmartRepliesWithReason(messages, userId);
+        res.json(answer);
     } catch (err: any) {
         res.status(500).json({
             error: err.message || 'Failed to generate smart replies',

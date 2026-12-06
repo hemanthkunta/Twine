@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { NETWORK_ERROR_CODE } from '../src/services/api';
 import { FakeServer } from '../test/helpers/fakeServer';
 
 /**
@@ -120,7 +121,12 @@ describe('mobile session renewal', () => {
     // The phone has no network: the renewal cannot even be attempted.
     server.fail('POST', '/auth/refresh', 'fetch failed');
 
-    await expect(api.getChats()).rejects.toThrow('fetch failed');
+    // The request never reached the server: the failure carries the
+    // transport code and **no** HTTP status.
+    await expect(api.getChats()).rejects.toMatchObject({
+      code: NETWORK_ERROR_CODE,
+      status: undefined,
+    });
 
     // The credentials were never refused — only unreachable. Ending the
     // session here would sign the user out every time the phone loses

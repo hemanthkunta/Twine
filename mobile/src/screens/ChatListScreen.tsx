@@ -3,6 +3,7 @@ import { View, FlatList, Text, TouchableOpacity, StyleSheet } from 'react-native
 import { Chat } from '../types';
 import { useApp } from '../context/AppContext';
 import ChatListItem from '../components/ChatListItem';
+import LoadFailureNotice from '../components/LoadFailureNotice';
 import NewChatModal from '../components/NewChatModal';
 
 interface Props {
@@ -41,11 +42,37 @@ export default function ChatListScreen({ onChatPress, onSettings, onSearch }: Pr
             style={styles.newChatBtn}>
             <Text style={styles.newChatIcon}>+</Text>
           </TouchableOpacity>
-          <TouchableOpacity onPress={onSettings} style={styles.settingsBtn}>
+          <TouchableOpacity
+            onPress={onSettings}
+            style={styles.settingsBtn}
+            accessibilityRole="button"
+            accessibilityLabel="Settings"
+            testID="open-settings">
             <Text style={styles.settingsIcon}>⚙</Text>
           </TouchableOpacity>
         </View>
       </View>
+
+      {/*
+        A refresh that failed while conversations are already on screen: the
+        list stays, and the reason it may be out of date is stated above it.
+      */}
+      {state.chatsError && state.chats.length > 0 ? (
+        <View style={styles.failureBanner} testID="chats-failure-banner">
+          <Text style={styles.failureBannerText}>
+            {state.chatsError.offline
+              ? 'Connection lost — this list may be out of date.'
+              : state.chatsError.message}
+          </Text>
+          <TouchableOpacity
+            onPress={() => void loadChats()}
+            accessibilityRole="button"
+            accessibilityLabel="Retry"
+            testID="chats-failure-retry">
+            <Text style={styles.failureBannerAction}>Retry</Text>
+          </TouchableOpacity>
+        </View>
+      ) : null}
 
       <FlatList
         data={state.chats}
@@ -55,13 +82,23 @@ export default function ChatListScreen({ onChatPress, onSettings, onSearch }: Pr
         )}
         contentContainerStyle={state.chats.length === 0 ? styles.emptyContainer : undefined}
         ListEmptyComponent={
-          <View style={styles.emptyState}>
-            <Text style={styles.emptyIcon}>💬</Text>
-            <Text style={styles.emptyTitle}>No chats yet</Text>
-            <Text style={styles.emptySubtitle}>
-              Tap + to start a new conversation
-            </Text>
-          </View>
+          state.chatsError ? (
+            // The list could not be loaded — that is not the same as an empty
+            // list, and the screen must not say "no chats yet".
+            <LoadFailureNotice
+              failure={state.chatsError}
+              onRetry={() => void loadChats()}
+              testID="chats-load-failure"
+            />
+          ) : (
+            <View style={styles.emptyState}>
+              <Text style={styles.emptyIcon}>💬</Text>
+              <Text style={styles.emptyTitle}>No chats yet</Text>
+              <Text style={styles.emptySubtitle}>
+                Tap + to start a new conversation
+              </Text>
+            </View>
+          )
         }
       />
 
@@ -130,6 +167,27 @@ const styles = StyleSheet.create({
   },
   emptyContainer: {
     flex: 1,
+  },
+  failureBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    backgroundColor: '#2A1F2B',
+    borderBottomWidth: 1,
+    borderBottomColor: '#3D2B3A',
+  },
+  failureBannerText: {
+    flex: 1,
+    fontSize: 13,
+    color: '#E8C9D8',
+    marginRight: 12,
+  },
+  failureBannerAction: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#7FB4E8',
   },
   emptyState: {
     flex: 1,

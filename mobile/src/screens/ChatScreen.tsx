@@ -9,7 +9,7 @@ import {
   Platform,
   Alert,
 } from 'react-native';
-import { Chat, Message, Poll } from '../types';
+import { Chat, Message, Poll, SmartReplyReason } from '../types';
 import { useApp } from '../context/AppContext';
 import MessageBubble from '../components/MessageBubble';
 import MessageInput from '../components/MessageInput';
@@ -32,6 +32,10 @@ import AITranslateSheet from '../components/AITranslateSheet';
 import AITopicBar from '../components/AITopicBar';
 import ChannelAnalyticsSheet from '../components/ChannelAnalyticsSheet';
 import FederationSheet from '../components/FederationSheet';
+import LoadFailureNotice from '../components/LoadFailureNotice';
+import CallUnavailableNotice from '../components/CallUnavailableNotice';
+import { CallsService } from '../services/calls.service';
+import { decideScroll, isFollowing } from '../services/conversationScroll';
 import { E2EEService } from '../services/e2ee';
 import OfflineStorageService from '../services/offlineStorage';
 import AIService from '../services/ai.service';
@@ -77,6 +81,17 @@ export default function ChatScreen({ chat, onBack }: Props) {
   const prependingOlderRef = useRef(false);
   /** True while an older page is being fetched. A ref, not the context flag. */
   const loadingOlderRef = useRef(false);
+  /**
+   * Is the reader following the conversation (at the newest message)?
+   *
+   * The list only pulls itself to the newest message when the reader is
+   * **there**. A reader who has scrolled up to read the history must not be
+   * yanked back by something that changes the content around them — an
+   * older page being prepended, the "Load older messages" button
+   * disappearing when the oldest page is reached, a picture finishing its
+   * load.
+   */
+  const followingRef = useRef(true);
   const [showSafetyNumber, setShowSafetyNumber] = useState(false);
   const [showSearch, setShowSearch] = useState(false);
   const [showPollComposer, setShowPollComposer] = useState(false);
@@ -90,6 +105,14 @@ export default function ChatScreen({ chat, onBack }: Props) {
   const [showBlockContact, setShowBlockContact] = useState(false);
   /** The quick replies the server suggested for this conversation. */
   const [smartReplies, setSmartReplies] = useState<string[]>([]);
+  /**
+   * Why the server sent no suggestions.
+   *
+   * The reason comes from the server: only the server knows which messages it
+   * can read, and the phone's own encryption flag is a fact about the send
+   * path, not about the conversation's contents.
+   */
+  const [smartRepliesReason, setSmartRepliesReason] = useState<SmartReplyReason>('unknown');
   /** The quick replies are on their way. */
   const [loadingReplies, setLoadingReplies] = useState(false);
   /** The conversation summary sheet. */
@@ -102,6 +125,15 @@ export default function ChatScreen({ chat, onBack }: Props) {
   const [showAnalytics, setShowAnalytics] = useState(false);
   /** The federation bridge status sheet. */
   const [showFederation, setShowFederation] = useState(false);
+  /**
+   * The call notice.
+   *
+   * The phone cannot place a call in this build — `react-native-webrtc` is a
+   * native module and Expo Go cannot load one. The button that opens this
+   * notice exists so the user learns *why* there is no call, instead of
+   * assuming the feature is missing.
+   */
+  const [showCallNotice, setShowCallNotice] = useState(false);
   /**
    * Text the parent pushes into the composer.
    *
@@ -120,6 +152,13 @@ export default function ChatScreen({ chat, onBack }: Props) {
   const repliesForMessageRef = useRef<string | null>(null);
 
   const messages = state.messages[chat.id] || [];
+  /**
+   * Why the history could not be loaded — null when it could.
+   *
+   * A failed load is not an empty conversation: the screen says what
+   * happened instead of claiming there is nothing here.
+   */
+  const messageFailure = state.messageErrors[chat.id] ?? null;
   const typingUsers = state.typingUsers[chat.id] || [];
   const isOnline = chat.type === 'DIRECT' ? chat.peer_user?.is_online : undefined;
   const currentUserId = state.user?.id ?? '';
@@ -155,6 +194,15 @@ export default function ChatScreen({ chat, onBack }: Props) {
    */
   const canModerate =
     chat.viewer_role === 'OWNER' || chat.viewer_role === 'ADMIN';
+
+  /**
+   * What this build can do about calls.
+   *
+   * The answer is **no**, and it is a platform fact rather than a missing
+   * feature: WebRTC on the phone needs `react-native-webrtc`, a native
+   * module, and Expo Go cannot load one.
+   */
+  const callCapability = CallsService.capability();
 
   const title =
     chat.type === 'DIRECT'
@@ -193,13 +241,18 @@ export default function ChatScreen({ chat, onBack }: Props) {
       setLoadingReplies(true);
 
       AIService.getSmartReplies(conversationId)
-        .then((replies) => {
-          if (!cancelled) setSmartReplies(replies);
+        .then((answer) => {
+          if (cancelled) return;
+          setSmartReplies(answer.replies);
+          setSmartRepliesReason(answer.reason);
         })
         .catch(() => {
           // The suggestions are a convenience: a failure empties the bar and
-          // leaves the conversation alone.
-          if (!cancelled) setSmartReplies([]);
+          // leaves the conversation alone. The reason is unknown, so the bar
+          // claims nothing about why it is empty.
+          if (cancelled) return;
+          setSmartReplies([]);
+          setSmartRepliesReason('unknown');
         })
         .finally(() => {
           if (!cancelled) setLoadingReplies(false);
@@ -216,6 +269,7 @@ export default function ChatScreen({ chat, onBack }: Props) {
     if (repliesChatRef.current === chat.id) return;
     repliesChatRef.current = chat.id;
     setSmartReplies([]);
+    setSmartRepliesReason('unknown');
     fetchSmartReplies(chat.id);
   }, [chat.id, fetchSmartReplies]);
 
@@ -510,6 +564,29 @@ export default function ChatScreen({ chat, onBack }: Props) {
           <Text style={styles.headerIcon}>🧪</Text>
         </TouchableOpacity>
         {/*
+          The call button.
+          *
+          * The browser offers voice and video calls in a direct chat. The
+          * phone cannot place one in this build — `react-native-webrtc` is a
+          * native module and Expo Go cannot load one — so the button does not
+          * open a call screen that could never connect. It opens the honest
+          * answer instead: what is missing and what would fix it.
+          *
+          * A build that ships the native module replaces this with the real
+          * call UI; until then the button exists so the absence of calls is
+          * explained rather than merely noticed.
+        */}
+        {chat.type === 'DIRECT' && !chat.peer_user?.is_bot ? (
+          <TouchableOpacity
+            onPress={() => setShowCallNotice(true)}
+            style={styles.headerBtn}
+            accessibilityRole="button"
+            accessibilityLabel="Call"
+            testID="open-call-notice">
+            <Text style={styles.headerIcon}>📞</Text>
+          </TouchableOpacity>
+        ) : null}
+        {/*
           Blocking is a *person* action, so it is only offered for a direct
           chat. The sheet explains what it does before anything is sent; the
           conversation is hidden afterwards and comes back when the contact is
@@ -552,6 +629,25 @@ export default function ChatScreen({ chat, onBack }: Props) {
         </View>
       )}
 
+      {/*
+        The history could not be loaded. If there are messages on screen the
+        reason is stated above them; if there are none, the failure replaces
+        the empty state — "no messages yet" would be a false claim about a
+        conversation that could not be reached.
+      */}
+      {messageFailure && messages.length > 0 ? (
+        <View style={styles.errorBanner}>
+          <Text style={styles.errorText} testID="messages-failure-banner">
+            {messageFailure.offline
+              ? 'Connection lost — the history may be out of date.'
+              : messageFailure.message}
+          </Text>
+          <TouchableOpacity onPress={() => void loadMessages(chat.id)}>
+            <Text style={styles.errorDismiss}>↻</Text>
+          </TouchableOpacity>
+        </View>
+      ) : null}
+
       {/* Messages */}
       <FlatList
         ref={flatRef}
@@ -577,27 +673,40 @@ export default function ChatScreen({ chat, onBack }: Props) {
         )}
         contentContainerStyle={styles.messageList}
         onScroll={(event) => {
-          scrollOffsetRef.current = event.nativeEvent.contentOffset.y;
+          const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+          scrollOffsetRef.current = contentOffset.y;
+          followingRef.current = isFollowing({
+            contentOffset: contentOffset.y,
+            contentSize: contentSize.height,
+            layoutMeasurement: layoutMeasurement.height,
+          });
         }}
         scrollEventThrottle={16}
         onContentSizeChange={(_width, height) => {
-          // An older page was prepended: keep the reader where they were
-          // instead of scrolling to the newest message.
-          const anchor = olderAnchorRef.current;
-          if (anchor && prependingOlderRef.current) {
+          const decision = decideScroll({
+            anchor: olderAnchorRef.current,
+            prepending: prependingOlderRef.current,
+            following: followingRef.current,
+            previousHeight: contentHeightRef.current,
+            height,
+            currentOffset: scrollOffsetRef.current,
+          });
+          // The anchor is spent by the decision: the page is prepended, the
+          // reader is back where they were.
+          if (olderAnchorRef.current && prependingOlderRef.current) {
             olderAnchorRef.current = null;
             prependingOlderRef.current = false;
-            const grew = height - anchor.height;
-            if (grew > 0) {
-              flatRef.current?.scrollToOffset({
-                offset: anchor.offset + grew,
-                animated: false,
-              });
-            }
-            return;
           }
           contentHeightRef.current = height;
-          flatRef.current?.scrollToEnd({ animated: true });
+
+          if (decision.kind === 'end') {
+            flatRef.current?.scrollToEnd({ animated: true });
+          } else if (decision.kind === 'offset') {
+            flatRef.current?.scrollToOffset({
+              offset: decision.offset,
+              animated: false,
+            });
+          }
         }}
         onStartReached={() => {
           void requestOlder();
@@ -622,10 +731,18 @@ export default function ChatScreen({ chat, onBack }: Props) {
           ) : null
         }
         ListEmptyComponent={
-          <View style={styles.emptyState}>
-            <Text style={styles.emptyText}>No messages yet</Text>
-            <Text style={styles.emptySubtext}>Send a message to start the conversation</Text>
-          </View>
+          messageFailure ? (
+            <LoadFailureNotice
+              failure={messageFailure}
+              onRetry={() => void loadMessages(chat.id)}
+              testID="messages-load-failure"
+            />
+          ) : (
+            <View style={styles.emptyState}>
+              <Text style={styles.emptyText}>No messages yet</Text>
+              <Text style={styles.emptySubtext}>Send a message to start the conversation</Text>
+            </View>
+          )
         }
       />
 
@@ -648,7 +765,7 @@ export default function ChatScreen({ chat, onBack }: Props) {
       <AIAssistantBar
         smartReplies={smartReplies}
         loadingReplies={loadingReplies}
-        encrypted={encrypted}
+        reason={smartRepliesReason}
         onSelectReply={(reply) => insertInComposer(reply, 'replace')}
         onOpenSummary={() => setShowSummary(true)}
       />
@@ -800,6 +917,17 @@ export default function ChatScreen({ chat, onBack }: Props) {
       <FederationSheet
         visible={showFederation}
         onClose={() => setShowFederation(false)}
+      />
+
+      {/*
+        The call answer. It is deliberately **not** a call screen: no avatar,
+        no timer, no hang-up button — there is no call to hang up. It says
+        what is missing and what would fix it.
+      */}
+      <CallUnavailableNotice
+        visible={showCallNotice}
+        reason={callCapability.reason}
+        onClose={() => setShowCallNotice(false)}
       />
 
       {showBlockContact && chat.peer_user?.id ? (

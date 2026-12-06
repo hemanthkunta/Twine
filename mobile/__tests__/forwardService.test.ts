@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
-import api, { ApiError } from '../src/services/api';
+import api, { ApiError, NETWORK_ERROR_CODE } from '../src/services/api';
 import E2EEService from '../src/services/e2ee';
 import ForwardService from '../src/services/forward.service';
 import type { Chat, Message } from '../src/types';
@@ -341,6 +341,8 @@ describe('mobile forward service', () => {
     server.fail('POST', '/messages/forward');
     stubSealing((chat) => `sealed-${chat.id}`);
 
+    // The request never reached the server: the failure carries the
+    // transport code and **no** HTTP status.
     await expect(
       ForwardService.forward({
         message: message(),
@@ -349,7 +351,10 @@ describe('mobile forward service', () => {
         currentUserId: ALICE,
         deviceId: DEVICE_ID,
       }),
-    ).rejects.toThrow('fetch failed');
+    ).rejects.toMatchObject({
+      code: NETWORK_ERROR_CODE,
+      status: undefined,
+    });
   });
 
   it('sends the attribution flag the user chose', async () => {

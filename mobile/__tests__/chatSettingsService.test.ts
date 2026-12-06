@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
-import api, { ApiError } from '../src/services/api';
+import api, { ApiError, NETWORK_ERROR_CODE } from '../src/services/api';
 import {
   ChatSettingsService,
   DISAPPEARING_TTL_PRESETS,
@@ -128,9 +128,14 @@ describe('mobile chat settings service', () => {
   it('reports an unreachable server as a failure, not as a timer that was set', async () => {
     server.fail('PUT', `/chats/${CHAT}/disappearing`, 'fetch failed');
 
-    await expect(ChatSettingsService.setDisappearingTtl(CHAT, 3600)).rejects.toThrow(
-      'fetch failed',
-    );
+    // The request never reached the server: the failure carries the
+    // transport code and **no** HTTP status.
+    await expect(
+      ChatSettingsService.setDisappearingTtl(CHAT, 3600),
+    ).rejects.toMatchObject({
+      code: NETWORK_ERROR_CODE,
+      status: undefined,
+    });
   });
 
   it('clears the history with the contract the backend expects', async () => {

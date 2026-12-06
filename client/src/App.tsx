@@ -19,6 +19,7 @@ import {
     ReceiptStatus,
     TransportMode,
     MeshPacket,
+    SmartRepliesAnswer,
 } from './types/index';
 import { enablePush } from './services/push';
 import { ApiService } from './services/api';
@@ -91,7 +92,18 @@ export function App() {
     const [loadingOlderMessages, setLoadingOlderMessages] = useState(false);
     const [replyToMessage, setReplyToMessage] = useState<Message | null>(null);
     const [editingMessage, setEditingMessage] = useState<Message | null>(null);
-    const [smartReplies, setSmartReplies] = useState<string[]>([]);
+    /**
+     * The quick replies the server suggested, and **why** the list is what it
+     * is.
+     *
+     * The two travel together: the reason explains an empty list, and a
+     * reason without the list (or the other way round) could drift apart and
+     * leave the bar explaining a list that is no longer on screen.
+     */
+    const [smartReplies, setSmartReplies] = useState<SmartRepliesAnswer>({
+        replies: [],
+        reason: 'unknown',
+    });
     const [currentTheme, setCurrentTheme] = useState<string>(ThemeService.getActiveTheme().id);
     const [transportMode, setTransportMode] = useState<TransportMode>('CLOUD');
     const [screenshotAlert, setScreenshotAlert] = useState<string | null>(null);
@@ -497,7 +509,7 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
     useEffect(() => {
         if (!activeChatId || !currentUser) {
             setMessages([]);
-            setSmartReplies([]);
+            setSmartReplies({ replies: [], reason: 'unknown' });
             setHistoryCursor(null);
             setHasOlderMessages(false);
             return;
@@ -670,14 +682,17 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
 
                 // Fetch AI smart replies.
                 //
-                // The route answers a **bare array** of strings. The old
-                // reader took `replyRes.replies` from it, got `undefined` and
-                // showed no pills at all.
+                // The route answers `{ replies, reason }`: the list of
+                // suggestions and the reason the list is what it is. The
+                // reason is what lets the bar explain an empty list
+                // truthfully — it used to guess from the chat's encryption
+                // flag and claimed the server could not read conversations it
+                // reads perfectly well.
                 ApiService.getSmartReplies(activeChatId)
-                    .then((replies) => {
-                        setSmartReplies(Array.isArray(replies) ? replies : []);
+                    .then((answer) => {
+                        setSmartReplies(answer);
                     })
-                    .catch(() => setSmartReplies([]));
+                    .catch(() => setSmartReplies({ replies: [], reason: 'unknown' }));
             })
             .catch((err) => {
                 console.warn('Network offline or fetch error, using local messages:', err);
@@ -1388,9 +1403,9 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
                                 {/* AI Assistant Smart Replies & Summarize Bar */}
                                 <AIAssistantBar
                                     chatId={activeChat.id}
-                                    smartReplies={smartReplies}
+                                    smartReplies={smartReplies.replies}
                                     onSelectReply={(replyText) => handleSendMessage(replyText)}
-                                    encrypted={E2EEService.canSeal(activeChat)}
+                                    reason={smartReplies.reason}
                                 />
 
                                 {activeChat.peer_user &&

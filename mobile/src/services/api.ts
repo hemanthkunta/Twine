@@ -22,10 +22,40 @@ export class ApiError extends Error {
     message: string,
     public readonly status?: number,
     public readonly code?: string,
+    /**
+     * The underlying failure, when there was one (the raw `fetch` error, for
+     * a request that never reached the server). It is kept for the log — the
+     * message the user sees stays readable.
+     */
+    public readonly detail?: string,
   ) {
     super(message);
     this.name = 'ApiError';
   }
+}
+
+/**
+ * The code a request that never reached the server carries.
+ *
+ * A request that never arrived is not a refusal: there is no status and no
+ * answer from the backend. The code is the only honest way to tell the two
+ * apart — a decrypt error or a parsing failure is neither.
+ */
+export const NETWORK_ERROR_CODE = 'NETWORK_UNREACHABLE';
+
+/**
+ * The error a request that never reached the server raises.
+ *
+ * The user-facing message is plain; the raw failure is kept in `detail` for
+ * the log.
+ */
+function networkFailure(err: unknown): ApiError {
+  return new ApiError(
+    'Could not reach the server — check the connection and try again.',
+    undefined,
+    NETWORK_ERROR_CODE,
+    err instanceof Error ? err.message : String(err),
+  );
 }
 
 /**
@@ -57,6 +87,53 @@ export function isSessionGoneError(err: unknown): boolean {
   // Treating those as "the session is over" signed the user out **and threw
   // the stored refresh token away** over an ordinary permission error.
   return status === 401 || status === 419;
+}
+
+/**
+ * Why a load failed, in the words the screen may show.
+ *
+ * `offline` says the request **never reached the server** — no network, the
+ * server is down, the tunnel dropped. Everything else is a refusal the server
+ * itself wrote, and its message is shown verbatim.
+ */
+export interface LoadFailure {
+  /** The caption the screen shows. */
+  message: string;
+  /** True when the request never reached the server. */
+  offline: boolean;
+}
+
+/**
+ * Did the request reach the server?
+ *
+ * The server's answer always carries an HTTP status. A request that never
+ * arrived carries none — it raises the network error above, and only that
+ * error counts as "the server could not be reached". A decrypt failure or a
+ * broken answer is something else, and calling it a connection problem would
+ * be a false explanation.
+ */
+export function isTransportFailure(err: unknown): boolean {
+  return err instanceof ApiError && err.code === NETWORK_ERROR_CODE;
+}
+
+/**
+ * The honest caption for a failed load.
+ *
+ * A failed load is **not** an empty list. Saying "no chats yet" when the
+ * server could not be reached is a false claim about the user's data; the
+ * phone says what actually happened instead.
+ */
+export function describeLoadFailure(err: unknown): LoadFailure {
+  if (isTransportFailure(err)) {
+    return {
+      message: 'Could not reach the server — check the connection and try again.',
+      offline: true,
+    };
+  }
+  if (err instanceof ApiError && err.message) {
+    return { message: err.message, offline: false };
+  }
+  return { message: 'Could not load this.', offline: false };
 }
 
 const BASE64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
@@ -229,11 +306,18 @@ class ApiService {
 
     const promise = (async () => {
       try {
-        const res = await fetch(API_BASE + '/auth/refresh', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ refreshToken }),
-        });
+        let res: Response;
+        try {
+          res = await fetch(API_BASE + '/auth/refresh', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ refreshToken }),
+          });
+        } catch (err) {
+          // The renewal never reached the server — the same "the server could
+          // not be reached" failure as any other request.
+          throw networkFailure(err);
+        }
 
         const raw = await res.text();
         let payload: any = undefined;
@@ -365,19 +449,32 @@ class ApiService {
       headers['Authorization'] = 'Bearer ' + this.token;
     }
 
-    const res = await fetch(API_BASE + path, {
-      method,
-      headers,
-      body: body ? JSON.stringify(body) : undefined,
-    });
+    // The body is serialized **before** the fetch: a body that cannot be
+    // serialized is a bug in the caller, and calling it "the server could not
+    // be reached" would be a false explanation.
+    const payload = body ? JSON.stringify(body) : undefined;
+
+    let res: Response;
+    try {
+      res = await fetch(API_BASE + path, {
+        method,
+        headers,
+        body: payload,
+      });
+    } catch (err) {
+      // The request never reached the server: no network, the server is down,
+      // the tunnel dropped. It is not a refusal, and the screen must not
+      // mistake it for an empty list.
+      throw networkFailure(err);
+    }
 
     const raw = await res.text();
-    let payload: any = undefined;
+    let answer: any = undefined;
     if (raw) {
       try {
-        payload = JSON.parse(raw);
+        answer = JSON.parse(raw);
       } catch {
-        payload = raw;
+        answer = raw;
       }
     }
 
@@ -392,19 +489,19 @@ class ApiService {
       }
 
       const message =
-        payload && typeof payload === 'object' && typeof payload.error === 'string'
-          ? payload.error
-          : typeof payload === 'string' && payload
-            ? payload
+        answer && typeof answer === 'object' && typeof answer.error === 'string'
+          ? answer.error
+          : typeof answer === 'string' && answer
+            ? answer
             : `HTTP ${res.status}`;
       const code =
-        payload && typeof payload === 'object' && typeof payload.code === 'string'
-          ? payload.code
+        answer && typeof answer === 'object' && typeof answer.code === 'string'
+          ? answer.code
           : undefined;
       throw new ApiError(message, res.status, code);
     }
 
-    return payload as T;
+    return answer as T;
   }
 
   /**

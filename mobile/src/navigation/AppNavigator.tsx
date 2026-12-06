@@ -1,5 +1,5 @@
 ﻿import React from 'react';
-import { Text, TouchableOpacity, View, StyleSheet } from 'react-native';
+import { BackHandler, Text, TouchableOpacity, View, StyleSheet } from 'react-native';
 import { Chat } from '../types';
 import { useApp } from '../context/AppContext';
 import LoginScreen from '../screens/LoginScreen';
@@ -28,6 +28,32 @@ export default function AppNavigator() {
       setScreen({ name: 'login' });
     }
   }, [state.user]);
+
+  /**
+   * The Android back gesture goes **back**, it does not leave the app.
+   *
+   * The phone's screens are a flat stack — chat list, conversation, search,
+   * settings — and every one of them is reachable from the chat list. A
+   * back press on a nested screen therefore returns to the chat list; on
+   * the chat list itself it is left to the platform, which closes the app
+   * (the expected behaviour at the root).
+   *
+   * Without this the gesture **killed the app** from the conversation or
+   * the settings: the user pressed "back", the app disappeared, and the
+   * message they were reading was gone. The subscription is removed when
+   * the navigator unmounts.
+   */
+  React.useEffect(() => {
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (screen.name === 'chatList' || screen.name === 'login') {
+        // The root: let the platform do what it does at the root.
+        return false;
+      }
+      setScreen({ name: 'chatList' });
+      return true;
+    });
+    return () => subscription.remove();
+  }, [screen.name]);
 
   switch (screen.name) {
     case 'login':
@@ -69,7 +95,7 @@ export default function AppNavigator() {
 
     case 'settings':
       return (
-        <SettingsScreen />
+        <SettingsScreen onBack={() => setScreen({ name: 'chatList' })} />
       );
 
     default:

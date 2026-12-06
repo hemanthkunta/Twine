@@ -1,49 +1,49 @@
 # Test Results & Progress Tracking
 
-**Last Updated:** 2026-12-04
+**Last Updated:** 2026-12-05
 **Project:** Twine/Aether Messaging Platform
 
 ---
 
 ## 📊 Test Suite Results Summary
 
-**Backend — `npm --prefix backend run test` (the default chain, 15 suites): 449 checks, all green**
+**Backend — `npm --prefix backend run test` (the default chain, 15 suites): 456 checks, all green**
 
 | Test Suite | Status | Passed | Failed | Last Run |
 |------------|--------|--------|--------|----------|
-| `npm run test:schema` | ✅ PASS | 6 | 0 | 2026-11-29 |
-| `npm run test:security` | ✅ SECURE | 11 | 0 | 2026-11-29 |
-| `npm run test:comprehensive` | ✅ PASS | 30 | 0 | 2026-11-29 |
-| `npm run test:2fa` | ✅ PASS | 31 | 0 | 2026-11-29 |
-| `npm run test:core` | ✅ PASS | 28 | 0 | 2026-11-29 |
-| `npm run test:forward` | ✅ PASS | 12 | 0 | 2026-11-29 |
-| `npm run test:analytics` | ✅ PASS | 19 | 0 | 2026-12-04 |
-| `npm run test:poll` | ✅ PASS | 13 | 0 | 2026-11-29 |
-| `npm run test:chat-admin` | ✅ PASS | 40 | 0 | 2026-11-29 |
-| `npm run test:chat-removed` | ✅ PASS | 20 | 0 | 2026-12-03 |
-| `npm run test:paging` | ✅ PASS | 19 | 0 | 2026-12-03 |
-| `npm run test:moderation` | ✅ PASS | 50 | 0 | 2026-12-03 |
+| `npm run test:schema` | ✅ PASS | 6 | 0 | 2026-12-05 |
+| `npm run test:security` | ✅ SECURE | 11 | 0 | 2026-12-05 |
+| `npm run test:comprehensive` | ✅ PASS | 30 | 0 | 2026-12-05 |
+| `npm run test:2fa` | ✅ PASS | 31 | 0 | 2026-12-05 |
+| `npm run test:core` | ✅ PASS | 28 | 0 | 2026-12-05 |
+| `npm run test:forward` | ✅ PASS | 12 | 0 | 2026-12-05 |
+| `npm run test:analytics` | ✅ PASS | 19 | 0 | 2026-12-05 |
+| `npm run test:poll` | ✅ PASS | 13 | 0 | 2026-12-05 |
+| `npm run test:chat-admin` | ✅ PASS | 40 | 0 | 2026-12-05 |
+| `npm run test:chat-removed` | ✅ PASS | 20 | 0 | 2026-12-05 |
+| `npm run test:paging` | ✅ PASS | 19 | 0 | 2026-12-05 |
+| `npm run test:moderation` | ✅ PASS | 50 | 0 | 2026-12-05 |
 | `npm run test:route-contract` | ✅ PASS | 17 | 0 | 2026-12-05 |
-| `npm run test:ai` | ✅ PASS | 89 | 0 | 2026-12-04 |
+| `npm run test:ai` | ✅ PASS | 96 | 0 | 2026-12-05 |
 | `npm run test:history-transfer` | ✅ PASS | 64 | 0 | 2026-12-05 |
-| **Default chain total** | ✅ PASS | **449** | **0** | 2026-12-05 |
+| **Default chain total** | ✅ PASS | **456** | **0** | 2026-12-05 |
 | `npm run test:otp` — *not in the default chain* | ✅ PASS | 24 | 0 | 2026-11-29 |
 | `npm run test:e2ee` — *not in the default chain* | ✅ PASS | 8 | 0 | 2026-11-26 |
 | `npm run test:phase1` — *not in the default chain, needs a live backend* | ✅ PASS | 30 | 0 | 2026-11-26 |
 | `npm run test:sync` — *not in the default chain, needs Redis* | ✅ PASS | 5 | 0 | 2026-11-26 |
-| `npm --prefix mobile run test` (jest-expo, 64 suites) | ✅ PASS | 727 | 0 | 2026-12-05 |
-| `npm --prefix client run test:ci` (vitest, 10 files) | ✅ PASS | 76 | 0 | 2026-12-05 |
+| `npm --prefix mobile run test` (jest-expo, 68 suites) | ✅ PASS | 770 | 0 | 2026-12-05 |
+| `npm --prefix client run test:ci` (vitest, 11 files) | ✅ PASS | 80 | 0 | 2026-12-05 |
 | `npx playwright test tests/agents --project=chromium` (ten suites) | ✅ PASS | 73 | 0 | 2026-12-05 |
 | `npm run verify:deploy` (deployment configuration, no Docker) | ✅ PASS | 36 | 0 | 2026-12-01 |
-| Mobile on-device run (real phone, Expo Go SDK 57) | ✅ PASS | 1 flow | 0 | 2026-12-04 |
+| Mobile on-device run (real phone, Expo Go SDK 57) | ✅ PASS | 1 flow | 0 | 2026-12-05 |
 
-**Total backend automated checks (default chain):** **449 passing** across fifteen suites.
-**With the OTP suite:** **473 passing** across sixteen suites — `npm run test:otp` is a
+**Total backend automated checks (default chain):** **456 passing** across fifteen suites.
+**With the OTP suite:** **480 passing** across sixteen suites — `npm run test:otp` is a
 separate command and is deliberately not part of the default chain, so the two
 figures are never conflated.
 
-**Mobile client checks:** 727/727 across 64 suites (see
-[Mobile client runtime verification](#-mobile-client-runtime-verification-jest-expo-727-checks-across-64-suites)
+**Mobile client checks:** 770/770 across 68 suites (see
+[Mobile client runtime verification](#-mobile-client-runtime-verification-jest-expo-770-checks-across-68-suites)
 below. The mobile client was typecheck-only until this suite was added — the
 parity fixes it mirrors were never executed, only compiled. The app was also
 run on a **real Android phone** on 2026-11-28 — see
@@ -66,11 +66,11 @@ as the source, the phone as the destination against another account, and a
 same-account run that proved a recovered body is **visible** in the chat list
 and in the message bubble. See
 [Driven on a real phone](#-driven-on-a-real-phone-2026-12-05). The **file
-attachments** (added 2026-12-05) are covered by the suite but were **not**
-driven on a real phone — the native picker dialog was never opened on a
-device.
+attachments** were driven on the phone too (2026-12-05, a vivo I2202): the native
+picker dialog was opened, a real `content://` document was picked, uploaded and
+sent, and the server row carried the file's name, type and size.
 
-**Browser vitest:** 76/76 across 10 files (`npm --prefix client run test:ci`). The
+**Browser vitest:** 80/80 across 11 files (`npm --prefix client run test:ci`). The
 harness itself was red before the app-gap wave — Node ≥22 ships an experimental
 `localStorage` global that shadows jsdom's, so the module import threw. Fixed in
 `552080f` (plan item P0.3); no product code was touched. The fifth file is
@@ -85,7 +85,9 @@ browser's ban and moderator-delete UI, added on 2026-12-03 with the feature it
 covers. Two more files joined on 2026-12-05 with the history transfer:
 `client/tests/historyTransferCrypto.test.ts` (21 checks — the cryptography,
 pinned to a fixed interop vector) and `client/tests/historyTransferFlow.test.ts`
-(17 checks — the source and destination halves against a stand-in server).
+(17 checks — the source and destination halves against a stand-in server). The
+eleventh file is `client/tests/aiSmartReplies.test.tsx` (4 checks) — the browser
+half of the server's "why there are no suggestions" contract.
 
 **Playwright agent E2E:** 73/73 green across all ten suites (see
 [Browser Agent E2E](#browser-agent-e2e-playwright-73-tests) below). The earlier
@@ -148,11 +150,11 @@ npm --prefix backend run test:otp
 # Backend build
 npm --prefix backend run build
 
-# Mobile: 727 checks across 64 suites — no device, no emulator
+# Mobile: 770 checks across 68 suites — no device, no emulator
 npm --prefix mobile run test
 npx tsc --noEmit -p mobile
 
-# Browser: vitest (38 checks across 8 files) plus both typechecks
+# Browser: vitest (80 checks across 11 files) plus both typechecks
 # (test:ci = typecheck && typecheck:tests && test:realtime)
 npm --prefix client run test:ci
 npx tsc --noEmit -p client
@@ -202,9 +204,12 @@ reports the pre-existing demo accounts by name.
 Two numbers in this file are floors, not observations:
 
 - **The mobile suite must never shrink below 709 checks.** It was 102 checks across
-  16 test files before the 2026-11-29 app-gap wave and is 727 checks across 64
+  16 test files before the 2026-11-29 app-gap wave and is 770 checks across 68
   test files now (the history-transfer wave made it 709/63; the file-attachment
-  wave added 18 checks in one suite). (The root `AGENTS.md` says "102/102 across
+  wave added 18 checks in one suite; the 2026-12-05 device pass added the
+  AI-caption contract (+4), the honest failure states (+13), the capability
+  entry points (+11), the back navigation (+6) and the scroll-anchoring policy
+  (+9)). (The root `AGENTS.md` says "102/102 across
   32 suites" for the
   earlier figure — the file count does not support it: at the last commit before
   the wave (`f046868`) `mobile/__tests__/` held 16 test files and 102 checks; the
@@ -213,7 +218,7 @@ Two numbers in this file are floors, not observations:
   and in `QA_REPORT.md` — a suite that loses checks quietly is a regression that
   reads like a green run.
 - **The backend default chain must never drop a suite.**
-  `npm --prefix backend run test` runs all fifteen suites (449 checks). Before the
+  `npm --prefix backend run test` runs all fifteen suites (456 checks). Before the
   wave it ran four of them (78 checks), so a suite could be green and still never
   execute. The chain is now:
   `test:schema && test:security && test:comprehensive && test:2fa && test:core &&
@@ -313,9 +318,9 @@ VAPID_SUBJECT=mailto:admin@example.com
 
 ---
 
-## 📱 Mobile client runtime verification (jest-expo, 727 checks across 64 suites)
+## 📱 Mobile client runtime verification (jest-expo, 770 checks across 68 suites)
 
-**Last run: 2026-12-05 — 727 passed / 0 failed** (`npm --prefix mobile run test`).
+**Last run: 2026-12-05 — 770 passed / 0 failed** (`npm --prefix mobile run test`).
 
 > **The suite is pinned to two Jest workers** (`mobile/jest.config.js` →
 > `maxWorkers: 2`). The component-render suites (`historyPaging`,
@@ -324,7 +329,7 @@ VAPID_SUBJECT=mailto:admin@example.com
 > the CPU, blew the 5-second per-test timeout and failed on *different* suites on
 > *different* runs — a flake that hides real regressions and that no amount of
 > "run it alone" fixes, because the contention is inside Jest itself. Two
-> workers make the gate deterministic (727/727, ~40 s). No assertion and no
+> workers make the gate deterministic (770/770, ~50 s). No assertion and no
 > timeout was changed. The same discipline still applies: re-run a failing test
 > in isolation before you touch product code.
 
@@ -374,6 +379,13 @@ files**: `fileAttachments.test.tsx` (18 checks — the document picker, the
 server's own limits before the upload, the upload itself, the `FILE` message
 and the three conversation-level rules: a cancelled pick changes nothing, a
 refused upload leaves no bubble, a sent file carries the right metadata). The
+2026-12-05 device pass grew it to **770 checks across 68 files**: the
+AI-caption contract (+4 in `aiSurface.test.tsx`, 30 → 31, and the picker
+mechanics moved `fileAttachments.test.tsx` 18 → 21), the honest failure states
+(`loadFailure.test.tsx`, 13 checks), the capability entry points
+(`capabilityEntryPoints.test.tsx`, 11 checks), the back navigation
+(`navigationBack.test.tsx`, 6 checks) and the scroll-anchoring policy
+(`conversationScroll.test.ts`, 9 checks). The
 count must never shrink again — see the
 [count-monotonicity rule](#-count-monotonicity-rule).
 
@@ -405,7 +417,7 @@ The API client is exercised against a fake backend (`mobile/test/helpers/fakeSer
 that intercepts `fetch`, so request building, the `ApiError` mapping (status +
 code) and response parsing are all real code paths.
 
-**Suite inventory — 64 files, 727 checks.** The first 16 suites are the ones
+**Suite inventory — 68 files, 770 checks.** The first 16 suites are the ones
 added with the runtime-verification work on 2026-11-28 (102 checks then, 106
 today — `offlineStorage.test.ts` gained four checks for the disappearing-timer
 rule); 36 arrived with the 2026-11-29 app-gap wave (419 checks), one with the
@@ -414,8 +426,10 @@ roster-frame and moderation work (18 checks), one with the 2026-12-03 mobile
 OTP sign-in work (14 checks), two with the 2026-12-04 AI-surface work
 (36 checks), one with the same day's channel-dashboard work (15 checks), one
 with the same day's federation work (17 checks), two with the 2026-12-05
-history-transfer work (81 checks) and one with the same day's file-attachment
-work (18 checks).
+history-transfer work (81 checks), one with the same day's file-attachment
+work (18 checks, **21** today) and four with the 2026-12-05 device pass (39
+checks — the honest failure states, the capability entry points, the back
+navigation and the scroll-anchoring policy).
 No file is skipped or focused —
 there is not one `.only` or `.skip` in `mobile/__tests__/`.
 
@@ -489,7 +503,7 @@ there is not one `.only` or `.skip` in `mobile/__tests__/`.
 | **The suite added on 2026-12-03 (the mobile OTP sign-in):** | | | |
 | Phone-code sign-in | `mobile/__tests__/otpLogin.test.tsx` | 14 | The phone's OTP service asks for a code with the backend's contract and refuses an empty number before the request; a code is normalised (the whitespace a person types goes, a seven-digit number is **not** truncated into six); a code that is not six digits is refused before the request; the answer is told apart into a **session** and a **2FA challenge**, and a challenge is never handed to the session store; a 2xx answer with neither is a failure, not a session; the server's own refusal is surfaced; the screen offers the password and the phone-code mode; the code is sent and then verified; a 2FA challenge opens the same challenge sheet the password path uses; the answered challenge hands the session to the shell |
 | **The suites added on 2026-12-04 (the phone's AI surface and the attach menu):** | | | |
-| AI surface | `mobile/__tests__/aiSurface.test.tsx` | 30 | The AI service reads the quick replies from the **bare array** the server sends, treats an empty list as an honest answer and refuses an answer that is not a list; the summary comes with all its parts; a blank translation is refused before it reaches the server; the semantic search asks for the account and the conversation; the classifier is asked with the chosen sensitivity; the topics are asked with the group's title; the components show exactly what the server sent, say when there is nothing to suggest, describe the three moderation sensitivities the way the server behaves, re-ask for another language, and hide the topic bar when there is no topic; the composer **replaces** with a whole message and **appends** a fragment; the chat screen puts a quick reply in the composer instead of sending it, replaces the half-written sentence with it, refuses the `@ai` trigger in an encrypted conversation, offers it in a readable one, and **asks again when a message arrives** so the suggestions answer it |
+| AI surface | `mobile/__tests__/aiSurface.test.tsx` | 31 | The AI service reads the quick replies from the **bare array** the server sends, treats an empty list as an honest answer and refuses an answer that is not a list; the **server's reason** is read when the server sends one and a legacy bare array is tolerated (`unknown` → a neutral caption, never a false claim); the caption is rendered from the **server's** reason (no messages / unreadable / no human message / your own last message) and never guessed on the client; the summary comes with all its parts; a blank translation is refused before it reaches the server; the semantic search asks for the account and the conversation; the classifier is asked with the chosen sensitivity; the topics are asked with the group's title; the components show exactly what the server sent, say when there is nothing to suggest, describe the three moderation sensitivities the way the server behaves, re-ask for another language, and hide the topic bar when there is no topic; the composer **replaces** with a whole message and **appends** a fragment; the chat screen puts a quick reply in the composer instead of sending it, replaces the half-written sentence with it, refuses the `@ai` trigger in an encrypted conversation, offers it in a readable one, and **asks again when a message arrives** so the suggestions answer it |
 | Attach menu | `mobile/__tests__/attachMenu.test.tsx` | 6 | On **Android** every entry of the attach menu is reachable (the old `Alert` kept three and dropped the rest without a word); the chosen entry runs; cancelling does nothing; the "File" entry is absent when no picker is wired up and present when one is; iOS keeps the native action sheet with every entry in it |
 | **The suite added on 2026-12-04 (the channel dashboard):** | | | |
 | Channel analytics | `mobile/__tests__/channelAnalytics.test.tsx` | 15 | The dashboard reads the numbers from the channel route with the access token attached; a channel with no posts keeps its engagement rate **unknown** (`null`), never a rounded-down zero; an answer that is not the shape the route promises is **refused** (a string subscriber count, a string engagement rate, non-numeric hourly buckets); the server's own refusal is surfaced; the sheet shows the numbers it was given, shows a **dash** where the server had no engagement rate, lists the posts with their views and reactions, says when there are no views and when there are no posts, shows the failure **instead of** an empty dashboard, and fetches nothing while it is closed; the chat header offers the dashboard in a **channel** and does not offer it in a group |
@@ -499,8 +513,13 @@ there is not one `.only` or `.skip` in `mobile/__tests__/`.
 | History transfer service | `mobile/__tests__/historyTransfer.test.ts` | 65 | The cryptography against the **same fixed interop vector** the browser uses (the ephemeral X25519 agreement with the RFC 7748 clamp, the HKDF derivation, the AES-256-GCM envelope, the Ed25519 challenge signature); the wire contract of all **eleven** routes; the source and destination halves end to end with the real crypto in between — the source's signature is checked against the identity key the directory publishes, the destination refuses a status that names a **different** destination, the batch is imported and acknowledged; the export policy really filters and a body that could not be opened is **left out and counted**; the receive loop has a **deadline**; the imported chats are **marked read first**, so the local cache does not refuse the write and throw the recovered bodies away; the destination reports **which chats** it imported so the screen can reload them |
 | History-transfer sheet | `mobile/__tests__/historyTransferSheet.test.tsx` | 16 | The sheet and the settings entry point: the two modes, the paste/copy affordance, the fingerprint, the progress line, the server's refusal shown verbatim, and the callback the sheet fires after a successful destination run |
 | **The suite added on 2026-12-05 (the file attachments):** | | | |
-| File attachments | `mobile/__tests__/fileAttachments.test.tsx` | 18 | A **cancelled** pick is a quiet no-op (nothing is uploaded) and a pick that produced no asset is one too; the system picker is asked for a **cache copy** of a single document; a picker that fails says why; a file that is **too big**, a file whose **type the server does not accept** and an **empty** file are refused **before** they leave the device, in the server's own words; the phone's copy of the server's limits is checked against the backend's source; the upload carries the file's name, type and size and answers an **absolute** URL; the server's own refusal is surfaced; a 2xx answer without a file is a failure; the message carries the browser's metadata and an **empty body** (an attachment has no text body to seal); the type is normalised the way the server normalises it and the extension is the fallback; a provider that names no type is read from the file system; and at the conversation level: the file is **shown and sent**, a cancelled pick **changes nothing**, and a **refused upload leaves no bubble** |
-| **Total** | **64 files** | **727** | |
+| File attachments | `mobile/__tests__/fileAttachments.test.tsx` | 21 | A **cancelled** pick is a quiet no-op (nothing is uploaded) and a pick that produced no asset is one too; the system picker is asked for **one document with no cache copy** (the Android picker answers with a `content://` URI, and a cache copy of a document URI is what makes the unified `File` reader refuse it on some providers); the asset is read through the URI the picker returned; a picker that fails says why; a file that is **too big**, a file whose **type the server does not accept** and an **empty** file are refused **before** they leave the device, in the server's own words; the phone's copy of the server's limits is checked against the backend's source; the upload carries the file's name, type and size and answers an **absolute** URL; the server's own refusal is surfaced; a 2xx answer without a file is a failure; the message carries the browser's metadata and an **empty body** (an attachment has no text body to seal); the type is normalised the way the server normalises it and the extension is the fallback; a provider that names no type is read from the file system; and at the conversation level: the file is **shown and sent**, a cancelled pick **changes nothing**, and a **refused upload leaves no bubble** |
+| **The suites added on 2026-12-05 (the device pass):** | | | |
+| Honest failure states | `mobile/__tests__/loadFailure.test.tsx` | 13 | A request that never reached the server is a **typed** transport failure (`code = NETWORK_UNREACHABLE`, `status === undefined`) and only that code counts as one — a `5xx` or a refused request keeps its status; the body is serialized **before** the fetch, so a body that cannot be serialized is not reported as "could not reach the server"; a failed chat load **keeps** the conversations on screen and shows "Connection lost — this list may be out of date." with a **Retry**; a failed message load keeps the messages and says the history may be out of date; a successful load **clears** the failure; and the notice shows "Could not load" with a Retry for a failure that is not a transport failure |
+| Capability entry points | `mobile/__tests__/capabilityEntryPoints.test.tsx` | 11 | The direct-chat header carries the **call** button and opens the call notice, which says why calls cannot be placed and how to fix it; the settings carry the **push** row and open the push notice, which says why push cannot be delivered **without promising it**; the chat-settings sheet states the push limitation next to the mute switch and the mute is still saved; a direct chat offers the call button and a group does not |
+| Back navigation | `mobile/__tests__/navigationBack.test.tsx` | 6 | The settings screen renders a visible back control when the caller gives it one and renders **none** when it does not (the prop is what makes the control honest); the Android back gesture goes back **inside the app** from a nested screen and returns `false` at the root, so the platform still closes the app when the user is already at the top |
+| Scroll anchoring | `mobile/__tests__/conversationScroll.test.ts` | 9 | The scroll policy is a **pure function**: the reader is "following" the newest message within 80 px of the end; an **older page was prepended** → the viewport is put back where it was, shifted by the **net** content change (so the "Load older messages" header disappearing in the same change is accounted for); the reader is following → `scrollToEnd`; the reader is reading the history → the offset is shifted by the content delta, so the message under their eyes stays exactly where it was |
+| **Total** | **68 files** | **770** | |
 
 **The suite is not vacuous.** A mutation check made `discardDeferredWrites()`
 commit the held-back writes — the original defect, where the ratchet advanced
@@ -1035,6 +1054,10 @@ with OTP) · mobile **709/709** across 63 suites · client vitest **76/76** acro
 exit 0 · `npx tsc --noEmit -p client` exit 0 · the route-contract guard **17/17**
 (browser **87** endpoints scanned, the phone's seam **22**, the phone's feature
 services **83**).
+*(Those were that wave's figures; the current gates are backend **456/456** across
+15 suites (480 with OTP), mobile **770/770** across 68 suites, client vitest
+**80/80** across 11 files and the route-contract guard **17/17** — see
+"Gates (2026-12-05)" below.)*
 
 **The browser gate was re-run, because `client/` changed** — the transfer block
 in `client/src/services/e2ee.ts`, the rewritten modal, the new crypto module and
@@ -1113,22 +1136,29 @@ and sends a `FILE` message — the same message the browser sends.
 
 | Suite | Checks | Covers |
 |-------|--------|--------|
-| `mobile/__tests__/fileAttachments.test.tsx` (new suite) | 18 | A **cancelled** pick is a quiet no-op (nothing is uploaded) and a pick that produced no asset is one too; the system picker is asked for a **cache copy** of a single document; a picker that fails says why; a file that is **too big**, a file whose **type the server does not accept** and an **empty** file are refused **before** they leave the device, in the server's own words; the phone's copy of the server's limits is checked against the backend's source; the upload carries the file's name, type and size and answers an **absolute** URL; the server's own refusal is surfaced; a 2xx answer without a file is a failure; the message carries the browser's metadata and an **empty body** (an attachment has no text body to seal); the type is normalised the way the server normalises it and the extension is the fallback; a provider that names no type is read from the file system; and at the conversation level: the file is **shown and sent**, a cancelled pick **changes nothing**, and a **refused upload leaves no bubble** |
+| `mobile/__tests__/fileAttachments.test.tsx` (new suite) | 21 | A **cancelled** pick is a quiet no-op (nothing is uploaded) and a pick that produced no asset is one too; the system picker is asked for **one document with no cache copy** (the Android picker answers with a `content://` URI, and a cache copy of a document URI is what makes the unified `File` reader refuse it on some providers); the asset is read through the URI the picker returned; a picker that fails says why; a file that is **too big**, a file whose **type the server does not accept** and an **empty** file are refused **before** they leave the device, in the server's own words; the phone's copy of the server's limits is checked against the backend's source; the upload carries the file's name, type and size and answers an **absolute** URL; the server's own refusal is surfaced; a 2xx answer without a file is a failure; the message carries the browser's metadata and an **empty body** (an attachment has no text body to seal); the type is normalised the way the server normalises it and the extension is the fallback; a provider that names no type is read from the file system; and at the conversation level: the file is **shown and sent**, a cancelled pick **changes nothing**, and a **refused upload leaves no bubble** |
 
 **Gates:** mobile **727/727** across 64 suites (was 709/63) · `npx tsc --noEmit -p mobile` exit 0 ·
 the route-contract guard **17/17** (the phone's feature services grew from **83** to **84** scanned
 endpoints — the new `/media/upload` call). The backend and the browser were **not** re-run: no file
 under `backend/src` or `client/` changed. The Playwright agent gate was **not** re-run for the same
 reason — its last green run is the history-transfer wave's **73/73**.
+*(Those were that wave's figures; the current gates are backend **456/456** across 15 suites
+(480 with OTP), mobile **770/770** across 68 suites, client vitest **80/80** across 11 files and the
+route-contract guard **17/17** — see "Gates (2026-12-05)" below.)*
 
 **Jest's discovery was fixed on the way.** The suite's `testMatch` was anchored at `<rootDir>`, and
 Jest expands it with the checkout's own path — under a dot-directory (`~/.local/share/…`) the
 expansion asks for a literal backslash before the dot and matches **nothing** ("No tests found").
 `mobile/jest.config.js` now matches `**/__tests__/**/*.test.ts?(x)`, which is location-independent.
 
-**Not verified on a device.** The native picker dialog was **not** driven in this change — the
-phone's suite exercises the service with an in-memory stand-in
-(`mobile/test/mocks/expo-document-picker.ts`), and the native dialog needs a real device.
+**Driven on the phone (2026-12-05, a vivo I2202, `adb -s 10BCA20PL6000EG`, Expo Go SDK 57).** The
+native picker dialog was opened and a real `content://` document was picked, uploaded and sent: the
+bubble read `📄 attachment-smoke-test.txt, 187 B` and the backend row carried `type = FILE`, a
+`media_url` under `/uploads/` and `media_metadata {"file_name":"attachment-smoke-test.txt",
+"mime_type":"text/plain","size":187}`. The `content://` URI was read through the unified `File`
+reader — the legacy reader could not have read it. **The suite grew from 18 to 21 checks** when the
+picker mechanics changed.
 
 Full detail: `QA_REPORT.md` §
 [The phone gets file attachments — 2026-12-05](#the-phone-gets-file-attachments--2026-12-05).

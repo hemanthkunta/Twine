@@ -13,6 +13,29 @@ import api, { ApiError } from './api';
  * (`client/src/components/MessageInput.tsx` →
  * `client/src/components/MessageArea.tsx`).
  *
+ * ## Why the pick returns a `content://` URI, and how it is read
+ *
+ * Two device facts, both found on a real Android phone in Expo Go:
+ *
+ * 1. **The picker must not copy the file into its cache directory.** With
+ *    `copyToCacheDirectory: true` the asset URI is a `file://` path under
+ *    Expo Go's *host* cache (`/data/user/0/host.exp.exponent/cache/…`).
+ *    Every file-system permission check resolves a `file://` path through
+ *    `FilePermissionService`, whose internal paths are the *host* app's
+ *    `filesDir`/`cacheDir` — and Expo Go sandboxes each experience, so the
+ *    picked file is outside them and the read is refused. A `content://` URI
+ *    short-circuits that check entirely, so the pick asks for the raw picker
+ *    URI instead.
+ * 2. **The read is the SDK 54+ `File` class, not the legacy reader.** The
+ *    legacy `readAsStringAsync` funnels a pick through `getInputStream`,
+ *    whose scheme whitelist only knows `file`, `asset`, a bare path and the
+ *    *external-storage* SAF host — the picker's own provider
+ *    (`com.android.providers.downloads.documents`) is not on it, so the read
+ *    throws *"Unsupported scheme for location …"*. `File.base64()` opens a
+ *    `content://` URI through the `ContentResolver`, which is what the
+ *    provider granted `READ` to. That is the whole reason for the import
+ *    below: it is not a preference, it is the one that works on device.
+ *
  * Everything that can be decided without the device lives here, so the flow
  * can be tested without a picker: the name, the mime type, the size, the
  * server's own limits, and the upload.
@@ -123,6 +146,20 @@ export function mimeTypeFromName(fileName: string): string {
   return EXTENSION_MIME_TYPES[fileName.slice(dot + 1).toLowerCase()] ?? '';
 }
 
+/**
+ * How many bytes a base64 string carries.
+ *
+ * The picker does not always report a size — some Android providers answer
+ * `undefined` — and the server needs the real one, so the length of the
+ * content is the fallback. Base64 spends four characters on three bytes, and
+ * the trailing `=` padding is not data.
+ */
+export function base64ByteLength(base64Data: string): number {
+  if (!base64Data) return 0;
+  const padding = base64Data.endsWith('==') ? 2 : base64Data.endsWith('=') ? 1 : 0;
+  return Math.max(0, Math.floor((base64Data.length * 3) / 4) - padding);
+}
+
 /** A file the user picked, read and checked — not uploaded yet. */
 export interface PickedFile {
   /** Where the file lives on the device. */
@@ -187,10 +224,12 @@ export class FileAttachmentService {
     try {
       result = await DocumentPicker.getDocumentAsync({
         type: '*/*',
-        // The copy is what makes the file readable straight away: without it
-        // the file system may not be able to open the picked URI yet
-        // (https://docs.expo.dev/versions/v57.0.0/sdk/document-picker/).
-        copyToCacheDirectory: true,
+        // Deliberately **false**: the cache copy would be a `file://` path
+        // under Expo Go's host app, which the file-system permission check
+        // refuses. The raw picker URI is a `content://` URI, and both
+        // file-system modules grant `READ` for a content scheme without a
+        // path check (see the banner at the top of this file).
+        copyToCacheDirectory: false,
         multiple: false,
       });
     } catch {
@@ -208,26 +247,13 @@ export class FileAttachmentService {
     // nothing to attach, and nothing to complain about.
     if (!asset) return null;
 
-    let file: File;
-    try {
-      file = new File(asset.uri);
-    } catch {
-      throw new ApiError(
-        'The picked file could not be read',
-        undefined,
-        FILE_ATTACHMENT_ERROR_CODES.readFailed,
-      );
-    }
-
-    const fileName = asset.name || file.name || 'file';
+    const fileName = asset.name || 'file';
     const mimeType =
       normaliseMimeType(asset.mimeType) ||
-      normaliseMimeType(file.type) ||
       mimeTypeFromName(fileName) ||
       // Nothing said what the file is. The server refuses this type with
       // the very same words, so the user is told the truth either way.
       'application/octet-stream';
-    const size = typeof asset.size === 'number' ? asset.size : file.size;
 
     // The server's refusals, in the server's order: the type first, then
     // the empty file, then the size.
@@ -239,7 +265,11 @@ export class FileAttachmentService {
       );
     }
 
-    if (size === 0) {
+    // A size the picker reported is checked **before** the read, so a file
+    // the server would refuse never travels across the JS bridge.
+    const reportedSize = typeof asset.size === 'number' ? asset.size : null;
+
+    if (reportedSize === 0) {
       throw new ApiError(
         'Uploaded file is empty',
         undefined,
@@ -247,7 +277,7 @@ export class FileAttachmentService {
       );
     }
 
-    if (size > MAX_ATTACHMENT_SIZE_BYTES) {
+    if (reportedSize !== null && reportedSize > MAX_ATTACHMENT_SIZE_BYTES) {
       throw new ApiError(
         `File exceeds the ${MAX_ATTACHMENT_SIZE_MB} MB upload limit`,
         undefined,
@@ -257,7 +287,10 @@ export class FileAttachmentService {
 
     let base64Data: string;
     try {
-      base64Data = await file.base64();
+      // The SDK 54+ `File` class opens a `content://` URI through the
+      // `ContentResolver`, which is where the picker's read grant lives (see
+      // the banner at the top of this file).
+      base64Data = await new File(asset.uri).base64();
     } catch {
       throw new ApiError(
         'The picked file could not be read',
@@ -271,6 +304,19 @@ export class FileAttachmentService {
         'Uploaded file is empty',
         undefined,
         FILE_ATTACHMENT_ERROR_CODES.empty,
+      );
+    }
+
+    // The picker's own size is preferred; the content is the fallback when it
+    // did not report one. The size check is repeated for that case, because
+    // the read had to happen before the size was known.
+    const size = reportedSize ?? base64ByteLength(base64Data);
+
+    if (size > MAX_ATTACHMENT_SIZE_BYTES) {
+      throw new ApiError(
+        `File exceeds the ${MAX_ATTACHMENT_SIZE_MB} MB upload limit`,
+        undefined,
+        FILE_ATTACHMENT_ERROR_CODES.tooLarge,
       );
     }
 

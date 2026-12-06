@@ -2,7 +2,11 @@
 import { Alert } from 'react-native';
 import { User, Chat, Message, MessageType, MediaKind, WsFrame, ReceiptStatus, WsMessageAck, WsReceiptUpdate, WsNewMessagePayload, LoginSession, Reaction } from '../types';
 import WebSocketService from '../services/ws';
-import api, { isSessionGoneError } from '../services/api';
+import api, {
+  describeLoadFailure,
+  isSessionGoneError,
+  type LoadFailure,
+} from '../services/api';
 import * as ImagePicker from 'expo-image-picker';
 import { File } from 'expo-file-system';
 import { DeviceService } from '../services/device';
@@ -97,6 +101,20 @@ interface AppState {
    * conversation whose newest message is the user's own, and emptying the
    * bar would throw away the suggestions the user has not read yet.
    */
+  /**
+   * Why the chat list could not be loaded — or null when it could.
+   *
+   * A failed load is not an empty list: the screen must not answer "no chats
+   * yet" when the server could not be reached.
+   */
+  chatsError: LoadFailure | null;
+  /**
+   * Why a conversation's history could not be loaded, per chat.
+   *
+   * The same rule as the chat list: a fetch that failed is not an empty
+   * conversation.
+   */
+  messageErrors: Record<string, LoadFailure | null>;
   lastIncomingMessageId: Record<string, string | null>;
 }
 
@@ -117,6 +135,8 @@ const initialState: AppState = {
   historyCursor: {},
   hasOlderMessages: {},
   loadingOlderMessages: {},
+  chatsError: null,
+  messageErrors: {},
   lastIncomingMessageId: {},
 };
 
@@ -144,6 +164,8 @@ type Action =
   | { type: 'SET_HISTORY_PAGE'; chatId: string; cursor: string | null; hasMore: boolean }
   | { type: 'SET_LOADING_OLDER'; chatId: string; loading: boolean }
   | { type: 'SET_LAST_INCOMING_MESSAGE'; chatId: string; messageId: string }
+  | { type: 'SET_CHATS_ERROR'; error: LoadFailure | null }
+  | { type: 'SET_MESSAGE_ERROR'; chatId: string; error: LoadFailure | null }
   | { type: 'PREPEND_MESSAGES'; chatId: string; messages: Message[] };
 
 function reducer(state: AppState, action: Action): AppState {
@@ -177,6 +199,8 @@ function reducer(state: AppState, action: Action): AppState {
       delete loadingOlderMessages[action.chatId];
       const lastIncomingMessageId = { ...state.lastIncomingMessageId };
       delete lastIncomingMessageId[action.chatId];
+      const messageErrors = { ...state.messageErrors };
+      delete messageErrors[action.chatId];
       return {
         ...state,
         chats: state.chats.filter((c) => c.id !== action.chatId),
@@ -187,6 +211,7 @@ function reducer(state: AppState, action: Action): AppState {
         hasOlderMessages,
         loadingOlderMessages,
         lastIncomingMessageId,
+        messageErrors,
       };
     }
     case 'SET_MESSAGES':
@@ -212,6 +237,13 @@ function reducer(state: AppState, action: Action): AppState {
           ...state.lastIncomingMessageId,
           [action.chatId]: action.messageId,
         },
+      };
+    case 'SET_CHATS_ERROR':
+      return { ...state, chatsError: action.error };
+    case 'SET_MESSAGE_ERROR':
+      return {
+        ...state,
+        messageErrors: { ...state.messageErrors, [action.chatId]: action.error },
       };
     case 'PREPEND_MESSAGES': {
       const existing = state.messages[action.chatId] || [];
@@ -933,8 +965,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
           cursor: res.next_cursor ?? null,
           hasMore: res.has_more === true,
         });
+        dispatch({ type: 'SET_MESSAGE_ERROR', chatId, error: null });
       } catch (e) {
+        // The history could not be fetched. The screen must say so: a failed
+        // load is not an empty conversation.
         console.warn('Failed to load messages:', e);
+        dispatch({
+          type: 'SET_MESSAGE_ERROR',
+          chatId,
+          error: describeLoadFailure(e),
+        });
       }
     },
     [decryptMessages],
@@ -971,7 +1011,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
           hasMore: res.has_more === true,
         });
       } catch (e) {
+        // The older page could not be fetched. The messages on screen are
+        // still there — this says why the history stops short.
         console.warn('Failed to load older messages:', e);
+        dispatch({
+          type: 'SET_MESSAGE_ERROR',
+          chatId,
+          error: describeLoadFailure(e),
+        });
       } finally {
         dispatch({ type: 'SET_LOADING_OLDER', chatId, loading: false });
       }
@@ -1046,11 +1093,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
         dispatch({ type: 'SET_CHATS', chats: visibleChats });
         chatsLoadedRef.current = true;
+        dispatch({ type: 'SET_CHATS_ERROR', error: null });
       } catch (e) {
         // The list could not be fetched. A socket that connects later has to
         // try again — this is the "the backend was down at launch" case.
         chatsLoadedRef.current = false;
         console.warn('Failed to load chats:', e);
+        // The screen must say what happened: "no chats yet" would be a false
+        // claim about the user's conversations.
+        dispatch({ type: 'SET_CHATS_ERROR', error: describeLoadFailure(e) });
       }
     })();
 

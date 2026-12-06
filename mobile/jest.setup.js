@@ -1,7 +1,7 @@
 /**
  * Test bootstrap for the mobile client.
  *
- * Four things have to be true before the app's modules are imported:
+ * Five things have to be true before the app's modules are imported:
  *
  *  1. The API base URL is fixed, so the service tests can route requests to a
  *     fake server instead of the real backend.
@@ -24,6 +24,18 @@
  */
 const { webcrypto } = require('node:crypto');
 const { TextEncoder } = require('node:util');
+
+/**
+ * `jest-expo`'s own setup registers a mock for `expo-file-system/legacy` whose
+ * `readAsStringAsync()` is a bare `jest.fn()` answering `undefined` — which the
+ * attachment flow can only read as a failed read. The module is already mapped
+ * to the stand-in under `test/mocks/` (`jest.config.js`), and the preset's
+ * `jest.mock()` resolves *through that mapping*, so its factory is registered
+ * under the stand-in's own path and shadows the real stand-in. Removing that
+ * registration here — after the preset's setup has run — lets the mapping
+ * supply the stand-in, whose reader answers the content a test filed.
+ */
+jest.unmock('expo-file-system/legacy');
 
 process.env.EXPO_PUBLIC_API_BASE_URL = 'http://localhost:4000/api';
 

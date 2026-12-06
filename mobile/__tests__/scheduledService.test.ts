@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
-import api, { ApiError } from '../src/services/api';
+import api, { ApiError, NETWORK_ERROR_CODE } from '../src/services/api';
 import {
   E2EE_SCHEDULING_REFUSAL,
   parseScheduledAt,
@@ -351,21 +351,27 @@ describe('mobile scheduled message service', () => {
   it('reports a network failure as a failure, not as a scheduled message', async () => {
     server.fail('POST', `/chats/${CHAT}/schedule`);
 
+    // The request never reached the server: the failure carries the
+    // transport code and **no** HTTP status.
     await expect(
       ScheduledMessageService.schedule({
         chatId: CHAT,
         content: 'Deploy at noon?',
         scheduledAt: FUTURE_ISO,
       }),
-    ).rejects.toThrow('fetch failed');
+    ).rejects.toMatchObject({
+      code: NETWORK_ERROR_CODE,
+      status: undefined,
+    });
   });
 
   it('reports a network failure as a failure, not as an empty list', async () => {
     server.fail('GET', `/chats/${CHAT}/scheduled`);
 
-    await expect(ScheduledMessageService.listPending(CHAT)).rejects.toThrow(
-      'fetch failed',
-    );
+    await expect(ScheduledMessageService.listPending(CHAT)).rejects.toMatchObject({
+      code: NETWORK_ERROR_CODE,
+      status: undefined,
+    });
   });
 });
 

@@ -11,9 +11,10 @@
  *
  * These checks drive the real routes over HTTP and pin down:
  *
- *  - the shape of every AI answer (the smart-replies route answers a bare
- *    JSON array — the browser once expected `{ replies: string[] }`, so the
- *    shape is pinned here),
+ *  - the shape of every AI answer (the smart-replies route answers
+ *    `{ replies: string[], reason }` — the **reason** says why the list is
+ *    empty, because a client cannot work that out on its own and a client
+ *    that guesses tells the user a falsehood),
  *  - the new honesty rules: a chat the server cannot read yields no replies,
  *    no summary and no topics,
  *  - that the suggested topics are derived from the text instead of being a
@@ -193,20 +194,32 @@ try {
 
     // ── A. The shape of every answer ─────────────────────────────────
     //
-    // The smart-replies route answers a *bare array*. The browser once
-    // expected `{ replies: string[] }` and therefore showed no smart-reply
-    // pills at all, so the shape is pinned here.
+    // The smart-replies route answers `{ replies, reason }`. The browser once
+    // expected `{ replies: string[] }` from a route that answered a bare
+    // array, so the pills never appeared at all; the shape is pinned here —
+    // and so is the **reason**, which is what tells a client why the list is
+    // empty.
 
     const replies = await call('/ai/smart-replies/chat_ai_readable', alice);
     check('the smart-replies route answers 200', replies.status === 200);
-    check('the smart-replies answer is a bare array', Array.isArray(replies.body));
     check(
-        'every smart reply is a string',
-        Array.isArray(replies.body) && replies.body.every((r: unknown) => typeof r === 'string')
+        'the smart-replies answer is an object',
+        !!replies.body && typeof replies.body === 'object' && !Array.isArray(replies.body)
     );
     check(
-        'the smart-replies answer is not wrapped in an object',
-        !!replies.body && typeof replies.body === 'object' && !('replies' in replies.body)
+        'the smart-replies answer carries a list of strings',
+        Array.isArray(replies.body?.replies) &&
+            replies.body.replies.every((r: unknown) => typeof r === 'string')
+    );
+    check(
+        'the smart-replies answer carries a known reason',
+        ['available', 'no_messages', 'unreadable', 'no_human_message', 'own_message'].includes(
+            replies.body?.reason
+        )
+    );
+    check(
+        'a chat the server can read has suggestions',
+        replies.body?.reason === 'available' && replies.body?.replies?.length > 0
     );
 
     const summary = await call('/ai/summarize', alice, { chatId: 'chat_ai_readable' });
@@ -283,12 +296,28 @@ try {
         'smart replies for an unreadable chat are empty',
         AIService.generateSmartReplies(unreadable, 'usr_alice_001').length === 0
     );
+    check(
+        'an unreadable chat says the server cannot read it',
+        AIService.generateSmartRepliesWithReason(unreadable, 'usr_alice_001').reason === 'unreadable'
+    );
     const greetings = AIService.generateSmartReplies([], 'usr_alice_001');
     check('an empty chat still gets the greeting list', greetings.length === 3);
     check(
         'the greeting list is unchanged',
         JSON.stringify(greetings) ===
             JSON.stringify(['👋 Hey there!', 'How can I help?', 'Looking good!'])
+    );
+    check(
+        'an empty chat says there is nothing there yet',
+        AIService.generateSmartRepliesWithReason([], 'usr_alice_001').reason === 'no_messages'
+    );
+    check(
+        'a chat whose newest message is the caller\'s own says so',
+        AIService.generateSmartRepliesWithReason(readable, 'usr_alice_001').reason === 'own_message'
+    );
+    check(
+        'a chat whose newest message is somebody else\'s has suggestions',
+        AIService.generateSmartRepliesWithReason(readable, 'usr_bob_002').reason === 'available'
     );
 
     const honestSummary = AIService.summarizeChat(unreadable);
@@ -357,6 +386,11 @@ try {
     check(
         'smart replies do not answer a system notice',
         AIService.generateSmartReplies(systemOnly, 'usr_bob_002').length === 0
+    );
+    check(
+        'a chat with only system notices says nobody has spoken',
+        AIService.generateSmartRepliesWithReason(systemOnly, 'usr_bob_002').reason ===
+            'no_human_message'
     );
     check(
         'the topics come from the human message when there is one',
@@ -568,7 +602,11 @@ try {
     check('the smart-replies route answers 200 for an encrypted chat', encryptedReplies.status === 200);
     check(
         'an encrypted chat gets no smart replies',
-        Array.isArray(encryptedReplies.body) && encryptedReplies.body.length === 0
+        Array.isArray(encryptedReplies.body?.replies) && encryptedReplies.body.replies.length === 0
+    );
+    check(
+        'an encrypted chat says the server cannot read it',
+        encryptedReplies.body?.reason === 'unreadable'
     );
 
     const encryptedSummary = await call('/ai/summarize', alice, { chatId: 'chat_ai_encrypted' });

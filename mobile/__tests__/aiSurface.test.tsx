@@ -109,22 +109,41 @@ describe('mobile AI service contract', () => {
     jest.restoreAllMocks();
   });
 
-  it('reads the quick replies from the bare array the server sends', async () => {
-    server.reply('GET', `/ai/smart-replies/${DIRECT.id}`, 200, [
-      'Sounds good',
-      'On it',
-    ]);
+  it('reads the quick replies and the reason from the server answer', async () => {
+    server.reply('GET', `/ai/smart-replies/${DIRECT.id}`, 200, {
+      replies: ['Sounds good', 'On it'],
+      reason: 'available',
+    });
 
-    const replies = await AIService.getSmartReplies(DIRECT.id);
+    const answer = await AIService.getSmartReplies(DIRECT.id);
 
-    expect(replies).toEqual(['Sounds good', 'On it']);
+    expect(answer.replies).toEqual(['Sounds good', 'On it']);
+    expect(answer.reason).toBe('available');
     expect(server.requestsFor('GET', `/ai/smart-replies/${DIRECT.id}`)).toHaveLength(1);
   });
 
-  it('treats an empty quick-reply list as an honest answer', async () => {
-    server.reply('GET', `/ai/smart-replies/${DIRECT.id}`, 200, []);
+  it('still reads a legacy bare-array answer, but claims no reason', async () => {
+    // The route used to answer a bare array. Such an answer carries no
+    // reason, so the phone must not make one up — it says nothing about why
+    // the list is empty.
+    server.reply('GET', `/ai/smart-replies/${DIRECT.id}`, 200, ['Sounds good']);
 
-    await expect(AIService.getSmartReplies(DIRECT.id)).resolves.toEqual([]);
+    const answer = await AIService.getSmartReplies(DIRECT.id);
+
+    expect(answer.replies).toEqual(['Sounds good']);
+    expect(answer.reason).toBe('unknown');
+  });
+
+  it('treats an empty quick-reply list as an honest answer', async () => {
+    server.reply('GET', `/ai/smart-replies/${DIRECT.id}`, 200, {
+      replies: [],
+      reason: 'own_message',
+    });
+
+    const answer = await AIService.getSmartReplies(DIRECT.id);
+
+    expect(answer.replies).toEqual([]);
+    expect(answer.reason).toBe('own_message');
   });
 
   it('refuses a quick-reply answer that is not a list', async () => {
@@ -291,10 +310,10 @@ describe('mobile AI components', () => {
       />,
     );
 
-    // In a conversation the server can read, an empty list means "nothing to
-    // suggest" — the server may simply have nothing to answer, or the
-    // newest message may be the user's own. Claiming "the server cannot
-    // read this conversation" there would be a false explanation.
+    // Without a reason from the server the bar claims **nothing**: it does
+    // not say "the server cannot read this conversation", because the phone
+    // cannot know that — a chat the phone seals can still hold an older
+    // plaintext history the server reads perfectly well.
     expect(screen.getByTestId('ai-no-replies')).toHaveTextContent(
       /no suggestions for now/i,
     );
@@ -304,21 +323,38 @@ describe('mobile AI components', () => {
     expect(screen.queryByTestId('ai-smart-reply-0')).toBeNull();
   });
 
-  it('explains an empty suggestion list in an encrypted conversation', async () => {
-    const screen = await render(
-      <AIAssistantBar
-        smartReplies={[]}
-        onSelectReply={jest.fn()}
-        onOpenSummary={jest.fn()}
-        encrypted
-      />,
-    );
+  it('explains an empty suggestion list with the reason the server gave', async () => {
+    const cases: { reason: string; caption: RegExp }[] = [
+      {
+        reason: 'unreadable',
+        caption: /the server cannot read this conversation/,
+      },
+      { reason: 'own_message', caption: /the last message is yours/ },
+      { reason: 'no_human_message', caption: /nobody has said anything yet/ },
+      { reason: 'no_messages', caption: /there is nothing here yet/ },
+    ];
 
-    // Here the reason is known: the server never sees the text.
-    expect(screen.getByTestId('ai-no-replies')).toHaveTextContent(
-      /the server cannot read this conversation/,
-    );
-    expect(screen.queryByTestId('ai-smart-reply-0')).toBeNull();
+    for (const { reason, caption } of cases) {
+      const screen = await render(
+        <AIAssistantBar
+          smartReplies={[]}
+          onSelectReply={jest.fn()}
+          onOpenSummary={jest.fn()}
+          reason={reason as never}
+        />,
+      );
+
+      expect(screen.getByTestId('ai-no-replies')).toHaveTextContent(caption);
+
+      // Only the `unreadable` case may claim the server cannot read the
+      // conversation. Every other case is a different truth, and the old
+      // blanket claim was the falsehood this suite is about.
+      if (reason !== 'unreadable') {
+        expect(screen.getByTestId('ai-no-replies')).not.toHaveTextContent(
+          /cannot read this conversation/,
+        );
+      }
+    }
   });
 
   it("shows the server's own summary and the note about encrypted chats", async () => {
@@ -625,6 +661,9 @@ describe('mobile AI in the conversation', () => {
       wsError: null,
       authError: null,
       blockedUserIds: [],
+      /** A failed load is reported per chat; none failed here. */
+      messageErrors: {},
+      chatsError: null,
     },
     dispatch: jest.fn(),
     loadMessages: jest.fn(async (_chatId: string) => {}),
@@ -659,7 +698,10 @@ describe('mobile AI in the conversation', () => {
   });
 
   it('puts a quick reply in the composer instead of sending it', async () => {
-    server.reply('GET', `/ai/smart-replies/${DIRECT.id}`, 200, ['Sounds good']);
+    server.reply('GET', `/ai/smart-replies/${DIRECT.id}`, 200, {
+      replies: ['Sounds good'],
+      reason: 'available',
+    });
 
     const screen = await render(<ChatScreen chat={DIRECT} onBack={jest.fn()} />);
 
@@ -678,7 +720,10 @@ describe('mobile AI in the conversation', () => {
   });
 
   it('replaces the half-written sentence with the quick reply', async () => {
-    server.reply('GET', `/ai/smart-replies/${DIRECT.id}`, 200, ['Sounds good']);
+    server.reply('GET', `/ai/smart-replies/${DIRECT.id}`, 200, {
+      replies: ['Sounds good'],
+      reason: 'available',
+    });
 
     const screen = await render(<ChatScreen chat={DIRECT} onBack={jest.fn()} />);
 
@@ -747,7 +792,13 @@ describe('mobile AI in the conversation', () => {
     let answer = 0;
     server.on('GET', `/ai/smart-replies/${DIRECT.id}`, () => {
       answer += 1;
-      return { status: 200, body: answer === 1 ? ['First'] : ['Second'] };
+      return {
+        status: 200,
+        body: {
+          replies: answer === 1 ? ['First'] : ['Second'],
+          reason: 'available',
+        },
+      };
     });
 
     const screen = await render(<ChatScreen chat={DIRECT} onBack={jest.fn()} />);

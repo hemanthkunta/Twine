@@ -16,8 +16,16 @@ import { emitTestSuiteStarted, emitTestSuiteCompleted } from './testEventEmitter
 
 // Comments carry no meaning for the drift check, and the snapshot deliberately
 // has a longer explanatory header, so strip them before comparing.
+//
+// The carriage return matters: a checkout on Windows gives the snapshot CRLF
+// line endings, and in JavaScript `.` does **not** match `\r` (it is a line
+// terminator), so `/--.*$/` could not reach the end of the line and the
+// comment survived the strip. The snapshot then looked like a pile of extra
+// statements and the drift check failed on a file that had not drifted at all.
+// Drop the `\r` first and the strip works on every checkout.
 function normalize(sql: string): string {
     return sql
+        .replace(/\r/g, '')
         .split('\n')
         .map((line) => line.replace(/--.*$/, ''))
         .join('\n')

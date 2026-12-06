@@ -15,6 +15,7 @@ import {
   formatTtlLabel,
   readChatTtl,
 } from '../services/chatSettings.service';
+import { PushService } from '../services/push.service';
 import type { Chat } from '../types';
 
 interface Props {
@@ -53,6 +54,14 @@ type BusyAction = 'ttl' | 'mute' | 'clear' | null;
  *
  * Every action reports what the *server* confirmed. A failed action shows
  * the server's own message and never reports success.
+ *
+ * **The mute switch cannot promise a notification this build cannot
+ * deliver.** A build without the push SDK never shows a notification at all,
+ * so a mute that says "notifications muted for you" would be promising a
+ * thing the phone is not doing. The sheet therefore states the limitation
+ * next to the switch — the mute is still saved (the server keeps it, and it
+ * takes effect the moment the build can deliver a notification), but the
+ * phone does not claim that it silenced something it never had.
  */
 export default function ChatSettingsSheet({
   visible,
@@ -68,7 +77,13 @@ export default function ChatSettingsSheet({
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [confirmingClear, setConfirmingClear] = useState(false);
-
+  /**
+   * What this build can deliver.
+   *
+   * The answer decides whether the mute switch may promise a notification:
+   * a build without the push SDK never shows one, so it says so instead.
+   */
+  const pushCapability = PushService.capability();
   /**
    * Whether a request is on its way — as a ref, not as state.
    *
@@ -234,6 +249,18 @@ export default function ChatSettingsSheet({
 
             {/* ── Mute ───────────────────────────────────────────────── */}
             <Text style={styles.sectionLabel}>Notifications</Text>
+            {/*
+              What this build can deliver. A build without the push SDK never
+              shows a notification, so the switch below cannot silence one —
+              saying so is the honest answer, and the mute is still saved.
+            */}
+            {pushCapability.available ? null : (
+              <Text style={styles.hint} testID="chat-settings-push-note">
+                This build cannot deliver notifications: a message that arrives while the app is
+                closed produces no notification here. The mute below is still saved, and it takes
+                effect as soon as this build can deliver one.
+              </Text>
+            )}
             <View style={styles.toggleRow}>
               <View style={styles.toggleText}>
                 <Text style={styles.toggleTitle}>Mute this chat</Text>

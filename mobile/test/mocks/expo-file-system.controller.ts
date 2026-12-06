@@ -19,9 +19,39 @@ export const __fileSystemController = {
   /** The known files: URI -> file. */
   files: new Map<string, MockFile>(),
 
+  /**
+   * Every read, in order, and **which** API served it.
+   *
+   * The attachment read must go through the SDK 54+ `File` class: the legacy
+   * reader's scheme whitelist refuses the document picker's own provider on a
+   * real Android device. Recording the calls lets a test pin that path, not
+   * just its result.
+   */
+  reads: [] as Array<{ uri: string; encoding?: string; via: 'legacy' | 'file' }>,
+
   /** The content a URI holds. An unknown URI reads as empty. */
   contentFor(uri: string): string {
     return this.files.get(uri)?.content ?? '';
+  },
+
+  /** Read a URI through the legacy reader, recording the call. */
+  read(uri: string, encoding?: string): string {
+    this.reads.push({ uri, encoding, via: 'legacy' });
+    return this.answer(uri);
+  },
+
+  /** Read a URI through the `File` class, recording the call. */
+  readViaFile(uri: string): string {
+    this.reads.push({ uri, via: 'file' });
+    return this.answer(uri);
+  },
+
+  /** The content a URI holds. An unknown URI rejects, as the real one does. */
+  answer(uri: string): string {
+    if (!this.files.has(uri)) {
+      throw new Error(`Unable to read the file at ${uri}`);
+    }
+    return this.contentFor(uri);
   },
 
   /** The size a URI holds, in bytes. */
@@ -42,8 +72,9 @@ export const __fileSystemController = {
     this.files.set(uri, { content, ...(options ?? {}) });
   },
 
-  /** Forget every file. */
+  /** Forget every file and every recorded read. */
   reset(): void {
     this.files.clear();
+    this.reads.length = 0;
   },
 };

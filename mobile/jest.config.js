@@ -44,6 +44,10 @@ module.exports = {
     // recorder and the player behave as they do on a phone.
     '^expo-audio$': '<rootDir>/test/mocks/expo-audio.ts',
     '^expo-file-system$': '<rootDir>/test/mocks/expo-file-system.ts',
+    // The legacy entry point is a different module path. The attachment read
+    // goes through it (the `File` class refuses a picked cache file on a real
+    // device), so it needs the stand-in too.
+    '^expo-file-system/legacy$': '<rootDir>/test/mocks/expo-file-system.ts',
     // The system document picker cannot open on a test machine. The
     // stand-in answers what the test says the picker would have returned.
     '^expo-document-picker$': '<rootDir>/test/mocks/expo-document-picker.ts',

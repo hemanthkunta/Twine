@@ -5,7 +5,12 @@
  * the picker would have returned: a document, a cancellation, or a failure.
  */
 export interface MockPickerAsset {
-  /** Where the file lives (the cache copy the picker made). */
+  /**
+   * Where the file lives.
+   *
+   * With `copyToCacheDirectory: false` this is the raw picker URI — a
+   * `content://` URI on Android, not a `file://` cache path.
+   */
   uri: string;
   /** The name the user sees. */
   name?: string;

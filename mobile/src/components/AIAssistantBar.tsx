@@ -6,6 +6,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import type { SmartReplyReason } from '../types';
 
 interface Props {
   /** The quick replies the server suggested for this conversation. */
@@ -17,16 +18,40 @@ interface Props {
   /** The quick replies are on their way. */
   loadingReplies?: boolean;
   /**
-   * Whether the conversation is end-to-end encrypted.
+   * Why the server sent no suggestions.
    *
-   * It decides **why** there is nothing to suggest. An encrypted
-   * conversation is one the server never sees, so an empty list there means
-   * "the assistant cannot read this"; in a conversation the server can read,
-   * an empty list means something else entirely — the newest message is the
-   * user's own, or there is nothing to answer — and saying "the server
-   * cannot read this conversation" there would be a false explanation.
+   * The reason comes from the **server**, because the phone cannot work it
+   * out: a chat the phone seals *now* can still hold an older plaintext
+   * history, and a chat the phone does not seal can still hold sealed
+   * messages. The bar used to guess from the chat's own encryption flag and
+   * told the user that the server could not read a conversation it reads
+   * perfectly well — on the phone that was a conversation whose summary
+   * listed a dozen readable messages and whose reply bar claimed the server
+   * could not read it.
+   *
+   * An unknown reason claims nothing.
    */
-  encrypted?: boolean;
+  reason?: SmartReplyReason;
+}
+
+/**
+ * The caption for an empty suggestion list.
+ *
+ * Each sentence is true only in the case it names.
+ */
+export function smartReplyEmptyReason(reason?: SmartReplyReason): string {
+  switch (reason) {
+    case 'unreadable':
+      return 'No suggestions — the server cannot read this conversation.';
+    case 'own_message':
+      return 'No suggestions — the last message is yours.';
+    case 'no_human_message':
+      return 'No suggestions — nobody has said anything yet.';
+    case 'no_messages':
+      return 'No suggestions — there is nothing here yet.';
+    default:
+      return 'No suggestions for now.';
+  }
 }
 
 /**
@@ -41,9 +66,8 @@ interface Props {
  *  - It never invents a suggestion. The pills are exactly what
  *    `GET /ai/smart-replies/:chatId` returned; an empty list means the bar
  *    shows the summary button and nothing else. The server answers with an
- *    empty list when it has nothing to offer, and the bar says **why** in
- *    the only terms it knows: an encrypted conversation is one the server
- *    never sees.
+ *    empty list when it has nothing to offer **and says why**, and the bar
+ *    repeats that reason rather than guessing one.
  *  - It never claims the summary knows more than it does. The summary sheet
  *    shows the server's own words.
  */
@@ -52,12 +76,10 @@ export default function AIAssistantBar({
   onSelectReply,
   onOpenSummary,
   loadingReplies = false,
-  encrypted = false,
+  reason = 'unknown',
 }: Props) {
   const hasReplies = smartReplies.length > 0;
-  const emptyReason = encrypted
-    ? 'No suggestions — the server cannot read this conversation.'
-    : 'No suggestions for now.';
+  const emptyReason = smartReplyEmptyReason(reason);
 
   return (
     <View style={styles.wrapper} testID="ai-assistant-bar">

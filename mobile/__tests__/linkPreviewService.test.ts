@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
-import api, { ApiError } from '../src/services/api';
+import api, { ApiError, NETWORK_ERROR_CODE } from '../src/services/api';
 import {
   LINK_PREVIEW_ERROR_CODES,
   LINK_PREVIEW_NO_PREVIEW_MESSAGE,
@@ -144,7 +144,12 @@ describe('mobile link preview service', () => {
   it('surfaces an unreachable server as a failure', async () => {
     server.fail('POST', '/links/preview', 'fetch failed');
 
-    await expect(LinkPreviewService.preview(LINK)).rejects.toThrow('fetch failed');
+    // The request never reached the server: the failure carries the
+    // transport code and **no** HTTP status.
+    await expect(LinkPreviewService.preview(LINK)).rejects.toMatchObject({
+      code: NETWORK_ERROR_CODE,
+      status: undefined,
+    });
   });
 
   it('turns a 400 from the server into the client\'s own refusal', async () => {

@@ -1,29 +1,52 @@
 import React, { useState } from 'react';
 import { Sparkles, FileText, X, Check, Globe, HelpCircle } from 'lucide-react';
 import { ApiService } from '../services/api';
+import { SmartReplyReason } from '../types/index';
 
 interface AIAssistantBarProps {
   chatId: string;
   smartReplies: string[];
   onSelectReply: (replyText: string) => void;
   /**
-   * Whether the server cannot read this conversation.
+   * Why the server sent no suggestions.
    *
-   * The reason for an empty bar has to be the **true** one: in a sealed
-   * conversation the server never sees the text, so it cannot suggest
-   * anything; in a conversation it can read, the newest message may simply be
-   * the user's own. Telling a user that the server "cannot read" a
-   * conversation it reads perfectly well is a false explanation, and it was
-   * the phone's own reason for the same bar.
+   * The reason comes from the **server**, because a client cannot work it
+   * out: a chat the client seals *now* can still hold an older plaintext
+   * history, and a chat the client does not seal can still hold sealed
+   * messages. The bar used to guess from the chat's own encryption flag and
+   * told the user "the server cannot read this conversation" about a
+   * conversation the server reads perfectly well — a false explanation.
+   *
+   * An unknown reason claims nothing.
    */
-  encrypted?: boolean;
+  reason?: SmartReplyReason;
+}
+
+/**
+ * The caption for an empty suggestion list.
+ *
+ * Each sentence is true only in the case it names.
+ */
+export function smartReplyEmptyReason(reason?: SmartReplyReason): string {
+  switch (reason) {
+    case 'unreadable':
+      return 'No suggestions — the server cannot read this conversation.';
+    case 'own_message':
+      return 'No suggestions — the last message is yours.';
+    case 'no_human_message':
+      return 'No suggestions — nobody has said anything yet.';
+    case 'no_messages':
+      return 'No suggestions — there is nothing here yet.';
+    default:
+      return 'No suggestions for now.';
+  }
 }
 
 export const AIAssistantBar: React.FC<AIAssistantBarProps> = ({
   chatId,
   smartReplies,
   onSelectReply,
-  encrypted = false,
+  reason = 'unknown',
 }) => {
   const [showSummary, setShowSummary] = useState(false);
   const [summaryData, setSummaryData] = useState<any>(null);
@@ -65,9 +88,7 @@ export const AIAssistantBar: React.FC<AIAssistantBarProps> = ({
 
             {smartReplies.length === 0 && (
               <span className="text-[11px] text-[#7f91a4] italic whitespace-nowrap">
-                {encrypted
-                  ? 'No suggestions — the server cannot read this conversation.'
-                  : 'No suggestions for now.'}
+                {smartReplyEmptyReason(reason)}
               </span>
             )}
           </div>

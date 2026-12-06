@@ -5,7 +5,7 @@ Read the exact versioned docs at https://docs.expo.dev/versions/v57.0.0/ before 
 ## Tests
 
 ```bash
-npm test          # jest-expo suite (727 checks) — no simulator, no device
+npm test          # jest-expo suite (770 checks) — no simulator, no device
 npx tsc --noEmit # typecheck (includes __tests__/ and test/)
 ```
 
@@ -20,7 +20,7 @@ keystore semantics, the API client — is the real code.
 `maxWorkers: 2`). The component-render suites each render a full React tree;
 with Jest's default (`cpus - 1` workers) they competed for the CPU, blew the
 5-second per-test timeout and failed on *different* suites on *different* runs.
-Two workers make the gate deterministic (727/727, ~40 s). No assertion and no
+Two workers make the gate deterministic (770/770, ~50 s). No assertion and no
 timeout was changed.
 
 **The suite's discovery must not depend on where the checkout lives.**
@@ -497,11 +497,12 @@ same cryptography as the browser.
     server-driven, so `HistoryTransferSummary` carries `importedChatIds`, the
     sheet takes an optional `onImported`, and the settings screen reloads the
     list (and the open conversation when it is one of the imported chats).
-- **Two device facts that are not defects.** The **settings screen has no back
-  control** — `SettingsScreen` takes no `onBack` prop, so the Android back
-  gesture leaves the app. And Android `fill` of a long JSON string can **fail
-  its verification while the text still reaches the field**; the destination
-  never starts by itself, so the run needs an explicit press of
+- **One device fact that was a defect, and one that is not.** The **settings
+  screen had no back control** — `SettingsScreen` took no `onBack` prop, so the
+  Android back gesture left the app. That is **fixed** (see "The settings screen
+  is not a dead end" below). Android `fill` of a long JSON string can still
+  **fail its verification while the text still reaches the field**; the
+  destination never starts by itself, so the run needs an explicit press of
   `history-transfer-start-dest` ("Receive the history").
 
 ## File attachments (2026-12-05)
@@ -517,12 +518,17 @@ message — the same message the browser sends.
   `src/context/AppContext.tsx` → `sendFileMessage` drives it and
   `src/screens/ChatScreen.tsx` passes `onSendFile` to the composer.
 - **The dependency is `expo-document-picker` ~57.0.3** — the version the
-  SDK 57 docs recommend. The picker is called with
-  `getDocumentAsync({ type: '*/*', copyToCacheDirectory: true, multiple: false })`.
-  The **cache copy** is what makes the file readable straight away: without it
-  the file system may not be able to open the picked URI yet.
-- **The read is `new File(uri).base64()`** — the SDK 54+ `expo-file-system`
-  `File` class, not the legacy `readAsStringAsync`.
+  SDK 57 docs recommend, plus `expo-asset` ~57.0.22 as a **direct** dependency
+  (the picker hands back an asset, and the config plugin in `app.json` keeps the
+  asset module in the native build). The picker is called with
+  `getDocumentAsync({ type: '*/*', copyToCacheDirectory: false, multiple: false })`.
+  The **cache copy is deliberately not requested**: the Android picker answers
+  with a `content://` URI, and a cache copy of a document URI is what makes the
+  unified `File` reader refuse it on some providers. The asset is read through
+  the URI the picker returned.
+- **The read is `new File(asset.uri).base64()`** — the SDK 54+ `expo-file-system`
+  `File` class, not the legacy `readAsStringAsync` (the legacy reader rejects a
+  `content://` URI outright).
 - **A cancelled pick is a quiet no-op.** `pick()` answers `null`, nothing is
   uploaded, nothing is sent and nothing appears in the conversation. The user
   changed their mind; the app must not shout at them for it.
@@ -547,14 +553,139 @@ message — the same message the browser sends.
   in `media_metadata`, which is where the browser puts them.
 - **The media itself travels unencrypted** — the file is on the server's
   disk, not in the ciphertext, in the phone and in the browser alike.
-- **The regression suite is `__tests__/fileAttachments.test.tsx`** (18 checks —
-  the picker, the limits, the upload, the message and the three
-  conversation-level rules: a cancelled pick changes nothing, a refused upload
-  leaves no bubble). Keep it green.
-- **Not verified on a device.** The native picker dialog was **not** driven in
-  this change — the phone suite exercises the service with an in-memory
-  stand-in, and the native dialog needs a real device. Do not claim an
-  on-device run that did not happen.
+- **The regression suite is `__tests__/fileAttachments.test.tsx`** (21 checks —
+  the picker, the limits, the upload, the message and the conversation-level
+  rules: a cancelled pick changes nothing, a refused upload leaves no bubble).
+  Keep it green.
+- **Driven on a real phone (2026-12-05, a vivo I2202, `adb -s 10BCA20PL6000EG`,
+  Expo Go SDK 57).** The native picker dialog was opened and a real
+  `content://` document was picked, uploaded and sent: the bubble read
+  `📄 attachment-smoke-test.txt, 187 B` and the backend row carried
+  `type = FILE`, `media_url /uploads/…_attachment-smoke-test.txt` and
+  `media_metadata {"file_name":"attachment-smoke-test.txt","mime_type":"text/plain","size":187}`.
+  The `content://` URI was read through the unified `File` reader — the legacy
+  reader could not have read it.
+
+## The phone says what happened (2026-12-05)
+
+The phone used to answer a server it could not reach with **"No chats yet"**
+and **"No messages yet"** — two false claims about the user's data, and no way
+to tell "you have no conversations" from "the server is down". The phone now
+says what actually happened and offers the one thing that helps: another
+attempt.
+
+- **A transport failure is typed.** `src/services/api.ts` raises an
+  `ApiError` with `code = NETWORK_ERROR_CODE` (`'NETWORK_UNREACHABLE'`) and
+  **`status === undefined`** — the request never reached the server, so there
+  is no HTTP status to report. `isTransportFailure(err)` matches **that code
+  only**; a `5xx` or a refused request is a different thing and keeps its
+  status.
+- **The body is serialized before the fetch.** A body that cannot be
+  serialized is a bug in the caller, and calling it "could not reach the
+  server" would be a false explanation — so `JSON.stringify` runs *outside*
+  the `try` that guards the fetch.
+- **A failed load never wipes what is on screen.** The chat list keeps its
+  conversations and shows *"Connection lost — this list may be out of date."*
+  with a **Retry**; the conversation keeps its messages and shows *"Connection
+  lost — the history may be out of date."* with a **Retry**. The failures live
+  in the app state (`chatsError`, and `messageErrors` keyed by chat id) and are
+  cleared when a load succeeds.
+- **The notice is one component.** `src/components/LoadFailureNotice.tsx`
+  renders the title (*"Connection lost"* for a transport failure, *"Could not
+  load"* otherwise), the message and the **Retry** button — browser parity:
+  the browser says "Connection lost" + "Retry" too.
+- **`describeLoadFailure(err)`** turns the error into
+  `{ message, offline }`: the transport caption for an unreachable server, the
+  server's own words for a refusal.
+- **The regression suite is `__tests__/loadFailure.test.tsx`** (13 checks).
+  Nine other suites had pinned the raw `fetch failed` text; they now pin the
+  typed contract (`code === NETWORK_ERROR_CODE`, `status === undefined`),
+  because the typed contract is the stronger one. Keep them green.
+
+## The AI caption says why (2026-12-05)
+
+The quick-reply bar used to say *"No suggestions — the server cannot read this
+conversation."* whenever there was nothing to suggest — including when the
+conversation was perfectly readable and the last message was simply the
+caller's own. That is a false explanation, and it was **the client's guess**.
+
+- **The server says why.** `GET /ai/smart-replies/:chatId` answers
+  `{ replies, reason }`, where `reason` is one of `available`, `no_messages`,
+  `unreadable`, `no_human_message`, `own_message`. The client renders the
+  caption from the **server's** reason (a code → caption map per client), never
+  from a client-side guess.
+- **A legacy bare array is tolerated.** A phone that meets an older server
+  gets `reason = 'unknown'` and a neutral caption — never a false claim.
+- **`AIService.generateSmartReplies(messages, currentUserId)`** stays a thin
+  wrapper over `generateSmartRepliesWithReason`; the keyword logic moved into
+  a private `repliesFor`.
+- **The regression suites are `backend/src/test/ai_contract.test.ts`** (96
+  checks — the server's half), **`client/tests/aiSmartReplies.test.tsx`** (4
+  checks — the browser's half) and **`mobile/__tests__/aiSurface.test.tsx`**
+  (31 checks — the phone's half). Keep them green.
+
+## The capability notices have entry points (2026-12-05)
+
+The phone advertised capabilities it does not have — calls and push — and the
+only "honesty" was a sentence in a settings list nobody could reach. The
+notices now have **real entry points**, so a user who looks for the feature
+finds out what this build can do.
+
+- **The call button is in the direct-chat header** (`open-call-notice`). It
+  opens `CallUnavailableNotice`: *"Calls are not available in this build"* /
+  *"Calls need a custom development build."* / the `react-native-webrtc`
+  detail. It is offered for a **direct** chat only — a call is a call to a
+  person.
+- **The push notice is a settings row.** "Notifications → Push notifications —
+  Not available in this build — tap to see what this build can deliver" opens
+  `PushUnavailableNotice`.
+- **The chat-settings sheet states the push limitation next to the mute
+  switch.** The mute is still saved — the phone just does not promise to
+  silence a notification it never had.
+- **The regression suite is `__tests__/capabilityEntryPoints.test.tsx`** (11
+  checks). Keep it green.
+
+## The settings screen is not a dead end (2026-12-05)
+
+The Android back gesture **left the app** from the chat screen and from the
+settings screen. A screen you cannot get out of is a dead end, and the gesture
+is the one control every Android user reaches for.
+
+- **`SettingsScreen` takes an optional `onBack`** and renders
+  `testID="settings-back"` with the accessibility label *"Back to chats"*.
+  Without an `onBack` there is no back control — the prop is what makes the
+  control honest.
+- **`AppNavigator` registers a `BackHandler` `hardwareBackPress` listener.**
+  It returns to the chat list from any nested screen and returns `false` at
+  the root, so the platform still closes the app when the user is already at
+  the top.
+- **The chat-list settings button** carries `testID="open-settings"` and the
+  accessibility label *"Settings"*.
+- **The regression suite is `__tests__/navigationBack.test.tsx`** (6 checks —
+  the control exists, it goes back, there is no control without `onBack`, the
+  handler is registered with the platform, the gesture returns to the list
+  from the settings, and `false` is returned at the root). Keep it green.
+
+## The conversation keeps its place (2026-12-05)
+
+Loading an older page threw the reader to the **newest** message — the FlatList
+scrolled to the end on every content change, so the message under the reader's
+eyes was replaced by the newest one. The "Load older messages" header
+disappearing at the oldest page had the same effect.
+
+- **The policy is a pure function.** `src/services/conversationScroll.ts`
+  holds `isFollowing` (with `FOLLOW_THRESHOLD_PX = 80` of slack) and
+  `decideScroll`. The screen only carries the refs and applies the decision,
+  so the behaviour is pinned down by a test **without a device**.
+- **Three cases, in order.** (1) An older page was prepended → the viewport
+  is put back where it was (`anchor.offset + grew`, where `grew` is the *net*
+  content change, so the "Load older messages" header disappearing in the same
+  change is accounted for). (2) The reader is following the newest message →
+  `scrollToEnd`. (3) The reader is reading the history → the offset is shifted
+  by the content delta, so the message they were looking at stays exactly
+  where it was.
+- **The regression suite is `__tests__/conversationScroll.test.ts`** (9 checks).
+  Keep it green.
 
 ## Trust model
 

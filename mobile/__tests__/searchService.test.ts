@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
-import api, { ApiError } from '../src/services/api';
+import api, { ApiError, NETWORK_ERROR_CODE } from '../src/services/api';
 import { SearchService, SEARCH_MAX_RESULTS } from '../src/services/search.service';
 import type { Message } from '../src/types';
 import { FakeServer, uninstallFakeServer } from '../test/helpers/fakeServer';
@@ -144,9 +144,14 @@ describe('mobile search service', () => {
   it('reports a network failure as a failure, not as "nothing matched"', async () => {
     server.fail('GET', '/messages/search?q=deploy');
 
-    await expect(SearchService.searchMessages({ query: 'deploy' })).rejects.toThrow(
-      'fetch failed',
-    );
+    // The request never reached the server: the failure carries the
+    // transport code and **no** HTTP status.
+    await expect(
+      SearchService.searchMessages({ query: 'deploy' }),
+    ).rejects.toMatchObject({
+      code: NETWORK_ERROR_CODE,
+      status: undefined,
+    });
   });
 
   it('refuses an empty query instead of listing the newest messages', async () => {

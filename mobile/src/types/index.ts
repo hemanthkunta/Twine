@@ -16,6 +16,29 @@ export type MessageType =
 export type ReceiptStatus = 'SENT' | 'DELIVERED' | 'READ' | 'QUEUED' | 'FAILED';
 export type MediaKind = 'image' | 'video' | 'file';
 
+/**
+ * Why the smart-reply list is what it is.
+ *
+ * The server says why, because a client cannot work it out: a chat the phone
+ * seals *now* can still hold an older plaintext history, and a chat the phone
+ * does not seal can still hold sealed messages. The encryption flag is a fact
+ * about the client's send path, not about what the server can read.
+ */
+export type SmartReplyReason =
+  | 'available'
+  | 'no_messages'
+  | 'unreadable'
+  | 'no_human_message'
+  | 'own_message'
+  /** The server did not say — the reason is unknown, so nothing is claimed. */
+  | 'unknown';
+
+/** The quick replies the server suggests, and why the list is what it is. */
+export interface SmartRepliesAnswer {
+  replies: string[];
+  reason: SmartReplyReason;
+}
+
 export interface User {
   id: string;
   phone_number: string;

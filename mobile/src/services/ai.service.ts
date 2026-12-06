@@ -1,5 +1,5 @@
 import api, { ApiError } from './api';
-import type { Message } from '../types';
+import type { Message, SmartRepliesAnswer, SmartReplyReason } from '../types';
 
 /**
  * The AI surface for the phone.
@@ -143,30 +143,41 @@ export class AIService {
   }
 
   /**
-   * The quick replies the server suggests for this conversation.
+   * The quick replies the server suggests for this conversation, and the
+   * reason the list is what it is.
    *
-   * The route answers a **bare JSON array** — not an object with a `replies`
-   * field. The browser's client declared the object shape and read
-   * `replyRes.replies`, so the pills never appeared there; this service reads
-   * the array the server actually sends.
+   * The route answers `{ replies: string[], reason }`. The **reason** is what
+   * lets the bar explain an empty list truthfully: an empty list has more
+   * than one cause (the server cannot read the messages; the newest message
+   * is the account's own; nobody has said anything yet), and only the server
+   * knows which of them it is. The phone used to guess from the chat's own
+   * encryption flag and told the user that the server could not read a
+   * conversation it reads perfectly well.
    *
-   * An **empty** array is an honest answer: there is no conversation for the
-   * server to read (an encrypted chat), or the last message is the account's
-   * own. The caller shows no pills and says nothing more.
+   * A **legacy** answer — a bare array, as the route used to answer — is
+   * still read, but it carries no reason, so the phone claims nothing about
+   * why the list is empty.
    */
-  static async getSmartReplies(chatId: string): Promise<string[]> {
-    const response = await api.call<string[] | { replies?: string[] }>(
+  static async getSmartReplies(chatId: string): Promise<SmartRepliesAnswer> {
+    const response = await api.call<unknown>(
       'GET',
       `/ai/smart-replies/${chatId}`,
     );
 
-    const replies = Array.isArray(response)
-      ? response
-      : Array.isArray((response as { replies?: string[] })?.replies)
-        ? (response as { replies: string[] }).replies
-        : null;
+    if (Array.isArray(response)) {
+      // The shape the route answered before it said why. The suggestions are
+      // still usable; the reason is not known, so nothing is claimed.
+      return {
+        replies: response.filter((reply): reply is string => typeof reply === 'string'),
+        reason: 'unknown',
+      };
+    }
 
-    if (!replies) {
+    const body = response as { replies?: unknown; reason?: unknown } | null;
+    const replies = body?.replies;
+    const reason = body?.reason;
+
+    if (!Array.isArray(replies) || !replies.every((reply: unknown) => typeof reply === 'string')) {
       throw new ApiError(
         'The server did not return smart replies',
         undefined,
@@ -174,7 +185,10 @@ export class AIService {
       );
     }
 
-    return replies.filter((reply): reply is string => typeof reply === 'string');
+    return {
+      replies: replies as string[],
+      reason: typeof reason === 'string' ? (reason as SmartReplyReason) : 'unknown',
+    };
   }
 
   /**

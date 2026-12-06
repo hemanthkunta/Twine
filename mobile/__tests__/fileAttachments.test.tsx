@@ -10,6 +10,7 @@ import FileAttachmentService, {
   FILE_ATTACHMENT_ERROR_CODES,
   MAX_ATTACHMENT_SIZE_BYTES,
   MAX_ATTACHMENT_SIZE_MB,
+  base64ByteLength,
   mimeTypeFromName,
   normaliseMimeType,
 } from '../src/services/documentPicker.service';
@@ -96,8 +97,16 @@ const SAVED_CHAT = {
   unread_count: 0,
 };
 
-/** The cache URI the picker hands out for the picked document. */
-const PICKED_URI = 'file:///cache/report.pdf';
+/**
+ * The URI the picker hands out for the picked document.
+ *
+ * It is a `content://` URI because the pick asks for **no** cache copy
+ * (`copyToCacheDirectory: false`): the copy would be a `file://` path under
+ * Expo Go's host app, which the file-system permission check refuses on a real
+ * device. A content URI is granted `READ` unconditionally.
+ */
+const PICKED_URI =
+  'content://com.android.providers.downloads.documents/document/1234';
 /** The document's content, base64-encoded. */
 const PICKED_CONTENT = 'JVBERi0xLjQK';
 
@@ -164,7 +173,7 @@ describe('mobile file attachments', () => {
     expect(server.requestsFor('POST', '/media/upload')).toHaveLength(0);
   });
 
-  it('asks the system picker for a cache copy of a single document', async () => {
+  it('asks the system picker for a single document, with no cache copy', async () => {
     filePickedDocument();
 
     await FileAttachmentService.pick();
@@ -172,7 +181,10 @@ describe('mobile file attachments', () => {
     expect(__documentPickerController.calls).toHaveLength(1);
     expect(__documentPickerController.calls[0]).toEqual({
       type: '*/*',
-      copyToCacheDirectory: true,
+      // No cache copy: a `file://` path under Expo Go's host app is refused
+      // by the file-system permission check, while the raw `content://` URI
+      // is not (see the service's banner).
+      copyToCacheDirectory: false,
       multiple: false,
     });
   });
@@ -351,9 +363,9 @@ describe('mobile file attachments', () => {
   });
 
   it('reads a document whose provider named no type', async () => {
-    // The provider says nothing; the file system says `application/pdf`.
+    // The provider says nothing; the extension is the fallback. No size is
+    // reported either, so the size comes from the content that was read.
     __fileSystemController.set(PICKED_URI, PICKED_CONTENT, {
-      size: 2048,
       type: 'application/pdf',
     });
     __documentPickerController.succeed({ uri: PICKED_URI, name: 'report.pdf' });
@@ -362,7 +374,57 @@ describe('mobile file attachments', () => {
 
     expect(picked?.mimeType).toBe('application/pdf');
     expect(picked?.fileName).toBe('report.pdf');
-    expect(picked?.size).toBe(2048);
+    expect(picked?.size).toBe(base64ByteLength(PICKED_CONTENT));
+  });
+
+  // ── the read ───────────────────────────────────────────────────────
+
+  it('reads the picked file through the File class', async () => {
+    // The legacy `readAsStringAsync` looks like the right call and **refuses
+    // the picker's own provider on a real Android device** ("Unsupported
+    // scheme for location …" — its whitelist only knows file, asset and the
+    // external-storage SAF host). `File.base64()` opens the `content://` URI
+    // through the ContentResolver, so this pins the path rather than only its
+    // result.
+    filePickedDocument();
+
+    const picked = await FileAttachmentService.pick();
+
+    expect(picked?.base64Data).toBe(PICKED_CONTENT);
+    // The stand-in records every read and which API served it, so this pins
+    // the *path*: the app asked the `File` class, not the legacy reader.
+    expect(__fileSystemController.reads).toEqual([{ uri: PICKED_URI, via: 'file' }]);
+  });
+
+  it('says so when the picked file cannot be read', async () => {
+    // The picker names a URI the file system cannot open.
+    __documentPickerController.succeed({
+      uri: 'content://com.android.providers.downloads.documents/document/9999',
+      name: 'missing.pdf',
+      mimeType: 'application/pdf',
+      size: 2048,
+    });
+
+    await expect(FileAttachmentService.pick()).rejects.toMatchObject({
+      message: 'The picked file could not be read',
+      code: FILE_ATTACHMENT_ERROR_CODES.readFailed,
+    });
+  });
+
+  it('derives the size from the content when the picker reports none', async () => {
+    // Some Android providers answer `size: undefined`. The base64 content is
+    // then the only size there is — and the server still needs the real one.
+    __fileSystemController.set(PICKED_URI, PICKED_CONTENT);
+    __documentPickerController.succeed({
+      uri: PICKED_URI,
+      name: 'report.pdf',
+      mimeType: 'application/pdf',
+    });
+
+    const picked = await FileAttachmentService.pick();
+
+    expect(picked?.size).toBe(base64ByteLength(PICKED_CONTENT));
+    expect(picked?.size).toBe(9);
   });
 });
 

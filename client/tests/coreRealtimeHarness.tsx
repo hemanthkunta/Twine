@@ -2,7 +2,7 @@ import React, { act, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { useRealtimeSubscriptions } from '../src/hooks/useRealtimeSubscriptions';
 import { wsClient } from '../src/services/ws';
-import type { Chat, Message } from '../src/types';
+import type { Chat, Message, SmartRepliesAnswer } from '../src/types';
 
 // Browser regression harness. Mounts the production hook with an inactive chat;
 // transport events are synthetic so overlap, ordering and expiry are deterministic.
@@ -17,7 +17,7 @@ export async function runCoreRealtimeChecks() {
         const [chats, setChats] = useState([{ id: 'inactive', last_message: inactiveMessage }] as Chat[]);
         const [typing, setTypingUsers] = useState(new Map<string, string>());
         const [messages, setMessages] = useState<Message[]>([activeMessage]);
-        const [, setSmartReplies] = useState<string[]>([]);
+        const [, setSmartReplies] = useState<SmartRepliesAnswer>({ replies: [], reason: 'unknown' });
         const [, setOnlineUserIds] = useState(new Set<string>());
         const [, setActiveCall] = useState<any>(null);
         const [, setCallSummaryData] = useState<any>(null);

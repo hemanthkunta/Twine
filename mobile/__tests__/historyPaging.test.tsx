@@ -61,6 +61,9 @@ describe('mobile history paging', () => {
       e2eeError: null,
       authError: null,
       blockedUserIds: [],
+      /** A failed load is reported per chat; none failed here. */
+      messageErrors: {},
+      chatsError: null,
     },
     dispatch: jest.fn(),
     loadMessages: jest.fn(async (_chatId: string) => {}),

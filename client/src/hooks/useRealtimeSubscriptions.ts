@@ -1,5 +1,12 @@
 import { useEffect, useRef } from 'react';
-import { Chat, Message, ReceiptStatus, TransportMode, UserSummary } from '../types/index';
+import {
+    Chat,
+    Message,
+    ReceiptStatus,
+    TransportMode,
+    UserSummary,
+    SmartRepliesAnswer,
+} from '../types/index';
 import { wsClient } from '../services/ws';
 import { NotificationPrefs } from '../services/notificationPrefs';
 import { offlineStorage } from '../services/storage';
@@ -30,7 +37,7 @@ interface UseRealtimeSubscriptionsParams {
     currentUsernameRef?: React.MutableRefObject<string | null>;
     setMessages: React.Dispatch<React.SetStateAction<Message[]>>;
     setChats: React.Dispatch<React.SetStateAction<Chat[]>>;
-    setSmartReplies: React.Dispatch<React.SetStateAction<string[]>>;
+    setSmartReplies: React.Dispatch<React.SetStateAction<SmartRepliesAnswer>>;
     setTypingUsers: React.Dispatch<React.SetStateAction<Map<string, string>>>;
     setOnlineUserIds: React.Dispatch<React.SetStateAction<Set<string>>>;
     setActiveCall: React.Dispatch<React.SetStateAction<ActiveCallState | null>>;
@@ -136,14 +143,15 @@ export function useRealtimeSubscriptions({
 
                     // Update smart replies
                     //
-                    // The route answers a **bare array** of strings, so the
-                    // old `replyRes.replies` read `undefined` and emptied
-                    // the pills on every incoming message.
+                    // The route answers `{ replies, reason }`: the list of
+                    // suggestions and the reason the list is what it is. The
+                    // reason lets the bar explain an empty list truthfully
+                    // instead of guessing why.
                     ApiService.getSmartReplies(chat_id)
-                        .then((replies) => {
-                            setSmartReplies(Array.isArray(replies) ? replies : []);
+                        .then((answer) => {
+                            setSmartReplies(answer);
                         })
-                        .catch(() => setSmartReplies([]));
+                        .catch(() => setSmartReplies({ replies: [], reason: 'unknown' }));
 
                     // Schedule Disappearing Message Self-Destruct if timer is active
                     const timerSeconds = disappearingService.getChatTimer(chat_id);
