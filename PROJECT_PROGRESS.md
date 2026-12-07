@@ -255,3 +255,40 @@ outside production only (`SEED_DEMO_USERS=true` opts in).
   `PERM_DENIED` on this machine.
 - Never commit `deploy.zip`, `session-opencode`, `_*.out`, `_*.err` scratch files.
 - The mobile suite count is a **floor**: it must never shrink back.
+
+---
+
+## 10. Azure deployment (2026-12-07)
+
+The GitHub-connected deployment is **live** on
+`https://twine-app.azurewebsites.net/`. The full description — every setting,
+the identity, the package layout and the troubleshooting table — is in
+`docs/AZURE_DEPLOYMENT.md`. What was wrong and what fixed it:
+
+| Was wrong | Fix |
+|---|---|
+| The site was on an **F1 (Free)** plan in `state: QuotaExceeded`, which Azure serves as **HTTP 403 "Web App – Unavailable"** | the plan was upgraded **in place** to **B1 (Basic)** (`az appservice plan update --sku B1`); a stop/start does **not** clear the quota state, and the site cannot be *moved* to another plan ("hosting constraints") |
+| The CI **build** job installed only the root package, which has **no npm workspaces** — so the backend compiled without `dotenv`, `bcryptjs`, `ws`, … (a wall of `TS2307`) and the deploy never ran | the job installs `backend` and `client` **separately** (`npm ci --prefix …`), then builds and tests each |
+| The deploy shipped the **repository root**, which has no backend `node_modules` and no built client | the job assembles a **flattened app root** — `dist/` ← `backend/dist`, `public/` ← `client/dist`, `node_modules/` ← the backend's production deps, plus a minimal `{"type":"module"}` package.json — and deploys *that* |
+| There was **no `server.js`** at the repository root while the site's startup command asked for one | the startup command is **`node dist/server.js`**, matching the flattened layout |
+| `TURN_URLS` was **empty** and `SMS_PROVIDER` was **`test`** — both are refused in production, and the empty TURN list aborts the boot | `TURN_URLS` holds public STUN URIs (the client falls back to STUN-only), `SMS_PROVIDER=webhook` |
+| `alwaysOn` was off and `httpsOnly` was off | `alwaysOn=true`, `httpsOnly=true`, TLS 1.2, WebSockets enabled |
+
+- **The identity is OpenID Connect** — the user-assigned identity
+  `gha-twine-app-929a5cc0` (client id `9920bec1-defc-4892-ac50-63aa219e41c6`),
+  a federated credential bound to `refs/heads/main`, and **Website Contributor**
+  scoped to the site. No publish profile and no client secret exist anywhere.
+- **The layout was proved before it was deployed**: the exact CI assembly was
+  built locally, booted with the production settings, and answered
+  `/api/health` with `200`, served the SPA from `/`, accepted a login, listed
+  the chats and handed out TURN credentials.
+- **A second, manually deployed copy** of the full stack already runs at
+  `https://twine-backend-11234.azurewebsites.net/` (health `200`, SPA served) —
+  it is the reference for what a healthy deployment looks like.
+- **Free, still no paid service:** the Basic plan carries a free offer until
+  **2027-02-27**; SMS goes through the repository's own webhook relay; Redis is
+  optional (in-memory fallback); push uses VAPID.
+- **Still open:** the Basic plan starts billing after 2027-02-27; the SQLite
+  database lives on an Azure Files SMB mount (a WAL locking caveat); there is
+  **no Redis** and **no TURN relay** on the cloud instance; the deploy gate has
+  not been re-run against the deployed host yet.

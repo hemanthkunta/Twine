@@ -135,3 +135,9 @@ playwright-report/
 
 # graft's local graph cache — regenerable, not committed (run `graft build`).
 /graft/
+
+# Local scratch artifacts from a development session — never committed.
+session-opencode
+_dev_backend.err
+_metro.err
+*.err

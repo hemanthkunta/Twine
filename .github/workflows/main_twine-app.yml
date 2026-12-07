@@ -1,5 +1,16 @@
 # Docs for the Azure Web Apps Deploy action: https://github.com/Azure/webapps-deploy
 # More GitHub Actions for Azure: https://github.com/Azure/actions
+#
+# Deployment model (see docs/AZURE_DEPLOYMENT.md):
+#   * one Azure App Service runs the whole stack — the Express + WebSocket API
+#     and the built browser client are served from the same origin;
+#   * the package is assembled into a flattened app root that mirrors the
+#     Dockerfile's runner stage:
+#         dist/      <- backend/dist   (the compiled API + WebSocket server)
+#         public/    <- client/dist    (the built SPA)
+#         node_modules/ <- backend production dependencies
+#         package.json  ("type": "module", so dist/*.js is loaded as ESM)
+#   * the app is started with `node dist/server.js`.
 
 name: Build and deploy Node.js app to Azure Web App - twine-app
 
@@ -8,6 +19,13 @@ on:
     branches:
       - 'main'
   workflow_dispatch:
+
+concurrency:
+  group: twine-app-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DEPLOY_DIR: deploy
 
 jobs:
   build:
@@ -22,18 +40,82 @@ jobs:
         uses: actions/setup-node@v3
         with:
           node-version: '24.x'
+          cache: 'npm'
+          cache-dependency-path: |
+            backend/package-lock.json
+            client/package-lock.json
 
-      - name: npm install, build, and test
+      # The repository has no npm workspaces: the root package.json is a thin
+      # task runner, so `npm ci` at the root installs none of the backend or the
+      # client dependencies. Each package has its own lockfile and has to be
+      # installed on its own — a single root install is what made this workflow
+      # fail with "Cannot find module 'dotenv'" and a flood of TS2307 errors.
+      - name: Install backend dependencies
+        run: npm ci --prefix backend
+
+      - name: Install client dependencies
+        run: npm ci --prefix client
+
+      - name: Build backend
+        run: npm --prefix backend run build
+
+      - name: Build client
+        run: npm --prefix client run build
+
+      # The backend chain is the gate: schema, security, comprehensive, 2FA,
+      # core, forwarding, analytics, polls, moderation, paging, route contract,
+      # AI, history transfer and the WebSocket heartbeat. It runs in-process and
+      # needs neither a server nor a database on the runner.
+      - name: Backend test suite
+        run: npm --prefix backend run test
+
+      # Browser client: typecheck (app + tests) and the vitest suite.
+      - name: Browser client typecheck and tests
+        run: npm --prefix client run test:ci
+
+      - name: Assemble the Azure App Service package
         run: |
-          npm install
-          npm run build --if-present
-          npm run test --if-present
+          set -euo pipefail
+          rm -rf "$DEPLOY_DIR"
+          mkdir -p "$DEPLOY_DIR"
+
+          # The compiled API + WebSocket server.
+          cp -R backend/dist "$DEPLOY_DIR/dist"
+          # The built browser client. The server serves it from process.cwd()/public.
+          cp -R client/dist "$DEPLOY_DIR/public"
+
+          # Production dependencies only. `npm ci` reinstalls from the lockfile,
+          # so the deployed tree carries exactly what package.json declares.
+          npm ci --omit=dev --prefix backend
+          cp -R backend/node_modules "$DEPLOY_DIR/node_modules"
+
+          # A minimal package.json at the app root. "type": "module" is what
+          # makes Node load dist/*.js as ES modules — without it the process
+          # dies with "Cannot use import statement outside a module".
+          cat > "$DEPLOY_DIR/package.json" <<'JSON'
+          {
+            "name": "twine-app",
+            "version": "1.0.0",
+            "private": true,
+            "type": "module",
+            "main": "dist/server.js",
+            "engines": {
+              "node": ">=20.0.0"
+            }
+          }
+          JSON
+
+          echo "--- package contents ---"
+          ls -la "$DEPLOY_DIR"
+          echo "--- package size ---"
+          du -sh "$DEPLOY_DIR"
 
       - name: Upload artifact for deployment job
         uses: actions/upload-artifact@v4
         with:
           name: node-app
-          path: .
+          path: deploy
+          if-no-files-found: error
 
   deploy:
     runs-on: ubuntu-latest
@@ -47,7 +129,12 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: node-app
-      
+          path: deploy
+
+      # OpenID Connect: no publish profile and no client secret. The managed
+      # identity gha-twine-app-929a5cc0 has a federated credential for
+      # "repo:hemanthkunta@53191677/Twine@1345900602:ref:refs/heads/main" and
+      # holds Website Contributor on the twine-app site.
       - name: Login to Azure
         uses: azure/login@v2
         with:
@@ -60,6 +147,8 @@ jobs:
         uses: azure/webapps-deploy@v3
         with:
           app-name: 'twine-app'
-          slot-name: 'Production'
-          package: .
-          
+          resource-group-name: 'twine-rg'
+          package: ./deploy
+          startup-command: 'node dist/server.js'
+          clean: true
+          restart: true
