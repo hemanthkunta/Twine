@@ -133,7 +133,7 @@ jobs:
 
       # OpenID Connect: no publish profile and no client secret. The managed
       # identity gha-twine-app-929a5cc0 has a federated credential for
-      # "repo:hemanthkunta@53191677/Twine@1345900602:ref:refs/heads/main" and
+      # "repo:hemanthkunta@53191677/Twine@1486760429:ref:refs/heads/main" and
       # holds Website Contributor on the twine-app site.
       - name: Login to Azure
         uses: azure/login@v2

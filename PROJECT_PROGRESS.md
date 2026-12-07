@@ -285,10 +285,29 @@ the identity, the package layout and the troubleshooting table — is in
 - **A second, manually deployed copy** of the full stack already runs at
   `https://twine-backend-11234.azurewebsites.net/` (health `200`, SPA served) —
   it is the reference for what a healthy deployment looks like.
-- **Free, still no paid service:** the Basic plan carries a free offer until
-  **2027-02-27**; SMS goes through the repository's own webhook relay; Redis is
-  optional (in-memory fallback); push uses VAPID.
-- **Still open:** the Basic plan starts billing after 2027-02-27; the SQLite
+- **The SMS relay no longer leaks.** `SMS_WEBHOOK_URL` pointed at
+  `httpbin.org/post`, which meant **every one-time code went to a third
+  party**. The relay is now `scripts/sms-relay.mjs`, deployed as its own App
+  Service **`twine-sms-relay`** on the **same Basic plan** as the main app
+  (App Service bills the plan, not the app, so it costs nothing extra). It
+  authenticates with a bearer token **and** an HMAC-SHA256 signature over the
+  raw body, and the code goes to the Azure log stream — never to a third
+  party.
+- **Still no paid service:** Redis is optional (in-memory fallback), push uses
+  VAPID, and the relay has no SMS gateway behind it — it delivers the code to
+  the operator, not to a handset. There is no free, reliable hosted SMS
+  provider.
+- **The Basic plan is *not* free.** `twine-rg/twine-plan` reports
+  `freeOfferExpirationTime: null`, so it bills at the measured **1.6724
+  INR/hour** (≈ 40 INR/day). The free offer until **2027-02-27** belongs to
+  `twine-india-rg/twine-plan` — a *different* plan, hosting a *different*
+  app — and two plans in one subscription have two separate free-offer states.
+  Actual pre-tax cost for the whole subscription, month-to-date: **533.04
+  INR** (`twine-india-rg` B1 245.84, `ppl-auction-rg` B1 191.71, ACR 95.45,
+  `twine-rg` B1 0.04 — the last one only from the upgrade on 2026-12-07). The
+  subscription is **Azure for Students** with `spendingLimit: On`, so it stops
+  the resources rather than charging a card.
+- **Still open:** the Basic plan bills every day it stays there; the SQLite
   database lives on an Azure Files SMB mount (a WAL locking caveat); there is
   **no Redis** and **no TURN relay** on the cloud instance; the deploy gate has
   not been re-run against the deployed host yet.

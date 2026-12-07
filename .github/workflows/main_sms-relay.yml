@@ -1,0 +1,96 @@
+# Deploy the SMS/OTP relay to Azure App Service.
+#
+# Why a separate app
+# ------------------
+# The backend's `webhook` SMS provider POSTs the one-time code to
+# `SMS_WEBHOOK_URL`. Pointing that at a public third party (for example
+# httpbin.org) leaks every code to that third party, so the URL must point at
+# a relay we control. `scripts/sms-relay.mjs` is that relay: dependency-free,
+# deployed to its own App Service, and hosted on the **same Basic plan** as
+# the main app (`twine-rg/twine-plan`) — App Service bills the plan, not the
+# app, so a second app on that plan costs no additional money while still
+# getting Always On (which the Free tier refuses).
+#
+# The relay does not deliver SMS to a handset — there is no free, reliable
+# hosted SMS provider. It records the code and writes it to the App Service
+# log stream, so an operator can read it and pass it to the person signing in.
+#
+# Deployment model:
+#   * the package is just the script plus a minimal package.json;
+#   * it is started with `node scripts/sms-relay.mjs`;
+#   * authentication is OpenID Connect — no publish profile, no client secret.
+#     The managed identity gha-twine-app-929a5cc0 has a federated credential
+#     for this repository's main branch and holds Website Contributor on the
+#     twine-sms-relay site.
+
+name: Deploy SMS relay to Azure Web App - twine-sms-relay
+
+on:
+  push:
+    branches:
+      - 'main'
+    paths:
+      - 'scripts/sms-relay.mjs'
+      - '.github/workflows/main_sms-relay.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: twine-sms-relay-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DEPLOY_DIR: relay-deploy
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write # required for requesting the OIDC JWT
+      contents: read   # required for actions/checkout
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Assemble the relay package
+        run: |
+          set -euo pipefail
+          rm -rf "$DEPLOY_DIR"
+          mkdir -p "$DEPLOY_DIR/scripts"
+
+          cp scripts/sms-relay.mjs "$DEPLOY_DIR/scripts/sms-relay.mjs"
+
+          # "type": "module" so the .mjs file loads as an ES module even if
+          # the runtime default changes.
+          cat > "$DEPLOY_DIR/package.json" <<'JSON'
+          {
+            "name": "twine-sms-relay",
+            "version": "1.0.0",
+            "private": true,
+            "type": "module",
+            "main": "scripts/sms-relay.mjs",
+            "engines": {
+              "node": ">=20.0.0"
+            }
+          }
+          JSON
+
+          echo "--- package contents ---"
+          ls -la "$DEPLOY_DIR" "$DEPLOY_DIR/scripts"
+
+      - name: Login to Azure
+        uses: azure/login@v2
+        with:
+          client-id: "9920bec1-defc-4892-ac50-63aa219e41c6"
+          tenant-id: "56397590-6128-4cb0-9b8d-1abfc8ab0af5"
+          subscription-id: "92eeb974-97de-45b1-bef1-6b7a48e293aa"
+
+      - name: 'Deploy to Azure Web App'
+        id: deploy-to-webapp
+        uses: azure/webapps-deploy@v3
+        with:
+          app-name: 'twine-sms-relay'
+          resource-group-name: 'twine-rg'
+          package: ./relay-deploy
+          startup-command: 'node scripts/sms-relay.mjs'
+          clean: true
+          restart: true

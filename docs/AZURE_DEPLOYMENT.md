@@ -73,15 +73,43 @@ Unavailable"** on every path. Restarting it did not clear the state and a
 az appservice plan update -n twine-plan -g twine-rg --sku B1
 ```
 
-The Basic plan in this subscription carries a **free offer until
-2027-02-27** (`freeOfferExpirationTime`), so the deployment is free until
-then. **After that date the plan starts billing** — either apply a new free
-offer, move to another plan, or take the site down.
+The Basic plan in this subscription **does not carry a free offer**:
+`twine-rg/twine-plan` reports `freeOfferExpirationTime: null`, so it **bills**
+from the day the site is upgraded. The measured Basic rate for Central India
+(Linux) is **1.6724 INR/hour** (retail price, ≈ **40 INR/day** for the plan).
 
-> The site could **not** be moved onto the Basic plan in `twine-india-rg`
-> (`twine-india-rg/twine-plan`): Azure refused with *"Cannot change the site
-> twine-app to the App Service Plan twine-plan due to hosting constraints"*.
-> Upgrading the site’s own plan in place is the supported route.
+> The free offer until **2027-02-27** belongs to a **different** plan —
+> `twine-india-rg/twine-plan`, which hosts `twine-backend-11234`. It does
+> **not** cover `twine-app`. Two Basic plans in one subscription have two
+> separate free-offer states; they are not shared.
+
+The plan also cannot be moved onto that other plan: Azure refused with
+*"Cannot change the site twine-app to the App Service Plan twine-plan due to
+hosting constraints"*. Upgrading the site’s own plan in place is the supported
+route.
+
+### What it costs, measured
+
+Actual pre-tax cost for the whole subscription, month-to-date, from the
+CostManagement API (INR):
+
+| Resource group | What | Pre-tax (month-to-date) |
+|---|---|---|
+| `twine-india-rg` | Basic plan (`twine-backend-11234`) | 242.49 INR |
+| `ppl-auction-rg` | Basic plan (`ppl-season2-auction-live`) | 186.69 INR |
+| `twine-rg` | Container Registry | 93.52 INR |
+| `twine-rg` | Basic plan (`twine-app`) | 0.04 INR |
+
+The `twine-app` line is near zero because the plan was upgraded to Basic only
+on 2026-12-07, the last day of the billing month — it will accrue at
+**≈ 40 INR/day** for every day it stays on Basic.
+
+The subscription is **Azure for Students** and its
+`subscriptionPolicies.spendingLimit` is **`On`**, so there is no overage
+card: when the student credit runs out, Azure stops the resources rather than
+charging a card. The exact remaining credit is not queryable with this CLI
+(`az billing account` has no `balance`/`invoice` command in this build and the
+`Microsoft.Subscription/benefits` endpoint answers 404).
 
 ### Application settings
 
@@ -175,10 +203,10 @@ No publish profile and no client secret are stored anywhere.
 | User-assigned identity | `gha-twine-app-929a5cc0` (`twine-rg`) |
 | Client id | `9920bec1-defc-4892-ac50-63aa219e41c6` |
 | Federated credential | `hemanthkunta-Twine-main` |
-| Subject | `repo:hemanthkunta@53191677/Twine@1345900602:ref:refs/heads/main` |
+| Subject | `repo:hemanthkunta@53191677/Twine@1486760429:ref:refs/heads/main` |
 | Issuer | `https://token.actions.githubusercontent.com` |
 | Audience | `api://AzureADTokenExchange` |
-| Role | **Website Contributor**, scoped to the `twine-app` site |
+| Role | **Website Contributor**, scoped to the `twine-app` **and** `twine-sms-relay` sites |
 
 The federated credential is bound to the **`main` branch**, so a deploy from
 any other branch is refused by Azure — that is deliberate.
@@ -252,19 +280,76 @@ A booted instance answers `/api/health` with `200` and serves the SPA from
 ## 6. SMS (the free relay)
 
 There is **no paid SMS provider**. `SMS_PROVIDER=webhook` posts
-`{"to": "<number>", "message": "<otp>"}` to `SMS_WEBHOOK_URL`; the repository's
-own relay (`webhook-server.mjs`, `npm run dev:webhook`) listens on port 8080,
-prints the OTP to its console and answers `{"success":true}`.
+`{"to": "<number>", "message": "<otp>"}` to `SMS_WEBHOOK_URL`.
 
 On Azure the relay has to be reachable from the internet, so it runs as its
-own tiny App Service (`twine-app-19431`, `node webhook-server.mjs`, port 8080).
-The OTP is then read from that app’s log stream — it never leaves the Azure
-tenant and never reaches a third-party request catcher.
+own tiny App Service — **`twine-sms-relay`**, deployed by
+`.github/workflows/main_sms-relay.yml` from `scripts/sms-relay.mjs`. The OTP is
+written to that app's log stream, so it never leaves the Azure tenant and
+never reaches a third-party request catcher.
 
 > Do **not** point `SMS_WEBHOOK_URL` at a public echo service such as
 > `httpbin.org/post`: that service sees the OTP in transit and in its logs.
 > A delivery that silently succeeds without delivering anything is worse than
 > an honest failure.
+
+### The relay costs nothing extra
+
+The relay is a **second app on the same Basic plan** (`twine-rg/twine-plan`).
+App Service bills the **plan**, not the app, so a second app on that plan adds
+**no additional money** — and it still gets Always On, which the Free tier
+refuses outright.
+
+| Property | Value |
+|---|---|
+| App | `twine-sms-relay` (`https://twine-sms-relay.azurewebsites.net`) |
+| Plan | `twine-rg/twine-plan` — the **same** plan as `twine-app` |
+| Runtime | `NODE\|24-lts` (Linux) |
+| Startup command | `node scripts/sms-relay.mjs` |
+| Always On | `true` |
+| Dependencies | **none** — `node:http` and `node:crypto` only |
+| `SMS_RELAY_TOKEN` | a 48-character secret; the bearer token on every request |
+| `SMS_RELAY_HMAC_SECRET` | shared with the backend's `SMS_WEBHOOK_HMAC_SECRET` |
+
+### Endpoints
+
+| Route | Auth | Purpose |
+|---|---|---|
+| `POST /otp` | bearer token (+ HMAC) | receives `{to, message}` and records the code |
+| `GET /otp/latest?phone=…` | bearer token | the last code recorded for a number |
+| `GET /health` | none | liveness |
+
+The relay authenticates **two** ways, both required:
+
+- **Bearer token** — `Authorization: Bearer <SMS_RELAY_TOKEN>`, compared with
+  `crypto.timingSafeEqual` so the comparison does not leak the token length
+  through timing.
+- **HMAC-SHA256** — the backend already supports signing its webhook body
+  (`SMS_WEBHOOK_HMAC_SECRET` → `X-Signature: sha256=<hex>`). The relay
+  verifies that signature over the **raw bytes**, before parsing, so a
+  tampered body is refused even with a valid token.
+
+The backend sends the header itself, so the relay's settings are:
+
+```bash
+# on twine-app
+az webapp config appsettings set -n twine-app -g twine-rg --settings \
+  SMS_PROVIDER=webhook \
+  SMS_WEBHOOK_URL=https://twine-sms-relay.azurewebsites.net/otp \
+  SMS_WEBHOOK_HEADERS='{"Authorization":"Bearer <token>"}' \
+  SMS_WEBHOOK_HMAC_SECRET=<secret>
+```
+
+`SMS_WEBHOOK_HEADERS` is `JSON.parse`d by the backend's config, so it must be
+valid JSON. The `Authorization` header is what the relay checks.
+
+### What it does *not* do
+
+The relay does **not** deliver SMS to a handset — there is no free, reliable
+hosted SMS gateway. It records the code and writes it to the App Service log
+stream, so an operator can read it and pass it to the person signing in. That
+is the honest contract: a code that reaches the operator, not a code that
+reaches a stranger's request log.
 
 With no relay reachable, `SMS_PROVIDER=webhook` without a URL fails the OTP
 request with *"Webhook config incomplete: SMS_WEBHOOK_URL required"* — the
@@ -286,7 +371,10 @@ server itself stays healthy, and the phone shows the server’s own words.
   `/api/turn-credentials` returns credentials, so calls degrade to STUN-only
   rather than breaking. A real TURN relay needs the self-hosted coturn
   (`docker-compose.coturn.yml`) or a metered provider — neither is free.
-- **The Basic plan’s free offer ends 2027-02-27.**
+- **The Basic plan bills.** `twine-rg/twine-plan` has
+  `freeOfferExpirationTime: null` — there is no free offer on it, at **1.6724
+  INR/hour** (≈ 40 INR/day). The free offer until 2027-02-27 belongs to
+  `twine-india-rg/twine-plan`, a different plan hosting a different app (§2).
 - **The app’s own hostname has no SSL certificate in the portal**
   (`sslState: Disabled` on the hostname entries). Azure’s platform terminates
   TLS with the `*.azurewebsites.net` certificate, so `https://` works; a custom
