@@ -26,10 +26,16 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess, onClose }) => {
   const [displayName, setDisplayName] = useState('');
   const [regPassword, setRegPassword] = useState('');
 
-  // Phone OTP form fields
+  // One-time-code form fields.
+  //
+  // The identifier is a phone number **or** an email address: the server
+  // classifies it and says which channel it used. An email address is the
+  // free path — a commercial SMS gateway charges per message.
+  const [otpIdentifier, setOtpIdentifier] = useState('');
   const [otpCode, setOtpCode] = useState('');
   const [otpSent, setOtpSent] = useState(false);
   const [otpSending, setOtpSending] = useState(false);
+  const [otpChannel, setOtpChannel] = useState<'sms' | 'email' | null>(null);
   const [resendCountdown, setResendCountdown] = useState(0);
   const [devOtpCode, setDevOtpCode] = useState<string | null>(null);
   const [twoFactorChallenge, setTwoFactorChallenge] = useState<{ challengeId: string; method: 'totp' | 'backup' } | null>(null);
@@ -95,17 +101,18 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess, onClose }) => {
   }, [resendCountdown]);
 
   const sendOTPCode = async () => {
-    const phone = phoneNumber.trim();
-    if (!phone) {
-      setError('Please enter your phone number');
+    const value = otpIdentifier.trim();
+    if (!value) {
+      setError('Please enter your phone number or email address');
       return;
     }
     setOtpSending(true);
     setError(null);
     try {
-      const res = await ApiService.requestOTP(phone);
+      const res = await ApiService.requestOTP(value);
       setOtpSent(true);
       setOtpCode('');
+      setOtpChannel(res.channel ?? null);
       setDevOtpCode(res.devCode ?? null);
       setResendCountdown(res.resendAfterSeconds ?? 30);
     } catch (err: any) {
@@ -122,10 +129,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess, onClose }) => {
 
   const handleVerifyOTP = async (e: React.FormEvent) => {
     e.preventDefault();
-    const phone = phoneNumber.trim();
+    const value = otpIdentifier.trim();
     const code = otpCode.trim();
-    if (!phone) {
-      setError('Please enter your phone number');
+    if (!value) {
+      setError('Please enter your phone number or email address');
       return;
     }
     if (!/^\d{6}$/.test(code)) {
@@ -135,7 +142,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess, onClose }) => {
     setLoading(true);
     setError(null);
     try {
-      const res = await ApiService.verifyOTPAndSignIn({ phoneNumber: phone, otp: code });
+      const res = await ApiService.verifyOTPAndSignIn({ identifier: value, otp: code });
       if ('requiresTwoFactor' in res) {
         setTwoFactorChallenge({ challengeId: res.challengeId, method: res.method });
         return;
@@ -211,7 +218,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess, onClose }) => {
                 tab === 'phone' ? 'bg-[#2b5278] text-white shadow' : 'text-[#7f91a4] hover:text-white'
               }`}
             >
-              Phone OTP
+              Phone or Email
             </button>
           </div>
         </div>
@@ -337,22 +344,29 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess, onClose }) => {
           {tab === 'phone' && (
             <form onSubmit={otpSent ? handleVerifyOTP : handleRequestOTP} className="space-y-3.5">
               <div>
-                <label className="block text-xs font-medium text-[#7f91a4] mb-1.5">Phone Number</label>
+                <label className="block text-xs font-medium text-[#7f91a4] mb-1.5">
+                  Phone Number or Email Address
+                </label>
                 <div className="relative">
                   <Smartphone className="w-4 h-4 text-[#7f91a4] absolute left-3.5 top-3.5" />
                   <input
-                    type="tel"
+                    type="text"
                     required
-                    value={phoneNumber}
+                    value={otpIdentifier}
                     onChange={(e) => {
-                      setPhoneNumber(e.target.value);
+                      setOtpIdentifier(e.target.value);
                       if (otpSent) setOtpSent(false);
                     }}
                     disabled={otpSending || loading}
-                    placeholder="+12345678901"
+                    placeholder="+12345678901 or you@example.com"
+                    autoComplete="username"
                     className="w-full pl-10 pr-4 py-2.5 bg-[#0f1822] border border-[rgba(255,255,255,0.1)] rounded-xl text-white text-sm focus:border-[#2f88ff] focus:ring-1 focus:ring-[#2f88ff] transition-all disabled:opacity-60"
                   />
                 </div>
+                <p className="text-[11px] text-[#7f91a4] mt-1.5 leading-relaxed">
+                  An email address is delivered by email — no paid SMS gateway
+                  involved. A phone number is delivered by SMS.
+                </p>
               </div>
 
               {!otpSent ? (
@@ -366,6 +380,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess, onClose }) => {
                 </button>
               ) : (
                 <>
+                  <p className="text-[11px] text-[#7f91a4] leading-relaxed">
+                    We sent a 6-digit code to <span className="text-[#3fc5f0]">{otpIdentifier.trim()}</span>
+                    {otpChannel === 'email' ? ' by email' : ' by SMS'}.
+                  </p>
+
                   <div>
                     <label className="block text-xs font-medium text-[#7f91a4] mb-1.5">Verification Code</label>
                     <div className="relative">
@@ -424,7 +443,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess, onClose }) => {
                       onClick={() => { setOtpSent(false); setOtpCode(''); setDevOtpCode(null); setError(null); }}
                       className="text-[11px] font-medium text-[#7f91a4] hover:text-white transition-colors"
                     >
-                      ← Use a different number
+                      ← Use a different number or email
                     </button>
                     <button
                       type="button"

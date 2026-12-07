@@ -1,17 +1,11 @@
-import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { getMediaStorage, UPLOADS_DIR } from './media-storage.service.js';
 
-const cwd = process.cwd();
-export const UPLOADS_DIR = process.env.UPLOADS_DIR
-    ? path.resolve(process.env.UPLOADS_DIR)
-    : cwd.endsWith('backend')
-      ? path.resolve(cwd, 'uploads')
-      : path.resolve(cwd, 'backend', 'uploads');
-
-if (!fs.existsSync(UPLOADS_DIR)) {
-    fs.mkdirSync(UPLOADS_DIR, { recursive: true });
-}
+// The uploads directory lives with the storage backends now (it is the local
+// backend's own location), but it is re-exported here because the server's
+// routes have always imported it from the media service.
+export { UPLOADS_DIR };
 
 const MAX_FILE_SIZE = 50 * 1024 * 1024; // 50 MB
 
@@ -55,12 +49,22 @@ export interface UploadedMedia {
 }
 
 export class MediaService {
-    static saveBase64Media(params: {
+    /**
+     * Validate an upload and store it.
+     *
+     * The validation is the same whichever backend holds the bytes: the MIME
+     * type must be on the list, the bytes must match the declared type, and
+     * the file must not be empty or oversized. Only the *writing* differs —
+     * the local disk by default, an S3-compatible bucket when one is
+     * configured — so the server can run on free infrastructure without a
+     * paid object store.
+     */
+    static async saveBase64Media(params: {
         base64Data: string;
         fileName: string;
         mimeType: string;
         waveform?: number[];
-    }): UploadedMedia {
+    }): Promise<UploadedMedia> {
         if (!params.base64Data || !params.fileName || !params.mimeType) {
             throw new Error('File data, filename, and MIME type are required');
         }
@@ -105,9 +109,7 @@ export class MediaService {
 
         const uniqueName = `${Date.now()}_${crypto.randomUUID().slice(0, 8)}${ext}`;
 
-        const filePath = path.join(UPLOADS_DIR, uniqueName);
-
-        fs.writeFileSync(filePath, buffer);
+        await getMediaStorage().save(uniqueName, buffer, mimeType);
 
         return {
             url: `/uploads/${uniqueName}`,

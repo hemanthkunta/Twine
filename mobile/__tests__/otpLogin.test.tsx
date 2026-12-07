@@ -7,12 +7,17 @@ import OtpService from '../src/services/otp.service';
 import { FakeServer, uninstallFakeServer } from '../test/helpers/fakeServer';
 
 /**
- * The phone-code sign-in on the phone.
+ * The one-time-code sign-in on the phone.
  *
  * The backend has served `POST /auth/request-otp` and `POST /auth/verify-otp`
  * for a long time, and the browser drives both. The phone could not: it had no
  * way to ask for a code and no way to hand one in, so a phone-number account
  * was an account the phone could not sign into at all.
+ *
+ * The identifier is **a phone number or an email address**. The server
+ * classifies it and says which channel it used; the phone never guesses. An
+ * email address is the free path — a commercial SMS gateway charges per
+ * message, a mailbox does not.
  *
  * The checks drive the real service and the real screen against the fake
  * server, so the request building, the error mapping (`ApiError` with status
@@ -29,6 +34,7 @@ jest.mock('../src/context/AppContext', () => ({
 const mockedUseApp = useApp as unknown as jest.Mock<typeof useApp>;
 
 const PHONE = '+15550100';
+const EMAIL = 'alice@example.com';
 
 const SESSION = {
   user: {
@@ -56,7 +62,9 @@ describe('OtpService — asking for a code', () => {
 
   it('asks the server to send a code to the number', async () => {
     server.reply('POST', '/auth/request-otp', 200, {
+      identifier: PHONE,
       phoneNumber: PHONE,
+      channel: 'sms',
       expiresInSeconds: 300,
       resendAfterSeconds: 30,
     });
@@ -65,9 +73,10 @@ describe('OtpService — asking for a code', () => {
 
     const requests = server.requestsFor('POST', '/auth/request-otp');
     expect(requests).toHaveLength(1);
-    expect(requests[0].body).toEqual({ phoneNumber: PHONE });
+    expect(requests[0].body).toEqual({ identifier: PHONE });
     expect(result).toMatchObject({
-      phoneNumber: PHONE,
+      identifier: PHONE,
+      channel: 'sms',
       expiresInSeconds: 300,
       resendAfterSeconds: 30,
     });
@@ -75,9 +84,30 @@ describe('OtpService — asking for a code', () => {
     expect(result.devCode).toBeNull();
   });
 
+  it('asks the server to send a code to an email address', async () => {
+    server.reply('POST', '/auth/request-otp', 200, {
+      identifier: EMAIL,
+      email: EMAIL,
+      channel: 'email',
+      expiresInSeconds: 300,
+      resendAfterSeconds: 30,
+    });
+
+    const result = await OtpService.requestCode(` ${EMAIL} `);
+
+    expect(server.requestsFor('POST', '/auth/request-otp')[0].body).toEqual({
+      identifier: EMAIL,
+    });
+    expect(result).toMatchObject({ identifier: EMAIL, channel: 'email' });
+    expect(result.email).toBe(EMAIL);
+    expect(result.phoneNumber).toBeUndefined();
+  });
+
   it('reports the development code the server echoed back', async () => {
     server.reply('POST', '/auth/request-otp', 200, {
+      identifier: PHONE,
       phoneNumber: PHONE,
+      channel: 'sms',
       expiresInSeconds: 300,
       resendAfterSeconds: 30,
       devCode: '123456',
@@ -87,9 +117,9 @@ describe('OtpService — asking for a code', () => {
     expect(result.devCode).toBe('123456');
   });
 
-  it('refuses an empty number without asking the server', async () => {
+  it('refuses an empty identifier without asking the server', async () => {
     await expect(OtpService.requestCode('   ')).rejects.toMatchObject({
-      code: 'OTP_INVALID_PHONE',
+      code: 'OTP_INVALID_IDENTIFIER',
     });
     expect(server.requestsFor('POST', '/auth/request-otp')).toHaveLength(0);
   });
@@ -102,6 +132,14 @@ describe('OtpService — asking for a code', () => {
     await expect(OtpService.requestCode(PHONE)).rejects.toThrow(
       'Please wait 30s before requesting another code',
     );
+  });
+
+  it('refuses a 2xx answer that carried no identifier', async () => {
+    server.reply('POST', '/auth/request-otp', 200, { ok: true });
+
+    await expect(OtpService.requestCode(PHONE)).rejects.toMatchObject({
+      code: 'OTP_RESPONSE_INVALID',
+    });
   });
 });
 
@@ -126,7 +164,19 @@ describe('OtpService — handing the code in', () => {
     if (outcome.kind !== 'session') throw new Error('expected a session');
     expect(outcome.session.token).toBe('access-token');
     expect(server.requestsFor('POST', '/auth/verify-otp')[0].body).toEqual({
-      phoneNumber: PHONE,
+      identifier: PHONE,
+      otp: '123456',
+    });
+  });
+
+  it('hands in an email address the same way', async () => {
+    server.reply('POST', '/auth/verify-otp', 200, SESSION);
+
+    const outcome = await OtpService.verifyCode(EMAIL, '123456');
+
+    expect(outcome.kind).toBe('session');
+    expect(server.requestsFor('POST', '/auth/verify-otp')[0].body).toEqual({
+      identifier: EMAIL,
       otp: '123456',
     });
   });
@@ -159,7 +209,7 @@ describe('OtpService — handing the code in', () => {
     await OtpService.verifyCode(PHONE, ' 123 456 ');
 
     expect(server.requestsFor('POST', '/auth/verify-otp')[0].body).toEqual({
-      phoneNumber: PHONE,
+      identifier: PHONE,
       otp: '123456',
     });
   });
@@ -174,6 +224,13 @@ describe('OtpService — handing the code in', () => {
     expect(server.requestsFor('POST', '/auth/verify-otp')).toHaveLength(0);
   });
 
+  it('refuses an empty identifier without asking the server', async () => {
+    await expect(OtpService.verifyCode('  ', '123456')).rejects.toMatchObject({
+      code: 'OTP_INVALID_IDENTIFIER',
+    });
+    expect(server.requestsFor('POST', '/auth/verify-otp')).toHaveLength(0);
+  });
+
   it('refuses a 2xx answer that carried no session', async () => {
     server.reply('POST', '/auth/verify-otp', 200, { ok: true });
 
@@ -183,7 +240,7 @@ describe('OtpService — handing the code in', () => {
   });
 });
 
-describe('the phone-code form on the sign-in screen', () => {
+describe('the one-time-code form on the sign-in screen', () => {
   let server: FakeServer;
 
   const context = {
@@ -212,7 +269,9 @@ describe('the phone-code form on the sign-in screen', () => {
 
   it('asks for a code and shows the code field', async () => {
     server.reply('POST', '/auth/request-otp', 200, {
+      identifier: PHONE,
       phoneNumber: PHONE,
+      channel: 'sms',
       expiresInSeconds: 300,
       resendAfterSeconds: 30,
       devCode: '123456',
@@ -227,16 +286,38 @@ describe('the phone-code form on the sign-in screen', () => {
       expect(screen.getByTestId('otp-code-input')).toBeTruthy();
     });
     expect(server.requestsFor('POST', '/auth/request-otp')[0].body).toEqual({
-      phoneNumber: PHONE,
+      identifier: PHONE,
     });
     expect(screen.getByTestId('otp-sent-hint')).toHaveTextContent(/\+15550100/);
     // The development code is labelled as what it is.
     expect(screen.getByTestId('otp-dev-code')).toHaveTextContent(/123456/);
   });
 
+  it('says when the code went by email', async () => {
+    server.reply('POST', '/auth/request-otp', 200, {
+      identifier: EMAIL,
+      email: EMAIL,
+      channel: 'email',
+      expiresInSeconds: 300,
+      resendAfterSeconds: 30,
+    });
+
+    const screen = await openPhoneMode();
+
+    await fireEvent.changeText(screen.getByTestId('otp-phone-input'), EMAIL);
+    await fireEvent.press(screen.getByTestId('otp-request-submit'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('otp-code-input')).toBeTruthy();
+    });
+    expect(screen.getByTestId('otp-sent-hint')).toHaveTextContent(/by email/);
+  });
+
   it('hands the session to the shell when the code is accepted', async () => {
     server.reply('POST', '/auth/request-otp', 200, {
+      identifier: PHONE,
       phoneNumber: PHONE,
+      channel: 'sms',
       expiresInSeconds: 300,
       resendAfterSeconds: 30,
     });
@@ -258,14 +339,16 @@ describe('the phone-code form on the sign-in screen', () => {
       token: 'access-token',
     });
     expect(server.requestsFor('POST', '/auth/verify-otp')[0].body).toEqual({
-      phoneNumber: PHONE,
+      identifier: PHONE,
       otp: '123456',
     });
   });
 
   it('opens the second-factor challenge when the account has one', async () => {
     server.reply('POST', '/auth/request-otp', 200, {
+      identifier: PHONE,
       phoneNumber: PHONE,
+      channel: 'sms',
       expiresInSeconds: 300,
       resendAfterSeconds: 30,
     });
@@ -293,7 +376,9 @@ describe('the phone-code form on the sign-in screen', () => {
 
   it('shows the server’s refusal and keeps the form', async () => {
     server.reply('POST', '/auth/request-otp', 200, {
+      identifier: PHONE,
       phoneNumber: PHONE,
+      channel: 'sms',
       expiresInSeconds: 300,
       resendAfterSeconds: 30,
     });

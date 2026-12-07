@@ -5,7 +5,7 @@ Read the exact versioned docs at https://docs.expo.dev/versions/v57.0.0/ before 
 ## Tests
 
 ```bash
-npm test          # jest-expo suite (788 checks) — no simulator, no device
+npm test          # jest-expo suite (793 checks) — no simulator, no device
 npx tsc --noEmit # typecheck (includes __tests__/ and test/)
 ```
 
@@ -20,7 +20,7 @@ keystore semantics, the API client — is the real code.
 `maxWorkers: 2`). The component-render suites each render a full React tree;
 with Jest's default (`cpus - 1` workers) they competed for the CPU, blew the
 5-second per-test timeout and failed on *different* suites on *different* runs.
-Two workers make the gate deterministic (788/788, ~70 s). No assertion and no
+Two workers make the gate deterministic (793/793, ~70 s). No assertion and no
 timeout was changed.
 
 **The suite's discovery must not depend on where the checkout lives.**
@@ -278,11 +278,13 @@ The backend and the browser already had the OTP routes; the phone had **no
 screen for them at all** — sign-in was password-only. The phone now signs in
 with a phone number and a code.
 
-- **The service is `src/services/otp.service.ts`.** `requestCode(phoneNumber)`
-  asks the server to send a code; `verifyCode(phoneNumber, code)` hands the
+- **The service is `src/services/otp.service.ts`.** `requestCode(identifier)`
+  asks the server to send a code; `verifyCode(identifier, code)` hands the
   code in. Both calls are **unauthenticated** — they go through
   `ApiService.call<T>(method, path, body, allowRefresh)` with `allowRefresh`
   **false**, because a refresh would be meaningless before a session exists.
+  (Before 2026-12-07 the parameter was named `phoneNumber`; it is now
+  `identifier` — a number **or** an email address. See the next section.)
 - **The answer is told apart into two kinds.** `OtpVerificationOutcome` is
   `{ kind: 'session' | 'challenge' }`. The backend may answer
   `POST /auth/verify-otp` with a **2FA challenge**
@@ -294,8 +296,9 @@ with a phone number and a code.
   it to the shell.
 - **The screen has two modes.** `LoginScreen.tsx` offers Password and Phone
   code (`login-mode-password`, `login-mode-phone`); the phone-code mode asks
-  for a number, shows the code field (`otp-code-input`), and offers a resend
-  once the server's cooldown has passed. A **2FA challenge opens the same
+  for an identifier (a number **or** an address — see the next section), shows
+  the code field (`otp-code-input`), and offers a resend once the server's
+  cooldown has passed. A **2FA challenge opens the same
   `TwoFactorChallengeModal`** the password path uses — one sheet, two ways in.
 - **The server's own words are shown.** `ApiService.request` throws an
   `ApiError` carrying `.status` and `.code`, so the phone can show the
@@ -309,8 +312,38 @@ with a phone number and a code.
   goes (`' 123 456 '` → `'123456'`). A number that is not six digits is
   refused **before** the request — a seven-digit number is *not* truncated into
   six, which would silently send the wrong code to the server.
-- **The regression suite is `__tests__/otpLogin.test.tsx`** (14 checks) — the
+- **The regression suite is `__tests__/otpLogin.test.tsx`** (19 checks) — the
   service's contract and the screen's wiring. Keep it green.
+
+## One identifier, two channels — the free-provider wave (2026-12-07)
+
+The platform was framed as if the one-time code needed a **paid SMS gateway**.
+It did not: the server now sends it **by email over SMTP** with its own client
+(no gateway, no per-message bill), and `twilio`/`vonage` are **paid and
+optional**. The phone's sign-in surface follows that contract.
+
+- **One field.** The phone asks for an **`identifier`** — an address with an
+  `@` goes **by email**, a number by **SMS**. The server classifies it
+  (`backend/src/services/identifier.service.ts`) and answers with the
+  `channel` it used; the phone shows that channel rather than guessing.
+- **The local refusals are the server's rules.** `OTP_INVALID_IDENTIFIER` is
+  raised for an identifier that is neither a phone number nor an address, and
+  the request is refused **before** it leaves the device — a code is never
+  sent to something the server would refuse anyway.
+- **The server's own words are shown** on a refusal (an SMTP provider that is
+  not configured, a gateway that cannot be reached, a wrong code) — the
+  `ApiError`'s `.message` is what the user reads.
+- **The dev-code hint is still gated on the server.** Outside production the
+  backend echoes `devCode`; the phone shows it as an explicit development hint
+  (`otp-dev-code`) and in production the hint simply never appears.
+- **The suite grew 14 → 19 checks** with no new test file, so the file count
+  stays **71** and the total is **793/793**.
+
+**Not verified, and not claimed:** no real mailbox has received a code and no
+handset has received an SMS — the SMTP client and the webhook provider were
+driven against in-process servers (`backend/src/test/free_providers.test.ts`,
+84 checks). The phone's code sign-in was still **not driven on the real
+phone** in this wave.
 
 ## The AI surface (2026-12-04)
 

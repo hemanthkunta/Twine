@@ -5,7 +5,8 @@ import { AuthService } from '../services/auth.service.js';
 import { ChatService } from '../services/chat.service.js';
 import { MessageService } from '../services/message.service.js';
 import { GroupService } from '../services/group.service.js';
-import { MediaService, UPLOADS_DIR } from '../services/media.service.js';
+import { MediaService } from '../services/media.service.js';
+import { getMediaStorage } from '../services/media-storage.service.js';
 import { AIService } from '../services/ai.service.js';
 import { PresenceService } from '../services/presence.service.js';
 import { ChannelAnalyticsService } from '../services/analytics.service.js';
@@ -225,14 +226,22 @@ router.post('/auth/demo-login', authRateLimiter, (req: Request, res: Response) =
     }
 });
 
+// The one-time-code routes take ONE identifier that can be a phone number or
+// an email address. The server classifies it (backend/src/services/
+// identifier.service.ts) and answers with the channel it used, so a client can
+// tell the user where to look for the code.
+//
+// The legacy `phoneNumber` field is still accepted, so an older client keeps
+// working.
 router.post('/auth/request-otp', authRateLimiter, async (req: Request, res: Response) => {
     try {
-        const { phoneNumber } = req.body;
-        if (!phoneNumber) {
-            res.status(400).json({ error: 'phoneNumber is required' });
+        const { identifier, phoneNumber } = req.body;
+        const value = identifier ?? phoneNumber;
+        if (!value) {
+            res.status(400).json({ error: 'identifier is required (a phone number or an email address)' });
             return;
         }
-        const result = await AuthService.requestOTP({ phoneNumber });
+        const result = await AuthService.requestOTP({ identifier: value });
         res.json(result);
     } catch (err: any) {
         res.status(400).json({ error: err.message || 'Request OTP failed' });
@@ -241,12 +250,13 @@ router.post('/auth/request-otp', authRateLimiter, async (req: Request, res: Resp
 
 router.post('/auth/verify-otp', authRateLimiter, async (req: Request, res: Response) => {
     try {
-        const { phoneNumber, otp } = req.body;
-        if (!phoneNumber || !otp) {
-            res.status(400).json({ error: 'phoneNumber and otp are required' });
+        const { identifier, phoneNumber, otp } = req.body;
+        const value = identifier ?? phoneNumber;
+        if (!value || !otp) {
+            res.status(400).json({ error: 'identifier and otp are required' });
             return;
         }
-        const result = await AuthService.verifyOTPAndSignInWithChallenge({ phoneNumber, otp });
+        const result = await AuthService.verifyOTPAndSignInWithChallenge({ identifier: value, otp });
 
         // Accounts with 2FA enabled get a challenge instead of a session.
         if (result.kind === 'challenge') {
@@ -955,7 +965,7 @@ router.put('/chats/:id/disappearing', authMiddleware, (req: Request, res: Respon
 //     (`UploadedMedia.url`) and that the client fetches via `getMediaUrl()`.
 // Without the alias every uploaded file 404s, so pictures and voice notes never
 // render even though the upload succeeded.
-const serveMediaFile = (req: Request, res: Response) => {
+const serveMediaFile = async (req: Request, res: Response) => {
     const userId = (req as any).user.id;
     const filename = req.params.filename;
 
@@ -969,14 +979,19 @@ const serveMediaFile = (req: Request, res: Response) => {
         return;
     }
 
-    const filePath = path.join(UPLOADS_DIR, safeFilename);
+    try {
+        // The bytes live wherever the storage backend keeps them: the server's
+        // own disk by default (free), or an S3-compatible bucket when one is
+        // configured. The authorisation check below is in front of the bytes
+        // either way — the client never gets a direct link to the store.
+        const storage = getMediaStorage();
 
-    if (!fs.existsSync(filePath)) {
-        res.status(404).json({
-            error: 'Media file not found',
-        });
-        return;
-    }
+        if (!(await storage.exists(safeFilename))) {
+            res.status(404).json({
+                error: 'Media file not found',
+            });
+            return;
+        }
 
     // A file may be referenced by several chats or used as a profile photo.
     const mediaUrl = `/uploads/${safeFilename}`;
@@ -1019,7 +1034,30 @@ const serveMediaFile = (req: Request, res: Response) => {
         return;
     }
 
-    res.sendFile(filePath);
+    // The local backend streams the file from disk (with range support); the
+    // object-store backend sends the bytes it just read.
+    const localPath = storage.localPath?.(safeFilename) ?? null;
+    if (localPath) {
+        res.sendFile(localPath);
+        return;
+    }
+
+    const object = await storage.read(safeFilename);
+    if (!object) {
+        res.status(404).json({
+            error: 'Media file not found',
+        });
+        return;
+    }
+
+    res.setHeader('Content-Type', object.contentType || 'application/octet-stream');
+    res.send(object.buffer);
+    } catch (err: any) {
+        console.error('[media] delivery failed:', err?.message);
+        res.status(500).json({
+            error: 'The media store could not be reached',
+        });
+    }
 };
 
 router.get('/media/:filename', authMiddleware, serveMediaFile);
@@ -1077,14 +1115,14 @@ router.post('/chats/:id/unmute', authMiddleware, (req: Request, res: Response) =
 });
 
 // 6. Media Uploads
-router.post('/media/upload', authMiddleware, uploadRateLimiter, (req: Request, res: Response) => {
+router.post('/media/upload', authMiddleware, uploadRateLimiter, async (req: Request, res: Response) => {
     try {
         const { base64Data, fileName, mimeType, waveform } = req.body;
         if (!base64Data || !fileName || !mimeType) {
             res.status(400).json({ error: 'base64Data, fileName, and mimeType are required' });
             return;
         }
-        const uploaded = MediaService.saveBase64Media({ base64Data, fileName, mimeType, waveform });
+        const uploaded = await MediaService.saveBase64Media({ base64Data, fileName, mimeType, waveform });
         db.prepare('INSERT INTO media_upload_owners (media_url, user_id) VALUES (?, ?)').run(uploaded.url, (req as any).user.id);
         res.json({ media: uploaded });
     } catch (err: any) {

@@ -68,6 +68,26 @@ export interface AuthSession {
 
 export type AuthSignInResponse = AuthSession | TwoFactorChallenge;
 
+/**
+ * What the server says about a one-time code it has just sent.
+ *
+ * `channel` is the server's own classification of the identifier — the
+ * browser never guesses it. `identifier` is what the code was sent to, so the
+ * UI can show the user where to look.
+ */
+export interface OtpRequestResponse {
+    identifier: string;
+    /** Present on the SMS channel. */
+    phoneNumber?: string;
+    /** Present on the email channel. */
+    email?: string;
+    channel: 'sms' | 'email';
+    expiresInSeconds?: number;
+    resendAfterSeconds?: number;
+    /** Outside production only — the server echoes the code so the flow can be driven. */
+    devCode?: string;
+}
+
 export interface ScheduledMessage {
     id: string;
     chat_id: string;
@@ -355,30 +375,29 @@ export class ApiService {
         return data;
     }
 
-    static async requestOTP(phoneNumber: string): Promise<{
-        phoneNumber: string;
-        expiresInSeconds?: number;
-        resendAfterSeconds?: number;
-        devCode?: string;
-    }> {
-        const data = await this.request<{
-            phoneNumber: string;
-            expiresInSeconds?: number;
-            resendAfterSeconds?: number;
-            devCode?: string;
-        }>('/auth/request-otp', {
+    /**
+     * Ask the server to send a one-time code.
+     *
+     * The identifier is a phone number **or** an email address. The server
+     * classifies it and answers with the channel it used, so the UI can say
+     * where to look for the code. An email address is the free path: a
+     * commercial SMS gateway charges per message, a mailbox does not.
+     */
+    static async requestOTP(identifier: string): Promise<OtpRequestResponse> {
+        const value = identifier.trim();
+        const data = await this.request<OtpRequestResponse>('/auth/request-otp', {
             method: 'POST',
-            body: JSON.stringify({ phoneNumber }),
+            body: JSON.stringify({ identifier: value }),
         });
         return data;
     }
 
-    static async verifyOTPAndSignIn(params: { phoneNumber: string; otp: string }): Promise<AuthSignInResponse> {
+    static async verifyOTPAndSignIn(params: { identifier: string; otp: string }): Promise<AuthSignInResponse> {
         const data = await this.request<AuthSignInResponse>(
             '/auth/verify-otp',
             {
                 method: 'POST',
-                body: JSON.stringify(params),
+                body: JSON.stringify({ identifier: params.identifier.trim(), otp: params.otp.trim() }),
             }
         );
         if ('requiresTwoFactor' in data) {

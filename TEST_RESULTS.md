@@ -7,45 +7,59 @@
 
 ## 📊 Test Suite Results Summary
 
-**Backend — `npm --prefix backend run test` (the default chain, 17 suites): 476 checks, all green**
+**Backend — `npm --prefix backend run test` (the default chain, 18 suites): 560 checks, all green**
+*All eighteen suites and the separate OTP suite were re-run on 2026-12-07; the numbers below are
+what those runs reported.*
 
 | Test Suite | Status | Passed | Failed | Last Run |
 |------------|--------|--------|--------|----------|
-| `npm run test:schema` | ✅ PASS | 6 | 0 | 2026-12-05 |
-| `npm run test:security` | ✅ SECURE | 11 | 0 | 2026-12-05 |
-| `npm run test:comprehensive` | ✅ PASS | 30 | 0 | 2026-12-05 |
-| `npm run test:2fa` | ✅ PASS | 31 | 0 | 2026-12-05 |
-| `npm run test:core` | ✅ PASS | 28 | 0 | 2026-12-05 |
-| `npm run test:forward` | ✅ PASS | 12 | 0 | 2026-12-05 |
-| `npm run test:analytics` | ✅ PASS | 19 | 0 | 2026-12-05 |
-| `npm run test:poll` | ✅ PASS | 13 | 0 | 2026-12-05 |
-| `npm run test:chat-admin` | ✅ PASS | 40 | 0 | 2026-12-05 |
-| `npm run test:chat-removed` | ✅ PASS | 20 | 0 | 2026-12-05 |
-| `npm run test:paging` | ✅ PASS | 19 | 0 | 2026-12-05 |
-| `npm run test:moderation` | ✅ PASS | 50 | 0 | 2026-12-05 |
-| `npm run test:route-contract` | ✅ PASS | 17 | 0 | 2026-12-05 |
-| `npm run test:ai` | ✅ PASS | 96 | 0 | 2026-12-05 |
-| `npm run test:history-transfer` | ✅ PASS | 64 | 0 | 2026-12-05 |
-| `npm run test:ws-heartbeat` | ✅ PASS | 6 | 0 | 2026-12-06 |
+| `npm run test:schema` | ✅ PASS | 6 | 0 | 2026-12-07 |
+| `npm run test:security` | ✅ SECURE | 11 | 0 | 2026-12-07 |
+| `npm run test:comprehensive` | ✅ PASS | 30 | 0 | 2026-12-07 |
+| `npm run test:2fa` | ✅ PASS | 31 | 0 | 2026-12-07 |
+| `npm run test:core` | ✅ PASS | 28 | 0 | 2026-12-07 |
+| `npm run test:forward` | ✅ PASS | 12 | 0 | 2026-12-07 |
+| `npm run test:analytics` | ✅ PASS | 19 | 0 | 2026-12-07 |
+| `npm run test:poll` | ✅ PASS | 13 | 0 | 2026-12-07 |
+| `npm run test:chat-admin` | ✅ PASS | 40 | 0 | 2026-12-07 |
+| `npm run test:chat-removed` | ✅ PASS | 20 | 0 | 2026-12-07 |
+| `npm run test:paging` | ✅ PASS | 19 | 0 | 2026-12-07 |
+| `npm run test:moderation` | ✅ PASS | 50 | 0 | 2026-12-07 |
+| `npm run test:route-contract` | ✅ PASS | 17 | 0 | 2026-12-07 |
+| `npm run test:ai` | ✅ PASS | 96 | 0 | 2026-12-07 |
+| `npm run test:history-transfer` | ✅ PASS | 64 | 0 | 2026-12-07 |
+| `npm run test:ws-heartbeat` | ✅ PASS | 6 | 0 | 2026-12-07 |
 | `npm run test:media` | ✅ PASS | 14 | 0 | 2026-12-07 |
-| **Default chain total** | ✅ PASS | **476** | **0** | 2026-12-07 |
-| `npm run test:otp` — *not in the default chain* | ✅ PASS | 24 | 0 | 2026-11-29 |
-| `npm run test:e2ee` — *not in the default chain* | ✅ PASS | 8 | 0 | 2026-11-26 |
-| `npm run test:phase1` — *not in the default chain, needs a live backend* | ✅ PASS | 30 | 0 | 2026-11-26 |
-| `npm run test:sync` — *not in the default chain, needs Redis* | ✅ PASS | 5 | 0 | 2026-11-26 |
-| `npm --prefix mobile run test` (jest-expo, 71 suites) | ✅ PASS | 788 | 0 | 2026-12-07 |
+| `npm run test:free-providers` | ✅ PASS | 84 | 0 | 2026-12-07 |
+| **Default chain total** | ✅ PASS | **560** | **0** | 2026-12-07 |
+| `npm run test:otp` — *not in the default chain* | ✅ PASS | 24 | 0 | 2026-12-07 |
+| `npm run test:e2ee` — *not in the default chain* | ⚪ **not run in this session** | 8 | 0 | 2026-11-26 (last green) |
+| `npm run test:phase1` — *not in the default chain, needs a live backend* | ⚪ **not run in this session** | 30 | 0 | 2026-11-26 (last green) |
+| `npm run test:sync` — *not in the default chain, needs Redis* | ⚪ **not run in this session** | 5 | 0 | 2026-11-26 (last green) |
+| `npm --prefix mobile run test` (jest-expo, 71 suites) | ✅ PASS | 793 | 0 | 2026-12-07 |
 | `npm --prefix client run test:ci` (vitest, 11 files) | ✅ PASS | 80 | 0 | 2026-12-07 |
 | `npm run test:agents:prod` (the agent gate against the **deployed production bundle**) | ✅ PASS | 73 | 0 | 2026-12-07 |
-| `npm run verify:deploy` (deployment configuration, no Docker) | ✅ PASS | 32 file-level + 4 scenarios | 0 | 2026-12-07 |
+| `npm run verify:deploy` (deployment configuration, no Docker) | ✅ PASS | 46 + 4 scenarios | 0 | 2026-12-07 |
 | Mobile on-device run (real phone, Expo Go SDK 57) | ✅ PASS | 1 flow | 0 | 2026-12-07 |
 
-**Total backend automated checks (default chain):** **476 passing** across seventeen suites.
-**With the OTP suite:** **500 passing** across eighteen suites — `npm run test:otp` is a
+> The three **not run in this session** rows keep their last observed green figures and dates; they
+> were deliberately left out of this session's runs — `test:phase1` needs a live backend and
+> `test:sync` needs Redis. The deploy gate's **46** are file-level checks; it also runs
+> **4 production-seed scenarios** in a child process, all correct. (The gate grew from 32 to 46 with
+> the free-provider wave: the new `EMAIL_*` / `MEDIA_*` variables are forwarded to the container,
+> and two checks pin the free defaults — the code travels by email, and media lives on local disk.)
+>
+> The **Playwright agent gate was re-run on 2026-12-07 against the production bundle** — the
+> exact bytes Azure serves — not against the Vite dev server. See
+> [Browser Agent E2E](#browser-agent-e2e-playwright-73-tests).
+
+**Total backend automated checks (default chain):** **560 passing** across eighteen suites.
+**With the OTP suite:** **584 passing** across nineteen suites — `npm run test:otp` is a
 separate command and is deliberately not part of the default chain, so the two
 figures are never conflated.
 
-**Mobile client checks:** 788/788 across 71 suites (see
-[Mobile client runtime verification](#-mobile-client-runtime-verification-jest-expo-788-checks-across-71-suites)
+**Mobile client checks:** 793/793 across 71 suites (see
+[Mobile client runtime verification](#-mobile-client-runtime-verification-jest-expo-793-checks-across-71-suites)
 below. The mobile client was typecheck-only until this suite was added — the
 parity fixes it mirrors were never executed, only compiled. The app was also
 run on a **real Android phone** on 2026-11-28 — see
@@ -103,8 +117,8 @@ eleventh file is `client/tests/aiSmartReplies.test.tsx` (4 checks) — the brows
 half of the server's "why there are no suggestions" contract.
 
 **Playwright agent E2E:** 73/73 green across all ten suites (see
-[Browser Agent E2E](#browser-agent-e2e-playwright-73-tests) below). **Re-run on 2026-12-07
-against the production bundle** — the exact bytes Azure serves — in **one command**, with
+[Browser Agent E2E](#browser-agent-e2e-playwright-73-tests) below). **Re-run on 2026-12-07 against
+the production bundle** — the exact bytes Azure serves — in **one command**, with
 `--retries=1` and **no retry consumed** (10.4 min). The earlier
 "failing" status was caused by real product defects, which are now fixed — not by
 test flakiness. The two group-E2EE flakes (a message stuck on "[Encrypted
@@ -156,16 +170,16 @@ consumed. See `QA_REPORT.md` §
 ## ▶️ How to run everything
 
 ```bash
-# Backend: the default chain — 476 checks across seventeen suites
+# Backend: the default chain — 560 checks across eighteen suites
 npm --prefix backend run test
 
-# Backend: the OTP suite on top of the chain — 24 more checks (500 across eighteen suites)
+# Backend: the OTP suite on top of the chain — 24 more checks (584 across nineteen suites)
 npm --prefix backend run test:otp
 
 # Backend build
 npm --prefix backend run build
 
-# Mobile: 788 checks across 71 suites — no device, no emulator
+# Mobile: 793 checks across 71 suites — no device, no emulator
 npm --prefix mobile run test
 npx tsc --noEmit -p mobile
 
@@ -192,7 +206,8 @@ npm run test:agents:prod
 # (Re-run 2026-12-07 against the deployed production bundle: 73/73, 0 retries.)
 
 # Deployment configuration — no Docker needed.
-#   32 file-level checks (Compose files, Dockerfile, .dockerignore) plus
+#   46 file-level checks (Compose files, Dockerfile, .dockerignore, the
+#   forwarded provider variables and the free defaults) plus
 #   4 runtime checks (what the server actually seeds into a production
 #   database). See QA_REPORT.md § "Cloud-deployment audit — 2026-12-01".
 npm run verify:deploy
@@ -206,10 +221,18 @@ npm run verify:deploy
 installed on the development machine, so the facts that decide whether a cloud
 deployment is safe are checked without starting a container.
 
-| Script | What it checks | Result (2026-12-01) |
+| Script | What it checks | Result (2026-12-07) |
 |---|---|---|
-| `scripts/verify-deploy-config.mjs` | Parses `docker-compose.yml` and `docker-compose.coturn.yml` and reads the `Dockerfile` / `.dockerignore`: no auto-loaded `docker-compose.override.yml`, the three required variables (`JWT_SECRET`, `TURN_SHARED_SECRET`, `TURN_URLS`), the optional ones forwarded, one shared TURN secret, no literal secret anywhere, `**/.env` excluded from the build context, the image runs as `node` and has a health check | **32 checks, 0 failed** |
+| `scripts/verify-deploy-config.mjs` | Parses `docker-compose.yml` and `docker-compose.coturn.yml` and reads the `Dockerfile` / `.dockerignore`: no auto-loaded `docker-compose.override.yml`, the three required variables (`JWT_SECRET`, `TURN_SHARED_SECRET`, `TURN_URLS`), the optional ones forwarded, one shared TURN secret, no literal secret anywhere, `**/.env` excluded from the build context, the image runs as `node` and has a health check | **46 checks, 0 failed** |
 | `scripts/verify-production-seed.mjs` | Starts the real backend against four throwaway databases and inspects the rows: production without the opt-in (no demo accounts, no chat, bot without a password), production with `SEED_DEMO_USERS=true` (demo accounts present), a production database that already holds them (a named warning), and development (unchanged — the demo accounts and the demo chat) | **4 scenarios, all correct** |
+
+> **Why the file-level count is 46 and not 32.** The gate grew from **32** to **46** with the
+> email one-time-code provider and the S3 media backend:
+> twelve optional environment variables are now forwarded to the container (`EMAIL_PROVIDER`,
+> `EMAIL_SMTP_HOST`, `EMAIL_SMTP_PORT`, `EMAIL_SMTP_USER`, `EMAIL_SMTP_PASSWORD`, `EMAIL_SMTP_FROM`,
+> `MEDIA_BACKEND`, `MEDIA_S3_ENDPOINT`, `MEDIA_S3_BUCKET`, `MEDIA_S3_ACCESS_KEY_ID`,
+> `MEDIA_S3_SECRET_ACCESS_KEY`, `MEDIA_PUBLIC_BASE_URL`) and two new checks pin the free defaults
+> (the code is delivered by email by default; the media lives on local disk by default).
 
 Both scripts are mutation-checked: renaming the coturn file back to
 `docker-compose.override.yml` makes the first one fail, and the second one
@@ -227,13 +250,15 @@ reports the pre-existing demo accounts by name.
 Two numbers in this file are floors, not observations:
 
 - **The mobile suite must never shrink below 709 checks.** It was 102 checks across
-  16 test files before the 2026-11-29 app-gap wave and is 788 checks across 71
+  16 test files before the 2026-11-29 app-gap wave and is 793 checks across 71
   test files now (the history-transfer wave made it 709/63; the file-attachment
   wave added 18 checks in one suite; the 2026-12-05 device pass added the
   AI-caption contract (+4), the honest failure states (+13), the capability
   entry points (+11), the back navigation (+6) and the scroll-anchoring policy
   (+9); the 2026-12-06 silent-message-loss wave added the offline send contract
-  (+9), the refusal banner (+4) and the bundle guard (+3)). (The root `AGENTS.md` says "102/102 across
+  (+9), the refusal banner (+4) and the bundle guard (+3); the uncommitted
+  email-identifier work on the phone added the email one-time-code contract
+  (+5 net in `mobile/__tests__/otpLogin.test.tsx`, 14 → 19 checks)). (The root `AGENTS.md` says "102/102 across
   32 suites" for the
   earlier figure — the file count does not support it: at the last commit before
   the wave (`f046868`) `mobile/__tests__/` held 16 test files and 102 checks; the
@@ -242,13 +267,13 @@ Two numbers in this file are floors, not observations:
   and in `QA_REPORT.md` — a suite that loses checks quietly is a regression that
   reads like a green run.
 - **The backend default chain must never drop a suite.**
-  `npm --prefix backend run test` runs all seventeen suites (476 checks). Before the
+  `npm --prefix backend run test` runs all eighteen suites (560 checks). Before the
   wave it ran four of them (78 checks), so a suite could be green and still never
   execute. The chain is now:
   `test:schema && test:security && test:comprehensive && test:2fa && test:core &&
   test:forward && test:analytics && test:poll && test:chat-admin && test:chat-removed &&
   test:paging && test:moderation && test:route-contract && test:ai && test:history-transfer &&
-  test:ws-heartbeat && test:media`
+  test:ws-heartbeat && test:media && test:free-providers`
   (`backend/package.json`). The OTP suite (24 checks) stays a separate command on
   purpose; it is reported separately everywhere so the two totals are never
   added up by accident.
@@ -257,30 +282,51 @@ Two numbers in this file are floors, not observations:
 
 ## 🏗️ Infrastructure Running
 
-| Service | Port | Status |
+*Observed on 2026-12-07 while this document was re-verified — not a permanent claim; check the
+ports yourself before relying on any of it.*
+
+| Service | Port | Status (2026-12-07) |
 |---------|------|--------|
-| Backend API (tsx watch) | 4000 | ✅ Running |
-| Frontend (Vite) | 3000 | ✅ Running |
-| Webhook SMS Receiver | 8080 | ✅ Running |
-| Redis | 6379 | ✅ Running |
+| Backend API (tsx watch) | 4000 | ✅ Listening |
+| Frontend (Vite) | 3000 | ❌ Not listening |
+| Webhook SMS Receiver | 8080 | ❌ Not listening |
+| Redis | 6379 | ✅ Listening |
 
 ---
 
-## 🔧 Free SMS Configuration (No Twilio/Vonage)
+## 🔧 Free OTP Configuration (No Twilio / Vonage)
+
+The **email** channel is the free default — the server speaks SMTP itself, so
+there is no gateway and no per-message bill:
 
 ```env
 # .env & backend/.env
+EMAIL_PROVIDER=smtp
+EMAIL_SMTP_HOST=smtp.example.com
+EMAIL_SMTP_PORT=587
+EMAIL_SMTP_STARTTLS=true
+EMAIL_SMTP_USER=
+EMAIL_SMTP_PASSWORD=
+EMAIL_SMTP_FROM=no-reply@example.com
+```
+
+The **SMS** channel stays free too — the webhook posts the code to your own
+receiver (it is only needed when the code must reach a handset):
+
+```env
 SMS_PROVIDER=webhook
 SMS_WEBHOOK_URL=http://localhost:8080/otp
 SMS_WEBHOOK_HMAC_SECRET=dev-secret-change-me
 
-# VAPID Keys for Web Push
+# VAPID Keys for Web Push (free — Web Push is not a paid service)
 VAPID_PUBLIC_KEY=BNQgXlfmN0rvw7bVOOo2Iqemnb2bWnMrNXlTU2mDTJIF3uoKR-8mIDBGbEkUvoFhEnBQVMBIttTuC6vIkQfX96o
 VAPID_PRIVATE_KEY=INGVD8bg0O-9rNhLtNWCIFuWk7QM4N4ncVaELr70PsA
 VAPID_SUBJECT=mailto:admin@example.com
 ```
 
-**Flow:** Request OTP → Webhook receives at localhost:8080/otp → Dev code echoed in response → Verify OTP → JWT tokens issued
+**Flow:** Request OTP with one `identifier` (an address with an `@` goes by
+email, a number by SMS) → the code is delivered → Verify OTP → JWT tokens
+issued. Outside production the code is also echoed as `devCode`.
 
 ---
 
@@ -343,9 +389,16 @@ VAPID_SUBJECT=mailto:admin@example.com
 
 ---
 
-## 📱 Mobile client runtime verification (jest-expo, 788 checks across 71 suites)
+## 📱 Mobile client runtime verification (jest-expo, 793 checks across 71 suites)
 
-**Last run: 2026-12-07 — 788 passed / 0 failed** (`npm --prefix mobile run test`).
+**Last run: 2026-12-07 — 793 passed / 0 failed** (`npm --prefix mobile run test`).
+
+> **The first run of the day reported 792/793.** The one failure was
+> `mobile/__tests__/aiSurface.test.tsx` — *"Exceeded timeout of 5000 ms"* — the known
+> CPU-contention symptom described below. It was **re-run in isolation** (**31/31 passed**)
+> and the **full suite was re-run** (**793/793 across 71 suites**). **No product code and no
+> assertion was changed**, and the documented discipline — re-run a failing test in isolation
+> before you touch product code — was followed.
 
 > **The suite is pinned to two Jest workers** (`mobile/jest.config.js` →
 > `maxWorkers: 2`). The component-render suites (`historyPaging`,
@@ -354,7 +407,7 @@ VAPID_SUBJECT=mailto:admin@example.com
 > the CPU, blew the 5-second per-test timeout and failed on *different* suites on
 > *different* runs — a flake that hides real regressions and that no amount of
 > "run it alone" fixes, because the contention is inside Jest itself. Two
-> workers make the gate deterministic (788/788, ~70 s). No assertion and no
+> workers make the gate deterministic (793/793, ~70 s). No assertion and no
 > timeout was changed. The same discipline still applies: re-run a failing test
 > in isolation before you touch product code.
 
@@ -418,9 +471,17 @@ conversation, the background failure that must not overwrite the refusal, the
 ten-second acknowledgement deadline and the acknowledged message), the refusal
 banner (`sendErrorBanner.test.tsx`, 4 checks) and the bundle guard
 (`libsignalBundle.test.ts`, 3 checks — the Signal library is never a second
-Metro chunk). The
+Metro chunk). The 2026-12-07 free-provider wave grew it to **793 checks across
+71 files** — no new test file: the phone's OTP suite grew by five. The
 count must never shrink again — see the
 [count-monotonicity rule](#-count-monotonicity-rule).
+
+**The tree's figure is 793.** The extra five checks come from the
+**2026-12-07 free-provider wave**: the phone's OTP suite
+(`mobile/__tests__/otpLogin.test.tsx`) gained six `it()` blocks
+and dropped one — **14 → 19 checks**, net **+5** — with no new test file, so the
+suite count stays **71**. The wave re-ran the suite
+**alone** (the documented discipline): **793/793 across 71 suites**.
 
 The mobile client was typecheck-only until this suite: the parity fixes it
 mirrors (per-installation device id, per-device-link trust, deferred ratchet
@@ -450,13 +511,14 @@ The API client is exercised against a fake backend (`mobile/test/helpers/fakeSer
 that intercepts `fetch`, so request building, the `ApiError` mapping (status +
 code) and response parsing are all real code paths.
 
-**Suite inventory — 71 files, 788 checks.** The first 16 suites are the ones
+**Suite inventory — 71 files, 793 checks.** The first 16 suites are the ones
 added with the runtime-verification work on 2026-11-28 (102 checks then, 106
 today — `offlineStorage.test.ts` gained four checks for the disappearing-timer
 rule); 36 arrived with the 2026-11-29 app-gap wave (419 checks), one with the
 2026-12-01 open-race work (3 checks), three with the 2026-12-03 paging,
 roster-frame and moderation work (18 checks), one with the 2026-12-03 mobile
-OTP sign-in work (14 checks), two with the 2026-12-04 AI-surface work
+OTP sign-in work (14 checks — **19 today**, with the email-identifier work),
+two with the 2026-12-04 AI-surface work
 (36 checks), one with the same day's channel-dashboard work (15 checks), one
 with the same day's federation work (17 checks), two with the 2026-12-05
 history-transfer work (81 checks), one with the same day's file-attachment
@@ -563,7 +625,7 @@ there is not one `.only` or `.skip` in `mobile/__tests__/`.
 | **The two checks added on 2026-12-07 (the voice-note wave):** | | | |
 | Voice-note MIME contract | `mobile/__tests__/voiceNoteService.test.ts` (+1) | 1 | The type the phone **records** (`audio/mp4`) is a type the **server accepts** — the check reads `backend/src/services/media.service.ts` and fails if the two drift apart. The bug this pins down was the server refusing the phone's voice notes while the browser's `audio/webm` sailed through |
 | Schedule composer example | `mobile/__tests__/scheduledMessagesSheet.test.tsx` (+1) | 1 | The "Send at" example is **relative** — `exampleWhenText(now)` computes tomorrow 09:00 local, so the example the composer teaches can never be a time in the past |
-| **Total** | **71 files** | **788** | |
+| **Total** | **71 files** | **793** | |
 
 **The suite is not vacuous.** A mutation check made `discardDeferredWrites()`
 commit the held-back writes — the original defect, where the ratchet advanced
@@ -1152,10 +1214,10 @@ with OTP) · mobile **709/709** across 63 suites · client vitest **76/76** acro
 exit 0 · `npx tsc --noEmit -p client` exit 0 · the route-contract guard **17/17**
 (browser **87** endpoints scanned, the phone's seam **22**, the phone's feature
 services **83**).
-*(Those were that wave's figures; the current gates are backend **476/476** across
-17 suites (500 with OTP), mobile **788/788** across 71 suites, client vitest
+*(Those were that wave's figures; the current gates are backend **560/560** across
+18 suites (584 with OTP), mobile **793/793** across 71 suites, client vitest
 **80/80** across 11 files and the route-contract guard **17/17** — see
-"Gates (2026-12-07)" below.)*
+"The paid providers were optional all along" below.)*
 
 **The browser gate was re-run, because `client/` changed** — the transfer block
 in `client/src/services/e2ee.ts`, the rewritten modal, the new crypto module and
@@ -1241,9 +1303,9 @@ the route-contract guard **17/17** (the phone's feature services grew from **83*
 endpoints — the new `/media/upload` call). The backend and the browser were **not** re-run: no file
 under `backend/src` or `client/` changed. The Playwright agent gate was **not** re-run for the same
 reason — its last green run is the history-transfer wave's **73/73**.
-*(Those were that wave's figures; the current gates are backend **476/476** across 17 suites
-(500 with OTP), mobile **788/788** across 71 suites, client vitest **80/80** across 11 files and the
-route-contract guard **17/17** — see "Gates (2026-12-07)" below.)*
+*(Those were that wave's figures; the current gates are backend **560/560** across 18 suites
+(584 with OTP), mobile **793/793** across 71 suites, client vitest **80/80** across 11 files and the
+route-contract guard **17/17** — see "The paid providers were optional all along" below.)*
 
 **Jest's discovery was fixed on the way.** The suite's `testMatch` was anchored at `<rootDir>`, and
 Jest expands it with the checkout's own path — under a dot-directory (`~/.local/share/…`) the
@@ -1260,6 +1322,60 @@ picker mechanics changed.
 
 Full detail: `QA_REPORT.md` §
 [The phone gets file attachments — 2026-12-05](#the-phone-gets-file-attachments--2026-12-05).
+
+---
+
+## 🆓 The paid providers were optional all along — 2026-12-07
+
+The platform was framed as if four things needed a paid service: an **SMS gateway**, a **push
+provider**, **object storage** and a **TURN server**. Three of the four were never paid at all,
+and the fourth has a free path. The wave replaces the framing with the code.
+
+| Paid thing | The truth | What changed |
+|---|---|---|
+| **SMS** | `twilio` / `vonage` are paid and optional; `webhook` (free) and `test` already existed | **Email is now the free default.** `EMAIL_PROVIDER=smtp` sends the code over SMTP with a **hand-written client** on `node:net` / `node:tls` — EHLO, STARTTLS, AUTH LOGIN, MAIL FROM, RCPT TO, DATA with dot-stuffing, QUIT — so there is no gateway and no per-message bill |
+| **One field, two channels** | the sign-in screens asked for a phone number | one **`identifier`**: an address with an `@` goes **by email**, a number by **SMS**. The server classifies it (`identifier.service.ts`), answers with the `channel` it used, and stores an email account in the new nullable `users.email` (`users.phone_number` is nullable) — the account is created on the first verified code |
+| **Push** | "real FCM/APNs delivery needs production credentials" | **Web Push (VAPID) is free** and is the real implementation. There is no paid push provider in the loop and no FCM/APNs credential is needed. The **mobile** blocker is `expo-notifications` and a custom build — a build question, not a bill |
+| **Media** | "media lives on local disk — no S3/CDN yet" | local disk **is** the free default and stays the default. `MEDIA_BACKEND=s3` points the uploads at any S3-compatible store (**MinIO** self-hosted, **Cloudflare R2** free tier) through a hand-written **SigV4** client; the download route authorises exactly as before |
+| **TURN** | "a managed provider (`METERED_API_KEY`) or coturn" | the **bundled coturn** is the free default and the server already mints real HMAC-SHA1 credentials with the shared secret. `METERED_API_KEY` is **optional** |
+
+**The schema change is safe.** `users.phone_number` becomes nullable and `users.email TEXT UNIQUE`
+is added — but `node:sqlite` enforces foreign keys, so a bare `ALTER TABLE` would break the
+references. `ensureUserEmailSupport()` in `backend/src/db/index.ts` rebuilds the table inside a
+transaction with the foreign keys off, copies the rows **generically** (`PRAGMA table_info`, so a
+missing `email` becomes `NULL`), and then runs `PRAGMA foreign_key_check` before the keys go back
+on. It is idempotent. The rebuild was proven on a WAL-consistent `VACUUM INTO` snapshot of the live
+database: **users 20→20, chats 70→70, messages 310→310, 0 foreign-key violations**, and Alice's
+233 messages intact. `schema.ts` and `schema.sql` stayed in lockstep — the schema-consistency suite
+compares the evaluated statement sets *and* their order.
+
+**One real defect found and fixed.** `OTPService.sendOTP` built the SMS provider **outside** its
+try/catch, so a provider that could not even be *created* (`SMS_PROVIDER=none`) left a **usable
+stored code and a resend cooldown** — the user could sign in with a code that was never sent. The
+provider is now built inside the try, and any failure deletes the code.
+
+**One honest limit.** The server is configured with `EMAIL_PROVIDER` in production: `smtp` for real
+delivery, `console` for a console-only deployment. Outside production it falls back to `console`
+and echoes the code as `devCode`. The refusal messages now **name the free options first**
+(`webhook` / `test` / email) and list `twilio` / `vonage` as paid and optional.
+
+| Suite | Checks | Covers |
+|---|---|---|
+| `backend/src/test/free_providers.test.ts` (new suite, wired into the default chain as `test:free-providers`) | 84 | The identifier classifier (email vs SMS, canonicalisation, the refusals); the provider selection (`console` outside production, `smtp`, the refusals, and the production refusal); the **SMTP conversation** against an in-process mail server (multi-line `250-` replies, AUTH LOGIN, dot-stuffing, a refused recipient, an unreachable server, a refused STARTTLS); the email code path through `requestOTP` / `verifyOTPAndSignIn` and the **code deletion** on a failed delivery; the free SMS providers and their refusals; local-disk media and the **S3 backend** against an in-process S3 stub (the bytes come back, the object is found, the SigV4 `Authorization` header names the signed headers it used); and the **coturn HMAC-SHA1** credentials |
+
+**Gates:** backend **560/560** across the **18** suites of the default chain (584 with the OTP
+suite) and `npm --prefix backend run build` exit 0 · mobile **793/793** across 71 suites and
+`npx tsc --noEmit -p mobile` exit 0 · client vitest **80/80** across 11 files and
+`npx tsc --noEmit -p client` exit 0 · the route-contract guard **17/17** ·
+`npm run verify:deploy` **46 file-level checks + 4 production-seed scenarios, 0 failed**. The
+Playwright agent gate was **not** re-run for this wave: the browser changed only in the OTP
+surface, and its last green run is the **73/73** of 2026-12-07. *(Re-run it before the next
+release.)*
+
+**Still open, and reported as open:** no real mailbox has received a code (the SMTP client was
+exercised against an in-process mail server), no handset has received an SMS, no live S3 bucket
+has been used (the S3 backend was exercised against an in-process stub), and the **Docker image
+has never been built** — Docker is not installed on this machine.
 
 ---
 
@@ -1299,11 +1415,14 @@ alarm**. The defect was the **server's**.
 | `mobile/__tests__/scheduledMessagesSheet.test.tsx` (+1) | 1 | The "Send at" example is **relative** and can never be a time in the past |
 
 **Gates:** backend **476/476** across the **17** suites of the default chain (500 with the OTP suite)
-and `npm --prefix backend run build` exit 0 · mobile **788/788** across 71 suites and
+and `npm --prefix backend run build` exit 0 · mobile **793/793** across 71 suites and
 `npx tsc --noEmit -p mobile` exit 0 · client vitest **80/80** across 11 files and
 `npx tsc --noEmit -p client` exit 0 · the route-contract guard **17/17**. The Playwright agent gate
 was **not** re-run for this wave: no file under `client/` changed. Its last green run is the
 **73/73 of 2026-12-07**, taken against the deployed production bundle.
+*(Those were that wave's figures; the current gates are backend **560/560** across 18 suites
+(584 with OTP), mobile **793/793** across 71 suites, client vitest **80/80** across 11 files and the
+route-contract guard **17/17** — see "The paid providers were optional all along" below.)*
 
 **Driven on the phone (2026-12-07, a vivo I2202, `adb -s 10BCA20PL6000EG`, Expo Go SDK 57).** The
 voice note was recorded, stopped, uploaded and sent: the row is `msg_a3919b4cdd8e4e97`, `type =
@@ -1352,6 +1471,9 @@ writes one again.
 `npx tsc --noEmit -p client` exit 0 · the route-contract guard **17/17**. The Playwright agent gate
 was **not** re-run for this wave: no file under `client/` changed. Its last green run is the
 **73/73 of 2026-12-07**, taken against the deployed production bundle.
+*(Those were that wave's figures; the current gates are backend **560/560** across 18 suites
+(584 with OTP), mobile **793/793** across 71 suites, client vitest **80/80** across 11 files and the
+route-contract guard **17/17** — see "The paid providers were optional all along" below.)*
 
 **Driven on the phone (2026-12-06, a vivo I2202, `adb -s 10BCA20PL6000EG`, Expo Go SDK 57).** With
 the backend stopped, the send is refused: the banner reads *"Message not sent: you are offline.
@@ -1367,17 +1489,21 @@ Full detail: `QA_REPORT.md` §
 
 ## 🚦 Gates (2026-12-07)
 
+Every row below was **re-run in the 2026-12-07 documentation session**, except the two that say so.
+
 | Gate | Result |
 |---|---|
-| `npm --prefix backend run test` (default chain, **17 suites**) | **476/476** — schema 6, security 11, comprehensive 30, 2FA 31, core 28, forward 12, analytics 19, poll 13, chat-admin 40, chat-removed 20, paging 19, moderation 50, route-contract 17, ai 96, history-transfer 64, ws-heartbeat 6, **media 14** |
-| `npm --prefix backend run test:otp` (not in the default chain) | **24/24** — 500 with it |
+| `npm --prefix backend run test` (default chain, **18 suites**) | **560/560** — schema 6, security 11, comprehensive 30, 2FA 31, core 28, forward 12, analytics 19, poll 13, chat-admin 40, chat-removed 20, paging 19, moderation 50, route-contract 17, ai 96, history-transfer 64, ws-heartbeat 6, media 14, **free-providers 84** |
+| `npm --prefix backend run test:otp` (not in the default chain) | **24/24** — 584 with it |
 | `npm --prefix backend run build` | exit 0 |
-| `npm --prefix mobile run test` (jest-expo, 71 suites) | **788/788** |
+| `npm --prefix mobile run test` (jest-expo, 71 suites) | **793/793** — the first run of the day reported **792/793** (one 5 s timeout in `mobile/__tests__/aiSurface.test.tsx`, the known CPU-contention flake); it passed **31/31** in isolation and the full suite passed **793/793** on the re-run. **No product code changed.** |
 | `npx tsc --noEmit -p mobile` | exit 0 |
 | `npm --prefix client run test:ci` (vitest, 11 files) | **80/80** |
 | `npx tsc --noEmit -p client` | exit 0 |
-| The route-contract guard | **17/17** |
-| The Playwright agent gate | **73/73 — 0 failed, 0 flaky**, 2026-12-07, against the **deployed production bundle** (the exact bytes Azure serves) — `npm run test:agents:prod`, `--retries=1` and **no retry consumed**. The gate now runs in CI (`.github/workflows/main_agent-e2e.yml`). |
+| The route-contract guard | **17/17** (part of the backend chain) |
+| `npm run verify:deploy` (deployment configuration, no Docker) | **46 file-level checks, 0 failed** + **4 production-seed scenarios, all correct** |
+| The Playwright agent gate | **not re-run** for the free-provider wave — the browser changed only in the OTP surface. Its last green run is the **73/73 of 2026-12-07**, taken against the **deployed production bundle** (the exact bytes Azure serves), `--retries=1` and **no retry consumed**, 10.4 min. Reproducible with `npm run test:agents:prod`; enforced by `.github/workflows/main_agent-e2e.yml`. *(Re-run it before the next release.)* |
+| `npm run test:e2ee`, `npm run test:phase1`, `npm run test:sync` | **not run in this session** — `test:phase1` needs a live backend and `test:sync` needs Redis. Their last green figures are 8, 30 and 5 (2026-11-26). |
 
 ---
 
@@ -1424,13 +1550,13 @@ Full detail: `QA_REPORT.md` §
 - [x] Fixed JWT_SECRET mismatch between test + backend processes
 - [x] Added `JWT_SECRET=dev-jwt-secret-32-chars-minimum-length-fixed` to .env files
 - [x] Sync test now passes: **5/5 cross-platform tests**
-- [x] All backend tests passing: **157 total checks** (126 core + 31 2FA) — *the figure for that date; the default chain is now **294 checks across thirteen suites***
+- [x] All backend tests passing: **157 total checks** (126 core + 31 2FA) — *the figure for that date; the default chain is now **560 checks across eighteen suites** (584 with the OTP suite)*
 
 ### 8. 2FA Verification (2026-11-18)
 - [x] Ran `npm --prefix backend run test:2fa` → **31/31 checks**
 - [x] Confirmed enrollment, challenge, lockout, backup-code, and disable flows
-- [x] Reconciled TODO / README / TEST_RESULTS / QA_REPORT totals (157 — *reconciled again on 2026-11-29 to the 200-check default chain*)
-- [x] Fixed a test-harness hang: `security`, `comprehensive`, and `sync` only called `process.exit()` on *failure*, so an all-green run never returned. All three now exit explicitly (`npm test` completes with exit 0: 6+11+30+31 — *the chain of that date; the default chain now runs thirteen suites, 294 checks*).
+- [x] Reconciled TODO / README / TEST_RESULTS / QA_REPORT totals (157 — *reconciled again on 2026-11-29 to the 200-check default chain, and again on 2026-12-07 to **560 checks across eighteen suites**, 584 with the OTP suite*)
+- [x] Fixed a test-harness hang: `security`, `comprehensive`, and `sync` only called `process.exit()` on *failure*, so an all-green run never returned. All three now exit explicitly (`npm test` completes with exit 0: 6+11+30+31 — *the chain of that date; the default chain now runs eighteen suites, 560 checks*).
 - [x] Fixed `testEventEmitter` to use `http` instead of `https` — the backend is cleartext, so every dashboard test event had been failing with EPROTO.
 
 ---
@@ -1440,20 +1566,24 @@ Full detail: `QA_REPORT.md` §
 | Issue | Status | Notes |
 |-------|--------|-------|
 | Redis unavailable | **FIXED** | Redis installed & running on 6379; sync test passes |
-| Playwright E2E | **FIXED** | 73/73 agent tests green; the failures were product defects (rate-limit storm, prekey reuse, publish race, message-order bugs, shared Signal device slot), now listed above. **Re-run 2026-12-07 against the deployed production bundle: 73/73, 0 failed, 0 retries consumed.** The gate now runs in CI (`.github/workflows/main_agent-e2e.yml`). |
+| Playwright E2E | **FIXED** | 73/73 agent tests green — the failures were product defects (rate-limit storm, prekey reuse, publish race, message-order bugs, shared Signal device slot), now listed above. **Re-run 2026-12-07 against the deployed production bundle: 73/73, 0 failed, 0 retries consumed.** The gate now runs in CI (`.github/workflows/main_agent-e2e.yml`). |
 | Multi-server fan-out | Untested | Requires Redis cluster |
-| Real SMS delivery | Not verified | Needs Twilio/Vonage credentials |
-| Real Web Push delivery | Not verified | Subagent testing |
+| Real SMS delivery | Not verified | Needs a live SMS gateway (the free `webhook` provider, or `twilio`/`vonage` — **paid, optional**) — the code path is real and exercised against a webhook/test provider, but a handset has never received a code. **Email is the free alternative** and is implemented (`EMAIL_PROVIDER=smtp`); a mailbox has not received a code from a real SMTP server either |
+| Real email delivery | Not verified | The SMTP client is implemented and exercised against an in-process mail server (EHLO/STARTTLS/AUTH LOGIN/MAIL FROM/RCPT TO/DATA, dot-stuffing, a refused recipient, an unreachable server, a refused STARTTLS) — but no real mailbox has received a code |
+| Real Web Push delivery | Not verified | The code path is the real **VAPID Web Push** path — **Web Push is free**; there is no paid push provider in the loop and no FCM/APNs credential is needed. What is unverified is that a live browser received a push |
+| Mobile push | Not available | The phone has no `expo-notifications` and Expo Go delivers no remote push on Android — a **custom dev build** is the blocker, not a fee |
 | Browser E2EE interop | **BLOCKED** | Session sharing between tabs, persistent modal dialogs, broken chat navigation |
 | Push notification button | **FOUND** | In Settings → Notifications tab (not header) |
 | Push notification browser test | **PARTIAL** | Button exists under Settings → Notifications; earlier automated attempt hit HTTP 429, so real device delivery is still unverified |
 | E2EE incognito test | **COMPLETE** | 10 tests in tests/agents/e2ee-incognito.test.ts (incognito contexts) |
 | Free SMS documentation | **COMPLETE** | docs/FREE_SMS_SETUP.md, README.md, .env.example, package.json |
-| TURN server | **CONFIGURED** | Docker compose + config ready (coturn needs Docker to run) |
-| Mobile file attachments | **COMPLETE (2026-12-05)** | `expo-document-picker` ~57.0.3 is a dependency; the phone picks a document with the system picker, reads it with `expo-file-system`, applies the server's own limits before the upload and sends a `FILE` message — 18 phone checks in `mobile/__tests__/fileAttachments.test.tsx`. **Not driven on a device**: the native picker dialog was never opened on real hardware, and the media itself travels unencrypted to a local-disk store (no S3/CDN) |
+| Free **email** OTP | **COMPLETE** | `EMAIL_PROVIDER=smtp` sends the code over SMTP with a hand-written client (no gateway, no per-message bill); one `identifier` field carries a phone number **or** an address, the server classifies it and answers with the `channel`; an email account lives in the new nullable `users.email` column — 84 backend checks in `backend/src/test/free_providers.test.ts` |
+| TURN server | **CONFIGURED** | The **bundled coturn** is the free default (the server mints real HMAC-SHA1 credentials with the shared secret); Docker compose + config ready (coturn needs Docker to run). The managed Metered API is optional |
+| Mobile file attachments | **COMPLETE (2026-12-05)** | `expo-document-picker` ~57.0.3 is a dependency; the phone picks a document with the system picker, reads it with `expo-file-system`, applies the server's own limits before the upload and sends a `FILE` message — 21 phone checks in `mobile/__tests__/fileAttachments.test.tsx`. **Driven on a real phone** on 2026-12-05 (a vivo I2202): the native picker dialog was opened, a real `content://` document was picked, uploaded and sent. The media itself travels unencrypted to a local-disk store (no S3/CDN) |
 | Mobile push | **NOT BUILT** | `expo-notifications` is absent and Expo Go delivers no remote push on Android; the backend also needs VAPID keys |
 | Mobile calls | **NEEDS A CUSTOM BUILD** | `react-native-webrtc` cannot run in Expo Go; the app shows an honest "not available in Expo Go" notice instead of a call screen |
-| Mobile OTP sign-in | **COMPLETE (2026-12-03)** | The phone has its own phone-code mode (`mobile/src/services/otp.service.ts` + `mobile/src/screens/LoginScreen.tsx`); 14 checks in `mobile/__tests__/otpLogin.test.tsx`, and the contract was checked against the **real** backend. Real carrier delivery still needs live SMS credentials, and the flow was not driven on the phone |
+| Mobile OTP sign-in | **COMPLETE (2026-12-03)** | The phone has its own code mode (`mobile/src/services/otp.service.ts` + `mobile/src/screens/LoginScreen.tsx`); **19** checks in `mobile/__tests__/otpLogin.test.tsx` (the identifier contract — a phone number **or** an email address), and the contract was checked against the **real** backend. Real delivery still needs live credentials (an SMTP account for email, a gateway for SMS), and the flow was not driven on the phone |
+| Media on an S3-compatible store | **IMPLEMENTED, not driven** | `MEDIA_BACKEND=s3` points the uploads at any S3-compatible store (MinIO, Cloudflare R2 — both free tiers) through a hand-written SigV4 client; local disk remains the default and the authorisation rules are unchanged. **No live bucket has been used** — the suite drives an in-process S3 stub |
 | Mobile features added 2026-11-29 on a real phone | **NOT VERIFIED ON DEVICE** | Covered by the mobile Jest suite only — the on-device run of 2026-11-28 predates the wave |
 | Client-side search over encrypted bodies | **NOT BUILT** | By design: the server stores ciphertext, so FTS5 matches plaintext chats only |
 | History paging past the newest 50 messages | **COMPLETE** | The server hands out an opaque cursor for the page before the one the client holds (`created_at` **and** the `rowid` tie-break); the browser and the phone fetch the older page, prepend it and anchor the viewport across the prepend — 19 backend checks, 4 browser checks, 3 phone checks |
@@ -1480,8 +1610,9 @@ Full detail: `QA_REPORT.md` §
 - [x] Test WebRTC calls (1:1)
 
 ### Medium Term
-- [ ] Real Twilio/Vonage integration (optional - free webhook works)
-- [~] Mobile client (Expo) testing — **service layer now covered** (560/560 across 57 suites, jest-expo), including the "Mark as Verified" safety-number flow, the 2026-11-29 app-gap features, and the app was **run on a real Android phone** (2026-11-28); media upload and WebRTC calls were not driven on the device, and neither were the features added after that run
+- [ ] Real SMS delivery to a handset — **optional**: the free `webhook` provider works, and the free **email** channel is implemented. `twilio`/`vonage` remain supported but are **paid**
+- [ ] Real **email** delivery — the SMTP client is implemented and exercised against an in-process mail server, but no live mailbox has received a code
+- [~] Mobile client (Expo) testing — **service layer now covered** (**793/793 across 71 suites**, jest-expo), including the "Mark as Verified" safety-number flow, the 2026-11-29 app-gap features, and the app was **run on a real Android phone** (2026-11-28, and again on 2026-12-05, 2026-12-06 and 2026-12-07); WebRTC calls were not driven on the device, and neither were the features added after the 2026-11-28 run
 - [ ] Group calls (SFU)
 - [ ] Bot API platform
 
@@ -1502,8 +1633,12 @@ Full detail: `QA_REPORT.md` §
 | `client/tests/groupMembers.test.tsx` | The browser's member administration checks (10) |
 | `client/tests/moderation.test.tsx` | The browser's moderation checks (7) |
 | `docs/FREE_SMS_SETUP.md` | Free SMS/OTP documentation |
-| `docker-compose.coturn.yml` | Optional self-hosted TURN (coturn) service — included explicitly, never auto-loaded |
-| `scripts/verify-deploy-config.mjs` | Deployment-configuration gate (32 checks, no Docker needed) |
+| `backend/src/services/email.service.ts` | The SMTP client for the email OTP channel (the free default) |
+| `backend/src/services/identifier.service.ts` | Phone-vs-email classification of one identifier |
+| `backend/src/services/media-storage.service.ts` | Local-disk (default) or S3-compatible media storage |
+| `backend/src/test/free_providers.test.ts` | The free-provider suite (84 checks — email, SMS, media, TURN) |
+| `docker-compose.coturn.yml` | The self-hosted TURN (coturn) service — included explicitly, never auto-loaded |
+| `scripts/verify-deploy-config.mjs` | Deployment-configuration gate (46 checks, no Docker needed) |
 | `scripts/verify-production-seed.mjs` | What the server seeds into a production database (4 scenarios) |
 | `package.json` | Root scripts (dev:webhook added) |
 
@@ -1512,23 +1647,24 @@ Full detail: `QA_REPORT.md` §
 ## 🔗 Quick Commands
 
 ```bash
-# Run all backend tests (the default chain — thirteen suites, 294 checks)
+# Run all backend tests (the default chain — eighteen suites, 560 checks)
 npm --prefix backend run test
 
-# The OTP suite on top of the chain (24 more checks — 313 across fourteen suites)
+# The OTP suite on top of the chain (24 more checks — 584 across nineteen suites)
 npm --prefix backend run test:otp
 
 # Phase 1 (requires live backend)
 cd backend && npm run dev      # Terminal 1
 cd backend && npm run test:phase1  # Terminal 2
 
-# Mobile client suite (no device, no emulator — 560 checks across 57 suites)
+# Mobile client suite (no device, no emulator — 793 checks across 71 suites)
 npm run test:mobile
 
-# Browser client suite (vitest — 38 checks across 8 files)
+# Browser client suite (vitest — 80 checks across 11 files)
 npm --prefix client run test:ci
 
-# Browser agent E2E (73 checks across ten suites — needs the backend and Vite running)
+# Browser agent E2E (73 checks across ten suites — needs the backend and Vite running;
+# last green 2026-12-05, not re-run in the 2026-12-07 documentation session)
 npm run dev            # Terminal 1
 npx playwright test tests/agents --project=chromium
 

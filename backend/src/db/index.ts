@@ -4,7 +4,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import bcrypt from 'bcryptjs';
 import { config } from '../config/index.js';
-import { SCHEMA_SQL, SCHEMA_MIGRATIONS } from './schema.js';
+import { SCHEMA_SQL, SCHEMA_MIGRATIONS, USERS_TABLE_SQL } from './schema.js';
 // Import logger functions
 import { getLogger } from '../services/logger.service.js';
 const logger = getLogger();
@@ -372,6 +372,98 @@ function ensureDeviceInstallIdColumn(conn: DatabaseSync): void {
     );
 }
 
+/**
+ * Rebuild the `users` table so an account can have an **email address** and
+ * no phone number.
+ *
+ * The old shape was `phone_number TEXT UNIQUE NOT NULL`. A one-time code used
+ * to be delivered by SMS, and every commercial SMS gateway charges per
+ * message; an account that signs up with a mailbox has no phone number at
+ * all. SQLite cannot drop a NOT NULL constraint in place — only a rebuild can
+ * change it — so the table is copied into a fresh one with the new shape.
+ *
+ * The rebuild is deliberately careful, because a botched table copy would
+ * take every account in the deployment with it:
+ *
+ *  - it runs in ONE transaction (so a failure leaves the old table intact),
+ *  - foreign keys are switched off for the copy (`PRAGMA foreign_keys` is a
+ *    no-op inside a transaction, so it is toggled around it) — otherwise the
+ *    `DROP TABLE users` would cascade through every child row,
+ *  - the copy is column-generic: every column the new table declares is
+ *    copied, and a column the old table did not have (the new `email`) is
+ *    written as NULL — so a column added later is carried over without
+ *    another edit here,
+ *  - `PRAGMA foreign_key_check` runs afterwards, and a violation aborts the
+ *    startup rather than being ignored.
+ *
+ * It is idempotent: when the table already has a nullable `phone_number` and
+ * an `email` column, nothing happens.
+ */
+function ensureUserEmailSupport(conn: DatabaseSync): void {
+    const info = conn.prepare('PRAGMA table_info(users)').all() as Array<{
+        name: string;
+        notnull: number;
+    }>;
+    if (info.length === 0) return; // fresh database: SCHEMA_SQL has the new shape
+
+    const phone = info.find((c) => c.name === 'phone_number');
+    const email = info.find((c) => c.name === 'email');
+    const phoneIsNotNull = phone?.notnull === 1;
+    if (!phoneIsNotNull && email) return; // already in the new shape
+
+    const oldColumns = new Set(info.map((c) => c.name));
+    const tempTable = 'users_email_migration';
+
+    // `PRAGMA foreign_keys` cannot be changed inside a transaction, so the
+    // whole rebuild is wrapped in an explicit one and the pragma is toggled
+    // around it.
+    conn.exec('PRAGMA foreign_keys = OFF');
+    try {
+        conn.exec('BEGIN IMMEDIATE');
+        try {
+            conn.exec(`DROP TABLE IF EXISTS ${tempTable}`);
+            conn.exec(USERS_TABLE_SQL.replace('CREATE TABLE IF NOT EXISTS users', `CREATE TABLE ${tempTable}`));
+
+            const newColumns = (conn.prepare(`PRAGMA table_info(${tempTable})`).all() as Array<{
+                name: string;
+            }>).map((c) => c.name);
+
+            const targets = newColumns.join(', ');
+            const sources = newColumns
+                .map((column) => (oldColumns.has(column) ? column : 'NULL'))
+                .join(', ');
+
+            conn.exec(
+                `INSERT INTO ${tempTable} (${targets}) SELECT ${sources} FROM users`
+            );
+            conn.exec('DROP TABLE users');
+            conn.exec(`ALTER TABLE ${tempTable} RENAME TO users`);
+            conn.exec('COMMIT');
+        } catch (error) {
+            try {
+                conn.exec('ROLLBACK');
+            } catch {
+                // SQLite may have rolled the transaction back already.
+            }
+            throw error;
+        }
+
+        const violations = conn.prepare('PRAGMA foreign_key_check').all() as unknown[];
+        if (violations.length > 0) {
+            throw new Error(
+                `The users table rebuild left ${violations.length} foreign key violation(s); the database was left as it was.`
+            );
+        }
+
+        logger.warn(
+            '[migrateUsersEmail] Rebuilt the users table with a nullable phone_number and an email column — ' +
+            'accounts may now sign in with a mailbox (the free code-delivery path).'
+        );
+    } finally {
+        conn.exec('PRAGMA foreign_keys = ON');
+    }
+}
+
 export function initDatabase(): void {
     // We'll use a direct connection for initialization to avoid pooling complexity
     const initDb = new DatabaseSync(config.dbPath);
@@ -398,6 +490,11 @@ export function initDatabase(): void {
         // source of truth; src/db/schema.sql is a snapshot of it that
         // schema_consistency.test.ts keeps honest.
         initDb.exec(SCHEMA_SQL);
+
+        // Rebuild the users table when it still carries the old shape (a
+        // NOT NULL phone_number and no email column) — see the function's
+        // comment. On a fresh database this is a no-op.
+        ensureUserEmailSupport(initDb);
 
         // Rebuild the prekey tables when they still carry the old user-scoped
         // primary key (see the function's comment).

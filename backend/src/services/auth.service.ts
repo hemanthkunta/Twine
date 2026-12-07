@@ -3,7 +3,8 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { db } from '../db/index.js';
 import { BaseService } from './base.service.js';
-import { OTPService } from './otp.service.js';
+import { OTPService, OtpChannel } from './otp.service.js';
+import { classifyIdentifier, displayNameFor } from './identifier.service.js';
 import { config } from '../config/index.js';
 import { User, UserSession, UserSummary } from '../types/protocol.js';
 import { generateSecret, verifySync, generateURI } from 'otplib';
@@ -12,7 +13,11 @@ import QRCode from 'qrcode';
 export interface AccessTokenPayload {
     id: string;
     username: string | null;
-    phone_number: string;
+    /**
+     * The account's phone number, or `null` for an account that signed up with
+     * an email address (the free code-delivery path).
+     */
+    phone_number: string | null;
     session_id: string;
 }
 
@@ -373,6 +378,7 @@ export class AuthService {
             SELECT
                 id,
                 phone_number,
+                email,
                 username,
                 display_name,
                 bio,
@@ -670,51 +676,63 @@ export class AuthService {
         return result.changes > 0;
     }
     /**
-     * Request an OTP for the given phone number.
-     * If the phone number is not registered, a new user will be created upon OTP verification.
+     * Request a one-time code for a phone number **or** an email address.
      *
-     * Resends are throttled per phone number (independent of the HTTP rate limiter)
-     * and, outside production, the generated code is echoed back so the flow can be
-     * completed without an SMS provider.
+     * If the identifier is not registered, a new user will be created upon OTP
+     * verification.
+     *
+     * The identifier decides the channel: an address with an `@` is delivered
+     * by email (the free path — no per-message gateway fee), anything else by
+     * SMS. The response says which channel was used, so a client can tell
+     * the user where to look for the code.
+     *
+     * Resends are throttled per identifier (independent of the HTTP rate
+     * limiter) and, outside production, the generated code is echoed back so
+     * the flow can be completed without any provider at all.
      */
-    static async requestOTP(params: { phoneNumber: string }): Promise<{
-        phoneNumber: string;
+    static async requestOTP(params: { identifier?: string; phoneNumber?: string }): Promise<{
+        identifier: string;
+        phoneNumber?: string;
+        email?: string;
+        channel: OtpChannel;
         expiresInSeconds: number;
         resendAfterSeconds: number;
         devCode?: string;
     }> {
-        const phone = params.phoneNumber.trim();
-        if (!phone) {
-            throw new Error('Phone number is required');
-        }
+        const raw = params.identifier ?? params.phoneNumber ?? '';
+        const { channel, value } = classifyIdentifier(raw);
 
-        const cooldown = OTPService.getResendCooldownSeconds(phone);
+        const cooldown = OTPService.getResendCooldownSeconds(value);
         if (cooldown > 0) {
             throw new Error(`Please wait ${cooldown}s before requesting another code`);
         }
 
         const otp = OTPService.generateOTP();
-        OTPService.storeOTP(phone, otp);
-        await OTPService.sendOTP(phone, otp);
+        OTPService.storeOTP(value, otp);
+        await OTPService.sendOTP(value, otp, channel);
 
         return {
-            phoneNumber: phone,
+            identifier: value,
+            // The legacy field is kept for the SMS channel so an older client
+            // still finds the number it asked for.
+            ...(channel === 'sms' ? { phoneNumber: value } : { email: value }),
+            channel,
             expiresInSeconds: Math.floor(OTPService.OTP_EXPIRY_TIME / 1000),
             resendAfterSeconds: Math.floor(OTPService.RESEND_COOLDOWN_TIME / 1000),
             // Dev-only echo. Gated on isProduction so a production deployment can
             // never leak a live login code to an unauthenticated caller.
-            ...(config.isProduction ? {} : { devCode: OTPService.peekOTP(phone) ?? undefined }),
+            ...(config.isProduction ? {} : { devCode: OTPService.peekOTP(value) ?? undefined }),
         };
     }
 
     /**
-     * Verify OTP and sign in or create a user.
+     * Verify a one-time code and sign in or create a user.
      * Returns user, access token, session ID, and refresh token.
      *
      * Accounts with 2FA enabled must use verifyOTPAndSignInWithChallenge():
      * this entry point refuses to mint a session for them.
      */
-    static async verifyOTPAndSignIn(params: { phoneNumber: string; otp: string }): Promise<{
+    static async verifyOTPAndSignIn(params: { identifier?: string; phoneNumber?: string; otp: string }): Promise<{
         user: User;
         token: string;
         accessToken: string;
@@ -741,44 +759,51 @@ export class AuthService {
     }
 
     /**
-     * Verify OTP and sign in, deferring session creation when 2FA is enabled.
+     * Verify a one-time code and sign in, deferring session creation when 2FA
+     * is enabled.
      *
      * Same credential check as verifyOTPAndSignIn(); when the account has 2FA
      * active the caller gets a challenge instead of a session.
      */
-    static async verifyOTPAndSignInWithChallenge(params: { phoneNumber: string; otp: string }): Promise<SignInOutcome> {
-        const { phoneNumber, otp } = params;
-        const phone = phoneNumber.trim();
-        const enteredOTP = otp.trim();
+    static async verifyOTPAndSignInWithChallenge(params: { identifier?: string; phoneNumber?: string; otp: string }): Promise<SignInOutcome> {
+        const raw = params.identifier ?? params.phoneNumber ?? '';
+        const { channel, value } = classifyIdentifier(raw);
+        const enteredOTP = (params.otp ?? '').trim();
 
-        if (!OTPService.verifyOTP(phone, enteredOTP)) {
+        if (!OTPService.verifyOTP(value, enteredOTP)) {
             throw new Error('Invalid or expired OTP');
         }
 
-        // Check if user exists with this phone number
-        let user = db.prepare('SELECT * FROM users WHERE phone_number = ?').get(phone) as User | null | undefined;
+        // Check if the account exists for this identifier.
+        let user = (
+            channel === 'email'
+                ? db.prepare('SELECT * FROM users WHERE email = ?').get(value)
+                : db.prepare('SELECT * FROM users WHERE phone_number = ?').get(value)
+        ) as User | null | undefined;
 
         if (!user) {
             // Create a new user with minimal info
             const userId = `usr_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
-            // Use phone number as display name temporarily; user can update later
-            const displayName = phone;
+            // The identifier itself is the display name until the user changes it.
+            const displayName = displayNameFor({ channel, value });
             db.prepare(
                 `
             INSERT INTO users (
                 id,
                 phone_number,
+                email,
                 username,
                 display_name,
                 bio,
                 avatar_url,
                 password_hash
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             `
             ).run(
                 userId,
-                phone,
+                channel === 'sms' ? value : null, // no phone number for an email account
+                channel === 'email' ? value : null, // no email for a phone account
                 null, // username not set yet
                 displayName,
                 '', // bio empty
@@ -864,7 +889,7 @@ export class AuthService {
 
         // Generate QR code URI for authenticator apps
         const serviceName = 'Twine';
-        const accountName = user.username || user.phone_number;
+        const accountName = user.username || user.phone_number || user.email || user.id;
         const qrCodeUri = generateURI({
             issuer: serviceName,
             label: accountName,

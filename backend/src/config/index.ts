@@ -75,24 +75,63 @@ export const config = {
     turnUrls,
     turnTtl: parseInt(process.env.TURN_TTL || '3600', 10),
 
-    // Managed Provider Config (Optional alternative to Coturn)
+    // Managed Provider Config (Optional alternative to Coturn).
+    // Coturn (docker-compose.coturn.yml) is the FREE path and the default;
+    // a managed relay is only needed when the host has no public UDP port.
     meteredApiKey: process.env.METERED_API_KEY,
     meteredAppName: process.env.METERED_APP_NAME,
 
-    // SMS Provider Config (Required for all environments)
-    // Supported: 'twilio', 'vonage', 'webhook'
+    // Code delivery by EMAIL — the free path that needs no paid SMS gateway.
+    // EMAIL_PROVIDER: 'smtp' (real delivery) | 'console' (development: the
+    // code is logged). Unset outside production falls back to 'console'; in
+    // production an explicit provider is mandatory.
+    emailProvider: process.env.EMAIL_PROVIDER,
+    emailSmtpHost: process.env.EMAIL_SMTP_HOST,
+    emailSmtpPort: parseInt(process.env.EMAIL_SMTP_PORT || '587', 10),
+    emailSmtpSecure: process.env.EMAIL_SMTP_SECURE === 'true',
+    emailSmtpUser: process.env.EMAIL_SMTP_USER,
+    emailSmtpPassword: process.env.EMAIL_SMTP_PASSWORD,
+    emailSmtpFrom: process.env.EMAIL_SMTP_FROM,
+    emailSmtpStartTls: process.env.EMAIL_SMTP_STARTTLS !== 'false',
+
+    // SMS Provider Config (Optional — the free paths are listed below).
+    // Free, no paid account needed:
+    //   'webhook' — any self-hosted SMS gateway / free-tier HTTP sender
+    //   'test'    — development only: the code is logged
+    // Paid (optional — only if you want a managed gateway):
+    //   'twilio', 'vonage'
     smsProvider: process.env.SMS_PROVIDER,
-    // Twilio
+    // Twilio (paid — optional)
     twilioAccountSid: process.env.TWILIO_ACCOUNT_SID,
     twilioAuthToken: process.env.TWILIO_AUTH_TOKEN,
     twilioFromNumber: process.env.TWILIO_FROM_NUMBER,
-    // Vonage (Nexmo)
+    // Vonage / Nexmo (paid — optional)
     vonageApiKey: process.env.VONAGE_API_KEY,
     vonageApiSecret: process.env.VONAGE_API_SECRET,
     vonageFromNumber: process.env.VONAGE_FROM_NUMBER,
-    // Generic HTTP webhook
+    // Generic HTTP webhook (free — a self-hosted gateway or a free-tier sender)
     smsWebhookUrl: process.env.SMS_WEBHOOK_URL,
     smsWebhookHeaders: process.env.SMS_WEBHOOK_HEADERS ? JSON.parse(process.env.SMS_WEBHOOK_HEADERS) : undefined,
     smsWebhookMethod: process.env.SMS_WEBHOOK_METHOD || 'POST',
     smsWebhookHmacSecret: process.env.SMS_WEBHOOK_HMAC_SECRET,
+
+    // Where uploaded media lives.
+    //
+    // 'local' (the default) keeps the bytes on the server's own disk — a
+    // container volume, a VM disk, a NAS. That is free and needs no account.
+    // 's3' points at ANY S3-compatible endpoint, which can be a self-hosted
+    // MinIO (also free) or Cloudflare R2's free tier.
+    mediaBackend: process.env.MEDIA_BACKEND || 'local',
+    mediaS3Endpoint: process.env.MEDIA_S3_ENDPOINT,
+    mediaS3Bucket: process.env.MEDIA_S3_BUCKET,
+    mediaS3Region: process.env.MEDIA_S3_REGION || 'auto',
+    mediaS3AccessKeyId: process.env.MEDIA_S3_ACCESS_KEY_ID,
+    mediaS3SecretAccessKey: process.env.MEDIA_S3_SECRET_ACCESS_KEY,
+    // Path-style (`endpoint/bucket/key`) works with MinIO and R2 alike;
+    // virtual-host style only works with AWS.
+    mediaS3ForcePathStyle: process.env.MEDIA_S3_FORCE_PATH_STYLE !== 'false',
+    // The public base URL of the bucket, when the objects are served straight
+    // from the store (a CDN or a public bucket). Unset means the server keeps
+    // serving the bytes itself through /uploads/:filename.
+    mediaPublicBaseUrl: process.env.MEDIA_PUBLIC_BASE_URL,
 };

@@ -19,12 +19,28 @@ services:
       - LOG_LEVEL=${LOG_LEVEL:-info}
       - TURN_SHARED_SECRET=${TURN_SHARED_SECRET:?TURN_SHARED_SECRET must be configured}
       - TURN_URLS=${TURN_URLS:?TURN_URLS must be configured}
-      # SMS/OTP delivery — required for the phone sign-in flow. One of:
-      #   SMS_PROVIDER=twilio   (+ TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM_NUMBER)
-      #   SMS_PROVIDER=vonage   (+ VONAGE_API_KEY, VONAGE_API_SECRET, VONAGE_FROM_NUMBER)
-      #   SMS_PROVIDER=webhook  (+ SMS_WEBHOOK_URL [, SMS_WEBHOOK_METHOD, SMS_WEBHOOK_HEADERS,
-      #                                  SMS_WEBHOOK_HMAC_SECRET])
-      # Without one, the server still starts but every OTP request fails.
+      # One-time-code delivery. The FREE path is EMAIL: an email address
+      # means the code is delivered over SMTP, with no per-message gateway fee.
+      #   EMAIL_PROVIDER=smtp    (+ EMAIL_SMTP_HOST, EMAIL_SMTP_PORT,
+      #                             EMAIL_SMTP_USER, EMAIL_SMTP_PASSWORD,
+      #                             EMAIL_SMTP_FROM)
+      #   EMAIL_PROVIDER=console → development only: the code is logged
+      # In production an explicit EMAIL_PROVIDER is mandatory.
+      - EMAIL_PROVIDER=${EMAIL_PROVIDER:-}
+      - EMAIL_SMTP_HOST=${EMAIL_SMTP_HOST:-}
+      - EMAIL_SMTP_PORT=${EMAIL_SMTP_PORT:-587}
+      - EMAIL_SMTP_SECURE=${EMAIL_SMTP_SECURE:-false}
+      - EMAIL_SMTP_STARTTLS=${EMAIL_SMTP_STARTTLS:-true}
+      - EMAIL_SMTP_USER=${EMAIL_SMTP_USER:-}
+      - EMAIL_SMTP_PASSWORD=${EMAIL_SMTP_PASSWORD:-}
+      - EMAIL_SMTP_FROM=${EMAIL_SMTP_FROM:-}
+      # SMS/OTP delivery — optional now that email is the free default. One of:
+      #   SMS_PROVIDER=webhook  (FREE: + SMS_WEBHOOK_URL [, SMS_WEBHOOK_METHOD,
+      #                                   SMS_WEBHOOK_HEADERS, SMS_WEBHOOK_HMAC_SECRET])
+      #   SMS_PROVIDER=twilio   (PAID, optional: + TWILIO_ACCOUNT_SID,
+      #                                   TWILIO_AUTH_TOKEN, TWILIO_FROM_NUMBER)
+      #   SMS_PROVIDER=vonage   (PAID, optional: + VONAGE_API_KEY,
+      #                                   VONAGE_API_SECRET, VONAGE_FROM_NUMBER)
       - SMS_PROVIDER=${SMS_PROVIDER:-}
       - TWILIO_ACCOUNT_SID=${TWILIO_ACCOUNT_SID:-}
       - TWILIO_AUTH_TOKEN=${TWILIO_AUTH_TOKEN:-}
@@ -41,7 +57,19 @@ services:
       - VAPID_PUBLIC_KEY=${VAPID_PUBLIC_KEY:-}
       - VAPID_PRIVATE_KEY=${VAPID_PRIVATE_KEY:-}
       - VAPID_SUBJECT=${VAPID_SUBJECT:-}
-      # Optional managed TURN provider, an alternative to self-hosted coturn.
+      # Where uploaded media lives. 'local' (the default) keeps the bytes on
+      # the server's own disk — free. 's3' points at any S3-compatible endpoint
+      # (self-hosted MinIO, or Cloudflare R2's free tier).
+      - MEDIA_BACKEND=${MEDIA_BACKEND:-local}
+      - MEDIA_S3_ENDPOINT=${MEDIA_S3_ENDPOINT:-}
+      - MEDIA_S3_BUCKET=${MEDIA_S3_BUCKET:-}
+      - MEDIA_S3_REGION=${MEDIA_S3_REGION:-auto}
+      - MEDIA_S3_ACCESS_KEY_ID=${MEDIA_S3_ACCESS_KEY_ID:-}
+      - MEDIA_S3_SECRET_ACCESS_KEY=${MEDIA_S3_SECRET_ACCESS_KEY:-}
+      - MEDIA_S3_FORCE_PATH_STYLE=${MEDIA_S3_FORCE_PATH_STYLE:-true}
+      - MEDIA_PUBLIC_BASE_URL=${MEDIA_PUBLIC_BASE_URL:-}
+      # Optional managed TURN provider, an alternative to self-hosted coturn
+      # (coturn is the FREE default — see docker-compose.coturn.yml).
       - METERED_API_KEY=${METERED_API_KEY:-}
       - METERED_APP_NAME=${METERED_APP_NAME:-}
       # Demo accounts (Alice/Bob/Charlie/Diana, password "password123").

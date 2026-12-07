@@ -3,9 +3,21 @@
 **Status as of 2026-12-06:** the **app-gap audit is fully remediated** — Phases 0–6 of
 `docs/APP_GAP_PLAN.md` are implemented, covering the backend's fabricated analytics, the browser's
 simulated features and the mobile client's feature parity and security gaps (see [App-gap audit and
-remediation](#app-gap-audit-and-remediation--2026-11-29)). The gates: backend **476/476** across the
-seventeen suites of the default chain (500 with OTP), mobile **788/788 across 71 suites**, client vitest
+remediation](#app-gap-audit-and-remediation--2026-11-29)). The gates: backend **560/560** across the
+eighteen suites of the default chain (584 with OTP), mobile **793/793 across 71 suites**, client vitest
 **80/80** across 11 files and three typechecks/builds exit 0. The latest work of 2026-12-07 was the
+**free-provider wave** (see [The paid providers were optional all along](#the-paid-providers-were-optional-all-along--2026-12-07))
+— the platform was framed as if four things needed a paid service (an SMS gateway, a push provider,
+object storage and a TURN server). Three of the four were never paid at all and the fourth has a free
+path: the one-time code now travels **by email over SMTP** with the server's own client (no gateway,
+no per-message bill), one `identifier` field carries a phone number **or** an address, media lives on
+**local disk** by default with an **S3-compatible** backend (MinIO, Cloudflare R2 — both free tiers)
+when you want one, TURN is the **bundled coturn** with the managed Metered key optional, and the
+**Web Push** path was already free (VAPID) — the old *"FCM/APNs are paid and blocking us"* framing was
+wrong. One real defect came out of the wave: a provider that could not even be *created*
+(`SMS_PROVIDER=none`) left a **usable stored code and a resend cooldown** — a code that was never sent
+could still sign someone in; the provider is now built inside the try/catch and a failure deletes the
+code. Before it was the
 **voice-note wave** (see [The voice note the server refused](#the-voice-note-the-server-refused--2026-12-07))
 — the phone records `audio/mp4` and the **server refused it** (*"File type not allowed: audio/mp4"*);
 the browser never surfaced the bug because the browser records `audio/webm`. The server now accepts
@@ -92,7 +104,7 @@ findings are closed in code and covered by `test:core` (28/28); two-factor authe
 implemented and verified (31/31 checks); the Playwright suite was green **67/67 across nine suites**
 on 2026-11-26 after fixing the real product defects behind its earlier failures (see [Browser agent E2E
 remediation](#browser-agent-e2e-remediation--2026-11-18)); the **mobile client has runtime
-verification** — a `jest-expo` suite that was 102/102 on 2026-11-28 and is 788/788 now (see [Mobile
+verification** — a `jest-expo` suite that was 102/102 on 2026-11-28 and is 793/793 now (see [Mobile
 client runtime verification](#mobile-client-runtime-verification--2026-11-28)) — the **"Mark as
 Verified" safety-number flow is ported** (MOBILE-01 closed, see [Mobile safety-number
 verification](#mobile-safety-number-verification--2026-11-28)) — and the app was **run on a real
@@ -287,7 +299,9 @@ It is split below into what exists but is limited, and what was never built.
   picker (`expo-document-picker` ~57.0.3), reads it with `expo-file-system`, applies the server's own
   limits before the upload and sends a `FILE` message. The **native dialog was driven on real
   hardware** (a vivo I2202, a real `content://` document picked, uploaded and sent) — what remains
-  unproven is that the **media itself travels unencrypted** to a local-disk store (no S3/CDN).
+  unproven is that the **media itself travels unencrypted** to a local-disk store (local disk is the
+  free default; an S3-compatible backend is optional — see
+  [The paid providers were optional all along](#the-paid-providers-were-optional-all-along--2026-12-07)).
 - **Mobile push** — `expo-notifications` is absent and Expo Go delivers no remote push on Android; the
   backend also still needs VAPID keys. The phone says so from a **real entry point** (the settings
   row opens an honest notice) rather than in a sentence nobody could reach.
@@ -326,7 +340,9 @@ correctly on a small screen.
 The remaining features that have **not** been driven on the real phone are the ones the device cannot
 reach in this build at all: **calls** and **background push** need a custom dev build
 (`react-native-webrtc`, `expo-notifications`) and could not have been covered on Expo Go in any case.
-The **OTP last mile** needs live SMS credentials.
+The **OTP last mile** needs live SMS credentials. *(Re-framed 2026-12-07: it needs a live **mail
+server** just as much — the email channel over SMTP is the free default — and neither has been
+driven.)*
 
 ---
 
@@ -395,10 +411,12 @@ The four seed scenarios:
 
 - **A reverse proxy in front of port 4000.** The image serves the browser client, `/api` and `/ws` from
   one Express process, so TLS belongs on nginx/Caddy/Traefik in front of it.
-- **Real SMS and Web Push credentials.** `SMS_PROVIDER` and the VAPID trio are optional in the sense that
-  the server starts without them, but the features do not work without them.
-- **A TURN server.** Either a managed provider (`METERED_API_KEY`) or the bundled coturn, included
-  explicitly, with TLS for a public host.
+- **A one-time-code channel and Web Push credentials.** `EMAIL_PROVIDER=smtp` (the free default) or
+  `SMS_PROVIDER` (the free `webhook`; `twilio`/`vonage` are **paid and optional**) and the VAPID trio
+  are optional in the sense that the server starts without them, but the features do not work
+  without them.
+- **A TURN server.** The **bundled coturn** (the free default) is included explicitly, with TLS for a
+  public host; the managed provider (`METERED_API_KEY`) is optional.
 - **Docker itself.** The Compose stack was never started here — the image build, the container start-up
   and the Redis wiring are unverified on this machine.
 
@@ -882,7 +900,10 @@ includes "an immediate resend for the same number is throttled".
 **What is still open.** The code path is real; **delivery is not proven**. A code reaches a
 handset only with live Twilio/Vonage/webhook credentials — `SMS_PROVIDER=none` is rejected
 outright and the test provider is refused in production. The dev hint is not a substitute for
-delivery and is not shown in production.
+delivery and is not shown in production. *(Re-framed on 2026-12-07: the **email channel** is now
+the free default — `EMAIL_PROVIDER=smtp` sends the code over SMTP with the server's own client —
+and `twilio`/`vonage` are **paid and optional**. See
+[The paid providers were optional all along](#the-paid-providers-were-optional-all-along--2026-12-07).)*
 
 ### The route-contract guard could not see the phone
 
@@ -1466,7 +1487,7 @@ identity key", "the two ends agree on the transfer key", "the envelope came back
 | `npm --prefix backend run build` | exit 0 |
 | `npm --prefix client run test:ci` | **76/76** across ten files (the typecheck, the test typecheck and vitest) *(that day's figure; it is **80/80** across 11 files now)* |
 | `npx tsc --noEmit -p mobile` | exit 0 |
-| `npm --prefix mobile run test` (jest-expo) | **709/709** across 63 suites (the two new suites are `mobile/__tests__/historyTransfer.test.ts`, **65** checks, and `mobile/__tests__/historyTransferSheet.test.tsx`, **16** checks — 81 checks in the history-transfer suites) *(that day's figure; the suite is **788/788 across 71 suites** now — see [The voice note the server refused](#the-voice-note-the-server-refused--2026-12-07))* |
+| `npm --prefix mobile run test` (jest-expo) | **709/709** across 63 suites (the two new suites are `mobile/__tests__/historyTransfer.test.ts`, **65** checks, and `mobile/__tests__/historyTransferSheet.test.tsx`, **16** checks — 81 checks in the history-transfer suites) *(that day's figure; the suite is **793/793 across 71 suites** now — see [The paid providers were optional all along](#the-paid-providers-were-optional-all-along--2026-12-07))* |
 | `npx playwright test tests/agents --project=chromium` | **73/73 — 0 failed, 0 flaky**, 11.8 min against a **fresh** `backend/messaging.db`, `--retries=1` and **no retry consumed** |
 | The live interop probe | **27/27** — the browser's crypto module against the running backend |
 
@@ -1595,7 +1616,9 @@ picker mechanics changed.
 ### Still open
 
 - **The media itself travels unencrypted** — the file is on the server's local disk, not in the
-  ciphertext, in the phone and in the browser alike. There is no S3/CDN yet.
+  ciphertext, in the phone and in the browser alike. There is no S3/CDN yet. *(Re-framed on
+  2026-12-07: local disk is the **free default** and an S3-compatible backend is **optional** —
+  `MEDIA_BACKEND=s3`, with MinIO or Cloudflare R2 as the free tiers. There is still no CDN.)*
 - **No caption** on the phone's attachment — the browser's file-with-caption flow has no phone
   equivalent.
 
@@ -1767,6 +1790,92 @@ The schema-consistency guard compared `backend/src/db/schema.sql` with the migra
 line**, and a CRLF checkout produced four false failures — the guard read `\r` as part of every line.
 The guard's `normalize()` now strips `\r` first. **A test that fails on Windows and passes on Linux is
 a broken test, not a broken schema.**
+
+---
+
+## The paid providers were optional all along — 2026-12-07
+
+The platform was framed as if four things needed a paid service: an **SMS gateway**, a **push
+provider**, **object storage** and a **TURN server**. Three of the four were never paid at all, and
+the fourth has a free path. The wave replaces the framing with the code — **no behaviour was
+weakened** and no assertion was relaxed.
+
+### The four "paid" dependencies — and the one contract that replaced one of them
+
+| Dependency | What the docs claimed | The truth | What changed |
+|---|---|---|---|
+| **SMS** | a gateway (`twilio` / `vonage`) was needed to deliver the code | `webhook` (free) and `test` already existed; `twilio`/`vonage` are **paid and optional** | **Email is now the free default.** `EMAIL_PROVIDER=smtp` sends the code over SMTP with a **hand-written client** on `node:net` / `node:tls` — EHLO, STARTTLS, AUTH LOGIN, MAIL FROM, RCPT TO, DATA with dot-stuffing, QUIT — so there is no gateway and no per-message bill |
+| **One field, two channels** | the sign-in screens asked for a phone number | one identifier can carry either channel | the clients send **`identifier`**; `backend/src/services/identifier.service.ts` classifies it (an address with an `@` → email, a number → SMS), the answer carries the **`channel`** the server used, and the legacy `phoneNumber` field still works |
+| **Push** | "real FCM/APNs delivery needs production credentials and a signed provider key" | the implementation is **VAPID Web Push** — free by definition | **no code change was needed**: the framing was wrong. There is no FCM/APNs credential in the loop and never was. The *mobile* blocker is `expo-notifications` and a custom build — a build question, not a bill |
+| **Media** | "media lives on local disk — no S3/CDN yet" | local disk **is** the free default | `MEDIA_BACKEND=s3` points the uploads at any S3-compatible store (**MinIO** self-hosted, **Cloudflare R2** free tier) through a hand-written **SigV4** client (`backend/src/services/media-storage.service.ts`); the authorisation rules did not change. There is still no CDN |
+| **TURN** | "a managed provider (`METERED_API_KEY`) or coturn" | the **bundled coturn** is free and was already in `docker-compose.coturn.yml` | no code change was needed: the server already mints real HMAC-SHA1 credentials with the shared secret. `METERED_API_KEY` is **optional** and nothing in the stack depends on it |
+
+### The schema change, and why it needed a rebuild
+
+The email account needs a home: `users.phone_number` becomes **nullable** and `users.email TEXT
+UNIQUE` is added. `node:sqlite` enforces foreign keys (`PRAGMA foreign_keys=1`), so a bare
+`ALTER TABLE` would break the references to `users`. `ensureUserEmailSupport()` in
+`backend/src/db/index.ts` therefore rebuilds the table:
+
+- the foreign keys are turned **off**, the rebuild runs in a **transaction**, the rows are copied
+  **generically** (`PRAGMA table_info` — a missing `email` becomes `NULL`), and
+  `PRAGMA foreign_key_check` runs **before** the keys go back on;
+- it is **idempotent** — a database that already has the column is left alone;
+- `backend/src/db/schema.ts` exports the users-table DDL as `USERS_TABLE_SQL` and interpolates it
+  into `SCHEMA_SQL`, so `schema.sql` and `schema.ts` cannot drift; the schema-consistency suite
+  compares the evaluated statement sets **and their order**.
+
+**Proven on the live database, not on a fixture.** A WAL-consistent `VACUUM INTO` snapshot of the
+running `backend/messaging.db` was migrated in a child process: **users 20→20, chats 70→70, messages
+310→310**, `phone_number` nullable, `email` present, **0 foreign-key violations**, and Alice's 233
+messages intact.
+
+### The defect the wave found: a code that was never sent could still sign someone in
+
+`OTPService.sendOTP` built the SMS provider **outside** its try/catch. A provider that could not
+even be *created* — `SMS_PROVIDER=none` — therefore threw **before** the failure path could delete
+the stored code, leaving a **usable code and a resend cooldown** for a message that was never sent.
+The provider is now built inside the try, and any delivery failure deletes both. The suite pins it:
+the code is gone after a refused delivery, and the cooldown is gone with it.
+
+### The refusal messages now name the free options first
+
+The server's error text used to assume a paid gateway. It now says what is actually free:
+`webhook`, `test`, and **email over SMTP** come first, and `twilio` / `vonage` are listed as paid and
+optional. The clients show the server's own words — the phone raises `OTP_INVALID_IDENTIFIER` for an
+identifier that is neither a number nor an address and refuses the request **before** it leaves the
+device.
+
+### How it was verified
+
+| Suite | Checks | Covers |
+|---|---|---|
+| `backend/src/test/free_providers.test.ts` (new suite, wired into the default chain as `test:free-providers`) | 84 | The identifier classifier (email vs SMS, canonicalisation, the refusals); the provider selection (`console` outside production, `smtp`, the refusals, and the production refusal); the **SMTP conversation** against an in-process mail server (multi-line `250-` replies, AUTH LOGIN, dot-stuffing, a refused recipient, an unreachable server, a refused STARTTLS); the email code path through `requestOTP` / `verifyOTPAndSignIn` and the **code deletion** on a failed delivery; the free SMS providers and their refusals; local-disk media and the **S3 backend** against an in-process stub (the bytes come back, the object is found, the SigV4 `Authorization` header names the signed headers it used); and the **coturn HMAC-SHA1** credentials |
+| `mobile/__tests__/otpLogin.test.tsx` (rewritten to the identifier contract) | 19 (was 14) | The phone's service and screen carry one identifier, show the channel, refuse locally what the server would refuse, and never invent a code |
+
+### Gates
+
+backend **560/560** across the **18** suites of the default chain (584 with the OTP suite) and
+`npm --prefix backend run build` exit 0 · mobile **793/793** across 71 suites and
+`npx tsc --noEmit -p mobile` exit 0 · client vitest **80/80** across 11 files and
+`npx tsc --noEmit -p client` exit 0 · the route-contract guard **17/17** ·
+`npm run verify:deploy` **46 file-level checks, 0 failed** + **4 production-seed scenarios, all
+correct**. The **Playwright agent gate was not re-run** for this wave: the browser changed only in
+the OTP surface, and its last green run is the **73/73** of 2026-12-07. *(Re-run it before the next
+release.)*
+
+### What is still open
+
+- **No real mailbox has received a code.** The SMTP client is real and exercised against an
+  in-process mail server; a live SMTP account has never been driven.
+- **No handset has received an SMS.** The free `webhook` provider is exercised against a local
+  receiver; a carrier was never involved, and `twilio`/`vonage` are paid and optional.
+- **No live S3 bucket has been used.** The S3 backend was driven against an in-process stub.
+- **The Docker image has never been built** — Docker is not installed on this machine, so the
+  compose stack is validated by `npm run verify:deploy` only.
+- **Mobile push** is still blocked by `expo-notifications` and a custom dev build. That is a build
+  requirement, not a fee.
+- **The phone's code sign-in was not driven on the real phone** in this wave.
 
 ---
 
@@ -1949,6 +2058,11 @@ no-op — a false negative that cost a run.
 
 ## Gates (2026-12-07)
 
+*(Those were that wave's figures; the current gates are backend **560/560** across the **18** suites
+of the default chain (584 with the OTP suite), mobile **793/793** across 71 suites, client vitest
+**80/80** across 11 files and the route-contract guard **17/17** — see
+[The paid providers were optional all along](#the-paid-providers-were-optional-all-along--2026-12-07).)*
+
 | Gate | Result |
 |---|---|
 | `npm --prefix backend run test` (default chain, **17 suites**) | **476/476** — schema 6, security 11, comprehensive 30, 2FA 31, core 28, forward 12, analytics 19, poll 13, chat-admin 40, chat-removed 20, paging 19, moderation 50, route-contract 17, ai 96, history-transfer 64, ws-heartbeat 6, **media 14** |
@@ -1959,6 +2073,23 @@ no-op — a false negative that cost a run.
 | `npm --prefix client run test:ci` (vitest, 11 files) | **80/80** |
 | `npx tsc --noEmit -p client` | exit 0 |
 | The Playwright agent gate | **not re-run** for this wave: no file under `client/` changed. Its last green run is the history-transfer wave's **73/73**. *(Re-run it before the next release.)* |
+
+---
+
+## Gates (2026-12-07) — the free-provider wave
+
+| Gate | Result |
+|---|---|
+| `npm --prefix backend run test` (default chain, **18 suites**) | **560/560** — schema 6, security 11, comprehensive 30, 2FA 31, core 28, forward 12, analytics 19, poll 13, chat-admin 40, chat-removed 20, paging 19, moderation 50, route-contract 17, ai 96, history-transfer 64, ws-heartbeat 6, media 14, **free-providers 84** |
+| `npm --prefix backend run test:otp` (not in the default chain) | **24/24** — 584 with it |
+| `npm --prefix backend run build` | exit 0 |
+| `npm --prefix mobile run test` (jest-expo, 71 suites) | **793/793** — the first run of the day reported the known 5-second CPU-contention timeout in `scheduledMessagesSheet.test.tsx`; it passed in isolation and the full suite passed **793/793** on the re-run. **No product code changed.** |
+| `npx tsc --noEmit -p mobile` | exit 0 |
+| `npm --prefix client run test:ci` (vitest, 11 files) | **80/80** |
+| `npx tsc --noEmit -p client` | exit 0 |
+| The route-contract guard | **17/17** (part of the backend chain) |
+| `npm run verify:deploy` | **46 file-level checks, 0 failed** + **4 production-seed scenarios, all correct** |
+| The Playwright agent gate | **not re-run** for this wave: the browser changed only in the OTP surface. Its last green run is the **73/73** of 2026-12-07. *(Re-run it before the next release.)* |
 
 ---
 

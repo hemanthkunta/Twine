@@ -26,7 +26,7 @@ This file provides guidance to agents working with this Telegram-style real-time
 
 ### Mobile (from `mobile/`)
 - `npm run dev` — Expo dev server
-- `npm test` — jest-expo suite (788 checks) — no simulator, no device
+- `npm test` — jest-expo suite (793 checks) — no simulator, no device
 - `npx tsc --noEmit` — typecheck (includes `__tests__/` and `test/`)
 
 ### Root
@@ -36,7 +36,7 @@ This file provides guidance to agents working with this Telegram-style real-time
 - `npm run test:mobile` — mobile jest-expo suite
 - `npm run test:e2e` — Playwright tests
 - `npm run test:agents:<suite>` — agent test runner (`auth`, `direct`, `group`, `webrtc`, `presence`, `sync`, `parallel`, `all`)
-- `npm run verify:deploy` — deployment-configuration gate (32 file-level checks + 4 production-seed scenarios, **no Docker needed**)
+- `npm run verify:deploy` — deployment-configuration gate (46 file-level checks + 4 production-seed scenarios, **no Docker needed**)
 - `npm run sync` — runs `scripts/sync.mjs`
 
 ## Architecture Gotchas
@@ -71,10 +71,10 @@ This file provides guidance to agents working with this Telegram-style real-time
 
 ## Deployment
 
-- **Docker is not installed on this machine.** The Compose stack was never started here — validate the deployment path with `npm run verify:deploy` (32 file-level checks + 4 production-seed scenarios) and run `docker compose up -d --build` on the host.
+- **Docker is not installed on this machine.** The Compose stack was never started here — validate the deployment path with `npm run verify:deploy` (46 file-level checks + 4 production-seed scenarios) and run `docker compose up -d --build` on the host.
 - **Never create a file named `docker-compose.override.yml`.** Docker Compose auto-loads that name, so an override silently becomes part of every stack. The self-hosted TURN service is `docker-compose.coturn.yml` and is included explicitly: `docker compose -f docker-compose.yml -f docker-compose.coturn.yml up -d`.
 - **`TURN_SHARED_SECRET` must be one secret shared by the backend and coturn.** The server signs the time-limited credentials it hands out; coturn verifies them with the same value.
-- **Production refuses to start without `JWT_SECRET` (≥32 chars), `TURN_SHARED_SECRET` (≥16) and `TURN_URLS`.** `CORS_ORIGIN` should name the public origin; `SMS_PROVIDER` and the VAPID trio decide whether OTP and push work. The deployed site uses the **free** `webhook` provider pointed at its own relay (`twine-sms-relay`), so a one-time code never travels to a third party.
+- **Production refuses to start without `JWT_SECRET` (≥32 chars), `TURN_SHARED_SECRET` (≥16) and `TURN_URLS`.** `CORS_ORIGIN` should name the public origin; `EMAIL_PROVIDER` decides whether the one-time code can be delivered by email, `SMS_PROVIDER` decides whether it can also be delivered to a handset, and the VAPID trio decides whether push works. **None of the three is a paid service**: email is the server's own SMTP client, SMS has a free `webhook` provider (the deployed site points it at its own relay, `twine-sms-relay`, so a one-time code never travels to a third party), and Web Push (VAPID) is free by definition.
 - **The demo accounts are not seeded in production.** `SEED_DEMO_USERS=true` is the explicit opt-in for a public demo; a database that already holds them is reported in the startup log by name.
 - **`.dockerignore` excludes `**/.env`** — a local `client/.env` (which pins `VITE_WS_URL=localhost:4000`) would otherwise be baked into the production bundle by `COPY client/ ./` and break the browser's WebSocket on the cloud host.
 
@@ -149,9 +149,13 @@ shared-chat membership and checks every eligible reference; push uses the real V
 
 What is actually open:
 
-- **Real provider delivery is operational, not code.** Push reaches a real FCM/APNs endpoint only with
-  production credentials and a signed provider key; SMS reaches a handset only with live Twilio/Vonage
-  credentials. The code paths are real and exercised against a webhook/test provider.
+- **Real provider delivery is operational, not code — and no provider in the loop is paid.** The
+  one-time code travels by **email over SMTP** (the server's own client — no gateway, no per-message
+  bill) or, for a handset, through the free `webhook` provider (`twilio` / `vonage` remain supported
+  but are **paid and optional**). **Push is VAPID Web Push, which is free** — the old "FCM/APNs
+  credentials" framing was wrong; the mobile push blocker is a custom build, not a fee. The code
+  paths are real and exercised against in-process SMTP/webhook stubs. What is unverified is a real
+  mailbox and a real handset receiving a code.
 - **Server-side search cannot see encrypted text.** By design (CORE-04): the server stores ciphertext, so
   FTS5 matches plaintext chats only. The UI says so. Client-side search over decrypted bodies is a future
   enhancement, not a defect.
@@ -168,7 +172,10 @@ What is actually open:
   moderation half landed on 2026-12-03: bans (a removal with a consequence, kept in the new
   `chat_bans` table) and the moderator's message removal over the existing `chat:delete_message`
   frame. The backend's broadcast-only posting policy *is* enforced.
-- **Media lives on local disk.** Uploads are authenticated and authorised, but there is no S3/CDN yet.
+- **Media lives on local disk by default — that is the free path, not a gap.** Uploads are
+  authenticated and authorised. `MEDIA_BACKEND=s3` points them at any S3-compatible store
+  (**MinIO** self-hosted, **Cloudflare R2** free tier) through a hand-written SigV4 client; there is
+  still no CDN.
 - **E2EE group sender-key wraps are unsigned.** A malicious server can substitute a wrap under another
   member's `sender_id` — see the banner in `senderKey.service.ts`. This is the one open cryptographic
   weakness, and it is a property of the current protocol design, not a regression.
@@ -737,9 +744,9 @@ Written up in `QA_REPORT.md` § "History transfer between devices".
   `npx tsc --noEmit -p client` exit 0 · the route-contract guard **17/17** (the browser grew to
   **87** scanned endpoints, the phone's feature services to **83**) · the Playwright agent gate
   **73/73 — 0 failed, 0 flaky** (11.8 min against a **fresh** `backend/messaging.db`, `--retries=1`,
-  no retry consumed). *(That day's figure; the mobile suite is **788/788 across 71 suites**, the backend
-  chain **476/476 across 17 suites** and the browser vitest **80/80 across 11 files** now — see
-  "Gates (2026-12-07)" below.)*
+  no retry consumed). *(That day's figure; the mobile suite is **793/793 across 71 suites**, the backend
+  chain **560/560 across 18 suites** and the browser vitest **80/80 across 11 files** now — see
+  "Gates (2026-12-07) — the free-provider wave" below.)*
 - **A live end-to-end run, not only the suites.** A temporary probe drove the **browser's own crypto
   module** against the **running backend** — the join the unit suites cannot make, because the backend
   suite drives the server's half and the browser suites drive the client against a stand-in. Two real
@@ -1056,16 +1063,83 @@ acknowledgement); the phone had none.
   picker (`msg_7fee364fab1844cc`, `type = IMAGE`, 1600×900 jpeg) and the "Ask Aether AI" trigger
   (which answers *"The assistant cannot read this conversation"* in a sealed chat).
 
+### The paid providers were optional all along (2026-12-07)
+
+The platform was framed as if four things needed a paid service: an **SMS gateway**, a **push
+provider**, **object storage** and a **TURN server**. Three of the four were never paid at all, and
+the fourth has a free path. The wave replaces the framing with the code — no behaviour was weakened.
+
+- **The one-time code can now go by email, and email is the free default.** `EMAIL_PROVIDER=smtp`
+  sends it with a **hand-written SMTP client** on `node:net` / `node:tls` (EHLO, STARTTLS, AUTH
+  LOGIN, MAIL FROM, RCPT TO, DATA with dot-stuffing, QUIT) — no gateway, no per-message bill.
+  `backend/src/services/email.service.ts` holds it; `console` is the provider outside production.
+- **One field, two channels.** The sign-in screens ask for an **`identifier`**: an address with an
+  `@` goes by email, a number by SMS. `backend/src/services/identifier.service.ts` classifies it,
+  the answer carries the `channel` the server used, and the legacy `phoneNumber` field still works.
+- **The email account lives in the schema.** `users.phone_number` is now nullable and
+  `users.email TEXT UNIQUE` exists. `node:sqlite` enforces foreign keys, so a bare `ALTER TABLE`
+  would break the references: `ensureUserEmailSupport()` in `backend/src/db/index.ts` rebuilds the
+  table inside a transaction with the keys off, copies the rows **generically** (`PRAGMA table_info`,
+  so a missing `email` becomes `NULL`) and runs `PRAGMA foreign_key_check` before the keys go back
+  on. It is idempotent — proven on a WAL-consistent `VACUUM INTO` snapshot of the live database:
+  **users 20→20, chats 70→70, messages 310→310, 0 foreign-key violations**.
+  `db/schema.ts` and `db/schema.sql` stayed in lockstep.
+- **One real defect found and fixed.** `OTPService.sendOTP` built the SMS provider **outside** its
+  try/catch, so a provider that could not even be *created* (`SMS_PROVIDER=none`) left a **usable
+  stored code and a resend cooldown** — a code that was never sent could still sign someone in. The
+  provider is now built inside the try, and any failure deletes the code.
+- **Push was never paid.** The implementation is **VAPID Web Push** — free by definition. There is no
+  FCM/APNs credential in the loop and never was; the *mobile* blocker is `expo-notifications` and a
+  custom build.
+- **Media on local disk is the free default, not a gap.** `MEDIA_BACKEND=s3` points the uploads at
+  any S3-compatible store (**MinIO**, **Cloudflare R2** free tier) through a hand-written **SigV4**
+  client (`backend/src/services/media-storage.service.ts`); the authorisation rules did not change.
+- **TURN was free too.** The **bundled coturn** is the default and the server already mints real
+  HMAC-SHA1 credentials with the shared secret. `METERED_API_KEY` is **optional**.
+- **New suite:** `backend/src/test/free_providers.test.ts` (84 checks) — wired into the default chain
+  as `npm run test:free-providers`, so the chain is **18 suites**. It drives the identifier
+  classifier, the provider selection (including the production refusal), the **SMTP conversation**
+  against an in-process mail server (multi-line `250-` replies, AUTH LOGIN, dot-stuffing, a refused
+  recipient, an unreachable server, a refused STARTTLS), the email code path and its **code deletion
+  on a failed delivery**, the free SMS providers, local-disk media, the **S3 backend** against an
+  in-process stub (the bytes come back and the SigV4 `Authorization` header names the signed
+  headers) and the **coturn HMAC-SHA1** credentials.
+- **Both clients carry the identifier contract.** The browser's auth modal and the phone's sign-in
+  screen show one field ("Phone Number or Email Address" / "Phone or email"), report the channel the
+  server used, and keep the server's own refusal words. `mobile/__tests__/otpLogin.test.tsx` grew
+  14 → 19 checks.
+- **Still open, and reported as open:** no real mailbox has received a code (the SMTP client was
+  exercised against an in-process server), no handset has received an SMS, no live S3 bucket has been
+  used (the S3 backend was exercised against an in-process stub), and the **Docker image has never
+  been built** — Docker is not installed on this machine.
+
 ### Gates (2026-12-07)
+
+*(Those were that wave's figures; the current gates are backend **560/560** across the **18** suites
+of the default chain (584 with the OTP suite), mobile **793/793** across 71 suites, client vitest
+**80/80** across 11 files and the route-contract guard **17/17** — see
+"The paid providers were optional all along (2026-12-07)" above.)*
 
 - backend **476/476** across the **17** suites of the default chain (500 with the OTP suite) and
   `npm --prefix backend run build` exit 0
-- mobile **788/788** across 71 suites and `npx tsc --noEmit -p mobile` exit 0
+- mobile **793/793** across 71 suites and `npx tsc --noEmit -p mobile` exit 0
 - client vitest **80/80** across 11 files and `npx tsc --noEmit -p client` exit 0
 - the route-contract guard **17/17**
 - the Playwright agent gate is **73/73 — 0 failed, 0 flaky**, 2026-12-07, against the **deployed production
   bundle** (the exact bytes Azure serves) — `npm run test:agents:prod`, `--retries=1` and **no retry consumed**.
   The gate now runs in CI (`.github/workflows/main_agent-e2e.yml`).
+
+### Gates (2026-12-07) — the free-provider wave
+
+- backend **560/560** across the **18** suites of the default chain (584 with the OTP suite) and
+  `npm --prefix backend run build` exit 0
+- mobile **793/793** across 71 suites and `npx tsc --noEmit -p mobile` exit 0
+- client vitest **80/80** across 11 files and `npx tsc --noEmit -p client` exit 0
+- the route-contract guard **17/17**
+- `npm run verify:deploy` **46 file-level checks, 0 failed** + **4 production-seed scenarios, all
+  correct**
+- the Playwright agent gate was **not** re-run for this wave: the browser changed only in the OTP
+  surface. Its last green run is the **73/73** of 2026-12-07. *(Re-run it before the next release.)*
 
 ### Gates (2026-12-06)
 
@@ -1079,9 +1153,10 @@ acknowledgement); the phone had none.
 
 ### Gates (2026-12-05)
 
-*(Those were that wave's figures; the current gates are backend **476/476** across the seventeen suites
-of the default chain (500 with the OTP suite), mobile **788/788** across 71 suites, client vitest
-**80/80** across 11 files and the route-contract guard **17/17** — see "Gates (2026-12-07)" above.)*
+*(Those were that wave's figures; the current gates are backend **560/560** across the eighteen suites
+of the default chain (584 with the OTP suite), mobile **793/793** across 71 suites, client vitest
+**80/80** across 11 files and the route-contract guard **17/17** — see
+"Gates (2026-12-07) — the free-provider wave" above.)*
 
 - backend **456/456** across the fifteen suites of the default chain (480 with the OTP suite) and
   `npm --prefix backend run build` exit 0

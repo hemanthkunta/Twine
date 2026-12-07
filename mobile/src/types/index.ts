@@ -41,7 +41,16 @@ export interface SmartRepliesAnswer {
 
 export interface User {
   id: string;
-  phone_number: string;
+  /**
+   * The account's phone number — `null` on an account that signed up with an
+   * email address instead. A sign-in identifier is one **or** the other.
+   */
+  phone_number: string | null;
+  /**
+   * The account's email address — `null` on an account that signed up with a
+   * phone number instead.
+   */
+  email?: string | null;
   username: string;
   display_name: string;
   bio?: string;

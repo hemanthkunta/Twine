@@ -19,7 +19,8 @@ CREATE TABLE IF NOT EXISTS media_upload_owners (
         );
 CREATE TABLE IF NOT EXISTS users (
           id TEXT PRIMARY KEY,
-          phone_number TEXT UNIQUE NOT NULL,
+          phone_number TEXT UNIQUE,
+          email TEXT UNIQUE,
           username TEXT UNIQUE,
           display_name TEXT NOT NULL,
           bio TEXT DEFAULT '',

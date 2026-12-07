@@ -51,6 +51,15 @@ And *Message history pagination* — the **physical scroll** was driven on the h
 (50 → 50 → 28 rows, `has_more` true → true → false) and the reader stayed on the message under
 their eyes instead of being thrown to the newest one.
 
+**Three rows were re-framed on 2026-12-07** — the free-provider wave, which replaced a *framing* with
+code: *One-time-code sign-in* (now **one `identifier` field, two channels** — email over SMTP is the
+**free default**, SMS `webhook`/`test` are free, `twilio`/`vonage` are **paid and optional**), the
+new *Media storage backend* row (**local disk is the free default**, an **S3-compatible** backend is
+optional), and *WebRTC voice and video calls* (the **bundled coturn** is the free default;
+`METERED_API_KEY` is optional). The **push** row was **not** changed: the implementation was already
+**VAPID Web Push** — free by definition — and the old *"FCM/APNs credentials are paid and blocking
+us"* framing was simply wrong; the *mobile* blocker is a native dependency and a custom build.
+
 ## How to read it
 
 Each cell is one of four values:
@@ -122,7 +131,7 @@ Rows are sorted alphabetically by feature name inside each section.
 | End-to-end encryption, groups | partial | yes | yes | Group sender keys are stored as opaque per-recipient wraps in `group_sender_keys`. **The wraps are unsigned**, so a malicious server could substitute a wrap under another member's `sender_id` (see the banner in `backend/src/services/senderKey.service.ts`). Both clients use the wrap, and the browser re-reads the published chains when a decrypt fails (`refreshPeerKeys`). The phone refuses to schedule or to edit inside a sealed chat, because both of those paths carry plaintext. |
 | Multi-device installation registry | yes | partial | yes | `POST /devices` (with a stable `install_id`), `GET /devices`, `GET /devices/:deviceId`, `DELETE /devices/:deviceId`. The browser registers its installation and now lists the **real** devices instead of the simulated QR pairing it used to render; the mobile client does the same in `mobile/src/components/DeviceManagementSheet.tsx` and refuses to revoke its own device (`DEVICE_SELF_REVOKE`). There is still **no pairing route** on the server — the server-allocated device id plus `install_id` is the real mechanism — so the browser stays `partial` here. |
 | Password sign-in and registration | yes | yes | yes | `POST /auth/login`, `POST /auth/register`, `POST /auth/demo-login`, `GET /auth/demo-users`. The browser's `AuthModal` and the mobile `LoginScreen` both offer the one-click demo switcher. |
-| Phone OTP sign-in | partial | yes | yes | `POST /auth/request-otp` and `POST /auth/verify-otp` exist and the browser offers them in `AuthModal`; the mobile client has its own phone-code flow (`mobile/src/services/otp.service.ts` + `mobile/src/screens/LoginScreen.tsx`, the Password/Phone-code modes). But delivery depends on a configured provider: Twilio, Vonage or a webhook. `SMS_PROVIDER=none` is rejected outright, `SMS_PROVIDER=test` is refused in production, and the test provider only logs the OTP to the console. **Real carrier delivery has not been verified.** The phone's flow was checked against the **real** backend (a live server on port 4455 answered the request, the verify and a wrong code), but it was **not driven on the real phone**. The phone reuses the browser's 2FA challenge sheet for the challenge the OTP route may answer, and it only hands a **real session** to the session store — a challenge is not a session. |
+| One-time-code sign-in (phone **or** email) | partial | yes | yes | `POST /auth/request-otp` and `POST /auth/verify-otp`; the browser offers them in `AuthModal` and the mobile client in `mobile/src/services/otp.service.ts` + `mobile/src/screens/LoginScreen.tsx` (the Password/Phone-or-email modes). **One field, two channels** (re-framed 2026-12-07): the clients send an **`identifier`** — an address with an `@` goes **by email**, a number by **SMS**; `backend/src/services/identifier.service.ts` classifies it, the answer carries the **`channel`** the server used, and the legacy `phoneNumber` field still works. **Email is the free default**: `EMAIL_PROVIDER=smtp` sends the code over SMTP with a **hand-written client** on `node:net` / `node:tls` (`backend/src/services/email.service.ts`) — no gateway, no per-message bill; `console` is the provider outside production. The SMS providers are `webhook` (free) and `test`, with `twilio`/`vonage` **paid and optional**. `SMS_PROVIDER=none` is rejected outright, `SMS_PROVIDER=test` is refused in production, and the test provider only logs the OTP to the console. **Real delivery has not been verified** — neither a real mailbox nor a real handset. The email account lives in the schema (`users.email TEXT UNIQUE`, `users.phone_number` nullable — migrated with a foreign-key-safe table rebuild). The phone's flow was checked against the **real** backend (a live server on port 4455 answered the request, the verify and a wrong code), but it was **not driven on the real phone**. The phone reuses the browser's 2FA challenge sheet for the challenge the OTP route may answer, and it only hands a **real session** to the session store — a challenge is not a session. |
 | Profile editing | yes | yes | yes | `PUT /users/profile`. The browser edits it in `SettingsModal`; the mobile client in `mobile/src/services/profile.service.ts` + `ProfileEditorSheet.tsx` (display name ≤ 64, bio ≤ 200, username `/^[a-z0-9._-]{3,32}$/`). |
 | Push notifications | yes | yes | partial | `POST /push/subscribe`, `DELETE /push/subscribe`, `GET /push/config`, with a real `web-push`/VAPID dispatch in `push.service.ts`, wired into the send path through `notifyOfflineMessage` (offline, unmuted members only, and the payload carries no message text). The browser registers a service worker and subscribes. The mobile client calls the **same routes** (`mobile/src/services/push.service.ts`) and reports the real error codes (`PUSH_NO_PUBLIC_KEY`, `PUSH_INVALID_SUBSCRIPTION`, `PUSH_INVALID_ENDPOINT`, `PUSH_RESPONSE_INVALID`) — but `expo-notifications` is **not** a dependency and Expo Go does not deliver remote push on Android, so the capability is unavailable: the phone shows an honest notice (`PushUnavailableNotice`) that messages still arrive over the WebSocket while the app is open, and that a custom development build with `expo-notifications` is needed for background push. The backend itself stays inert until `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` are set, or it answers `provider_not_configured`. |
 | Rate limiting | yes | n/a | n/a | Dedicated limiters on auth, 2FA, upload and the WebSocket (`authRateLimiter`, `twofa*Limiter`, `uploadRateLimiter`, `backend/src/ws/rateLimiter.ts`). This is the limit the chat-list preview bug once exhausted. |
@@ -149,6 +158,7 @@ Rows are sorted alphabetically by feature name inside each section.
 | Link previews | yes | yes | yes | `POST /links/preview` fetches and caches the page metadata. The browser renders it in `LinkPreview`; the mobile client in `mobile/src/services/linkPreview.service.ts` + `mobile/src/components/LinkPreviewCard.tsx`. |
 | Voice notes | yes | yes | yes | The upload endpoint stores audio and an optional waveform. The browser records with `MediaRecorder` plus an `AudioContext` waveform; the mobile client with `expo-audio` (`mobile/src/services/voiceNote.service.ts` + `VoiceRecorder.tsx` / `VoiceNotePlayer.tsx`) and the same upload contract: `{ base64Data, fileName, mimeType, waveform }`, then `type: 'VOICE'` with `media_metadata { duration, waveform, mime_type, file_name }`. Media is **not encrypted**. **Re-verified 2026-12-07:** the phone records `audio/mp4` and the server had **refused** that type (*"File type not allowed: audio/mp4"*) — the browser never surfaced it, because the browser records `audio/webm`. The server now accepts `audio/mp4` / `audio/x-m4a` and **verifies the bytes** (`looksLikeMp4Audio` — an ISO-box signature check, so a renamed text file is still refused); the phone's copy of the allow-list follows it and `mobile/__tests__/voiceNoteService.test.ts` pins the two together. The voice note was recorded, uploaded and sent from the device (`msg_a3919b4cdd8e4e97`, 386 577 bytes) and renders as "0:24" with a play affordance. |
 | Media retrieval | yes | yes | yes | `GET /media/:filename` and `GET /uploads/:filename`, both authenticated. The browser appends the bearer token to the media URL; the mobile client resolves the absolute URL from `api.getApiOrigin()`. |
+| Media storage backend | yes | n/a | n/a | **Local disk is the free default**; `MEDIA_BACKEND=s3` points the uploads at any S3-compatible store (**MinIO** self-hosted, **Cloudflare R2** free tier) through a hand-written **SigV4** client (`backend/src/services/media-storage.service.ts`). The **authorisation rules did not change** — upload ownership plus shared-chat membership. There is still **no CDN**. The S3 backend was exercised against an in-process stub; no live bucket has been used. |
 
 ## Platform / experimental features
 
@@ -164,7 +174,7 @@ Rows are sorted alphabetically by feature name inside each section.
 | Mesh / BLE / LoRa transport | no | no | no | There is **no backend route** for mesh transport. `client/src/services/mesh.ts` declares `MESH_TRANSPORT_AVAILABLE = false`: the Web Bluetooth and Web Serial prompts are real, but the service invents no peers, `relayPacket` logs that "no radio transport is implemented", and the packet never leaves the tab. The radar modal reports the real scan outcome (`unsupported`, `cancelled`, `no-transport`) instead of a fake device, and the mesh and LoRa modals carry an experimental banner. The mobile client has no mesh code. |
 | Multi-device QR pairing | no | no | no | No pairing route exists on the server, and there is no QR scan any more — the browser's `MultiDeviceLinkModal` now lists the **real** devices instead of simulating a scan (locally generated token, 1.5-second timer, fake success screen). Real device linking happens implicitly through `POST /devices` and `install_id`, not through this dialog. |
 | Stories | no | no | no | **No story route, table or service exists on the backend.** The browser used to render a hardcoded `DEMO_STORIES` array of stock images in `StoriesBar`; that component was **deleted**. The mobile client has no stories feature. |
-| WebRTC voice and video calls | yes | yes | no | The backend carries the five `webrtc:*` frames and hands out TURN credentials from `GET /turn-credentials` (real coturn HMAC-SHA1 credentials, or the Metered API). The browser implements the full call flow in `WebRTCManager`. **The mobile client cannot make calls**: `react-native-webrtc` is a native module that Expo Go does not include, so it needs a custom development build (or a release build) with that module added before any call UI can exist. The phone is honest about it (`mobile/src/services/calls.service.ts` → `CALLS_UNSUPPORTED`, `mobile/src/components/CallUnavailableNotice.tsx`) — it shows the notice, never a fake call screen. |
+| WebRTC voice and video calls | yes | yes | no | The backend carries the five `webrtc:*` frames and hands out TURN credentials from `GET /turn-credentials` — **real coturn HMAC-SHA1 credentials** from the shared secret, with the managed Metered API **optional** (`METERED_API_KEY`; the bundled coturn is the free default and was already in `docker-compose.coturn.yml`). The browser implements the full call flow in `WebRTCManager`. **The mobile client cannot make calls**: `react-native-webrtc` is a native module that Expo Go does not include, so it needs a custom development build (or a release build) with that module added before any call UI can exist. The phone is honest about it (`mobile/src/services/calls.service.ts` → `CALLS_UNSUPPORTED`, `mobile/src/components/CallUnavailableNotice.tsx`) — it shows the notice, never a fake call screen. |
 
 ## The honest gaps
 
@@ -190,12 +200,13 @@ Rows are sorted alphabetically by feature name inside each section.
   `react-native-webrtc` added; until then there is no call UI to write against, and the phone shows
   an honest notice instead.
 
-- **Phone sign-in by SMS exists on both clients now, but the code still has to reach a handset.** The
-  backend exposes `POST /auth/request-otp` and `POST /auth/verify-otp`, the browser offers them in
-  `AuthModal`, and the phone has its own phone-code mode
+- **Phone sign-in by code exists on both clients now, but the code still has to reach a mailbox or a
+  handset.** The backend exposes `POST /auth/request-otp` and `POST /auth/verify-otp`, the browser
+  offers them in `AuthModal`, and the phone has its own phone-or-email mode
   (`mobile/src/services/otp.service.ts` + `mobile/src/screens/LoginScreen.tsx`). What is **not**
-  proven is the last mile: a real handset only receives the code with live SMS credentials, so the
-  delivery path is untested end to end (see "Real SMS delivery is unproven" below).
+  proven is the last mile: a real mailbox only receives the code with a live SMTP account, and a
+  handset only with a live SMS provider — so the delivery path is untested end to end (see "Real
+  one-time-code delivery is unproven" below).
 
 - **The phone has the AI surface now; what it cannot do is read a sealed chat.** The phone calls the
   same routes the browser does — smart replies, summary, moderation (plus moderation-on-send),
@@ -263,10 +274,15 @@ Rows are sorted alphabetically by feature name inside each section.
   fresh ciphertext per destination. The blocker is that the edit and schedule protocols have no
   encrypted payload.
 
-- **Real SMS delivery is unproven.** The OTP path supports Twilio, Vonage and a generic webhook,
-  and refuses `SMS_PROVIDER=none` and the test provider in production — but no run against a real
-  carrier has been recorded, and the test provider only prints the code to the console. The blocker
-  is real provider credentials and an end-to-end trial.
+- **Real one-time-code delivery is unproven.** The OTP path now has **two channels**: **email over
+  SMTP** (the free default — `EMAIL_PROVIDER=smtp`, the server's own hand-written client) and SMS
+  through `webhook` (free) or `test`; `twilio`/`vonage` are **paid and optional**. The server refuses
+  `SMS_PROVIDER=none` and the test provider in production — and a provider that cannot even be
+  created now **deletes the stored code and the resend cooldown**, so a code that was never sent can
+  never sign someone in. What is **not** proven is the last mile: **no real mailbox has received a
+  code** (the SMTP client was exercised against an in-process mail server) and **no real handset has
+  received an SMS**. The blocker is an end-to-end trial against a live mail server or carrier, not a
+  paid provider.
 
 - **Group sender-key wraps are unsigned.** A malicious server can substitute a wrap under another
   member's `sender_id`, and the client cannot detect it. The blocker is that the wrap is not signed
@@ -306,7 +322,8 @@ Rows are sorted alphabetically by feature name inside each section.
   browser client (the server already pages; the client simply asks for all of it).
 
 - **The Docker stack has never been started.** The `Dockerfile` and the Compose files are correct by
-  inspection and by the deployment-configuration gate (`npm run verify:deploy` — 32 file-level checks
+  inspection and by the deployment-configuration gate (`npm run verify:deploy` — **46** file-level
+  checks
   plus 4 production-seed scenarios), but **Docker is not installed on the development machine**, so the
   image build, the container start-up and the Redis wiring are unverified. The deployment path was
   audited and four real defects were fixed (an auto-loaded `docker-compose.override.yml` that pinned a
@@ -315,9 +332,16 @@ Rows are sorted alphabetically by feature name inside each section.
   "Cloud-deployment audit — 2026-12-01". The blocker is that the stack has to be started once on the
   target host and `/api/health` checked before a domain points at it.
 
-- **A production deployment needs a reverse proxy, real SMS credentials and a TURN server.** The image
-  serves the browser client, `/api` and `/ws` from one Express process, so TLS belongs in front of it
-  (nginx/Caddy/Traefik). `SMS_PROVIDER` (Twilio/Vonage/webhook) and the VAPID trio are optional in the
-  sense that the server starts without them, but OTP and push do not work without them. A TURN server
-  is needed for calls behind NAT: a managed provider (`METERED_API_KEY`) or the bundled coturn,
-  included explicitly with `docker compose -f docker-compose.yml -f docker-compose.coturn.yml up -d`.
+- **A production deployment needs a reverse proxy, a one-time-code channel and a TURN server.** The
+  image serves the browser client, `/api` and `/ws` from one Express process, so TLS belongs in front
+  of it (nginx/Caddy/Traefik). **None of the three needs a paid service**: the one-time code goes
+  **by email over SMTP** (`EMAIL_PROVIDER=smtp` — the server's own client; `SMS_PROVIDER` is
+  optional and `twilio`/`vonage` are paid-only), push is **VAPID Web Push** (free by definition —
+  the old "FCM/APNs credentials" framing was wrong; the *mobile* blocker is a custom build), media
+  lives on **local disk** by default with an **S3-compatible** backend optional
+  (`MEDIA_BACKEND=s3` — MinIO or Cloudflare R2, both free tiers), and TURN is the **bundled coturn**,
+  included explicitly with
+  `docker compose -f docker-compose.yml -f docker-compose.coturn.yml up -d` (`METERED_API_KEY` is
+  optional). What a deployment still needs from the operator: a TLS terminator, an SMTP account (or
+  a free SMS webhook), the VAPID trio for push, and the coturn secret shared by the backend and
+  coturn.

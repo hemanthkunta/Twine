@@ -417,7 +417,7 @@ async function runTests() {
     // -------------------------------------------------------------
     console.log('▶ Testing Module B6: MediaService...');
     try {
-        const uploaded = MediaService.saveBase64Media({
+        const uploaded = await MediaService.saveBase64Media({
             base64Data:
                 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
             fileName: 'pixel.png',

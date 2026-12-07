@@ -37,7 +37,13 @@ export interface IceCandidateInit {
 
 export interface User {
     id: string;
-    phone_number: string;
+    /**
+     * The account's phone number, or `null` for an account that signed up with
+     * an email address (the free code-delivery path).
+     */
+    phone_number: string | null;
+    /** The account's email address, or `null` for a phone-only account. */
+    email?: string | null;
     username: string;
     display_name: string;
     bio?: string;

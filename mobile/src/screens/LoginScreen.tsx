@@ -9,7 +9,7 @@ import type { LoginSession } from '../types';
 const DEMO_ACCOUNTS = ['alice', 'bob', 'charlie', 'diana'];
 
 /** Which sign-in the form is showing. */
-type SignInMode = 'password' | 'phone';
+type SignInMode = 'password' | 'code';
 
 export default function LoginScreen() {
   const { loginDemo, login, adoptSession, state } = useApp();
@@ -19,13 +19,19 @@ export default function LoginScreen() {
   const [password, setPassword] = useState('');
   const [challengeId, setChallengeId] = useState<string | null>(null);
 
-  // ── The phone-code sign-in ──────────────────────────────────────
+  // ── The one-time-code sign-in ──────────────────────────────────
+  //
+  // The identifier is a phone number **or** an email address. The server
+  // classifies it and says which channel it used; the phone never guesses.
+  // An email address is the free path — a commercial SMS gateway charges
+  // per message, a mailbox does not.
   const [mode, setMode] = useState<SignInMode>('password');
-  const [otpPhone, setOtpPhone] = useState('');
+  const [otpIdentifier, setOtpIdentifier] = useState('');
   const [otpCode, setOtpCode] = useState('');
   const [otpSent, setOtpSent] = useState(false);
   const [otpSending, setOtpSending] = useState(false);
   const [otpVerifying, setOtpVerifying] = useState(false);
+  const [otpChannel, setOtpChannel] = useState<'sms' | 'email' | null>(null);
   const [devOtpCode, setDevOtpCode] = useState<string | null>(null);
   const [resendCountdown, setResendCountdown] = useState(0);
 
@@ -72,23 +78,24 @@ export default function LoginScreen() {
   };
 
   /**
-   * Ask the server to send a code to this number.
+   * Ask the server to send a code to this phone number or email address.
    *
-   * The same route serves a brand-new number: the backend creates the
-   * account when it does not know the number, so there is no separate
+   * The same route serves a brand-new identifier: the backend creates the
+   * account when it does not know the identifier, so there is no separate
    * registration step on the phone.
    */
   const handleRequestOtp = async () => {
-    if (!otpPhone.trim()) {
-      setError('Enter your phone number');
+    if (!otpIdentifier.trim()) {
+      setError('Enter your phone number or email address');
       return;
     }
     try {
       setOtpSending(true);
       setError(null);
-      const result = await OtpService.requestCode(otpPhone);
+      const result = await OtpService.requestCode(otpIdentifier);
       setOtpSent(true);
       setOtpCode('');
+      setOtpChannel(result.channel);
       setDevOtpCode(result.devCode);
       setResendCountdown(result.resendAfterSeconds);
     } catch (e: any) {
@@ -109,7 +116,7 @@ export default function LoginScreen() {
     try {
       setOtpVerifying(true);
       setError(null);
-      const outcome = await OtpService.verifyCode(otpPhone, otpCode);
+      const outcome = await OtpService.verifyCode(otpIdentifier, otpCode);
       if (outcome.kind === 'challenge') {
         setChallengeId(outcome.challenge.challengeId);
         return;
@@ -206,9 +213,9 @@ export default function LoginScreen() {
         <View style={styles.demoSection}>
           <Text style={styles.sectionTitle}>Sign in</Text>
 
-          {/* Two ways in: a password, or a code sent to the phone number.
-              The browser offers the same two (and a registration form), and
-              both talk to the same backend routes. */}
+          {/* Two ways in: a password, or a code sent to the phone number or
+              the email address. The browser offers the same two (and a
+              registration form), and both talk to the same backend routes. */}
           <View style={styles.modeSwitch}>
             <TouchableOpacity
               style={[styles.modeBtn, mode === 'password' ? styles.modeBtnActive : null]}
@@ -223,15 +230,15 @@ export default function LoginScreen() {
               </Text>
             </TouchableOpacity>
             <TouchableOpacity
-              style={[styles.modeBtn, mode === 'phone' ? styles.modeBtnActive : null]}
-              onPress={() => switchMode('phone')}
+              style={[styles.modeBtn, mode === 'code' ? styles.modeBtnActive : null]}
+              onPress={() => switchMode('code')}
               testID="login-mode-phone">
               <Text
                 style={[
                   styles.modeBtnText,
-                  mode === 'phone' ? styles.modeBtnTextActive : null,
+                  mode === 'code' ? styles.modeBtnTextActive : null,
                 ]}>
-                Phone code
+                Phone or email
               </Text>
             </TouchableOpacity>
           </View>
@@ -274,18 +281,18 @@ export default function LoginScreen() {
           ) : (
             <>
               <Text style={styles.sectionSubtitle}>
-                We will send you a code. If the number is new, we create the
-                account for you.
+                We will send you a code. If the phone number or email address
+                is new, we create the account for you.
               </Text>
               <TextInput
                 style={styles.input}
-                placeholder="Phone number"
+                placeholder="Phone number or email address"
                 placeholderTextColor="#5A7388"
-                value={otpPhone}
-                onChangeText={(text) => setOtpPhone(text)}
+                value={otpIdentifier}
+                onChangeText={(text) => setOtpIdentifier(text)}
                 autoCapitalize="none"
                 autoCorrect={false}
-                keyboardType="phone-pad"
+                keyboardType="email-address"
                 editable={!otpSent && !otpSending}
                 testID="otp-phone-input"
               />
@@ -305,7 +312,8 @@ export default function LoginScreen() {
               ) : (
                 <>
                   <Text style={styles.otpHint} testID="otp-sent-hint">
-                    Enter the code we sent to {otpPhone.trim()}.
+                    Enter the code we sent to {otpIdentifier.trim()}
+                    {otpChannel === 'email' ? ' by email' : ' by SMS'}.
                   </Text>
                   <TextInput
                     style={[styles.input, styles.otpCodeInput]}

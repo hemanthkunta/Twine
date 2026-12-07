@@ -1,6 +1,7 @@
 ﻿import crypto from 'node:crypto';
 import { config } from '../config/index.js';
 import { getLogger } from './logger.service.js';
+import { sendEmail } from './email.service.js';
 
 const logger = getLogger();
 
@@ -9,6 +10,15 @@ interface OTPEntry {
     timestamp: number;
     attempts: number;
 }
+
+/**
+ * Which channel a code is delivered over.
+ *
+ * `sms` is the paid path (a commercial gateway charges per message);
+ * `email` is the free one (a mailbox is free, and an SMTP server is either
+ * free to run or included with a free mailbox provider).
+ */
+export type OtpChannel = 'sms' | 'email';
 
 interface SMSProvider {
     send(to: string, message: string): Promise<void>;
@@ -164,7 +174,9 @@ function createSMSProvider(): SMSProvider {
 
     // SMS_PROVIDER=none is not allowed in any environment.
     if (smsProvider === 'none') {
-        throw new Error('SMS_PROVIDER=none is not allowed. Configure twilio, vonage, webhook, or test.');
+        throw new Error(
+            'SMS_PROVIDER=none is not allowed. Configure webhook or test (both free), or use EMAIL_PROVIDER=smtp to deliver the code by email instead (twilio / vonage are paid, optional).'
+        );
     }
 
     // Outside production, fall back to the console-logging provider so the OTP
@@ -172,7 +184,9 @@ function createSMSProvider(): SMSProvider {
     // an explicit provider is mandatory.
     if (!smsProvider) {
         if (isProduction) {
-            throw new Error('SMS_PROVIDER is required in production. Configure twilio, vonage, or webhook.');
+            throw new Error(
+                'SMS_PROVIDER is required in production. Configure webhook (free — a self-hosted SMS gateway), twilio or vonage (paid, optional), or use EMAIL_PROVIDER=smtp to deliver codes by email instead.'
+            );
         }
         return new TestProvider();
     }
@@ -204,7 +218,9 @@ function createSMSProvider(): SMSProvider {
             return new TestProvider();
 
         default:
-            throw new Error(`Unknown SMS_PROVIDER: ${smsProvider}. Supported: twilio, vonage, webhook, test`);
+            throw new Error(
+                `Unknown SMS_PROVIDER: ${smsProvider}. Supported: webhook (free), test (development), twilio (paid, optional), vonage (paid, optional)`
+            );
     }
 }
 
@@ -302,19 +318,44 @@ export class OTPService {
         return entry.otp;
     }
 
-    static async sendOTP(identifier: string, otp: string): Promise<void> {
+    /**
+     * Deliver a code over the channel the identifier implies.
+     *
+     * `email` goes through SMTP (`email.service.ts`) — the free path. `sms`
+     * goes through the configured SMS provider, which may be a paid gateway
+     * or a free self-hosted one.
+     *
+     * A failed delivery must not leave a usable code or a cooldown behind:
+     * the entry is removed, so the caller can try again immediately and no
+     * one can guess a code that never arrived.
+     */
+    static async sendOTP(identifier: string, otp: string, channel: OtpChannel = 'sms'): Promise<void> {
         const message = `Your verification code is: ${otp}. Valid for 5 minutes.`;
 
-        const provider = getSMSProvider();
-        if (!provider) {
-            logger.error({ identifier }, 'No SMS provider configured; cannot send OTP');
-            throw new Error('SMS provider is not configured');
+        if (channel === 'email') {
+            try {
+                await sendEmail(identifier, 'Your Twine verification code', message);
+                logger.info({ identifier }, 'OTP sent by email');
+            } catch (error) {
+                if (this.store.get(identifier)?.otp === otp) this.store.delete(identifier);
+                logger.error({ err: error, identifier }, 'Failed to send OTP by email');
+                throw new Error(`Failed to send OTP: ${error instanceof Error ? error.message : 'Unknown error'}`);
+            }
+            return;
         }
+
         try {
+            const provider = getSMSProvider();
+            if (!provider) {
+                throw new Error('SMS provider is not configured');
+            }
             await provider.send(identifier, message);
             logger.info({ identifier }, 'OTP sent via SMS provider');
         } catch (error) {
             // A failed provider request must not leave a usable code or cooldown.
+            // This covers a provider that cannot even be *built* (a missing or
+            // refused configuration) as well as one that refuses the message:
+            // in both cases no code arrived, so none may be kept.
             if (this.store.get(identifier)?.otp === otp) this.store.delete(identifier);
             logger.error({ err: error, identifier }, 'Failed to send OTP via SMS provider');
             throw new Error(`Failed to send OTP: ${error instanceof Error ? error.message : 'Unknown error'}`);

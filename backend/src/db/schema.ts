@@ -11,14 +11,25 @@
  * `PRAGMA foreign_keys = 1` by default, so every `ON DELETE CASCADE` below is
  * live — see the `INSERT ... ON CONFLICT` comment in `seedInitialData`.
  */
-export const SCHEMA_SQL = `
-        CREATE TABLE IF NOT EXISTS media_upload_owners (
-          media_url TEXT PRIMARY KEY,
-          user_id TEXT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS users (
+/**
+ * The `users` table, exported on its own.
+ *
+ * It is a separate constant because the table has to be **rebuilt** on an
+ * existing database: `phone_number` used to be `NOT NULL`, and SQLite cannot
+ * drop a NOT NULL constraint in place — only a table rebuild can change it.
+ * The rebuild in `db/index.ts` copies this exact DDL, so the migrated table
+ * and a freshly created one can never differ.
+ *
+ * Why the shape changed: a one-time code used to be delivered by SMS, and
+ * every commercial SMS gateway charges per message. An account that signs up
+ * with an **email address** has no phone number at all, so `phone_number` is
+ * nullable and `email` is a column of its own. Exactly one of the two is set
+ * for a code-only account; a password account may have both.
+ */
+export const USERS_TABLE_SQL = `        CREATE TABLE IF NOT EXISTS users (
           id TEXT PRIMARY KEY,
-          phone_number TEXT UNIQUE NOT NULL,
+          phone_number TEXT UNIQUE,
+          email TEXT UNIQUE,
           username TEXT UNIQUE,
           display_name TEXT NOT NULL,
           bio TEXT DEFAULT '',
@@ -35,6 +46,14 @@ export const SCHEMA_SQL = `
           created_at TEXT DEFAULT (datetime('now')),
           updated_at TEXT DEFAULT (datetime('now'))
         );
+`;
+
+export const SCHEMA_SQL = `
+        CREATE TABLE IF NOT EXISTS media_upload_owners (
+          media_url TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL
+        );
+        ${USERS_TABLE_SQL}
 
         CREATE TABLE IF NOT EXISTS user_sessions (
           id TEXT PRIMARY KEY,

@@ -151,11 +151,11 @@ try {
     // ── the service, directly ────────────────────────────────────────
     check(
         'the service accepts the phone type directly too',
-        MediaService.saveBase64Media({
+        (await MediaService.saveBase64Media({
             base64Data: m4aBytes('direct').toString('base64'),
             fileName: 'voice_note_direct.m4a',
             mimeType: 'audio/mp4',
-        }).url.endsWith('.m4a'),
+        })).url.endsWith('.m4a'),
     );
 
     console.log(`MEDIA VOICE NOTE: ${checks} checks passed.`);

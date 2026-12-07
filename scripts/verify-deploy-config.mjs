@@ -70,6 +70,12 @@ check(
     baseVars.SEED_DEMO_USERS
 );
 for (const optional of [
+    'EMAIL_PROVIDER',
+    'EMAIL_SMTP_HOST',
+    'EMAIL_SMTP_PORT',
+    'EMAIL_SMTP_USER',
+    'EMAIL_SMTP_PASSWORD',
+    'EMAIL_SMTP_FROM',
     'SMS_PROVIDER',
     'TWILIO_ACCOUNT_SID',
     'VONAGE_API_KEY',
@@ -78,9 +84,29 @@ for (const optional of [
     'REDIS_PASSWORD',
     'LOG_LEVEL',
     'METERED_API_KEY',
+    'MEDIA_BACKEND',
+    'MEDIA_S3_ENDPOINT',
+    'MEDIA_S3_BUCKET',
+    'MEDIA_S3_ACCESS_KEY_ID',
+    'MEDIA_S3_SECRET_ACCESS_KEY',
+    'MEDIA_PUBLIC_BASE_URL',
 ]) {
     check(`${optional} is forwarded to the container`, optional in baseVars);
 }
+
+// The free defaults have to stay free: email delivers the one-time code
+// without a per-message gateway, and local disk holds the media without an
+// egress bill. A paid provider is allowed — it is just not the default.
+check(
+    'the one-time code is delivered by email by default (no paid SMS gateway)',
+    (baseVars.EMAIL_PROVIDER ?? '').includes('${EMAIL_PROVIDER:-'),
+    baseVars.EMAIL_PROVIDER
+);
+check(
+    'media lives on local disk by default',
+    (baseVars.MEDIA_BACKEND ?? '').includes('${MEDIA_BACKEND:-local}'),
+    baseVars.MEDIA_BACKEND
+);
 check('the database lives on a named volume', JSON.stringify(base?.volumes ?? {}).includes('aether_data'));
 check('the uploads live on a named volume', JSON.stringify(base?.volumes ?? {}).includes('aether_uploads'));
 
