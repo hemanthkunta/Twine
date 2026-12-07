@@ -178,17 +178,6 @@ Rows are sorted alphabetically by feature name inside each section.
 
 ## The honest gaps
 
-- **The phone's scroll prepend has not been driven on a device.** The anchoring policy is a pure
-  function and is pinned down by the phone's suite (9 checks in
-  `mobile/__tests__/conversationScroll.test.ts`), but the physical scroll — loading an older page in
-  a long conversation and watching the message under the reader's eyes stay put — was not run on
-  the hardware: the phone dropped off USB before that pass could be run. That is a verification gap,
-  not a missing capability. The phone's file picker **was** driven on a real I2202 — the
-  native dialog was opened and a real `content://` document was picked, uploaded and sent — and so
-  was the **send refusal** (2026-12-06, the same I2202): with the backend stopped, the send is
-  refused *before the body is sealed*, the banner reads *"Message not sent: you are offline. Check
-  the connection and try again."*, the composer keeps the text and **no bubble appears**.
-
 - **The phone has no push notifications.** The mobile client calls the real push routes and reports
   the real error codes, but `expo-notifications` is absent and Expo Go does not deliver remote push
   on Android, so the capability is unavailable and the phone says so. Separately, the backend itself

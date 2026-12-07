@@ -1,8 +1,18 @@
 # PROJECT_PROGRESS — Twine messenger
 
 Persistent status file for the Twine real-time messaging platform.
-Last verified checkpoint: **the free-provider wave (2026-12-07)** — the platform
-was framed as if four things needed a paid service (an SMS gateway, a push
+Last verified checkpoint: **the stale-row cleanup (2026-12-08)** — five checklist
+rows still described a state the code had already left behind, and each was
+checked against the code before it was corrected: the phone's **file attachments**
+shipped on 2026-12-05, the mobile suite is **793/793 across 71 suites** (not
+560/560), **"E2EE stage 2"** (wire the send/receive path to key management) has
+been wired and ratcheted for months, the **#22 harness** bug (a self-direct-chat
+assertion that never `await`ed its promise, so it could not fail) is fixed, and
+the phone's **scroll prepend** *was* driven on the hardware on 2026-12-07.
+`#23b` (the transient socket reset) is **kept open** and re-scoped, because the
+spec that reported it is an untracked scratch file that no longer runs. The
+previous checkpoint was the free-provider wave of 2026-12-07 — the platform was
+framed as if four things needed a paid service (an SMS gateway, a push
 provider, object storage and a TURN server). Three of the four were never paid
 at all and the fourth has a free path. The one-time code now travels **by email
 over SMTP** with the server's own client (no gateway, no per-message bill), one
@@ -13,9 +23,9 @@ managed Metered key optional, and the **Web Push** path was already free
 (VAPID) — the old *"FCM/APNs are paid and blocking us"* framing was wrong. One
 real defect came out of the wave: a provider that could not even be *created*
 (`SMS_PROVIDER=none`) left a **usable stored code and a resend cooldown** — the
-provider is now built inside the try/catch and a failure deletes both. (The
-previous checkpoints were the Azure deployment fix of 2026-12-07 — see **§10**
-and `docs/AZURE_DEPLOYMENT.md` — and the voice-note wave of 2026-12-07.)
+provider is now built inside the try/catch and a failure deletes both. (Before
+that, the Azure deployment fix of 2026-12-07 — see **§10** and
+`docs/AZURE_DEPLOYMENT.md` — and the voice-note wave of 2026-12-07.)
 
 > This file names its checkpoint **by content, not by SHA**. The history was
 > rewritten once (to remove an AI co-author trailer), so a SHA pinned here
@@ -151,6 +161,40 @@ paid and the fourth has a free path. The wave replaces the framing with the code
   browser changed only in the OTP surface) and the phone's code sign-in was not
   driven on the real phone.
 
+### The stale-row cleanup (2026-12-08)
+
+Five checklist rows described a state the code had already left behind. Each was
+checked against the code first, then corrected — no figure was invented and no
+wave section was rewritten:
+
+- **Mobile file attachments** (`TODO.md`) said they "need `expo-document-picker`".
+  They shipped on 2026-12-05: `expo-document-picker` ~57.0.3 and `expo-asset`
+  ~57.0.22 are in `mobile/package.json`, and the native picker was driven on a
+  real I2202 — a real `content://` document picked, uploaded and sent.
+- **The mobile suite figure** in the same two rows still said `560/560`. The
+  current count is **793/793 across 71 suites**.
+- **"E2EE stage 2: wire the send/receive path to key management"** was still
+  unchecked. The path is wired and ratcheted (`client/src/services/e2ee.ts`,
+  `client/src/services/signalClient.ts`, mirrored in
+  `mobile/src/services/e2ee.ts`), with device-scoped keys, an atomic
+  ratchet+body commit and a per-device-link trust pin. *E2EE **by default** is a
+  separate item and stays open.*
+- **"#22 harness"** was still open. The one real test bug — the self-direct-chat
+  assertion that never `await`ed its promise, so it could not fail — is fixed in
+  `backend/src/test/comprehensive_suite.ts`.
+- **The phone's scroll prepend** (`docs/CAPABILITY_MATRIX.md`) said it "has not
+  been driven on a device". It was, on the I2202 on 2026-12-07: 50 → 50 → 28
+  rows, and the reader reached the oldest message without a jump to the newest.
+  The bullet has left *The honest gaps* — it is not a gap any more, and the
+  proof now lives in the capability rows (*Message history pagination*, *File
+  attachments*, *Offline outbox and retry*).
+
+`#23b` (the transient socket reset) is **kept open** and re-scoped: the spec
+that reported it is an untracked, gitignored scratch file that no longer runs
+under the ESM root package, and the maintained Playwright gate has never
+reproduced it. Closing it on the strength of a spec that cannot run would be
+exactly the kind of claim this file exists to prevent.
+
 ### Device-verified on real hardware
 - **I2202 (vivo)**: file picker → upload → `FILE` message; offline send refusal
   (banner *"Message not sent: you are offline…"*, composer text kept, **no
@@ -198,10 +242,17 @@ paid and the fourth has a free path. The wave replaces the framing with the code
 
 1. **Re-run the Playwright agent gate** (73 tests) against a fresh
    `backend/messaging.db` — the last green run is the history-transfer wave.
-2. **Keep the nine doc surfaces honest** (`README.md`, `AGENTS.md`,
+2. **The browser loads the whole chat list.** `ApiService.getChats()` pages
+   through *every* chat and renders them all; the server already pages. The
+   Playwright stress test times out against a long-lived database with ~380
+   extra groups (17 s against a fresh one). A lazily loaded list is the fix —
+   this is the one measurable performance defect left.
+3. **`#42` — request-body schema validation** (still ad-hoc `if (!field)`
+   checks in `backend/src/http/routes.ts`).
+4. **Keep the nine doc surfaces honest** (`README.md`, `AGENTS.md`,
    `mobile/AGENTS.md`, `TEST_RESULTS.md`, `QA_REPORT.md`, `TODO.md`,
    `docs/APP_GAP_PLAN.md`, `docs/CAPABILITY_MATRIX.md`) plus this file.
-3. **The next device sweep, if a phone is free** — the I2202 sweep (2026-12-07)
+5. **The next device sweep, if a phone is free** — the I2202 sweep (2026-12-07)
    closed the operator checklist on the I2202; the **V2146** has not been driven
    through it (it was the history-transfer device).
 
