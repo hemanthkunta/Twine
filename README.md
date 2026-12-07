@@ -43,7 +43,7 @@ A full-stack, cloud-first messaging platform architecture inspired by Telegram w
 - **Voice Notes, Link Previews & Channel Analytics**: recorded audio with a waveform, fetched page previews, and a channel dashboard that computes **real** numbers — a figure that does not exist is shown as `—`, never invented
 
 ### 4. Security (All Tests Passing)
-- **456/456 Backend Checks Passing in the default chain** (2026-12-05; 480 with the OTP suite): Schema, Security, Comprehensive, 2FA, Core, Forward/FTS, Analytics, Poll, Chat-admin, Chat-removed, Paging, Moderation, Route-contract, AI, History-transfer
+- **476/476 Backend Checks Passing in the default chain** (2026-12-07; 500 with the OTP suite): Schema, Security, Comprehensive, 2FA, Core, Forward/FTS, Analytics, Poll, Chat-admin, Chat-removed, Paging, Moderation, Route-contract, AI, History-transfer, WS-heartbeat, Media
 - **The channel dashboard never renders a ciphertext blob**: a group's or channel's creation greeting is stored as the legacy `[ENCRYPTED:…]` placeholder (there is no peer session to seal a system notice to), and the dashboard used to show that blob as the post's preview. It now shows the greeting's **text** — and an undecodable placeholder reads as "[Encrypted message]" rather than as base64 (see QA_REPORT.md § "The dashboard showed a ciphertext blob")
 - **The AI stopped over-claiming**: the summary, the quick replies and the group topics are now derived from the text the server can actually read **and from what a person actually wrote** — an unreadable conversation gets an honest empty answer instead of an invented one, a group's creation greeting is not a conversation, and the moderation classifier's three levels mean what their labels say (see QA_REPORT.md § "Mobile AI surface and an AI that stops over-claiming")
 - **The phone has the browser's AI surface**: quick replies, conversation summary, on-demand content moderation, moderation-on-send, translation, semantic search, group topic suggestions and the `@ai` copilot trigger — with the honest limits stated on the screen (a sealed conversation is one the server cannot read)
@@ -51,7 +51,7 @@ A full-stack, cloud-first messaging platform architecture inspired by Telegram w
 - **The phone has the federation bridge status too**: the server's honest answer — no homeserver, no gateway, nothing bridged — now readable on the phone. A `null` reads as "Not configured" (never a zero), the server's own note is repeated verbatim, and an answer that is not the promised shape is a **failure**, not an unconfigured bridge (see QA_REPORT.md § "The phone gets the federation bridge status")
 - **The browser shows who is typing in a group**: the server broadcasts the typing state to every member and the phone already showed the names; the browser header now does the same
 - **Phone-code sign-in on the phone too**: the OTP routes the browser already used (`POST /auth/request-otp`, `POST /auth/verify-otp`) now have a phone screen — number → code → verify, with the 2FA challenge the server may answer and a resend cooldown. The contract was checked against the **real** backend, not only against the test double (see QA_REPORT.md § "Mobile OTP sign-in and the route-contract guard")
-- **Playwright Agent E2E**: **73/73 — 0 failed, 0 flaky** across ten suites (auth, direct/group messaging incl. the browser's member administration and moderation, E2EE incl. incognito, presence/typing, WebRTC, multi-device sync, parallel agents), re-verified 2026-12-04 against a fresh database — see TEST_RESULTS.md
+- **Playwright Agent E2E**: **73/73 — 0 failed, 0 flaky** across ten suites (auth, direct/group messaging incl. the browser's member administration and moderation, E2EE incl. incognito, presence/typing, WebRTC, multi-device sync, parallel agents), re-verified **2026-12-07 against the deployed production bundle** — the exact bytes Azure serves — in one command (`npm run test:agents:prod`), `--retries=1` and **no retry consumed**. The gate now runs in GitHub Actions on every push and pull request — see TEST_RESULTS.md
 - **Per-installation Signal devices**: every browser profile / app install gets its own Signal device id, so linking a second device no longer invalidates the first one's sessions (see QA_REPORT.md)
 - **Per-device-link trust**: the identity-key pin is scoped to the peer *device* (not the account), so two installations of one account no longer overwrite each other's pin and refuse each other's keys (see QA_REPORT.md)
 - **Durable decrypted history**: the offline cache never lets a "could not decrypt" placeholder replace a body it already holds, the decrypt path always uses the device id the server confirmed for the installation, and the ratchet that spends a single-use message key is committed in the *same* transaction as the body it unlocked — so a reload can no longer strand a message (see QA_REPORT.md)
@@ -90,7 +90,7 @@ A full-stack, cloud-first messaging platform architecture inspired by Telegram w
 
 > **📖 Full documentation:** [docs/FREE_SMS_SETUP.md](./docs/FREE_SMS_SETUP.md) — includes webhook server setup, production provider configuration, troubleshooting, and security notes.
 
-**Production only:** Twilio, Vonage, or a custom webhook endpoint are required when `NODE_ENV=production`. The app refuses to start without one.
+**Production only:** Twilio, Vonage, or a custom webhook endpoint are required when `NODE_ENV=production`. The app refuses to start without one. The deployed site uses the **free** `webhook` provider pointed at its own relay (`twine-sms-relay`) — a second App Service behind a bearer token and an HMAC signature — so a code never travels to a third party. See [docs/FREE_SMS_SETUP.md](./docs/FREE_SMS_SETUP.md).
 
 > **The OTP screen exists on both clients.** The browser has it in the auth modal; the **phone**
 > has its own phone-code mode on the sign-in screen (`mobile/src/screens/LoginScreen.tsx`) — number,
@@ -99,7 +99,7 @@ A full-stack, cloud-first messaging platform architecture inspired by Telegram w
 
 ---
 
-## 📊 Completion Status: **APP-GAP WAVE COMPLETE — DEPLOYMENT SMOKE TEST PENDING**
+## 📊 Completion Status: **DEPLOYED AND BROWSER-VERIFIED ON AZURE**
 
 | Category | Progress | Details |
 |----------|----------|---------|
@@ -108,16 +108,16 @@ A full-stack, cloud-first messaging platform architecture inspired by Telegram w
 | **E2EE & Encryption** | **Built, direct chats sealed** | Signal Protocol; direct chats are sealed automatically and the safety-number verification is opt-in; group sender-keys carry a documented server-substitution risk |
 | **2FA** | **100%** | TOTP + 10 single-use backup codes, 31/31 checks; enrol/disable/backup codes now work **on the phone** too |
 | **Sync & Multi-Device** | **100%** | 5/5 cross-platform sync tests (requires Redis) |
-| **Free SMS/OTP** | **Adapters ready** | Webhook + devCode verified; real provider delivery unverified |
-| **TURN/WebRTC Config** | **Configured** | coturn compose + credential endpoint ready; not load-tested |
+| **Free SMS/OTP** | **Live (relay deployed)** | The OTP goes to a first-party relay — a second App Service (`twine-sms-relay`) on the same plan, behind a bearer token plus an HMAC signature; a full phone-code sign-in was verified live against the deployed site. It is **not** delivery to a handset — there is no free, reliable hosted SMS provider, so an operator hands the code over (`GET /otp/latest`, bearer-protected). `twilio` / `vonage` remain supported but are **paid and optional**. See `docs/FREE_SMS_SETUP.md` |
+| **TURN/WebRTC Config** | **Configured** | The **bundled coturn** (`docker-compose.coturn.yml`) is the free path — the server mints real HMAC-SHA1 credentials with the shared secret; `TURN_URLS` is set on Azure and the deployed site serves signed credentials from `GET /api/turn-credentials`; not load-tested. A managed provider (`METERED_API_KEY`) is supported but **optional** |
 | **Extensibility (Phase 4)** | **Partial** | AI routes exist but are keyword/rule matching, not a model; federation reports `enabled: false` — no bridge is configured and none is claimed; mesh/LoRa transport moves no bytes |
 | **Mobile Platform** | **Messaging-feature parity** | Expo/React Native app, **788/788 checks** (jest-expo), **run on a real Android phone**, now carrying the browser's messaging surface: 2FA, devices/sessions, blocking, profile editing, search, polls, threads, scheduled messages, forwarding, disappearing timers, clear history, mute, link previews, voice notes, reactions, edit/delete/pin, group & channel administration (including **bans and the moderator's message removal**), channel creation, the **channel analytics dashboard**, the **federation bridge status**, full history paging (with the reader's place kept across a prepend), **phone-code sign-in**, the **AI surface** (quick replies, summary, moderation, translation, semantic search, group topics, the `@ai` trigger), the **history transfer between devices** (a device-to-device move of decrypted history, sealed with a fresh ephemeral X25519 agreement — **driven on the device** in all three directions), **file attachments** (a document picked from the device with the system picker, uploaded and sent as a `FILE` message — **driven on the device**), an honest **"Connection lost" + Retry** when the server cannot be reached, **a message that is never lost without a word** (a send made while the socket is closed is refused with a reason, the text stays in the composer, and a frame that never leaves takes its bubble back — **driven on the device**), and **real entry points** for the capabilities this build does not have (calls and push say so when tapped). The phone still has **no** push or calls — see the known limits below |
-| **Cloud Deployment** | **Configured, not started** | `Dockerfile` + Compose + Redis + volumes; the config passes `npm run verify:deploy` (32 file-level checks + 4 production-seed scenarios). The image has **never been built** — Docker is not installed on the development machine |
+| **Cloud Deployment** | **Live on Azure** | `https://twine-app.azurewebsites.net/` — one App Service serves the API, the WebSocket and the SPA from one origin, deployed by GitHub Actions (OIDC, no stored credentials). Browser-verified: health 200, SPA + deep-link fallback, login, chats, TURN credentials and a connected WebSocket. The **production bundle** was then re-tested with the Playwright agent suites (see below). The config passes `npm run verify:deploy` (**32 file-level checks + 4 production-seed scenarios**). The **Docker image itself was never built** — Docker is not installed on the development machine |
 | **Enterprise (Phase 5)** | **Planned** | Org controls, compliance, plugins |
 
 **Test Results: 476/476 backend checks in the default chain** (500 with the OTP
-suite) — verified 2026-12-07; Playwright agent E2E **73/73** (last green run,
-2026-12-05)
+suite) — verified 2026-12-07; Playwright agent E2E **73/73** against the
+deployed production bundle (2026-12-07)
 
 | Test Suite | Passed | Total |
 |------------|--------|-------|
@@ -227,7 +227,7 @@ messagingproject/
 │   │   │   └── handlers/              # auth, message, presence, typing, edit, delete,
 │   │   │                              #   pin, reaction, read-receipt, keyExchange,
 │   │   │                              #   webrtc, dashboard
-│   │   ├── test/                      # 27 files; the 15 default-chain suites run 456 checks
+│   │   ├── test/                      # 30 files; the 17 default-chain suites run 476 checks
 │   │   └── server.ts                  # Server entry point
 │   ├── test/                          # E2EE encryption & signal integration suites
 │   ├── package.json
@@ -408,7 +408,11 @@ npx playwright test tests/agents --project=chromium
 
 ## 🔧 Optional: TURN Server for WebRTC (Production)
 
-When Docker is available, run the coturn server for WebRTC behind NAT:
+When Docker is available, run the coturn server for WebRTC behind NAT. **This
+is the free path**: the server mints real HMAC-SHA1 credentials with
+`TURN_SHARED_SECRET`, which is the same secret coturn verifies. A managed
+provider (`METERED_API_KEY`) is supported but **optional** — nothing in the
+stack depends on it:
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.coturn.yml up -d
 ```
@@ -473,7 +477,7 @@ Two more are **not** fatal but decide whether a feature works:
 
 | Variable | Effect when it is missing |
 |---|---|
-| `SMS_PROVIDER` (`twilio` / `vonage` / `webhook`) + its credentials | The server starts, but **every OTP sign-in request fails**. See [FREE_SMS_SETUP.md](./docs/FREE_SMS_SETUP.md). |
+| `SMS_PROVIDER` (`twilio` / `vonage` / `webhook`) + its credentials | The server starts, but **every OTP sign-in request fails**. The deployed site uses the free `webhook` provider pointed at its own relay. See [FREE_SMS_SETUP.md](./docs/FREE_SMS_SETUP.md). |
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` | Browser push is disabled and the app says so, instead of failing. Generate the pair once with the backend's `web-push.generateVAPIDKeys()`. |
 
 `CORS_ORIGIN` must name the origin the browser client is served from, and
@@ -571,4 +575,4 @@ The UI shows per-message encryption badges (encrypted vs. unencrypted) because:
 
 **Repository:** https://github.com/hemanthkunta/Twine
 
-The latest work closes the app-gap audit, hardens the deployment for a public host, fixes three real browser/mobile defects found by the test gates — a message that arrives before its session exists, a send that could hang without a trace, and a network blip that looked like a sign-out — gives the browser the group member administration the backend already had (add, promote, demote, remove, leave), pages a conversation's history instead of stopping at the newest 50 messages, tells a removed member that the chat is gone, closes group/channel moderation (bans and the moderator's message removal) on **both** clients, and gives the phone the **phone-code sign-in** the backend and the browser already had. The backend's route-contract guard now reads the phone's feature services too and resolves a path held in a local constant, so a route the backend had dropped cannot hide behind a variable. Everything is committed and pushed to `main`: 294 backend checks in the default chain (318 with OTP), a 560-check mobile suite with full feature parity, a 73-check browser agent gate, a deployment gate (`npm run verify:deploy`), free SMS setup, 2FA, E2EE incognito tests and TURN configuration. Real SMS/provider delivery and the Docker image build are still pending.
+The latest work **ships the app on Azure** — `https://twine-app.azurewebsites.net/` — and then tests the **artifact Azure serves** rather than the development server: the deployed `client/dist` was downloaded, served by a dependency-free static host that proxies the API, the uploads and the WebSocket upgrade, and the whole Playwright agent gate was re-run against it (**73/73, 0 failed, 0 retries consumed**, in one command). The OTP no longer leaks to a third-party echo service — a first-party relay App Service receives it behind a bearer token and an HMAC signature, and a full phone-code sign-in was verified live. Everything is committed and pushed to `main`: 476 backend checks in the default chain (500 with OTP), a 788-check mobile suite with full feature parity, an 80-check browser unit gate, a 73-check browser agent gate, a deployment gate (`npm run verify:deploy`), free SMS setup, 2FA, E2EE incognito tests and TURN configuration. Real SMS/provider delivery and the Docker image build are still pending.

@@ -35,8 +35,8 @@
 | `npm run test:sync` — *not in the default chain, needs Redis* | ✅ PASS | 5 | 0 | 2026-11-26 |
 | `npm --prefix mobile run test` (jest-expo, 71 suites) | ✅ PASS | 788 | 0 | 2026-12-07 |
 | `npm --prefix client run test:ci` (vitest, 11 files) | ✅ PASS | 80 | 0 | 2026-12-07 |
-| `npx playwright test tests/agents --project=chromium` (ten suites) | ✅ PASS | 73 | 0 | 2026-12-05 |
-| `npm run verify:deploy` (deployment configuration, no Docker) | ✅ PASS | 36 | 0 | 2026-12-01 |
+| `npm run test:agents:prod` (the agent gate against the **deployed production bundle**) | ✅ PASS | 73 | 0 | 2026-12-07 |
+| `npm run verify:deploy` (deployment configuration, no Docker) | ✅ PASS | 32 file-level + 4 scenarios | 0 | 2026-12-07 |
 | Mobile on-device run (real phone, Expo Go SDK 57) | ✅ PASS | 1 flow | 0 | 2026-12-07 |
 
 **Total backend automated checks (default chain):** **476 passing** across seventeen suites.
@@ -103,7 +103,9 @@ eleventh file is `client/tests/aiSmartReplies.test.tsx` (4 checks) — the brows
 half of the server's "why there are no suggestions" contract.
 
 **Playwright agent E2E:** 73/73 green across all ten suites (see
-[Browser Agent E2E](#browser-agent-e2e-playwright-73-tests) below). The earlier
+[Browser Agent E2E](#browser-agent-e2e-playwright-73-tests) below). **Re-run on 2026-12-07
+against the production bundle** — the exact bytes Azure serves — in **one command**, with
+`--retries=1` and **no retry consumed** (10.4 min). The earlier
 "failing" status was caused by real product defects, which are now fixed — not by
 test flakiness. The two group-E2EE flakes (a message stuck on "[Encrypted
 message — key unavailable]" although the sender's chain *was* published) were
@@ -173,13 +175,21 @@ npm --prefix client run test:ci
 npx tsc --noEmit -p client
 
 # Browser: the Playwright agent gate — 73 checks across ten suites.
-# Needs the backend on :4000 and the Vite client on :3000 running first.
+# One command, and it boots and tears down its own stack: the compiled
+# backend in production mode against a fresh database, plus the production
+# client bundle served by scripts/serve-production-build.mjs.
+npm run build
+npm run test:agents:prod
+
+# Or against a server you started yourself:
+#   PW_BASE_URL=http://localhost:3001 PW_API_URL=http://127.0.0.1:4177 \
+#     npx playwright test tests/agents --project=chromium
+#
 # IMPORTANT: run it against a FRESH backend/messaging.db — a long-lived dev
 # database accumulates hundreds of groups and the browser client loads the
 # whole chat list, which makes the stress test time out. See
 # QA_REPORT.md § "Playwright agent E2E — 2026-11-29".
-npm run dev            # terminal 1
-npx playwright test tests/agents --project=chromium
+# (Re-run 2026-12-07 against the deployed production bundle: 73/73, 0 retries.)
 
 # Deployment configuration — no Docker needed.
 #   32 file-level checks (Compose files, Dockerfile, .dockerignore) plus
@@ -678,19 +688,73 @@ code review of the committed changes found"):
 
 ### Browser Agent E2E (Playwright, 73 tests)
 
-All ten agent suites pass against the live backend (`localhost:4000`) and Vite
-client (`localhost:3000`), run serialized (`workers: 1`, `fullyParallel: false`)
-so one session per user runs at a time and the assertions stay deterministic.
-Each browser context is a separate *installation* and therefore a separate
-Signal device — see defect 26 below.
+All ten agent suites pass against the live backend and the **production client
+bundle**, run serialized (`workers: 1`, `fullyParallel: false`) so one session
+per user runs at a time and the assertions stay deterministic. Each browser
+context is a separate *installation* and therefore a separate Signal device —
+see defect 26 below.
 
-**Last full run: 2026-12-03 — 73 passed / 0 failed / 0 flaky.** The 2026-12-03 run
-was taken against a **fresh** database, with `--retries=1` and **no retry
-consumed**. It re-verified the gate after the history paging, the roster/removal
-frames and the group/channel moderation landed in `client/`. The 2026-12-02,
-2026-12-01, 2026-11-29 (app-gap wave) and 2026-11-26 runs were also green; the
-last three of them were 67/67, the 2026-12-02 run took 10.8 min, the 2026-12-01
-run took 12.8 min and the 2026-11-29 run took 15.0 min.
+**Last full run: 2026-12-07 — 73 passed / 0 failed / 0 flaky.** The run was
+taken against the **exact bytes Azure serves** — the deployed `client/dist`
+downloaded from `https://twine-app.azurewebsites.net/` — served by
+`scripts/serve-production-build.mjs`, with `--retries=1` and **no retry
+consumed**. It took **10.4 min**.
+
+This is the first time the whole gate has run against the deployed artifact
+rather than the Vite dev server. The two are **different programs**: the dev
+server transpiles on the fly and injects an HMR client, while the deployed
+bundle is the minified, hashed `vite build` output. A green run against the dev
+server therefore says nothing about the artifact Azure serves.
+
+The run is reproducible with one command, and it boots and tears down its own
+stack:
+
+```bash
+npm run build                # backend/dist and client/dist
+npm run test:agents:prod     # the whole gate against the production bundle
+```
+
+`scripts/run-agent-gate-prod.mjs` boots the compiled backend in **production**
+mode against a **fresh** database, boots the static host over `client/dist`,
+waits for the stack to answer, proves it is the production one
+(`GET /api/auth/demo-users` must answer **403**, not 200 — a 200 would mean the
+gate ran against the development backend and proved nothing), runs Playwright
+with `PW_BASE_URL`/`PW_API_URL` pointed at it, and tears the stack down again.
+The same script runs in GitHub Actions
+(`.github/workflows/main_agent-e2e.yml`), so the gate is enforced on every push
+and pull request rather than re-run by hand.
+
+#### The 2026-12-07 run — what it took to get there
+
+The first attempt failed with 23 errors, all of them
+`page.goto: net::ERR_CONNECTION_REFUSED at http://localhost:3001/`. That looked
+exactly like a product regression and was not one: **the test host had died.**
+Two separate causes, both in the *tooling*, not in the product:
+
+1. **An unhandled socket reset.** The static host proxied a browser request to
+   the backend; the browser hung up mid-request (`ECONNRESET`), and with no
+   `error` handler on the socket Node turned that into an **uncaught
+   exception** and the host exited. Every suite after that point saw
+   `ERR_CONNECTION_REFUSED`. The host now handles the reset on the request, the
+   response and both halves of the WebSocket, and a deliberate 12-round reset
+   probe confirms it survives.
+2. **The servers were children of a shell that got killed.** The first launcher
+   used `Start-Process` inside a wrapper script, so the node processes inherited
+   the wrapper's stdout pipe; the wrapper never exited, the harness timed it
+   out and SIGTERM'd the whole tree — backend and host with it. The servers now
+   are children of the gate script itself, which exits as soon as Playwright
+   does.
+
+With both fixed, all ten suites passed in one run: **73 passed, 0 failed, 0
+retries consumed.**
+
+The 2026-12-03 run (the previous full gate) was also green — 73 passed / 0
+failed / 0 flaky, against a **fresh** database, with `--retries=1` and **no
+retry consumed**. It re-verified the gate after the history paging, the
+roster/removal frames and the group/channel moderation landed in `client/`. The
+2026-12-02, 2026-12-01, 2026-11-29 (app-gap wave) and 2026-11-26 runs were also
+green; the last three of them were 67/67, the 2026-12-02 run took 10.8 min, the
+2026-12-01 run took 12.8 min and the 2026-11-29 run took 15.0 min.
 
 The two extra checks (67 → 69) came with the **browser group member management**
 on 2026-12-02 and live in `tests/agents/group-messaging.test.ts`: the owner
@@ -1239,7 +1303,7 @@ and `npm --prefix backend run build` exit 0 · mobile **788/788** across 71 suit
 `npx tsc --noEmit -p mobile` exit 0 · client vitest **80/80** across 11 files and
 `npx tsc --noEmit -p client` exit 0 · the route-contract guard **17/17**. The Playwright agent gate
 was **not** re-run for this wave: no file under `client/` changed. Its last green run is the
-history-transfer wave's **73/73**. *(Re-run it before the next release.)*
+**73/73 of 2026-12-07**, taken against the deployed production bundle.
 
 **Driven on the phone (2026-12-07, a vivo I2202, `adb -s 10BCA20PL6000EG`, Expo Go SDK 57).** The
 voice note was recorded, stopped, uploaded and sent: the row is `msg_a3919b4cdd8e4e97`, `type =
@@ -1287,7 +1351,7 @@ writes one again.
 `npx tsc --noEmit -p mobile` exit 0 · client vitest **80/80** across 11 files and
 `npx tsc --noEmit -p client` exit 0 · the route-contract guard **17/17**. The Playwright agent gate
 was **not** re-run for this wave: no file under `client/` changed. Its last green run is the
-history-transfer wave's **73/73**. *(Re-run it before the next release.)*
+**73/73 of 2026-12-07**, taken against the deployed production bundle.
 
 **Driven on the phone (2026-12-06, a vivo I2202, `adb -s 10BCA20PL6000EG`, Expo Go SDK 57).** With
 the backend stopped, the send is refused: the banner reads *"Message not sent: you are offline.
@@ -1313,7 +1377,7 @@ Full detail: `QA_REPORT.md` §
 | `npm --prefix client run test:ci` (vitest, 11 files) | **80/80** |
 | `npx tsc --noEmit -p client` | exit 0 |
 | The route-contract guard | **17/17** |
-| The Playwright agent gate | **not re-run** for this wave: no file under `client/` changed. Its last green run is the history-transfer wave's **73/73**. *(Re-run it before the next release.)* |
+| The Playwright agent gate | **73/73 — 0 failed, 0 flaky**, 2026-12-07, against the **deployed production bundle** (the exact bytes Azure serves) — `npm run test:agents:prod`, `--retries=1` and **no retry consumed**. The gate now runs in CI (`.github/workflows/main_agent-e2e.yml`). |
 
 ---
 
@@ -1376,7 +1440,7 @@ Full detail: `QA_REPORT.md` §
 | Issue | Status | Notes |
 |-------|--------|-------|
 | Redis unavailable | **FIXED** | Redis installed & running on 6379; sync test passes |
-| Playwright E2E | **FIXED** | 73/73 agent tests green; the failures were product defects (rate-limit storm, prekey reuse, publish race, message-order bugs, shared Signal device slot), now listed above |
+| Playwright E2E | **FIXED** | 73/73 agent tests green; the failures were product defects (rate-limit storm, prekey reuse, publish race, message-order bugs, shared Signal device slot), now listed above. **Re-run 2026-12-07 against the deployed production bundle: 73/73, 0 failed, 0 retries consumed.** The gate now runs in CI (`.github/workflows/main_agent-e2e.yml`). |
 | Multi-server fan-out | Untested | Requires Redis cluster |
 | Real SMS delivery | Not verified | Needs Twilio/Vonage credentials |
 | Real Web Push delivery | Not verified | Subagent testing |

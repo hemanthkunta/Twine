@@ -16,6 +16,7 @@
     "test:e2e:debug": "npx playwright test --debug",
     "test:e2e:ui": "npx playwright test --ui",
     "test:agents": "node run-agent-tests.js",
+    "test:agents:prod": "node scripts/run-agent-gate-prod.mjs",
     "test:agents:auth": "node run-agent-tests.js auth",
     "test:agents:direct": "node run-agent-tests.js direct-messaging",
     "test:agents:group": "node run-agent-tests.js group-messaging",

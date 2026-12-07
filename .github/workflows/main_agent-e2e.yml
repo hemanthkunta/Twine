@@ -1,0 +1,91 @@
+# The Playwright **agent** gate, run against the **production** client bundle.
+#
+# Why this is a separate workflow from the deploy:
+#
+#   * The Vite dev server and the deployed bundle are different programs. A
+#     green run against `npm run dev` says nothing about the artifact Azure
+#     serves, so this job builds `client/dist` and serves it through
+#     `scripts/serve-production-build.mjs`.
+#   * The gate is long (about ten minutes) and it is a *gate*, not a deploy
+#     prerequisite. A red agent run should not leave the live site on an older
+#     commit; it should be a red check on the pull request / the branch.
+#
+# `scripts/run-agent-gate-prod.mjs` does the whole dance: it boots the compiled
+# backend in production mode against a fresh database, boots the static host
+# over the built client, waits for the stack, proves it is the production one
+# (`GET /api/auth/demo-users` must answer 403), runs Playwright, and tears the
+# stack down again.
+
+name: Playwright agent gate (production bundle)
+
+on:
+  push:
+    branches:
+      - 'main'
+  pull_request:
+    branches:
+      - 'main'
+  workflow_dispatch:
+
+concurrency:
+  group: twine-agent-gate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  agent-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js version
+        uses: actions/setup-node@v3
+        with:
+          node-version: '24.x'
+          cache: 'npm'
+          cache-dependency-path: |
+            package-lock.json
+            backend/package-lock.json
+            client/package-lock.json
+
+      # The repository has no npm workspaces: the root package.json is a thin
+      # task runner, so `npm ci` at the root installs none of the backend or the
+      # client dependencies. Each package has its own lockfile.
+      - name: Install root dependencies (Playwright)
+        run: npm ci
+
+      - name: Install backend dependencies
+        run: npm ci --prefix backend
+
+      - name: Install client dependencies
+        run: npm ci --prefix client
+
+      - name: Build backend
+        run: npm --prefix backend run build
+
+      - name: Build client
+        run: npm --prefix client run build
+
+      # Chromium only: the gate has never been run on firefox/webkit/webkit
+      # mobile projects, and the agent suites are written against Chromium.
+      - name: Install the Chromium browser
+        run: npx playwright install --with-deps chromium
+
+      - name: Run the agent gate against the production bundle
+        run: node scripts/run-agent-gate-prod.mjs --project chromium --retries 1
+
+      # The HTML report carries the console output, the trace and the
+      # screenshot of every failure — without it a red run is a puzzle.
+      - name: Upload the Playwright report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 14
+          if-no-files-found: ignore

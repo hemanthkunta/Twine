@@ -74,9 +74,29 @@ This file provides guidance to agents working with this Telegram-style real-time
 - **Docker is not installed on this machine.** The Compose stack was never started here — validate the deployment path with `npm run verify:deploy` (32 file-level checks + 4 production-seed scenarios) and run `docker compose up -d --build` on the host.
 - **Never create a file named `docker-compose.override.yml`.** Docker Compose auto-loads that name, so an override silently becomes part of every stack. The self-hosted TURN service is `docker-compose.coturn.yml` and is included explicitly: `docker compose -f docker-compose.yml -f docker-compose.coturn.yml up -d`.
 - **`TURN_SHARED_SECRET` must be one secret shared by the backend and coturn.** The server signs the time-limited credentials it hands out; coturn verifies them with the same value.
-- **Production refuses to start without `JWT_SECRET` (≥32 chars), `TURN_SHARED_SECRET` (≥16) and `TURN_URLS`.** `CORS_ORIGIN` should name the public origin; `SMS_PROVIDER` and the VAPID trio decide whether OTP and push work.
+- **Production refuses to start without `JWT_SECRET` (≥32 chars), `TURN_SHARED_SECRET` (≥16) and `TURN_URLS`.** `CORS_ORIGIN` should name the public origin; `SMS_PROVIDER` and the VAPID trio decide whether OTP and push work. The deployed site uses the **free** `webhook` provider pointed at its own relay (`twine-sms-relay`), so a one-time code never travels to a third party.
 - **The demo accounts are not seeded in production.** `SEED_DEMO_USERS=true` is the explicit opt-in for a public demo; a database that already holds them is reported in the startup log by name.
 - **`.dockerignore` excludes `**/.env`** — a local `client/.env` (which pins `VITE_WS_URL=localhost:4000`) would otherwise be baked into the production bundle by `COPY client/ ./` and break the browser's WebSocket on the cloud host.
+
+### Azure (live)
+
+- **The app is deployed at `https://twine-app.azurewebsites.net/`** — one App Service serves the API, the WebSocket and the SPA from one origin (`PORT=4000`, startup command `node dist/server.js`). Deploys go through GitHub Actions (`.github/workflows/main_twine-app.yml`) with OIDC — no stored credentials. Full reference: `docs/AZURE_DEPLOYMENT.md`.
+- **The plan is Basic (B1), not Free, and it bills.** Azure rejects Always On on F1 outright ("AlwaysOn cannot be set for this site as the plan does not allow it"), and the F1 site previously went `QuotaExceeded`. The measured price is **1.6724 INR/hr** for that plan.
+- **`twine-sms-relay` is a second app on the SAME B1 plan**, so it costs no extra money but still gets Always On. It receives the OTP from `SMS_WEBHOOK_URL`, behind a bearer token plus an HMAC signature. **Point `SMS_WEBHOOK_URL` at a third-party echo service and the OTP leaks.**
+- **Three Azure traps that cost real time:**
+  - **An ARM `PUT …/config/appsettings` REPLACES the whole set** — it is not a merge. The read verb is `POST …/config/appsettings/list` (`GET` is 405). Always read → merge → write, and keep a backup.
+  - **A settings change is asynchronous and B1 runs 3 workers.** A worker that is already running keeps the old environment. **Restart the app after every settings change** (`az webapp restart`), or the change looks like it did nothing.
+  - **The `az` CLI on Windows cannot write app settings** — its `.cmd` shim strips the JSON quotes out of a `--settings` value. Use `az rest --method put --body @file`.
+- **`GET /api/auth/demo-users` answers 403 in production** and 200 in development. If a local run returns 200, the backend is in **development** mode — check `NODE_ENV` before believing the rest of the results.
+
+### Testing the **deployed bundle**, not the dev server
+
+- **`scripts/serve-production-build.mjs`** is a dependency-free static host that serves a production `dist/` with SPA fallback and proxies `/api/*`, `/uploads/*` and the `/ws` **WebSocket upgrade** to a running backend. The Vite dev server and the deployed bundle are different programs — a green run against `npm run dev` says nothing about the artifact Azure serves.
+- **Point the suites at it** with `PW_BASE_URL` (the host) and `PW_API_URL` (the API). Setting `PW_BASE_URL` also switches off the Playwright config's `webServer` block, so no second dev server starts.
+- **The proxy must forward `Connection: Upgrade` and `Upgrade: websocket`.** A plain HTTP proxy strips `connection` as a hop-by-hop header, which leaves the backend with an ordinary GET it will never answer — and the browser waits forever instead of failing.
+- **The proxy must handle a socket reset.** A client that hangs up (`ECONNRESET`) used to become an uncaught exception and kill the host mid-suite, which looked exactly like a product failure. Every proxied socket now has an `error` handler, and the host survives a reset (verified with a deliberate 12-round reset probe).
+- **The local build is not byte-identical to the deployed one.** The difference is **CRLF vs LF line endings** in template literals — the Windows checkout's line endings end up inside the minified output, so the content matches but the hash does not. The deployed bundle was built on Linux CI. **Download the deployed bytes** if an exact match matters.
+- **One command runs the whole gate against the artifact**: `npm run test:agents:prod` boots the compiled backend in production mode against a fresh database, serves the production bundle, proves it is the production one (the demo-users route must answer **403**), runs Playwright and tears the stack down again. It also runs in GitHub Actions (`.github/workflows/main_agent-e2e.yml`).
 
 ## Recent Changes
 
@@ -182,7 +202,7 @@ What is actually open:
 - **The seal path reads the peer's device list fresh** (the cached 5 s snapshot could name a device that had just gone away while the device the recipient was using was missing from it) and seals for the connected devices **and** the most recently seen one. Mirrored in `mobile/src`.
 - **The ratchet and the decrypted body are now committed atomically.** A Signal message key is single-use, and libsignal spends it by persisting the advanced ratchet (`session-cipher.js` → `storage.storeSession(...)`) *before* the plaintext reaches the caller — so a reload between the ratchet write and the body write left a ratchet that had moved past a message whose body was never stored. That body was unrecoverable (`MessageCounterError: Message key not found …` on every later attempt). The store now buffers the session/prekey writes, the body is persisted first, and one IndexedDB transaction (`signal_sessions` + `pre_keys` + `messages`, or `sender_keys` + `messages` for groups) makes both durable together; a failed commit discards the buffer so the key stays unspent. Encrypt and decrypt are also serialised per peer device (`queueSessionOp`), because one session record holds both chains. Mirrored in `mobile/src`. The reload test (`multi-device-sync`) now passes **3× in a row (18/18, zero retries used)**.
 - Backend: **157/157** (`npm --prefix backend run test` → schema 6/6, security 11/11, comprehensive 30/30, 2FA 31/31; plus otp 24/24, forward 12/12, e2ee 8/8, phase1 30/30, sync 5/5). `npm --prefix backend run build` exit 0; `npx tsc --noEmit -p client` and `-p mobile` exit 0. *(That day's figure — the current count is 294/294 in the default chain, 318 with OTP; see "Mobile OTP sign-in and the route-contract guard (2026-12-03)" below.)*
-- **Playwright agent E2E is green: 67/67 across all nine suites — 0 failed, 0 flaky** (`npx playwright test tests/agents --project=chromium --reporter=list --retries=1`, 16.7 min, `_allagents14.out`). The run was allowed one retry and **consumed none**. *(That day's figure; it is 73/73 now — see "Group and channel moderation (2026-12-03)" below.)*
+- **Playwright agent E2E is green: 67/67 across all nine suites — 0 failed, 0 flaky** (`npx playwright test tests/agents --project=chromium --reporter=list --retries=1`, 16.7 min, `_allagents14.out`). The run was allowed one retry and **consumed none**. *(That day's figure; it is 73/73 now — re-verified on 2026-12-07 against the deployed production bundle, see "Testing the deployed bundle" above.)*
 - The reload repro (`tests/agents/debug_reload.spec.ts`, run with `_reload.config.ts` because `playwright.config.ts` ignores `debug_*.spec.ts`) passes: Bob decrypts the post-reload message.
 - **Dev-server gotcha:** Vite's watcher does not always pick up a *newly created* source file (`client/src/services/device.ts` was added while the dev server was running). The served module was then stale and the app threw `DeviceService.getResolvedDeviceId is not a function` on every chat-list decrypt, which emptied the chat list and made every agent suite fail at the composer selector. Restart `npm run dev` after adding a new module; if a freshly-written method is "missing" in the browser, suspect a stale Vite module graph before hunting a product bug.
 
@@ -250,7 +270,7 @@ weakened: no assertion was relaxed and no browser behaviour changed.
   the harness fix is `552080f`. *(That day's figure; it is 38/38 across 8 files now.)*
 - **Playwright agent E2E: 67/67 across the nine suites — 0 failed, 0 flaky** (15.0 min,
   `--retries=1`, no retry consumed). The gate was re-run for this wave. *(That day's figure; it is
-  73/73 now — see "Group and channel moderation (2026-12-03)" below.)* Its *first* run that day
+  73/73 now — re-verified on 2026-12-07 against the deployed production bundle, see "Testing the deployed bundle" above.)* Its *first* run that day
   failed exactly one test — the stress test *"long-running conversation persistence"* — because the
   **long-lived development database** had accumulated 381 chats for one user (the suite's own
   group-creation stress test creates them on every run) and the browser client loads the whole chat
@@ -1043,8 +1063,9 @@ acknowledgement); the phone had none.
 - mobile **788/788** across 71 suites and `npx tsc --noEmit -p mobile` exit 0
 - client vitest **80/80** across 11 files and `npx tsc --noEmit -p client` exit 0
 - the route-contract guard **17/17**
-- the Playwright agent gate was **not** re-run for this wave: no file under `client/` changed. Its last
-  green run is the history-transfer wave's **73/73**. *(Re-run it before the next release.)*
+- the Playwright agent gate is **73/73 — 0 failed, 0 flaky**, 2026-12-07, against the **deployed production
+  bundle** (the exact bytes Azure serves) — `npm run test:agents:prod`, `--retries=1` and **no retry consumed**.
+  The gate now runs in CI (`.github/workflows/main_agent-e2e.yml`).
 
 ### Gates (2026-12-06)
 

@@ -138,6 +138,35 @@ missing/short `JWT_SECRET`, a missing/short `TURN_SHARED_SECRET` or an empty
 `TURN_URLS` **aborts the boot** with a FATAL log line. That is why an empty
 `TURN_URLS` was one of the reasons the site would not come up.
 
+#### Changing the settings — read this first
+
+Two facts about the Azure App Service settings API bite hard, and both cost
+real time on 2026-12-07:
+
+1. **A PUT to `…/config/appsettings` REPLACES the whole set.** It is not a
+   merge and it is not a per-key update. A PUT that carries only one setting
+   deletes every other setting — including `JWT_SECRET` and
+   `TURN_SHARED_SECRET`, without which the next boot aborts. The read verb is
+   `POST …/config/appsettings/list` (`GET` answers **405**). Always
+   **read → merge → write**, and keep a backup of the merged result.
+2. **A settings change is asynchronous, and B1 runs three workers.** The new
+   environment reaches the workers over several seconds. A worker that was
+   already running keeps the **old** environment until the app is restarted, so
+   a change can look like it did nothing — or, worse, look half-applied. After
+   **every** settings change, restart the app:
+
+   ```bash
+   az webapp restart -n twine-app -g twine-rg
+   ```
+
+   The same applies to `twine-sms-relay`.
+
+> **The `az` CLI on Windows cannot write these settings.** Its `.cmd` shim
+> strips the JSON quotes out of a `--settings` value, so
+> `az webapp config appsettings set --settings KEY="a=b"` arrives as
+> `KEY=a=b` (or worse). Write the settings through the **ARM REST API** with
+> `az rest --method put --body @settings.json` instead.
+
 ### Site configuration
 
 `alwaysOn`, `appCommandLine` and `webSocketsEnabled` live on the *config/web*
@@ -274,6 +303,78 @@ node dist/server.js
 
 A booted instance answers `/api/health` with `200` and serves the SPA from
 `/`. This was verified on 2026-12-07 with the production settings of §2.
+
+### Testing the **deployed bundle**, not the dev server
+
+The Vite dev server and the deployed bundle are **different programs**. The dev
+server transpiles on the fly; the deployed bundle is the minified, hashed
+artifact in `client/dist/assets/`. A green Playwright run against
+`npm run dev` therefore says nothing about the artifact Azure actually serves.
+
+`scripts/serve-production-build.mjs` closes that gap. It is a dependency-free
+static host (node:http + node:fs) that:
+
+- serves a `dist/` directory with **SPA fallback** to `index.html`,
+- serves `/assets/*` with `Cache-Control: public, max-age=31536000, immutable`,
+- proxies `/api/*` and `/uploads/*` to the API server over HTTP,
+- proxies the `/ws` **WebSocket upgrade** to the backend,
+- **blocks path traversal** (the resolved path must stay under the dist root).
+
+```bash
+node scripts/serve-production-build.mjs \
+  --port 3001 --dist <path-to-dist> --api http://127.0.0.1:4177
+```
+
+Point the agent suites at it with `PW_BASE_URL` (the host) and `PW_API_URL`
+(the API). Setting `PW_BASE_URL` also switches off the Playwright config's
+`webServer` block, so nothing starts a second dev server:
+
+```bash
+PW_BASE_URL=http://localhost:3001 PW_API_URL=http://127.0.0.1:4177 \
+  npx playwright test tests/agents --project=chromium
+```
+
+#### Running against the **exact bytes Azure serves**
+
+The strongest check is to download the deployed bundle and serve *that*, so the
+tested artifact is byte-identical to the live one:
+
+```bash
+curl -sS https://twine-app.azurewebsites.net/ -o dist/index.html
+curl -sS https://twine-app.azurewebsites.net/assets/<hashed>.js -o dist/assets/<hashed>.js
+```
+
+The asset name is hashed and therefore differs per build. Read it out of the
+deployed `index.html` rather than guessing it.
+
+> **The local build is not byte-identical to the deployed one.** A clean
+> `git worktree` build of the same commit produced a *different* asset hash
+> than the live deployment. The difference was **CRLF vs LF line endings** in
+> template literals — the Windows checkout's line endings end up inside the
+> minified output, so the content is otherwise identical but the bytes (and
+> therefore the hash) are not. The deployed bundle was built on Linux CI. This
+> is why the download-the-deployed-bytes route above is the reliable one.
+
+#### Three traps this exposed
+
+- **The proxy must forward `Connection: Upgrade`.** A plain HTTP proxy strips
+  `connection` (it is a hop-by-hop header), which leaves the backend with an
+  ordinary GET it will never answer — and the browser waits forever instead of
+  failing. The handshake needs both `Connection: Upgrade` and
+  `Upgrade: websocket` preserved.
+- **The proxy must survive a socket reset.** A client that hangs up mid-request
+  (a browser closing a fetch, Playwright tearing a context down, the
+  operating system reclaiming the socket) resets the connection. Without an
+  `error` handler on the request, the response and the upstream socket, Node
+  turns that reset into an **uncaught exception** and the host dies — which
+  looks exactly like a product failure, because every remaining suite then
+  dies with `net::ERR_CONNECTION_REFUSED`. The host now handles the reset on
+  every socket, logs it and keeps serving; a deliberate 12-round reset probe
+  confirmed it survives.
+- **`GET /api/auth/demo-users` answers 403 in production** and 200 in
+  development. A local run that returns 200 is running the **development**
+  backend, not a production one — check `NODE_ENV` before believing the rest
+  of the results.
 
 ---
 
