@@ -103,7 +103,7 @@ A full-stack, cloud-first messaging platform architecture inspired by Telegram w
 
 | Category | Progress | Details |
 |----------|----------|---------|
-| **Core Messaging MVP (Phase 1-2)** | **100% (code)** | All 456 default-chain backend checks pass; real SMS/push delivery unverified |
+| **Core Messaging MVP (Phase 1-2)** | **100% (code)** | All 476 default-chain backend checks pass; real SMS/push delivery unverified |
 | **Production-Ready Security (Phase 3)** | **Code complete, ops pending** | 11/11 security checks; 2FA, E2EE, per-device trust, durable key handling — direct chats are sealed automatically, the safety-number check is opt-in, and the group sender-key wraps are unsigned (a documented protocol limitation) |
 | **E2EE & Encryption** | **Built, direct chats sealed** | Signal Protocol; direct chats are sealed automatically and the safety-number verification is opt-in; group sender-keys carry a documented server-substitution risk |
 | **2FA** | **100%** | TOTP + 10 single-use backup codes, 31/31 checks; enrol/disable/backup codes now work **on the phone** too |
@@ -111,12 +111,13 @@ A full-stack, cloud-first messaging platform architecture inspired by Telegram w
 | **Free SMS/OTP** | **Adapters ready** | Webhook + devCode verified; real provider delivery unverified |
 | **TURN/WebRTC Config** | **Configured** | coturn compose + credential endpoint ready; not load-tested |
 | **Extensibility (Phase 4)** | **Partial** | AI routes exist but are keyword/rule matching, not a model; federation reports `enabled: false` — no bridge is configured and none is claimed; mesh/LoRa transport moves no bytes |
-| **Mobile Platform** | **Messaging-feature parity** | Expo/React Native app, **786/786 checks** (jest-expo), **run on a real Android phone**, now carrying the browser's messaging surface: 2FA, devices/sessions, blocking, profile editing, search, polls, threads, scheduled messages, forwarding, disappearing timers, clear history, mute, link previews, voice notes, reactions, edit/delete/pin, group & channel administration (including **bans and the moderator's message removal**), channel creation, the **channel analytics dashboard**, the **federation bridge status**, full history paging (with the reader's place kept across a prepend), **phone-code sign-in**, the **AI surface** (quick replies, summary, moderation, translation, semantic search, group topics, the `@ai` trigger), the **history transfer between devices** (a device-to-device move of decrypted history, sealed with a fresh ephemeral X25519 agreement — **driven on the device** in all three directions), **file attachments** (a document picked from the device with the system picker, uploaded and sent as a `FILE` message — **driven on the device**), an honest **"Connection lost" + Retry** when the server cannot be reached, **a message that is never lost without a word** (a send made while the socket is closed is refused with a reason, the text stays in the composer, and a frame that never leaves takes its bubble back — **driven on the device**), and **real entry points** for the capabilities this build does not have (calls and push say so when tapped). The phone still has **no** push or calls — see the known limits below |
+| **Mobile Platform** | **Messaging-feature parity** | Expo/React Native app, **788/788 checks** (jest-expo), **run on a real Android phone**, now carrying the browser's messaging surface: 2FA, devices/sessions, blocking, profile editing, search, polls, threads, scheduled messages, forwarding, disappearing timers, clear history, mute, link previews, voice notes, reactions, edit/delete/pin, group & channel administration (including **bans and the moderator's message removal**), channel creation, the **channel analytics dashboard**, the **federation bridge status**, full history paging (with the reader's place kept across a prepend), **phone-code sign-in**, the **AI surface** (quick replies, summary, moderation, translation, semantic search, group topics, the `@ai` trigger), the **history transfer between devices** (a device-to-device move of decrypted history, sealed with a fresh ephemeral X25519 agreement — **driven on the device** in all three directions), **file attachments** (a document picked from the device with the system picker, uploaded and sent as a `FILE` message — **driven on the device**), an honest **"Connection lost" + Retry** when the server cannot be reached, **a message that is never lost without a word** (a send made while the socket is closed is refused with a reason, the text stays in the composer, and a frame that never leaves takes its bubble back — **driven on the device**), and **real entry points** for the capabilities this build does not have (calls and push say so when tapped). The phone still has **no** push or calls — see the known limits below |
 | **Cloud Deployment** | **Configured, not started** | `Dockerfile` + Compose + Redis + volumes; the config passes `npm run verify:deploy` (32 file-level checks + 4 production-seed scenarios). The image has **never been built** — Docker is not installed on the development machine |
 | **Enterprise (Phase 5)** | **Planned** | Org controls, compliance, plugins |
 
-**Test Results: 456/456 backend checks in the default chain** (480 with the OTP
-suite) — verified 2026-12-05; Playwright agent E2E **73/73** the same day
+**Test Results: 476/476 backend checks in the default chain** (500 with the OTP
+suite) — verified 2026-12-07; Playwright agent E2E **73/73** (last green run,
+2026-12-05)
 
 | Test Suite | Passed | Total |
 |------------|--------|-------|
@@ -136,11 +137,12 @@ suite) — verified 2026-12-05; Playwright agent E2E **73/73** the same day
 | ai | 96 | 96 |
 | history-transfer | 64 | 64 |
 | ws-heartbeat | 6 | 6 |
-| **Total (default chain)** | **462** | **462** |
+| media (voice-note MIME) | 14 | 14 |
+| **Total (default chain)** | **476** | **476** |
 | otp (not in the default chain) | 24 | 24 |
 
-**Mobile client: 786/786 checks passing across 71 suites** (`npm run test:mobile`,
-jest-expo, verified 2026-12-06) — the service layer, including a real Signal
+**Mobile client: 788/788 checks passing across 71 suites** (`npm run test:mobile`,
+jest-expo, verified 2026-12-07) — the service layer, including a real Signal
 round trip, plus the whole feature set above. No emulator or device is needed
 for the suite. The app was additionally **run on a real Android phone**
 (vivo I2202, Expo Go SDK 57): login → chat list → conversation → send → receive
@@ -163,7 +165,19 @@ and size. The **silent-message-loss fix** was driven on the phone on
 2026-12-06 (the same I2202): with the backend stopped, a send is **refused
 before the body is sealed**, the banner reads *"Message not sent: you are
 offline. Check the connection and try again."*, the composer keeps the text
-and **no bubble appears** — the message is never lost without a word.
+and **no bubble appears** — the message is never lost without a word. The last
+sweep, on 2026-12-07, drove the whole operator checklist on that phone and
+found **one server defect**: the phone records `audio/mp4` and the **server
+refused** it (*"File type not allowed: audio/mp4"*) — the browser never surfaced
+it, because the browser records `audio/webm`. The server now accepts
+`audio/mp4` / `audio/x-m4a` **and verifies the bytes** (a renamed text file is
+still refused), the phone's copy of the allow-list follows it, and a contract
+test pins the two together. The voice note was then recorded, uploaded and sent
+from the device; the same sweep drove history paging and the scroll anchor on
+the hardware, reactions, threads, conversation search, a poll created **and**
+voted, group administration with a **ban**, blocking and unblocking, the
+schedule composer, edit/forward/translate/pin/delete, a photo sent through the
+native picker and the seven-entry attach sheet.
 
 **Known limits, stated plainly:** mobile push needs `expo-notifications` and a
 custom build (Expo Go delivers no remote push on Android), mobile calls need a
@@ -280,7 +294,7 @@ messagingproject/
 │   │   ├── navigation/AppNavigator.tsx
 │   │   ├── screens/                   # Login, ChatList, Chat, Settings
 │   │   └── types/index.ts
-│   ├── __tests__/                     # jest-expo suite (71 files, 786 checks)
+│   ├── __tests__/                     # jest-expo suite (71 files, 788 checks)
 │   ├── test/                          # In-memory mocks & the utf-8-only TextDecoder stand-in
 │   └── package.json
 │

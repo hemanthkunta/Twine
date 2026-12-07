@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import React from 'react';
-import ScheduleMessageSheet from '../src/components/ScheduleMessageSheet';
+import ScheduleMessageSheet, {
+  exampleWhenText,
+} from '../src/components/ScheduleMessageSheet';
 import ScheduledMessagesSheet from '../src/components/ScheduledMessagesSheet';
 import api from '../src/services/api';
 import {
@@ -353,6 +355,36 @@ describe('mobile schedule message sheet', () => {
     await fireEvent.press(screen.getByTestId('schedule-sheet-submit'));
 
     expect(server.requests).toHaveLength(0);
+  });
+
+  /**
+   * The example the time field shows must be in the **future**.
+   *
+   * It used to be a fixed date written into the source (`2026-12-01T09:00`).
+   * That date expired with the build: the sheet told a person to type a time
+   * in the past and then refused the very example it had just given ("Pick a
+   * time in the future"). The example is computed from the phone's clock now —
+   * tomorrow at nine — so it cannot expire.
+   */
+  it('offers an example time that is still in the future', async () => {
+    const example = exampleWhenText();
+    expect(example).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/);
+    // Parsed as the phone's own local time, and strictly in the future.
+    expect(new Date(example).getTime()).toBeGreaterThan(Date.now());
+
+    const screen = await render(
+      <ScheduleMessageSheet chatId={CHAT} onClose={() => {}} />,
+    );
+    expect(screen.getByTestId('schedule-sheet-when').props.placeholder).toBe(example);
+
+    // The hint on the disabled button carries the same example, so it can
+    // never point at a time the sheet would refuse.
+    await fireEvent.changeText(
+      screen.getByTestId('schedule-sheet-content'),
+      'Deploy at noon?',
+    );
+    const reason = screen.getByTestId('schedule-sheet-disabled-reason');
+    expect(reason.props.children).toContain(example);
   });
 
   it('refuses an empty message and sends nothing', async () => {

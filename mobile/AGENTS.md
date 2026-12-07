@@ -5,7 +5,7 @@ Read the exact versioned docs at https://docs.expo.dev/versions/v57.0.0/ before 
 ## Tests
 
 ```bash
-npm test          # jest-expo suite (786 checks) — no simulator, no device
+npm test          # jest-expo suite (788 checks) — no simulator, no device
 npx tsc --noEmit # typecheck (includes __tests__/ and test/)
 ```
 
@@ -20,7 +20,7 @@ keystore semantics, the API client — is the real code.
 `maxWorkers: 2`). The component-render suites each render a full React tree;
 with Jest's default (`cpus - 1` workers) they competed for the CPU, blew the
 5-second per-test timeout and failed on *different* suites on *different* runs.
-Two workers make the gate deterministic (786/786, ~55 s). No assertion and no
+Two workers make the gate deterministic (788/788, ~70 s). No assertion and no
 timeout was changed.
 
 **The suite's discovery must not depend on where the checkout lives.**
@@ -746,6 +746,46 @@ acknowledgement); the phone had none.
   not overwrite the refusal, the ten-second acknowledgement deadline and the
   acknowledged message), **`__tests__/sendErrorBanner.test.tsx`** (4) and
   **`__tests__/libsignalBundle.test.ts`** (3). Keep them green.
+
+## The voice note the server refused (2026-12-07)
+
+The phone records `audio/mp4` — the `.m4a` container Expo's recorder produces. The **server
+refused** it (*"File type not allowed: audio/mp4"*) and the phone showed *"Voice message
+failed"*. **The browser never surfaced it, because the browser records `audio/webm`**, which
+the server did accept — the same bug, one client away, and a green browser suite said nothing
+about the phone.
+
+- **The fix is on the server.** `backend/src/services/media.service.ts` now allows
+  `audio/mp4` and `audio/x-m4a` and maps them to `.m4a`, and it **verifies the bytes**:
+  `looksLikeMp4Audio` scans the first 64 bytes in 4-byte steps for an ISO box (`ftyp` /
+  `moov` / `mdat`), so a renamed text file is refused. The allow-list is a hint; the
+  signature is the proof.
+- **The phone's copy follows the server.** `src/services/documentPicker.service.ts` was
+  widened to match (plus `m4a: 'audio/mp4'` in its extension map) and
+  `__tests__/fileAttachments.test.tsx` checks the copy against the backend's source, so a
+  widened server list fails the phone's suite until the phone follows.
+- **A contract test keeps the two together.** `__tests__/voiceNoteService.test.ts` reads
+  `backend/src/services/media.service.ts` and asserts that the type the phone **records**
+  is a type the server **accepts**. Keep it green.
+- **The reported "wrong duration" was a false alarm.** The recorder reported 23.688 s for a
+  recording the operator believed was ~12 s long; the uploaded file's own `mvhd` box reads
+  `timescale=10000 duration=236379 → 23.638 s`. The metadata was right to within one 100 ms
+  poll tick. **No code was changed** — a reported defect is verified before it is "fixed".
+- **An example in the UI is relative.** The schedule composer's "Send at" field offered a
+  **fixed date**, so the day after it was written the example itself was invalid. The new
+  exported helper `exampleWhenText(now)` computes tomorrow 09:00 local and drives **both**
+  the placeholder and the invalid-date reason — the same rule as the test timestamps below.
+- **Driven on the phone (2026-12-07, a vivo I2202, `adb -s 10BCA20PL6000EG`, Expo Go
+  SDK 57).** The voice note was recorded, stopped, uploaded and sent: the row is
+  `msg_a3919b4cdd8e4e97`, `type = VOICE`, `mime_type audio/mp4`, 386 577 bytes, and the
+  bubble renders as "0:24" with a `▶` play affordance. The same sweep drove the rest of
+  the operator checklist on the hardware: history paging and the scroll anchor (50 → 50 →
+  28 rows, `has_more` true → true → false, scrolled from 5:30 PM back to the first message
+  at 8:38 AM **without a jump to the newest**), the action menu, reactions, threads,
+  conversation search, a poll created **and** voted, group administration with a **ban**,
+  blocking and unblocking, the schedule composer (preset → pending row → cancel),
+  edit/forward/translate/pin/delete, a photo sent through the native picker and the
+  "Ask Aether AI" trigger.
 
 ## Trust model
 

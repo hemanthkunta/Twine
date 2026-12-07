@@ -1,13 +1,13 @@
 # Test Results & Progress Tracking
 
-**Last Updated:** 2026-12-05
+**Last Updated:** 2026-12-07
 **Project:** Twine/Aether Messaging Platform
 
 ---
 
 ## 📊 Test Suite Results Summary
 
-**Backend — `npm --prefix backend run test` (the default chain, 15 suites): 456 checks, all green**
+**Backend — `npm --prefix backend run test` (the default chain, 17 suites): 476 checks, all green**
 
 | Test Suite | Status | Passed | Failed | Last Run |
 |------------|--------|--------|--------|----------|
@@ -27,24 +27,25 @@
 | `npm run test:ai` | ✅ PASS | 96 | 0 | 2026-12-05 |
 | `npm run test:history-transfer` | ✅ PASS | 64 | 0 | 2026-12-05 |
 | `npm run test:ws-heartbeat` | ✅ PASS | 6 | 0 | 2026-12-06 |
-| **Default chain total** | ✅ PASS | **462** | **0** | 2026-12-06 |
+| `npm run test:media` | ✅ PASS | 14 | 0 | 2026-12-07 |
+| **Default chain total** | ✅ PASS | **476** | **0** | 2026-12-07 |
 | `npm run test:otp` — *not in the default chain* | ✅ PASS | 24 | 0 | 2026-11-29 |
 | `npm run test:e2ee` — *not in the default chain* | ✅ PASS | 8 | 0 | 2026-11-26 |
 | `npm run test:phase1` — *not in the default chain, needs a live backend* | ✅ PASS | 30 | 0 | 2026-11-26 |
 | `npm run test:sync` — *not in the default chain, needs Redis* | ✅ PASS | 5 | 0 | 2026-11-26 |
-| `npm --prefix mobile run test` (jest-expo, 71 suites) | ✅ PASS | 786 | 0 | 2026-12-06 |
-| `npm --prefix client run test:ci` (vitest, 11 files) | ✅ PASS | 80 | 0 | 2026-12-06 |
+| `npm --prefix mobile run test` (jest-expo, 71 suites) | ✅ PASS | 788 | 0 | 2026-12-07 |
+| `npm --prefix client run test:ci` (vitest, 11 files) | ✅ PASS | 80 | 0 | 2026-12-07 |
 | `npx playwright test tests/agents --project=chromium` (ten suites) | ✅ PASS | 73 | 0 | 2026-12-05 |
 | `npm run verify:deploy` (deployment configuration, no Docker) | ✅ PASS | 36 | 0 | 2026-12-01 |
-| Mobile on-device run (real phone, Expo Go SDK 57) | ✅ PASS | 1 flow | 0 | 2026-12-06 |
+| Mobile on-device run (real phone, Expo Go SDK 57) | ✅ PASS | 1 flow | 0 | 2026-12-07 |
 
-**Total backend automated checks (default chain):** **462 passing** across sixteen suites.
-**With the OTP suite:** **486 passing** across seventeen suites — `npm run test:otp` is a
+**Total backend automated checks (default chain):** **476 passing** across seventeen suites.
+**With the OTP suite:** **500 passing** across eighteen suites — `npm run test:otp` is a
 separate command and is deliberately not part of the default chain, so the two
 figures are never conflated.
 
-**Mobile client checks:** 786/786 across 71 suites (see
-[Mobile client runtime verification](#-mobile-client-runtime-verification-jest-expo-786-checks-across-71-suites)
+**Mobile client checks:** 788/788 across 71 suites (see
+[Mobile client runtime verification](#-mobile-client-runtime-verification-jest-expo-788-checks-across-71-suites)
 below. The mobile client was typecheck-only until this suite was added — the
 parity fixes it mirrors were never executed, only compiled. The app was also
 run on a **real Android phone** on 2026-11-28 — see
@@ -74,6 +75,13 @@ message loss** fix was driven on the phone on 2026-12-06 (the same I2202): with
 the backend stopped, the send is refused with a reason, the composer keeps the
 text and no bubble appears — see
 [The phone never loses a message without a word](#-the-phone-never-loses-a-message-without-a-word-2026-12-06).
+The **last device sweep** (2026-12-07, the same I2202) drove the whole in-conversation surface —
+history paging and the scroll anchor on hardware, the action menu, reactions, threads, conversation
+search, a poll created **and** voted, group administration with a **ban**, blocking and unblocking,
+the schedule composer (preset → pending row → cancel), edit/forward/translate/pin/delete, a photo
+sent through the native picker and a **voice note** that the server had refused until the
+`audio/mp4` fix — see
+[The voice note the server refused](#-the-voice-note-the-server-refused--2026-12-07).
 
 **Browser vitest:** 80/80 across 11 files (`npm --prefix client run test:ci`). The
 harness itself was red before the app-gap wave — Node ≥22 ships an experimental
@@ -146,16 +154,16 @@ consumed. See `QA_REPORT.md` §
 ## ▶️ How to run everything
 
 ```bash
-# Backend: the default chain — 385 checks across fourteen suites
+# Backend: the default chain — 476 checks across seventeen suites
 npm --prefix backend run test
 
-# Backend: the OTP suite on top of the chain — 24 more checks (486 across seventeen suites)
+# Backend: the OTP suite on top of the chain — 24 more checks (500 across eighteen suites)
 npm --prefix backend run test:otp
 
 # Backend build
 npm --prefix backend run build
 
-# Mobile: 786 checks across 71 suites — no device, no emulator
+# Mobile: 788 checks across 71 suites — no device, no emulator
 npm --prefix mobile run test
 npx tsc --noEmit -p mobile
 
@@ -209,7 +217,7 @@ reports the pre-existing demo accounts by name.
 Two numbers in this file are floors, not observations:
 
 - **The mobile suite must never shrink below 709 checks.** It was 102 checks across
-  16 test files before the 2026-11-29 app-gap wave and is 786 checks across 71
+  16 test files before the 2026-11-29 app-gap wave and is 788 checks across 71
   test files now (the history-transfer wave made it 709/63; the file-attachment
   wave added 18 checks in one suite; the 2026-12-05 device pass added the
   AI-caption contract (+4), the honest failure states (+13), the capability
@@ -224,13 +232,13 @@ Two numbers in this file are floors, not observations:
   and in `QA_REPORT.md` — a suite that loses checks quietly is a regression that
   reads like a green run.
 - **The backend default chain must never drop a suite.**
-  `npm --prefix backend run test` runs all sixteen suites (462 checks). Before the
+  `npm --prefix backend run test` runs all seventeen suites (476 checks). Before the
   wave it ran four of them (78 checks), so a suite could be green and still never
   execute. The chain is now:
   `test:schema && test:security && test:comprehensive && test:2fa && test:core &&
   test:forward && test:analytics && test:poll && test:chat-admin && test:chat-removed &&
   test:paging && test:moderation && test:route-contract && test:ai && test:history-transfer &&
-  test:ws-heartbeat`
+  test:ws-heartbeat && test:media`
   (`backend/package.json`). The OTP suite (24 checks) stays a separate command on
   purpose; it is reported separately everywhere so the two totals are never
   added up by accident.
@@ -325,9 +333,9 @@ VAPID_SUBJECT=mailto:admin@example.com
 
 ---
 
-## 📱 Mobile client runtime verification (jest-expo, 786 checks across 71 suites)
+## 📱 Mobile client runtime verification (jest-expo, 788 checks across 71 suites)
 
-**Last run: 2026-12-06 — 786 passed / 0 failed** (`npm --prefix mobile run test`).
+**Last run: 2026-12-07 — 788 passed / 0 failed** (`npm --prefix mobile run test`).
 
 > **The suite is pinned to two Jest workers** (`mobile/jest.config.js` →
 > `maxWorkers: 2`). The component-render suites (`historyPaging`,
@@ -336,7 +344,7 @@ VAPID_SUBJECT=mailto:admin@example.com
 > the CPU, blew the 5-second per-test timeout and failed on *different* suites on
 > *different* runs — a flake that hides real regressions and that no amount of
 > "run it alone" fixes, because the contention is inside Jest itself. Two
-> workers make the gate deterministic (786/786, ~55 s). No assertion and no
+> workers make the gate deterministic (788/788, ~70 s). No assertion and no
 > timeout was changed. The same discipline still applies: re-run a failing test
 > in isolation before you touch product code.
 
@@ -393,7 +401,7 @@ mechanics moved `fileAttachments.test.tsx` 18 → 21), the honest failure states
 (`capabilityEntryPoints.test.tsx`, 11 checks), the back navigation
 (`navigationBack.test.tsx`, 6 checks) and the scroll-anchoring policy
 (`conversationScroll.test.ts`, 9 checks). The 2026-12-06 silent-message-loss
-wave grew it to **786 checks across 71 files**: the offline send contract
+wave grew it to **788 checks across 71 files**: the offline send contract
 (`offlineSend.test.tsx`, 9 checks — the transport contract of the real
 `WebSocketService`, the refused send, the removed bubble, the unreadable
 conversation, the background failure that must not overwrite the refusal, the
@@ -432,7 +440,7 @@ The API client is exercised against a fake backend (`mobile/test/helpers/fakeSer
 that intercepts `fetch`, so request building, the `ApiError` mapping (status +
 code) and response parsing are all real code paths.
 
-**Suite inventory — 71 files, 786 checks.** The first 16 suites are the ones
+**Suite inventory — 71 files, 788 checks.** The first 16 suites are the ones
 added with the runtime-verification work on 2026-11-28 (102 checks then, 106
 today — `offlineStorage.test.ts` gained four checks for the disappearing-timer
 rule); 36 arrived with the 2026-11-29 app-gap wave (419 checks), one with the
@@ -446,7 +454,9 @@ work (18 checks, **21** today), four with the 2026-12-05 device pass (39
 checks — the honest failure states, the capability entry points, the back
 navigation and the scroll-anchoring policy) and three with the 2026-12-06
 silent-message-loss wave (16 checks — the offline send contract, the refusal
-banner and the bundle guard).
+banner and the bundle guard), and two more checks with the 2026-12-07 voice-note
+wave (the schedule composer's relative example and the phone↔server MIME
+contract).
 No file is skipped or focused —
 there is not one `.only` or `.skip` in `mobile/__tests__/`.
 
@@ -540,7 +550,10 @@ there is not one `.only` or `.skip` in `mobile/__tests__/`.
 | Offline send | `mobile/__tests__/offlineSend.test.tsx` | 9 | The **real** `WebSocketService` says whether a frame left the device (it answers `false` with no socket and with a closed one, `true` with an open one); a send made while the socket is closed is **refused before the body is sealed** — nothing goes on the wire, no bubble appears, the composer keeps the text and the reason says "not sent" and "offline"; a frame that fails to leave **takes its bubble back**; a send to a conversation that is **not loaded** is refused with a reason instead of in silence; a background encryption failure **cannot overwrite** the user's own refusal and never leaks a raw JavaScript exception into the banner; a send that is never acknowledged is marked `FAILED` after ten seconds; an acknowledged message is left alone |
 | Refusal banner | `mobile/__tests__/sendErrorBanner.test.tsx` | 4 | The refusal has its **own** banner (`send-error-banner`) and its own slot in the app state, so it cannot be overwritten by the encryption banner (`e2ee-error-banner`); the reason is shown and it can be dismissed |
 | Bundle guard | `mobile/__tests__/libsignalBundle.test.ts` | 3 | No source file asks Metro for a **dynamic** libsignal import (a second chunk the phone cannot fetch makes the Expo Go runtime try to reload — where `DevSettings` is undefined, and the phone dies with "Cannot read property 'reload' of undefined"); the loader pulls the library in with a **synchronous** `require`; and the UTF-16 decoder is installed **before** the library is evaluated |
-| **Total** | **71 files** | **786** | |
+| **The two checks added on 2026-12-07 (the voice-note wave):** | | | |
+| Voice-note MIME contract | `mobile/__tests__/voiceNoteService.test.ts` (+1) | 1 | The type the phone **records** (`audio/mp4`) is a type the **server accepts** — the check reads `backend/src/services/media.service.ts` and fails if the two drift apart. The bug this pins down was the server refusing the phone's voice notes while the browser's `audio/webm` sailed through |
+| Schedule composer example | `mobile/__tests__/scheduledMessagesSheet.test.tsx` (+1) | 1 | The "Send at" example is **relative** — `exampleWhenText(now)` computes tomorrow 09:00 local, so the example the composer teaches can never be a time in the past |
+| **Total** | **71 files** | **788** | |
 
 **The suite is not vacuous.** A mutation check made `discardDeferredWrites()`
 commit the held-back writes — the original defect, where the ratchet advanced
@@ -1075,10 +1088,10 @@ with OTP) · mobile **709/709** across 63 suites · client vitest **76/76** acro
 exit 0 · `npx tsc --noEmit -p client` exit 0 · the route-contract guard **17/17**
 (browser **87** endpoints scanned, the phone's seam **22**, the phone's feature
 services **83**).
-*(Those were that wave's figures; the current gates are backend **462/462** across
-16 suites (486 with OTP), mobile **786/786** across 71 suites, client vitest
+*(Those were that wave's figures; the current gates are backend **476/476** across
+17 suites (500 with OTP), mobile **788/788** across 71 suites, client vitest
 **80/80** across 11 files and the route-contract guard **17/17** — see
-"Gates (2026-12-06)" below.)*
+"Gates (2026-12-07)" below.)*
 
 **The browser gate was re-run, because `client/` changed** — the transfer block
 in `client/src/services/e2ee.ts`, the rewritten modal, the new crypto module and
@@ -1164,9 +1177,9 @@ the route-contract guard **17/17** (the phone's feature services grew from **83*
 endpoints — the new `/media/upload` call). The backend and the browser were **not** re-run: no file
 under `backend/src` or `client/` changed. The Playwright agent gate was **not** re-run for the same
 reason — its last green run is the history-transfer wave's **73/73**.
-*(Those were that wave's figures; the current gates are backend **462/462** across 16 suites
-(486 with OTP), mobile **786/786** across 71 suites, client vitest **80/80** across 11 files and the
-route-contract guard **17/17** — see "Gates (2026-12-06)" below.)*
+*(Those were that wave's figures; the current gates are backend **476/476** across 17 suites
+(500 with OTP), mobile **788/788** across 71 suites, client vitest **80/80** across 11 files and the
+route-contract guard **17/17** — see "Gates (2026-12-07)" below.)*
 
 **Jest's discovery was fixed on the way.** The suite's `testMatch` was anchored at `<rootDir>`, and
 Jest expands it with the checkout's own path — under a dot-directory (`~/.local/share/…`) the
@@ -1183,6 +1196,60 @@ picker mechanics changed.
 
 Full detail: `QA_REPORT.md` §
 [The phone gets file attachments — 2026-12-05](#the-phone-gets-file-attachments--2026-12-05).
+
+---
+
+## 🎙️ The voice note the server refused — 2026-12-07
+
+The last sweep of the operator checklist on the phone found **one product defect and one false
+alarm**. The defect was the **server's**.
+
+- **The server refused the phone's voice notes.** The phone records `audio/mp4` (the `.m4a`
+  container Expo's recorder produces); the server's `ALLOWED_MIME_TYPES` did not list it, so the
+  upload was rejected with *"File type not allowed: audio/mp4"* and the phone showed *"Voice message
+  failed"*. **The browser never surfaced it, because the browser records `audio/webm`**, which the
+  server did accept — the same bug, one client away.
+- **The fix is on the server.** `backend/src/services/media.service.ts` now allows `audio/mp4` and
+  `audio/x-m4a`, maps them to `.m4a`, and **verifies the bytes**: `looksLikeMp4Audio` scans the
+  first 64 bytes in 4-byte steps for an ISO box (`ftyp` / `moov` / `mdat`), so a renamed text file
+  is refused.
+- **The phone's copy of the allow-list follows** (`mobile/src/services/documentPicker.service.ts`,
+  plus `m4a: 'audio/mp4'` in its extension map) and `mobile/__tests__/fileAttachments.test.tsx`
+  keeps the copy in lockstep with the server's source.
+- **A contract test keeps the phone and the server together.**
+  `mobile/__tests__/voiceNoteService.test.ts` reads `backend/src/services/media.service.ts` and
+  asserts that the type the phone records is a type the server accepts.
+- **The reported "wrong duration" was a false alarm.** The recorder reported 23.688 s for a
+  recording the operator believed was ~12 s long; the uploaded file's own `mvhd` box reads
+  `timescale=10000 duration=236379 → 23.638 s`. The metadata was right to within one 100 ms poll
+  tick. **No code was changed.**
+- **The schedule composer's example was in the past.** The "Send at" field offered a fixed date,
+  so the day after it was written the example itself was invalid. The example is now **relative**:
+  the new exported helper `exampleWhenText(now)` computes tomorrow 09:00 local and drives **both**
+  the placeholder and the invalid-date reason.
+
+| New check | Checks | Covers |
+|---|---|---|
+| `backend/src/test/media_voice_note.test.ts` (new suite, wired into the default chain as `test:media`) | 14 | The real upload route accepts `audio/mp4` and `audio/x-m4a` and answers `.m4a`; the ISO-box signature check accepts a real `.m4a` and **refuses** a text file renamed `.m4a`; a type that is still not allowed is refused with the server's own words |
+| `mobile/__tests__/voiceNoteService.test.ts` (+1) | 1 | The type the phone **records** is a type the **server accepts** — the check reads the backend's source |
+| `mobile/__tests__/scheduledMessagesSheet.test.tsx` (+1) | 1 | The "Send at" example is **relative** and can never be a time in the past |
+
+**Gates:** backend **476/476** across the **17** suites of the default chain (500 with the OTP suite)
+and `npm --prefix backend run build` exit 0 · mobile **788/788** across 71 suites and
+`npx tsc --noEmit -p mobile` exit 0 · client vitest **80/80** across 11 files and
+`npx tsc --noEmit -p client` exit 0 · the route-contract guard **17/17**. The Playwright agent gate
+was **not** re-run for this wave: no file under `client/` changed. Its last green run is the
+history-transfer wave's **73/73**. *(Re-run it before the next release.)*
+
+**Driven on the phone (2026-12-07, a vivo I2202, `adb -s 10BCA20PL6000EG`, Expo Go SDK 57).** The
+voice note was recorded, stopped, uploaded and sent: the row is `msg_a3919b4cdd8e4e97`, `type =
+VOICE`, `mime_type audio/mp4`, 386 577 bytes, and the bubble renders as "0:24" with a `▶` play
+affordance — the old *"File type not allowed: audio/mp4"* dialog is gone. The same sweep drove the
+whole in-conversation surface (history paging and the scroll anchor on hardware, the action menu,
+reactions, threads, conversation search, a poll created **and** voted, group administration with a
+**ban**, blocking and unblocking, the schedule composer, edit/forward/translate/pin/delete, a photo
+sent through the native picker and the "Ask Aether AI" trigger). Full detail:
+`QA_REPORT.md` § [The voice note the server refused](#the-voice-note-the-server-refused--2026-12-07).
 
 ---
 
@@ -1231,6 +1298,22 @@ shared error slot (the user's own refusal could be overwritten by a background e
 
 Full detail: `QA_REPORT.md` §
 [The phone never loses a message without a word](#the-phone-never-loses-a-message-without-a-word--2026-12-06).
+
+---
+
+## 🚦 Gates (2026-12-07)
+
+| Gate | Result |
+|---|---|
+| `npm --prefix backend run test` (default chain, **17 suites**) | **476/476** — schema 6, security 11, comprehensive 30, 2FA 31, core 28, forward 12, analytics 19, poll 13, chat-admin 40, chat-removed 20, paging 19, moderation 50, route-contract 17, ai 96, history-transfer 64, ws-heartbeat 6, **media 14** |
+| `npm --prefix backend run test:otp` (not in the default chain) | **24/24** — 500 with it |
+| `npm --prefix backend run build` | exit 0 |
+| `npm --prefix mobile run test` (jest-expo, 71 suites) | **788/788** |
+| `npx tsc --noEmit -p mobile` | exit 0 |
+| `npm --prefix client run test:ci` (vitest, 11 files) | **80/80** |
+| `npx tsc --noEmit -p client` | exit 0 |
+| The route-contract guard | **17/17** |
+| The Playwright agent gate | **not re-run** for this wave: no file under `client/` changed. Its last green run is the history-transfer wave's **73/73**. *(Re-run it before the next release.)* |
 
 ---
 

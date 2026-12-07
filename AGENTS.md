@@ -26,7 +26,7 @@ This file provides guidance to agents working with this Telegram-style real-time
 
 ### Mobile (from `mobile/`)
 - `npm run dev` — Expo dev server
-- `npm test` — jest-expo suite (786 checks) — no simulator, no device
+- `npm test` — jest-expo suite (788 checks) — no simulator, no device
 - `npx tsc --noEmit` — typecheck (includes `__tests__/` and `test/`)
 
 ### Root
@@ -717,9 +717,9 @@ Written up in `QA_REPORT.md` § "History transfer between devices".
   `npx tsc --noEmit -p client` exit 0 · the route-contract guard **17/17** (the browser grew to
   **87** scanned endpoints, the phone's feature services to **83**) · the Playwright agent gate
   **73/73 — 0 failed, 0 flaky** (11.8 min against a **fresh** `backend/messaging.db`, `--retries=1`,
-  no retry consumed). *(That day's figure; the mobile suite is **786/786 across 71 suites**, the backend
-  chain **462/462 across 16 suites** and the browser vitest **80/80 across 11 files** now — see
-  "Gates (2026-12-06)" below.)*
+  no retry consumed). *(That day's figure; the mobile suite is **788/788 across 71 suites**, the backend
+  chain **476/476 across 17 suites** and the browser vitest **80/80 across 11 files** now — see
+  "Gates (2026-12-07)" below.)*
 - **A live end-to-end run, not only the suites.** A temporary probe drove the **browser's own crypto
   module** against the **running backend** — the join the unit suites cannot make, because the backend
   suite drives the server's half and the browser suites drive the client against a stand-in. Two real
@@ -993,6 +993,59 @@ acknowledgement); the phone had none.
   `backend/src/test/ws_heartbeat.test.ts` (6) drives the real gateway with a
   fast heartbeat.
 
+### The voice note the server refused (2026-12-07)
+
+- **The server refused the phone's voice notes.** The phone records `audio/mp4` (the `.m4a`
+  container Expo's recorder produces); the server's `ALLOWED_MIME_TYPES` did not list it, so the
+  upload was rejected with *"File type not allowed: audio/mp4"* and the phone showed *"Voice message
+  failed"*. **The browser never surfaced it, because the browser records `audio/webm`**, which the
+  server did accept — the same bug, one client away.
+- **The fix is on the server.** `backend/src/services/media.service.ts` now allows `audio/mp4` and
+  `audio/x-m4a`, maps them to `.m4a`, and **verifies the bytes**: `looksLikeMp4Audio` scans the
+  first 64 bytes in 4-byte steps for an ISO box (`ftyp` / `moov` / `mdat`), so a renamed text file
+  is refused.
+- **The phone's copy of the allow-list follows** (`mobile/src/services/documentPicker.service.ts`,
+  plus `m4a: 'audio/mp4'` in its extension map) and `mobile/__tests__/fileAttachments.test.tsx`
+  keeps the copy in lockstep with the server's source.
+- **A contract test keeps the phone and the server together.**
+  `mobile/__tests__/voiceNoteService.test.ts` reads `backend/src/services/media.service.ts` and
+  asserts that the type the phone records is a type the server accepts.
+- **The reported "wrong duration" was a false alarm.** The recorder reported 23.688 s for a
+  recording the operator believed was ~12 s long; the uploaded file's own `mvhd` box reads
+  `timescale=10000 duration=236379 → 23.638 s`. The metadata was right to within one 100 ms poll
+  tick. **No code was changed.**
+- **The schedule composer's example was in the past.** The "Send at" field offered a fixed date,
+  so the day after it was written the example itself was invalid. The example is now **relative**:
+  the new exported helper `exampleWhenText(now)` computes tomorrow 09:00 local and drives **both**
+  the placeholder and the invalid-date reason.
+- **New backend suite:** `backend/src/test/media_voice_note.test.ts` (14 checks) drives the real
+  upload route — wired into the default chain as `npm run test:media`, so the chain is **17
+  suites**. **New mobile checks:** the voice-note MIME contract (+1) and the schedule composer's
+  relative example (+1).
+- **Driven on the phone (2026-12-07, a vivo I2202, `adb -s 10BCA20PL6000EG`, Expo Go SDK 57).** The
+  voice note was recorded, stopped, uploaded and sent: the row is `msg_a3919b4cdd8e4e97`, `type =
+  VOICE`, `mime_type audio/mp4`, 386 577 bytes, and the bubble renders as "0:24" with a `▶` play
+  affordance. The same sweep drove the rest of the in-conversation surface on hardware — history
+  paging and the scroll anchor (50 → 50 → 28 rows, `has_more` true → true → false, scrolled from
+  5:30 PM back to the first message at 8:38 AM **without a jump to the newest**), the action menu,
+  reactions, threads, conversation search, a poll created **and** voted, group administration with
+  a **ban** (Diana off the roster, "Banned (1)", `ban-usr_diana_004`, "Lift ban" → "Nobody is
+  banned from this chat."), blocking and unblocking (`blocked_users` row `blk_dd2891ddafbc08dd`,
+  then *"The contact was unblocked. Your chat with them is back."*), the schedule composer (preset
+  → pending row → cancel), edit/forward/translate/pin/delete, a photo sent through the native
+  picker (`msg_7fee364fab1844cc`, `type = IMAGE`, 1600×900 jpeg) and the "Ask Aether AI" trigger
+  (which answers *"The assistant cannot read this conversation"* in a sealed chat).
+
+### Gates (2026-12-07)
+
+- backend **476/476** across the **17** suites of the default chain (500 with the OTP suite) and
+  `npm --prefix backend run build` exit 0
+- mobile **788/788** across 71 suites and `npx tsc --noEmit -p mobile` exit 0
+- client vitest **80/80** across 11 files and `npx tsc --noEmit -p client` exit 0
+- the route-contract guard **17/17**
+- the Playwright agent gate was **not** re-run for this wave: no file under `client/` changed. Its last
+  green run is the history-transfer wave's **73/73**. *(Re-run it before the next release.)*
+
 ### Gates (2026-12-06)
 
 - backend **462/462** across the sixteen suites of the default chain (486 with the OTP suite) and
@@ -1005,9 +1058,9 @@ acknowledgement); the phone had none.
 
 ### Gates (2026-12-05)
 
-*(Those were that wave's figures; the current gates are backend **462/462** across the sixteen suites
-of the default chain (486 with the OTP suite), mobile **786/786** across 71 suites, client vitest
-**80/80** across 11 files and the route-contract guard **17/17** — see "Gates (2026-12-06)" above.)*
+*(Those were that wave's figures; the current gates are backend **476/476** across the seventeen suites
+of the default chain (500 with the OTP suite), mobile **788/788** across 71 suites, client vitest
+**80/80** across 11 files and the route-contract guard **17/17** — see "Gates (2026-12-07)" above.)*
 
 - backend **456/456** across the fifteen suites of the default chain (480 with the OTP suite) and
   `npm --prefix backend run build` exit 0

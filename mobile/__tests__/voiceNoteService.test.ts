@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
+import fs from 'node:fs';
+import path from 'node:path';
 import api, { ApiError, NETWORK_ERROR_CODE } from '../src/services/api';
 import {
   buildWaveform,
@@ -257,5 +259,32 @@ describe('mobile voice note service', () => {
       waveform: [],
     });
     expect(message.content).toBe('');
+  });
+
+  // ── the server's allow-list ───────────────────────────────────────
+
+  it('records a type the server accepts', () => {
+    // The phone's recorder writes `audio/mp4` (the `.m4a` container). The
+    // server's allow-list knew the browser's `audio/webm` and not this one,
+    // so **every** voice note the phone sent was refused with "File type
+    // not allowed: audio/mp4" — a defect only a real device could find.
+    // The type the recorder produces must be on the server's list.
+    const serverSource = path.resolve(
+      __dirname,
+      '..',
+      '..',
+      'backend',
+      'src',
+      'services',
+      'media.service.ts',
+    );
+    if (!fs.existsSync(serverSource)) return; // The phone tested on its own.
+
+    const source = fs.readFileSync(serverSource, 'utf8');
+    const listMatch = source.match(/ALLOWED_MIME_TYPES\s*=\s*new Set\(\[([\s\S]*?)\]\)/);
+    expect(listMatch).not.toBeNull();
+
+    const serverTypes = Array.from(listMatch![1].matchAll(/'([^']+)'/g)).map((m) => m[1]);
+    expect(serverTypes).toContain(VOICE_NOTE_MIME_TYPE);
   });
 });

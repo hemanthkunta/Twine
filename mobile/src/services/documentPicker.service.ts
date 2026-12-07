@@ -93,6 +93,9 @@ export const ALLOWED_ATTACHMENT_MIME_TYPES: readonly string[] = [
   'audio/mpeg',
   'audio/mp3',
   'audio/wav',
+  // MPEG-4 audio (`.m4a`) — what the phone's recorder produces.
+  'audio/mp4',
+  'audio/x-m4a',
   // Documents
   'application/pdf',
   // Text/common files
@@ -121,6 +124,7 @@ const EXTENSION_MIME_TYPES: Record<string, string> = {
   mp3: 'audio/mpeg',
   mpeg: 'audio/mpeg',
   wav: 'audio/wav',
+  m4a: 'audio/mp4',
   pdf: 'application/pdf',
   json: 'application/json',
   txt: 'text/plain',

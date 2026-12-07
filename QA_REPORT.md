@@ -3,9 +3,18 @@
 **Status as of 2026-12-06:** the **app-gap audit is fully remediated** — Phases 0–6 of
 `docs/APP_GAP_PLAN.md` are implemented, covering the backend's fabricated analytics, the browser's
 simulated features and the mobile client's feature parity and security gaps (see [App-gap audit and
-remediation](#app-gap-audit-and-remediation--2026-11-29)). The gates: backend **462/462** across the
-sixteen suites of the default chain (486 with OTP), mobile **786/786 across 71 suites**, client vitest
-**80/80** across 11 files and three typechecks/builds exit 0. The latest work of 2026-12-06 was the
+remediation](#app-gap-audit-and-remediation--2026-11-29)). The gates: backend **476/476** across the
+seventeen suites of the default chain (500 with OTP), mobile **788/788 across 71 suites**, client vitest
+**80/80** across 11 files and three typechecks/builds exit 0. The latest work of 2026-12-07 was the
+**voice-note wave** (see [The voice note the server refused](#the-voice-note-the-server-refused--2026-12-07))
+— the phone records `audio/mp4` and the **server refused it** (*"File type not allowed: audio/mp4"*);
+the browser never surfaced the bug because the browser records `audio/webm`. The server now accepts
+`audio/mp4` / `audio/x-m4a` and **verifies the bytes** (an ISO-box signature check, so a renamed
+file is still refused), the phone's copy of the allow-list follows it, a contract test pins the
+phone's recording type to the server's list, and a new 14-check backend suite drives the real upload
+route. The **reported "wrong duration" was a false alarm** — the file's own `mvhd` box reads
+23.638 s, so the metadata was right and no code was changed. The **schedule composer's example date
+was in the past** and is now relative (`exampleWhenText(now)`). Before it was the
 **silent-message-loss wave** (see [The phone never loses a message without a word](#the-phone-never-loses-a-message-without-a-word--2026-12-06))
 — the phone's send path dropped a message on the floor **silently**: the socket answered a frame it
 could not deliver with a `console.warn` and carried on, so the optimistic bubble sat there claiming a
@@ -83,7 +92,7 @@ findings are closed in code and covered by `test:core` (28/28); two-factor authe
 implemented and verified (31/31 checks); the Playwright suite was green **67/67 across nine suites**
 on 2026-11-26 after fixing the real product defects behind its earlier failures (see [Browser agent E2E
 remediation](#browser-agent-e2e-remediation--2026-11-18)); the **mobile client has runtime
-verification** — a `jest-expo` suite that was 102/102 on 2026-11-28 and is 786/786 now (see [Mobile
+verification** — a `jest-expo` suite that was 102/102 on 2026-11-28 and is 788/788 now (see [Mobile
 client runtime verification](#mobile-client-runtime-verification--2026-11-28)) — the **"Mark as
 Verified" safety-number flow is ported** (MOBILE-01 closed, see [Mobile safety-number
 verification](#mobile-safety-number-verification--2026-11-28)) — and the app was **run on a real
@@ -1457,7 +1466,7 @@ identity key", "the two ends agree on the transfer key", "the envelope came back
 | `npm --prefix backend run build` | exit 0 |
 | `npm --prefix client run test:ci` | **76/76** across ten files (the typecheck, the test typecheck and vitest) *(that day's figure; it is **80/80** across 11 files now)* |
 | `npx tsc --noEmit -p mobile` | exit 0 |
-| `npm --prefix mobile run test` (jest-expo) | **709/709** across 63 suites (the two new suites are `mobile/__tests__/historyTransfer.test.ts`, **65** checks, and `mobile/__tests__/historyTransferSheet.test.tsx`, **16** checks — 81 checks in the history-transfer suites) *(that day's figure; the suite is **786/786 across 71 suites** now — see [The phone never loses a message without a word](#the-phone-never-loses-a-message-without-a-word--2026-12-06))* |
+| `npm --prefix mobile run test` (jest-expo) | **709/709** across 63 suites (the two new suites are `mobile/__tests__/historyTransfer.test.ts`, **65** checks, and `mobile/__tests__/historyTransferSheet.test.tsx`, **16** checks — 81 checks in the history-transfer suites) *(that day's figure; the suite is **788/788 across 71 suites** now — see [The voice note the server refused](#the-voice-note-the-server-refused--2026-12-07))* |
 | `npx playwright test tests/agents --project=chromium` | **73/73 — 0 failed, 0 flaky**, 11.8 min against a **fresh** `backend/messaging.db`, `--retries=1` and **no retry consumed** |
 | The live interop probe | **27/27** — the browser's crypto module against the running backend |
 
@@ -1761,6 +1770,96 @@ a broken test, not a broken schema.**
 
 ---
 
+## The voice note the server refused — 2026-12-07
+
+The last sweep of the operator checklist on the phone found **one product defect and one false
+alarm**. The defect was real and it was the server's, not the phone's.
+
+### The defect: the server refused the phone's voice notes
+
+The phone records `audio/mp4` — the `.m4a` container Expo's recorder produces. The server's
+`ALLOWED_MIME_TYPES` did not list it, so the upload was rejected with *"File type not allowed:
+audio/mp4"* and the phone showed *"Voice message failed"*. **The browser never surfaced it,
+because the browser records `audio/webm`, which the server did accept** — the same bug, one client
+away. A green browser suite said nothing about the phone.
+
+**The fix is on the server.** `backend/src/services/media.service.ts` now allows `audio/mp4` and
+`audio/x-m4a`, maps them to the `.m4a` extension, and **checks the bytes**: `looksLikeMp4Audio`
+scans the first 64 bytes in 4-byte steps for an ISO box (`ftyp` / `moov` / `mdat`). A renamed text
+file is refused — the allow-list is not a free pass for any file that claims the type.
+
+**The phone's copy of the allow-list follows.** `mobile/src/services/documentPicker.service.ts`
+was widened to match (plus `m4a: 'audio/mp4'` in its extension map), and
+`mobile/__tests__/fileAttachments.test.tsx` keeps the copy in lockstep with the server's source —
+so a widened server list fails the phone's suite until the phone follows.
+
+**A contract test keeps the phone and the server together.**
+`mobile/__tests__/voiceNoteService.test.ts` reads `backend/src/services/media.service.ts` and
+asserts that the type the phone records is a type the server accepts. The phone can no longer
+drift away from the server without failing its own suite.
+
+**A new backend suite drives the real upload route.** `backend/src/test/media_voice_note.test.ts`
+(14 checks) uploads a byte-accurate `.m4a` through the real route and checks the accepted MIME
+types, the `.m4a` extension, the ISO-box signature check (a text file renamed `.m4a` is refused)
+and the rejection of a type that is still not allowed. It is wired into the default chain as
+`npm run test:media` — the backend chain is now **17 suites**.
+
+### The false alarm: the reported "wrong duration"
+
+The recorder reported **23.688 s** for a recording the operator believed was about twelve seconds
+long. The uploaded file's own `mvhd` box reads `timescale=10000 duration=236379 → 23.638 s`: the
+metadata was right to within one 100 ms poll tick, and the recording really was ~23.6 s (the two
+tool calls that recorded and fetched it were ~15 s apart). **No duration defect existed and no code
+was changed.** The file was read, not assumed.
+
+### The schedule composer's example was in the past
+
+The "Send at" field offered a **fixed date** as its example. The day after that example was
+written, the example itself was invalid — the composer was teaching the user to type a time in the
+past. The example is now **relative**: the new exported helper `exampleWhenText(now)` computes
+tomorrow 09:00 local, and it drives **both** the placeholder and the invalid-date reason, so the
+example can never be in the past. `mobile/__tests__/scheduledMessagesSheet.test.tsx` pins it
+(*"offers an example time that is still in the future"*).
+
+### Driven on the phone — 2026-12-07, a vivo I2202 (`adb -s 10BCA20PL6000EG`), Expo Go SDK 57
+
+Text snapshots only; no screenshot pile-up. Everything below was driven in the app and confirmed
+against the database.
+
+| What | Evidence |
+|---|---|
+| **History paging + scroll anchoring on hardware** | Paged 50 → 50 → 28 rows; `has_more` true → true → false; scrolled from 5:30 PM back to the first message *"Hey Alice! Twine messenger is live and running…"* at 8:38 AM **without a jump to the newest** |
+| **The message action menu** | 👍❤️😂🎉😮😢, Reply, Thread, Forward, Translate, Delete, Pin, Edit |
+| **Reactions** | The 👍 badge reads "👍 1" |
+| **Threads** | "Mobile device thread reply" was typed and sent; it is visible in the conversation **and** in the chat-list preview |
+| **Conversation search** | The sheet with "Exact keyword" / "✨ AI semantic" |
+| **Polls** | Created on the device (`poll_82edcc35-e92`, "Device poll: which gate?", options "Backend"/"Mobile") **and voted** — the option became `●, LoRa Radio, 1 vote, 50%` |
+| **Group administration** | OWNER/MEMBER roster, Make admin / Remove / Ban, "Add people", the "Banned" count; a **ban works** — Diana is off the roster, the sheet reads "Banned (1)", the banned list shows `ban-usr_diana_004`, and "Lift ban" returns "Nobody is banned from this chat." |
+| **Blocking** | "Block contact" in the direct-chat header hides the conversation (`blocked_users` row `blk_dd2891ddafbc08dd`); the settings' "Blocked contacts" sheet unblocks it with *"The contact was unblocked. Your chat with them is back."* and the chat returns to the list |
+| **Scheduled messages** | The "In 15 min" preset → `2026-12-07T01:25`; submitted → the pending row `sched_73a9e06a5f78491e9c22` in the "🗓 Scheduled" sheet with a cancel button; cancelling removes it |
+| **Edit / Forward / Translate / Pin / Delete** | The edit replaced the text and the bubble reads "EDITED"; the forward sheet has a chat picker and a `forward-hide-attribution` switch ("Forward (1)") → a new row with `forwarded_from_message_id` set; the translate sheet lists the target languages and repeats the server's own note that it labels the language and does not translate it; the pin and the delete set `is_pinned=1` / `is_deleted=1` |
+| **The attach sheet** | All seven entries are present (Photo, Video, File, Poll, Schedule, Scheduled, Ask Aether AI) — the Android `Alert` three-button limit is gone |
+| **A photo sent from the device** | The native picker → `msg_7fee364fab1844cc`, `type = IMAGE`, 1600×900 jpeg; the bubble renders as an image and the chat-list preview reads "📷 Photo" |
+| **A voice note sent from the device** | Recorded → stopped → uploaded and sent — `msg_a3919b4cdd8e4e97`, `type = VOICE`, `mime_type audio/mp4`, 386 577 bytes; the bubble renders as "0:24" with a `▶` play affordance. The old *"Voice message failed / File type not allowed: audio/mp4"* dialog is gone |
+| **"Ask Aether AI"** | In a sealed conversation it answers honestly: *"The assistant cannot read this conversation"* |
+| **The settings screen** | Opened and driven: the profile editor (Display name / Username / Bio / Save), 2FA ("off" + Set up), the devices list and the blocked-contacts sheet |
+
+### Gates
+
+backend **476/476** across the **17** suites of the default chain (500 with the OTP suite) and
+`npm --prefix backend run build` exit 0 · mobile **788/788** across 71 suites and
+`npx tsc --noEmit -p mobile` exit 0 · client vitest **80/80** across 11 files and
+`npx tsc --noEmit -p client` exit 0 · the route-contract guard **17/17**. The Playwright agent gate
+was **not** re-run for this wave: no file under `client/` changed. Its last green run is the
+history-transfer wave's **73/73**. *(Re-run it before the next release.)*
+
+**New checks:** `backend/src/test/media_voice_note.test.ts` (14, new suite, wired as `test:media`),
+`mobile/__tests__/voiceNoteService.test.ts` (+1 — "records a type the server accepts"),
+`mobile/__tests__/scheduledMessagesSheet.test.tsx` (+1 — "offers an example time that is still in
+the future").
+
+---
+
 ## The phone never loses a message without a word — 2026-12-06
 
 The phone's send path dropped a message on the floor **silently**. The socket answered a frame it
@@ -1845,6 +1944,21 @@ no-op — a false negative that cost a run.
 | `mobile/__tests__/sendErrorBanner.test.tsx` | 4 | The refusal has its own banner and its own slot; the reason is shown and it can be dismissed |
 | `mobile/__tests__/libsignalBundle.test.ts` | 3 | No dynamic libsignal import anywhere in the phone's source; the loader uses a synchronous `require`; the UTF-16 decoder is installed before the library is evaluated |
 | `backend/src/test/ws_heartbeat.test.ts` | 6 | The 30-second default; the ping reaches a live client and it stays connected; a client that never answers is terminated; the terminated client is closed; a closed client is not pinged again and the server shuts down cleanly |
+
+---
+
+## Gates (2026-12-07)
+
+| Gate | Result |
+|---|---|
+| `npm --prefix backend run test` (default chain, **17 suites**) | **476/476** — schema 6, security 11, comprehensive 30, 2FA 31, core 28, forward 12, analytics 19, poll 13, chat-admin 40, chat-removed 20, paging 19, moderation 50, route-contract 17, ai 96, history-transfer 64, ws-heartbeat 6, **media 14** |
+| `npm --prefix backend run test:otp` (not in the default chain) | **24/24** — 500 with it |
+| `npm --prefix backend run build` | exit 0 |
+| `npm --prefix mobile run test` (jest-expo, 71 suites) | **788/788** |
+| `npx tsc --noEmit -p mobile` | exit 0 |
+| `npm --prefix client run test:ci` (vitest, 11 files) | **80/80** |
+| `npx tsc --noEmit -p client` | exit 0 |
+| The Playwright agent gate | **not re-run** for this wave: no file under `client/` changed. Its last green run is the history-transfer wave's **73/73**. *(Re-run it before the next release.)* |
 
 ---
 

@@ -85,6 +85,23 @@ export function parseWhen(value: string): Date | null {
   return isNaN(parsed.getTime()) ? null : parsed;
 }
 
+/**
+ * The example the time field shows.
+ *
+ * It is **tomorrow at nine**, computed from the phone's own clock — never a
+ * fixed date written into the source. A fixed example expires: the sheet
+ * would then tell a person to type a time in the past, and the sheet would
+ * refuse it ("Pick a time in the future") with the very example it had just
+ * given. The example has to stay in the future for as long as the build
+ * exists.
+ */
+export function exampleWhenText(now: Date = new Date()): string {
+  const tomorrow = new Date(now);
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  tomorrow.setHours(9, 0, 0, 0);
+  return formatLocalInput(tomorrow);
+}
+
 /** The quick presets the time field offers. */
 const PRESETS: Array<{ key: string; label: string; at: () => Date }> = [
   {
@@ -153,7 +170,7 @@ export default function ScheduleMessageSheet({
     : !hasContent
       ? 'Write the message first.'
       : when === null
-        ? 'Enter a valid date and time, for example 2026-12-01T09:00.'
+        ? `Enter a valid date and time, for example ${exampleWhenText()}.`
         : isPast
           ? 'Pick a time in the future.'
           : null;
@@ -233,7 +250,7 @@ export default function ScheduleMessageSheet({
             style={styles.input}
             value={whenText}
             onChangeText={setWhenText}
-            placeholder="2026-12-01T09:00"
+            placeholder={exampleWhenText()}
             placeholderTextColor="#5C7183"
             autoCapitalize="none"
             autoCorrect={false}

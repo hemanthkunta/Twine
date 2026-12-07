@@ -1,0 +1,257 @@
+# PROJECT_PROGRESS — Twine messenger
+
+Persistent status file for the Twine real-time messaging platform.
+Last verified checkpoint: **the Azure deployment fix (2026-12-07)** — the GitHub
+Actions pipeline now builds the backend and the client **separately**, assembles
+a flattened App Service package and deploys it with OpenID Connect; the App
+Service was moved off the quota-exhausted Free plan and boots with the
+production settings. See **§10** and `docs/AZURE_DEPLOYMENT.md`. (The previous
+checkpoint was the voice-note wave of 2026-12-07.)
+
+> This file names its checkpoint **by content, not by SHA**. The history was
+> rewritten once (to remove an AI co-author trailer), so a SHA pinned here
+> would rot the next time the tip is rewritten.
+
+Update this file **in the same commit** as any change it describes. It is the
+single place that says what is actually working, what is half-working, and what
+is still open. Claims here are backed by a gate run or a device run — never by
+intention.
+
+---
+
+## 1. Project shape
+
+| Area | Path | Stack |
+|---|---|---|
+| Backend | `backend/` | Express + `ws` + SQLite (`node:sqlite`) + Redis (presence) + Signal-protocol server halves |
+| Browser client | `client/` | React + Vite + TypeScript, WebCrypto, `libsignal-protocol-typescript` |
+| Mobile client | `mobile/` | Expo SDK 57 (Expo Go), React Native, `jest-expo` suite, `libsignal-protocol-typescript` |
+| Agent E2E | `tests/agents/` | Playwright (chromium), 73 tests across 9 suites |
+| Deployment | `docker-compose.yml`, `docker-compose.coturn.yml`, `Dockerfile` | Docker **not installed on this machine** — the compose stack has never been built here |
+
+Ports: backend `4000` (REST + `/ws`), client `3000`, Metro `8081`, TURN `coturn`.
+Demo accounts: `alice`/`bob`/`charlie`/`diana`, password `password123`, seeded
+outside production only (`SEED_DEMO_USERS=true` opts in).
+
+---
+
+## 2. Verified working (gate- or device-proven)
+
+### Messaging and realtime
+- Direct + group + channel messaging, REST and WebSocket, sequenced frames
+  (`seq`/`type`/`payload`/`correlation_id`/`timestamp`) — `backend/src/types/protocol.ts`.
+- **E2EE for direct chats and groups** (Signal X3DH + Double Ratchet). The server
+  stores only public halves and opaque group sender-key wraps; it cannot read a
+  sealed body. Verified by a live browser↔browser probe (27 checks, two real
+  libsignal Ed25519 identities) and by the phone's half of the history transfer.
+- **Per-installation Signal device identity.** The server allocates the device id
+  and remembers the installation by `install_id`; trust is pinned **per device
+  link**, not per account. Two installations of one account hold different
+  identity keys and both decrypt.
+- **Bounded, honest failures** for every "the peer is not ready yet" case:
+  a missing pre-key bundle refuses the send after 30 s (browser) with the
+  composer's text kept; an early plain message is retried on a fixed schedule
+  (200/400/800/1000/1000 ms) outside the session queue.
+- Forwarding re-seals **fresh ciphertext per destination** (a copied payload is
+  refused by the server — 12/12 forward checks).
+- Scheduled messages (15 s sweep), disappearing messages (TTL sweep), FTS5
+  plaintext-only search, polls, threads, reactions, edit/delete/pin, voice notes,
+  file/photo attachments, link previews, read receipts, typing indicators,
+  presence, multi-device sync (`device_sync_state` catch-up).
+- **History paging** with the server's opaque cursor (`created_at` **plus** the
+  `rowid` tie-break — `datetime('now')` only has second resolution). Both
+  clients prepend the older page and anchor the viewport.
+- **The scroll anchor is proven on the hardware**: 50 → 50 → 28 rows,
+  `has_more` true → true → false, and the reader reached the oldest message
+  **without a jump to the newest**. The policy itself is a pure function
+  (`mobile/src/services/conversationScroll.ts`, 9 checks).
+
+### Security and identity
+- OTP/2FA (31 checks), device/session management, blocking (symmetric, hidden,
+  refuses the send before anything is sealed), audit trail, safety-number
+  verification with a per-device-link pin that **never moves on its own**.
+- Rate limiting (300 tokens / 20 s), production refuses to start without
+  `JWT_SECRET` (≥32), `TURN_SHARED_SECRET` (≥16) and `TURN_URLS`; demo users
+  are not seeded in production; the AI bot is seeded with **no password**.
+
+### Clients
+- **Browser**: full feature parity, including the 10-second acknowledgement
+  timeout and the offline outbox. 80/80 vitest across 11 files.
+- **Mobile**: 788/788 across 71 suites. Every phone feature that the browser
+  has is implemented on the phone (search, polls, threads, schedule + pending
+  list, forward, voice notes, react/edit/delete/pin, group administration,
+  bans, blocking, OTP sign-in, AI surface, channel dashboard, federation
+  status, file attachments, history transfer, device/session management).
+- **The server accepts what the phone records.** The phone's voice notes are
+  `audio/mp4`; the server had **refused** that type while accepting the
+  browser's `audio/webm`. The server now allows `audio/mp4` / `audio/x-m4a`
+  **and verifies the bytes** (an ISO-box signature check), the phone's copy of
+  the allow-list follows it, and a contract test pins the two together
+  (`mobile/__tests__/voiceNoteService.test.ts` reads the backend's source).
+- The phone **says what happened**: a transport failure is typed
+  (`NETWORK_UNREACHABLE`, `status === undefined`), a failed load never wipes
+  what is on screen, and a `Retry` is offered (browser parity).
+
+### Device-verified on real hardware
+- **I2202 (vivo)**: file picker → upload → `FILE` message; offline send refusal
+  (banner *"Message not sent: you are offline…"*, composer text kept, **no
+  bubble**); back navigation; "the phone says what happened"; the settings
+  screen is not a dead end; the channel dashboard; the federation sheet; the AI
+  caption.
+- **I2202 — the final operator sweep (2026-12-07, text snapshots only):** the
+  voice note recorded → uploaded → sent (`msg_a3919b4cdd8e4e97`, `type = VOICE`,
+  `audio/mp4`, 386 577 bytes, bubble "0:24" with a `▶`); history paging and the
+  scroll anchor on hardware; the action menu; reactions; threads; conversation
+  search; a poll created **and** voted; group administration with a **ban**
+  (Diana off the roster, "Banned (1)", lift-ban → "Nobody is banned"); blocking
+  and unblocking (`blocked_users` row `blk_dd2891ddafbc08dd`); the schedule
+  composer (preset → pending row → cancel); edit / forward / translate / pin /
+  delete; a photo sent through the native picker (`msg_7fee364fab1844cc`,
+  `type = IMAGE`); the seven-entry attach sheet; the "Ask Aether AI" trigger
+  answering honestly in a sealed chat; the settings screen and its four
+  sub-sheets.
+- **V2146 (vivo, WiFi ADB)**: the history transfer in all three directions
+  (source, destination, same-account); the back-navigation gesture in three
+  states; the key-publication crash fix (sync `require` for libsignal).
+- Server heartbeat (30 s ping/pong) — **re-verified 2026-12-07**: 95 s of live
+  phone connection produced **zero** `CLOSED`/`REMOVED` events across three
+  heartbeat cycles. The `1006` storms seen earlier came from the backend
+  restarting under `tsx watch` and the adb tunnel resetting, **not** from the
+  heartbeat.
+
+---
+
+## 3. Partially complete
+
+| Feature | What works | What is missing |
+|---|---|---|
+| AI surface | All six routes on both clients, deterministic (no model provider) | The server cannot read a sealed chat; the `@ai` trigger lives in the plaintext so it cannot fire inside one. |
+| Federation bridge | Honest status page on both clients | No Matrix/XMPP adapter — the bridge moves no event. |
+| Channel analytics | Real numbers, a dash for what the server cannot compute | Views are a counter, not a timestamped event; "last 24 h" means "published in the last 24 h". |
+| Mesh / LoRa | The UI states plainly that no byte moves | No GATT write, no Meshtastic frame protocol, no backend route. |
+| Media | Authenticated upload, authorised download, local disk | No S3/CDN; the file travels in the clear by design. |
+| Push | Real Web Push path, real error codes | `expo-notifications` absent; Expo Go delivers no remote push on Android; the backend needs the VAPID trio. |
+| Calls | Honest "not available in this build" notice | `react-native-webrtc` needs a custom dev build. |
+
+---
+
+## 4. Pending work (mine, next)
+
+1. **Re-run the Playwright agent gate** (73 tests) against a fresh
+   `backend/messaging.db` — the last green run is the history-transfer wave.
+2. **Keep the nine doc surfaces honest** (`README.md`, `AGENTS.md`,
+   `mobile/AGENTS.md`, `TEST_RESULTS.md`, `QA_REPORT.md`, `TODO.md`,
+   `docs/APP_GAP_PLAN.md`, `docs/CAPABILITY_MATRIX.md`) plus this file.
+3. **The next device sweep, if a phone is free** — the I2202 sweep (2026-12-07)
+   closed the operator checklist on the I2202; the **V2146** has not been driven
+   through it (it was the history-transfer device).
+
+---
+
+## 5. Open by external dependency (must never be reported as closed)
+
+- **Real SMS delivery** — needs live Twilio/Vonage credentials and a handset trial.
+- **Real push delivery** — needs the VAPID trio and a custom Android build.
+- **Docker image build / compose stack** — Docker is not installed on this
+  machine; `npm run verify:deploy` (32 file-level checks + 4 production-seed
+  scenarios) is the only local proof.
+- **S3/CDN media** — media lives on local disk.
+- **Mobile calls** — need a custom development build with `react-native-webrtc`.
+- **Signed group sender-key wraps** — the one open cryptographic weakness: a
+  malicious server can substitute a wrap under another member's `sender_id`.
+
+---
+
+## 6. Known bugs / traps (each one cost a real defect)
+
+- **A Signal message key is single-use.** The ratchet and the decrypted body must
+  be committed in one IndexedDB transaction, or the body is unrecoverable.
+- **A placeholder must never overwrite a known body** (offline cache).
+- **`send()` must return whether the frame left the device.** A dropped frame
+  with an optimistic bubble is a lie; the phone now refuses the send *before*
+  sealing when the socket is closed, and marks the bubble `FAILED` after 10 s
+  without an acknowledgement.
+- **A network failure is not a credential rejection.** Only `401`/`419` end a
+  session; `403`/`404`/`5xx` do not.
+- **The server rotates the refresh token** — a renewal must be written back to
+  the keystore, and a renewal that lands after a sign-out must be dropped
+  (session epoch).
+- **The WebSocket backoff is in seconds** and resets **only** on `auth:ack`.
+- **Never `await import()` libsignal** — Metro splits it into a second chunk
+  and the phone dies with *"Bundle Splitting — Metro disconnected"*.
+- **`React Native`'s `Alert.alert` keeps three buttons on Android** — seven
+  entries need a real `Modal` sheet.
+- **A `datetime('now')` timestamp has second resolution** — every ordering
+  needs the `rowid` tie-break.
+- **The mobile Jest suite must run alone** (two workers, ~50 s) — CPU
+  contention produces spurious 5-second timeouts in the component suites.
+- **Dev-server gotcha**: Vite/Metro do not always pick up a *newly created*
+  source file; restart the dev server after adding a module.
+
+---
+
+## 7. Test results (last verified)
+
+| Gate | Result |
+|---|---|
+| Backend default chain | **476/476** across 17 suites (500 with OTP) |
+| Backend build | `npm --prefix backend run build` exit 0 |
+| Mobile Jest | **788/788** across 71 suites (~70 s, alone) |
+| Mobile typecheck | `npx tsc --noEmit -p mobile` exit 0 |
+| Browser vitest | **80/80** across 11 files |
+| Browser typecheck | `npx tsc --noEmit -p client` exit 0 |
+| Route-contract guard | **17/17** |
+| Playwright agent E2E | **73/73** — 0 failed, 0 flaky (history-transfer wave; **re-run pending**) |
+| Deployment gate | `npm run verify:deploy` — 32 file-level checks + 4 production-seed scenarios, 0 failed |
+
+---
+
+## 8. Implementation decisions (do not relitigate without evidence)
+
+- **The server says why.** The AI caption comes from the server's `reason`
+  (`available` / `no_messages` / `unreadable` / `no_human_message` /
+  `own_message`), never from a client-side guess. A legacy bare array is
+  tolerated as `unknown` with a neutral caption.
+- **A transport failure is typed**, and only a transport failure says
+  *"Connection lost"*. The server's own words are shown for a refusal.
+- **A failed load never wipes the screen.**
+- **The cursor is the server's and opaque.** A phone-built cursor would skip a
+  burst of same-second messages.
+- **The phone never claims a capability it does not have** — calls, push, mesh,
+  the federation bridge all have honest notices with real entry points.
+- **The browser is the reference implementation.** The phone matches the
+  browser's rules; the browser is not changed to match the phone.
+- **The server is never a key holder.** The history transfer's server challenges
+  and relays; the ephemeral X25519 exchange and the identity signatures are
+  the clients'.
+- **The heartbeat terminates a dead socket** (30 s, `unref`'d, cleared on close).
+  Verified harmless on the phone over 95 s.
+- **An allow-list is not a free pass.** The server accepts `audio/mp4` for the
+  phone's voice notes, and then **verifies the bytes** — a renamed text file is
+  refused. The type is a hint; the signature is the proof.
+- **A client and a server share one allow-list, and a test reads the other's
+  source.** The phone's copy of the server's MIME list lives in
+  `mobile/src/services/documentPicker.service.ts` and is checked against
+  `backend/src/services/media.service.ts` by the phone's own suite.
+- **A reported defect is verified before it is "fixed".** The "wrong voice-note
+  duration" was a **false alarm**: the file's own `mvhd` box reads 23.638 s
+  against a reported 23.688 s. No code changed.
+- **An example in the UI is relative.** A fixed date written into a composer
+  becomes invalid the next day — `exampleWhenText(now)` computes tomorrow 09:00
+  local and drives both the placeholder and the invalid-date reason.
+
+---
+
+## 9. How to work in this repository
+
+- Read `AGENTS.md` (root) and `mobile/AGENTS.md` before touching code — they
+  carry the architecture traps and the device facts.
+- `graft ask "<question>" --source` is indexed for this repo.
+- Mobile tests: `npm --prefix mobile run test` (alone). Backend:
+  `npm --prefix backend run test`. Browser: `npm run test:realtime` in `client/`.
+- Device: `agent-device` (the clipboard is unsupported — move text with `fill`;
+  the Android keyboard is dismissed with `back {mode:"system"}`; the notification
+  shade breaks the snapshot — collapse it first). `agent-desktop` is
+  `PERM_DENIED` on this machine.
+- Never commit `deploy.zip`, `session-opencode`, `_*.out`, `_*.err` scratch files.
+- The mobile suite count is a **floor**: it must never shrink back.

@@ -32,6 +32,11 @@ const ALLOWED_MIME_TYPES = new Set([
     'audio/mpeg',
     'audio/mp3',
     'audio/wav',
+    // MPEG-4 audio (`.m4a`) — the type the phone recorder produces. The
+    // browser records `audio/webm`, so this type was missing until a voice
+    // note was driven on a real device and the server refused it.
+    'audio/mp4',
+    'audio/x-m4a',
 
     // Documents
     'application/pdf',
@@ -152,6 +157,15 @@ export class MediaService {
                 // MP4 normally contains "ftyp" at byte offset 4.
                 return buffer.length >= 8 && buffer.subarray(4, 8).toString('ascii') === 'ftyp';
 
+            case 'audio/mp4':
+            case 'audio/x-m4a':
+                // MPEG-4 audio (`.m4a`) is an ISO base-media file: a box
+                // structure whose first box is usually `ftyp`. The recorder
+                // on the phone writes `ftyp` at offset 4, but the box may
+                // sit a little further in (a `free`/`wide` box first), so
+                // the box types are looked for in the first bytes.
+                return this.looksLikeMp4Audio(buffer);
+
             case 'video/webm':
             case 'audio/webm':
                 return this.looksLikeWebM(buffer);
@@ -178,6 +192,24 @@ export class MediaService {
             default:
                 return false;
         }
+    }
+
+    private static looksLikeMp4Audio(buffer: Buffer): boolean {
+        // An ISO base-media file is a sequence of boxes: a 4-byte big-endian
+        // size, then a 4-byte type. A real `.m4a` carries `ftyp` (or `moov`
+        // / `mdat` when the brand box is absent) in its first boxes.
+        const types = ['ftyp', 'moov', 'mdat'];
+        const limit = Math.min(buffer.length, 64);
+
+        for (let offset = 0; offset + 4 <= limit; offset += 4) {
+            const type = buffer.subarray(offset, offset + 4).toString('ascii');
+
+            if (types.includes(type)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static looksLikeWebM(buffer: Buffer): boolean {
@@ -236,6 +268,8 @@ export class MediaService {
             'audio/mpeg': '.mp3',
             'audio/mp3': '.mp3',
             'audio/wav': '.wav',
+            'audio/mp4': '.m4a',
+            'audio/x-m4a': '.m4a',
 
             'video/mp4': '.mp4',
             'video/webm': '.webm',
