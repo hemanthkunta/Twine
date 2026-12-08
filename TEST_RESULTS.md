@@ -954,6 +954,86 @@ same order as the unpaged list.
   deadline, so a browser that stops responding is reported instead of hanging
   the suite.
 
+#### The 2026-12-08 run — the current code, CI, and the live deployment
+
+Three things were verified on 2026-12-08, in this order.
+
+**1. The current code, against a production build.** The working tree was
+built (`npm --prefix client run build`, `npm --prefix backend run build`) and
+the whole gate was run against that production bundle with the same one
+command CI uses:
+
+```bash
+node scripts/run-agent-gate-prod.mjs --project chromium --retries 1
+```
+
+**73 passed / 0 failed / 0 flaky, 15.3 min, exit 0** — no retry consumed. An
+earlier attempt of the same command hung at test 70/73 after 69 passes with
+zero failures; that was a **harness** stall (the output was piped through
+`Tee-Object` and the pipeline never closed), not a product failure — the same
+suite passes in isolation, and the direct-to-file run is green.
+
+**2. The same gate on a clean CI runner.** GitHub Actions run `47865703167`
+("Playwright agent gate (production bundle)", commit `ab18b71`) finished with
+**14/14 steps green** in **11 min 28 s**, and the job log records
+`production mode confirmed: demo-users -> 403` and `73 passed (10.3m)`.
+
+**3. The live deployment, driven in a real browser.** The deployed app at
+`https://twine-app.azurewebsites.net/` was signed into as `alice` and walked
+through: the chat list renders, a Bob Vance conversation opens with its
+**E2EE message decrypted**, the reaction pills (👍 ❤️ 🔥) render, the
+Reply-in-thread / Forward / Translate / Pin actions are present, the AI reply
+pills appear, the **"Verify Safety Number & QR Code"** modal renders its
+twelve five-digit groups, **Settings → Security** reports 2FA as *"Not
+enabled"* with Enable / Disable / Regenerate Backup Codes, and the Phone OTP
+form renders. The write path was verified **end to end on Azure**: a message
+typed in the real browser was sent, the composer cleared, `wsReady` was
+`"true"` with no error banner, and `GET /api/chats/<id>/messages` showed the
+same body persisted server-side (`msg_fe852fe7de984050`).
+
+#### The refresh-token rotation — a live defect found while testing the UI
+
+The live write-path check is what surfaced this: the browser had signed
+itself out while its session row was still alive and unrevoked.
+
+- **`AuthService.refreshAccessToken` is a non-atomic SELECT-then-UPDATE.** It
+  finds the session with `SELECT … WHERE refresh_token_hash = ?` and then
+  writes with `UPDATE … WHERE id = ? AND user_id = ? AND is_revoked = 0`,
+  **without checking `result.changes`**. Two refreshes that present the same
+  token are therefore both accepted: one answers **200** with the new pair,
+  the other answers **401**, and the loser can never recover because its token
+  has been rotated away. Reproduced against the live Azure deployment in
+  **7 of 8** iterations and **8 of 8** on a second run.
+- **The client's guard is per tab, but the token is shared.**
+  `ApiService.refreshPromise` is a module-level static, so it de-duplicates
+  inside one tab — and the token itself lives in **`localStorage`**, which
+  every tab of the origin shares. Opening a second tab structurally creates
+  the race. It was reproduced in the live UI: the first tab's next refresh
+  answered 401, and the rejection path (`setToken(null, null)`) wiped the
+  **shared** `localStorage`, so the other tab's credentials died with it.
+- **A rejected refresh leaves a zombie UI.** The client dispatches
+  `auth:unauthorized`, and **nothing in `client/src` listens for it** — so the
+  chat list stays on screen with no credentials at all and a dead WebSocket
+  (`wsReady: "false"`). The user sees a signed-in app that cannot send.
+- **The acknowledged write was not in the database.** For the two browser
+  sessions the live `user_sessions` rows still held an **older** token hash
+  than the one the server had just issued and acknowledged. That is *not*
+  explained by the race alone: sequential rotations are durable **6/6**, the
+  winner's write under a concurrent pair is durable **8/8** (both checked by
+  downloading the live database and comparing the stored hash with the
+  acknowledged one), and 8 × (rotate + 40 concurrent authenticated requests)
+  produced **zero** failures. The remaining suspect is the **storage
+  configuration** — SQLite in WAL mode on an **Azure Files SMB mount** with a
+  three-byte `-shm` index — not the rotation logic itself.
+
+**This is recorded, not fixed**: the task was to test the UI, and the
+application source was out of scope for that session. The mitigations, in
+order of value, are in `docs/AZURE_DEPLOYMENT.md` § 7 — an atomic single
+statement rotation (`UPDATE … WHERE refresh_token_hash = ?` plus a
+`result.changes` check), a real `auth:unauthorized` listener, per-tab token
+isolation or a `BroadcastChannel` lock around the refresh, and moving the
+database off the SMB mount.
+
 ### Manual Browser Tests Completed
 | Feature | Status | Notes |
 |---------|--------|-------|
@@ -1502,7 +1582,7 @@ Every row below was **re-run in the 2026-12-07 documentation session**, except t
 | `npx tsc --noEmit -p client` | exit 0 |
 | The route-contract guard | **17/17** (part of the backend chain) |
 | `npm run verify:deploy` (deployment configuration, no Docker) | **46 file-level checks, 0 failed** + **4 production-seed scenarios, all correct** |
-| The Playwright agent gate | **not re-run** for the free-provider wave — the browser changed only in the OTP surface. Its last green run is the **73/73 of 2026-12-07**, taken against the **deployed production bundle** (the exact bytes Azure serves), `--retries=1` and **no retry consumed**, 10.4 min. Reproducible with `npm run test:agents:prod`; enforced by `.github/workflows/main_agent-e2e.yml`. *(Re-run it before the next release.)* |
+| The Playwright agent gate | **73/73 — 0 failed, 0 flaky**, 2026-12-08, against a production build of the current code — `node scripts/run-agent-gate-prod.mjs --project chromium --retries 1`, **15.3 min**, **no retry consumed**. The same gate on a clean GitHub runner (run `47865703167`) was **73/73 in 10.3 min**, 14/14 steps green. Reproducible with `npm run test:agents:prod`; enforced by `.github/workflows/main_agent-e2e.yml`. |
 | `npm run test:e2ee`, `npm run test:phase1`, `npm run test:sync` | **not run in this session** — `test:phase1` needs a live backend and `test:sync` needs Redis. Their last green figures are 8, 30 and 5 (2026-11-26). |
 
 ---

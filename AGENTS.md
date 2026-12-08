@@ -88,6 +88,7 @@ This file provides guidance to agents working with this Telegram-style real-time
   - **A settings change is asynchronous and B1 runs 3 workers.** A worker that is already running keeps the old environment. **Restart the app after every settings change** (`az webapp restart`), or the change looks like it did nothing.
   - **The `az` CLI on Windows cannot write app settings** — its `.cmd` shim strips the JSON quotes out of a `--settings` value. Use `az rest --method put --body @file`.
 - **`GET /api/auth/demo-users` answers 403 in production** and 200 in development. If a local run returns 200, the backend is in **development** mode — check `NODE_ENV` before believing the rest of the results.
+- **The refresh-token rotation is not atomic, and the client can lose its own session.** See `docs/AZURE_DEPLOYMENT.md` § 7 ("The refresh-token rotation is not atomic") — reproduced against the live deployment on 2026-12-08. **Do not open the app in two tabs of the same origin while testing** until the rotation is made atomic.
 
 ### Testing the **deployed bundle**, not the dev server
 
@@ -1112,6 +1113,13 @@ the fourth has a free path. The wave replaces the framing with the code — no b
   exercised against an in-process server), no handset has received an SMS, no live S3 bucket has been
   used (the S3 backend was exercised against an in-process stub), and the **Docker image has never
   been built** — Docker is not installed on this machine.
+
+### Gates (2026-12-08)
+
+- the Playwright agent gate is **73/73 — 0 failed, 0 flaky** against a production build of the current code — `node scripts/run-agent-gate-prod.mjs --project chromium --retries 1`, **15.3 min**, **no retry consumed**
+- the same gate on a clean GitHub runner (run `47865703167`, commit `ab18b71`) was **73/73 in 10.3 min** — 14/14 steps green
+- the live deployment at `https://twine-app.azurewebsites.net/` was walked in a real browser: sign-in, the chat list, a decrypted E2EE conversation, the reaction pills, the thread / forward / translate / pin actions, the safety-number modal, Settings → Security (2FA *"Not enabled"*) and the Phone OTP form all rendered — and a message typed in the browser was verified **persisted server-side** (`msg_fe852fe7de984050`)
+- **the refresh-token rotation has a live defect** (recorded, not fixed — the application source was out of scope for that session): `AuthService.refreshAccessToken` is a non-atomic SELECT-then-UPDATE with no `result.changes` check, so two refreshes that present the same token produce one **200** and one **401** — reproduced in **7 of 8** iterations and **8 of 8** on a second run against live Azure; the client's de-duplication is **per tab** while the token is shared through `localStorage`, so a second tab loses the race and its `setToken(null, null)` wipes the *other* tab's credentials; `auth:unauthorized` has **no listener** in `client/src`, so a rejected refresh leaves a signed-in but dead UI. See `docs/AZURE_DEPLOYMENT.md` § 7.
 
 ### Gates (2026-12-07)
 

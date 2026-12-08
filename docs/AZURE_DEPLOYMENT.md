@@ -376,6 +376,21 @@ deployed `index.html` rather than guessing it.
   backend, not a production one — check `NODE_ENV` before believing the rest
   of the results.
 
+#### What the gate has proved so far
+
+| Run | Artifact | Result |
+|---|---|---|
+| 2026-12-07 | the **exact deployed bytes**, downloaded from Azure | **73 passed**, 0 failed, 0 flaky, 10.4 min |
+| 2026-12-08 | a production build of the current code | **73 passed**, 0 failed, 0 flaky, 15.3 min |
+| 2026-12-08, GitHub Actions run `47865703167` | the same gate on a clean runner | **73 passed**, 0 failed, 0 flaky, 10.3 min — 14/14 steps green |
+
+The deployed site was also driven in a real browser on 2026-12-08: sign-in,
+the chat list, a decrypted E2EE conversation, the reaction pills, the thread /
+forward / translate / pin actions, the safety-number modal, Settings → Security
+and the Phone OTP form all rendered, and a message typed in the browser was
+verified **persisted server-side** (`msg_fe852fe7de984050`). The
+**refresh-token** defect that surfaced during that walk is written up in § 7.
+
 ---
 
 ## 6. SMS (the free relay)
@@ -464,6 +479,14 @@ server itself stays healthy, and the phone shows the server’s own words.
   (`/home/data`). WAL mode on SMB is a locking caveat — concurrent writers can
   hit `database is locked`. The app uses a pool of five connections. A single
   Basic instance is the only writer, which keeps the exposure small.
+- **The refresh-token rotation is not atomic.** `AuthService.refreshAccessToken`
+  reads the session and then writes the rotated hash in two separate
+  statements, without checking that the write changed a row. Two refreshes
+  that present the same token are therefore both *accepted* — one answers
+  **200** with the new pair, the other answers **401**, and the loser can never
+  recover because its token has been rotated away. Reproduced against this
+  deployment in **7 of 8** iterations and **8 of 8** on a second run. See the
+  subsection below.
 - **No Redis.** `REDIS_HOST` is unset, so the server falls back to its
   in-memory presence/poll store. Everything works; the counters reset on a
   restart and do not span instances.
@@ -482,6 +505,63 @@ server itself stays healthy, and the phone shows the server’s own words.
   domain would need a certificate.
 - **Uploads are local to the App Service instance** except for the Azure Files
   mount, which is where `UPLOADS_DIR` points.
+
+### The refresh-token rotation is not atomic
+
+This is a **live defect**, found on 2026-12-08 while verifying the deployed
+UI. It is recorded here rather than fixed, because the application source was
+out of scope for that session — but it is a real production risk and the
+mitigations matter.
+
+**What the server does.** `AuthService.refreshAccessToken`
+(`backend/src/services/auth.service.ts`) is a SELECT-then-UPDATE:
+
+1. `SELECT … FROM user_sessions WHERE refresh_token_hash = ?` — the session is
+   found by the hash of the presented refresh token.
+2. A new token is generated, hashed, and written with
+   `UPDATE user_sessions SET refresh_token_hash = ? … WHERE id = ? AND user_id = ? AND is_revoked = 0`.
+
+Step 2 **never checks `result.changes`**. Two requests that present the same
+token both pass step 1 before either has written, so both proceed to step 2:
+the first answers **200** with the new pair, the second either answers **200**
+as well and overwrites the first, or answers **401**. Either way one of the two
+callers holds a token the server no longer accepts, and there is **no way
+back** — the token it holds has been rotated away.
+
+**Measured against this deployment:**
+
+| Probe | Result |
+|---|---|
+| Two concurrent refreshes with the same token | **`[200, 401]` in 7/8 iterations and 8/8** on a second run; the loser never recovers |
+| Six sequential rotations | **6/6 durable** — the acknowledged hash is the one in the database |
+| Eight concurrent pairs, then reusing the winner's token | **8/8 durable** — the winner's acknowledged write survives |
+| 8 × (rotate + 40 concurrent authenticated requests) | **zero** failures |
+| The two browser sessions from the live incident | the database still holds an **older** hash than the one the server acknowledged |
+
+The last row is the one that is not explained by the race alone. The
+acknowledged write was simply not there, while every synthetic probe was
+durable. The remaining suspect is the **storage configuration** — SQLite in
+WAL mode on an **Azure Files SMB mount**, with a three-byte `-shm` WAL index
+and `synchronous = NORMAL` — rather than the rotation logic.
+
+**What the client does.** `client/src/services/api.ts` guards the refresh with
+a module-level `refreshPromise`, which de-duplicates **within one tab** — and
+the token itself is kept in **`localStorage`**, which **every tab of the origin
+shares**. Opening a second tab therefore creates the race structurally. When
+the loser is rejected, the client calls `setToken(null, null)`, which wipes
+the **shared** `localStorage` and so kills the *other* tab's credentials too.
+The client then dispatches `auth:unauthorized` — and **nothing in `client/src`
+listens for it** — so the UI stays signed-in with no credentials and a dead
+WebSocket. Reproduced live: the second tab's startup refresh answered 401,
+the first tab's chat list stayed on screen, and `wsReady` went to `"false"`.
+
+**Mitigations, in order of value:**
+
+1. **Make the rotation atomic.** Replace the SELECT-then-UPDATE with a single
+   statement — `UPDATE user_sessions SET refresh_token_hash = ?, last_active_at = datetime('now') WHERE refresh_token_hash = ? AND is_revoked = 0` — and **treat `result.changes === 0` as a rejection**. The second caller then loses the race cleanly instead of being accepted and then invalidated.
+2. **Give the client a real `auth:unauthorized` listener.** Without one, a rejected refresh is invisible: the user sees a signed-in app that cannot send.
+3. **Do not share one refresh token across tabs.** Either keep the token in `sessionStorage` (per tab) or serialise the refresh across tabs with a `BroadcastChannel` lock, so one tab performs the rotation and the others adopt the new pair.
+4. **Move the database off the SMB mount.** SQLite in WAL mode is not supported on a network filesystem. A local disk with a backup, or a managed database, removes the storage half of the risk. Until then, keep the site at **one worker** (`numberOfWorkers: 1`) — it already is — so the pool's five connections are the only writers.
 
 ---
 
