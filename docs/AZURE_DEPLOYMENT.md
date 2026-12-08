@@ -471,6 +471,43 @@ With no relay reachable, `SMS_PROVIDER=webhook` without a URL fails the OTP
 request with *"Webhook config incomplete: SMS_WEBHOOK_URL required"* — the
 server itself stays healthy, and the phone shows the server’s own words.
 
+### Reading the code
+
+Two operator paths read the same code, and they are **cross-checked against
+each other**:
+
+| Path | Command | What it shows |
+|---|---|---|
+| **Log stream** | `az webapp log tail -n twine-sms-relay -g twine-rg` | `[sms-relay] OTP for +919816557571: 231185` |
+| **Latest-code endpoint** | `GET /otp/latest?phone=…` with the bearer token | `{"code":"231185", …}` |
+
+Both were proven to return the **same code** for the same number on the live
+deployment (2026-12-08), so neither path has to be trusted blindly.
+
+> **Application logging has to be switched on first.** App Service ships with
+> `applicationLogs.fileSystem.level = "Off"`, and `az webapp log tail` then
+> prints the container banner and nothing else — the relay’s own `console.log`
+> lines never reach the log stream. Both sites were switched to filesystem
+> logging at `Verbose` on 2026-12-08:
+>
+> ```bash
+> az webapp log config -n twine-sms-relay -g twine-rg \
+>   --application-logging filesystem \
+>   --docker-container-logging filesystem \
+>   --web-server-logging filesystem \
+>   --level verbose
+> ```
+>
+> The same command on `twine-app` is what makes the **backend’s** own log
+> lines visible — without it, a 503 from a missing `JWT_SECRET` is invisible
+> too.
+
+`az webapp log tail` prints the last ten existing log files and then streams
+live, so it can be running before the code is requested. It also works when
+the publishing credentials are unreadable, which is the case on this
+subscription: the CLI uses its own SCM auth path, so no publish profile is
+needed.
+
 ---
 
 ## 7. Known limits of this deployment
@@ -576,3 +613,4 @@ the first tab's chat list stayed on screen, and `wsReady` went to `"false"`.
 | The SPA 404s but `/api/health` works | `public/` is not next to `dist/` | the server serves `process.cwd()/public` |
 | The browser connects to `wss://localhost:4000` | `VITE_WS_URL` was baked into the build | `.dockerignore` excludes `**/.env`; verify with `grep -r "localhost:4000" client/dist` (must find nothing) |
 | The build job fails with `TS2307`/`TS7016` | only the root `npm ci` ran | install `backend` and `client` separately (§3) |
+| The log stream shows only the container banner | application logging is `Off` | `az webapp log config -n <app> -g twine-rg --application-logging filesystem --docker-container-logging filesystem --web-server-logging filesystem --level verbose` (§6) |
