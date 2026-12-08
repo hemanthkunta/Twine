@@ -43,7 +43,8 @@ A full-stack, cloud-first messaging platform architecture inspired by Telegram w
 - **Voice Notes, Link Previews & Channel Analytics**: recorded audio with a waveform, fetched page previews, and a channel dashboard that computes **real** numbers — a figure that does not exist is shown as `—`, never invented
 
 ### 4. Security (All Tests Passing)
-- **560/560 Backend Checks Passing in the default chain** (2026-12-07; 584 with the OTP suite): Schema, Security, Comprehensive, 2FA, Core, Forward/FTS, Analytics, Poll, Chat-admin, Chat-removed, Paging, Moderation, Route-contract, AI, History-transfer, WS-heartbeat, Media, Free-providers
+- **610/610 Backend Checks Passing in the default chain** (2026-12-08; 634 with the OTP suite): Schema, Security, Comprehensive, 2FA, Core, Forward/FTS, Analytics, Poll, Chat-admin, Chat-removed, Paging, **Chat-list paging**, Moderation, Route-contract, AI, History-transfer, WS-heartbeat, Media, Free-providers
+- **The browser's chat list is paged**: it used to download **every** conversation of the account and render them all, which is what made the Playwright stress test time out against a long-lived database with ~380 extra groups. The list now arrives **one page at a time** (50 rows) over an opaque keyset cursor, the filter and the search run **on the server** (a paged list cannot be filtered over the rows a client happens to hold), a conversation outside the loaded window is still openable through `GET /chats/:id`, and the account badge reads the server's `unread_total` (see QA_REPORT.md § "The browser chat list is paged")
 - **The paid providers are now optional, not required**: the one-time code goes **by email over SMTP** (a free path — the server talks SMTP itself, no gateway and no per-message bill), the SMS gateways (`webhook` / `test`) stay free and the managed ones (`twilio` / `vonage`) are optional, media lives on **local disk** by default with an **S3-compatible** backend (MinIO, Cloudflare R2 — both free tiers) when you want one, TURN is the **bundled coturn** with the managed Metered key optional, and **Web Push is VAPID** — free, and already the real implementation. The framing "FCM/APNs are paid and blocking us" was wrong: the mobile blocker is `expo-notifications` and a custom build, not a fee (see QA_REPORT.md § "The paid providers were optional all along")
 - **The channel dashboard never renders a ciphertext blob**: a group's or channel's creation greeting is stored as the legacy `[ENCRYPTED:…]` placeholder (there is no peer session to seal a system notice to), and the dashboard used to show that blob as the post's preview. It now shows the greeting's **text** — and an undecodable placeholder reads as "[Encrypted message]" rather than as base64 (see QA_REPORT.md § "The dashboard showed a ciphertext blob")
 - **The AI stopped over-claiming**: the summary, the quick replies and the group topics are now derived from the text the server can actually read **and from what a person actually wrote** — an unreadable conversation gets an honest empty answer instead of an invented one, a group's creation greeting is not a conversation, and the moderation classifier's three levels mean what their labels say (see QA_REPORT.md § "Mobile AI surface and an AI that stops over-claiming")
@@ -118,7 +119,7 @@ See [docs/FREE_SMS_SETUP.md](./docs/FREE_SMS_SETUP.md).
 
 | Category | Progress | Details |
 |----------|----------|---------|
-| **Core Messaging MVP (Phase 1-2)** | **100% (code)** | All 560 default-chain backend checks pass; real SMS/email/push delivery unverified |
+| **Core Messaging MVP (Phase 1-2)** | **100% (code)** | All 610 default-chain backend checks pass; real SMS/email/push delivery unverified |
 | **Production-Ready Security (Phase 3)** | **Code complete, ops pending** | 11/11 security checks; 2FA, E2EE, per-device trust, durable key handling — direct chats are sealed automatically, the safety-number check is opt-in, and the group sender-key wraps are unsigned (a documented protocol limitation) |
 | **E2EE & Encryption** | **Built, direct chats sealed** | Signal Protocol; direct chats are sealed automatically and the safety-number verification is opt-in; group sender-keys carry a documented server-substitution risk |
 | **2FA** | **100%** | TOTP + 10 single-use backup codes, 31/31 checks; enrol/disable/backup codes now work **on the phone** too |
@@ -131,9 +132,9 @@ See [docs/FREE_SMS_SETUP.md](./docs/FREE_SMS_SETUP.md).
 | **Cloud Deployment** | **Live on Azure** | `https://twine-app.azurewebsites.net/` — one App Service serves the API, the WebSocket and the SPA from one origin, deployed by GitHub Actions (OIDC, no stored credentials). Browser-verified: health 200, SPA + deep-link fallback, login, chats, TURN credentials, WebSocket connected. The **production bundle** was then re-tested with the Playwright agent suites (see below). The config passes `npm run verify:deploy` (**46 file-level checks + 4 production-seed scenarios** at this commit). The **Docker image itself was never built** — Docker is not installed on the development machine |
 | **Enterprise (Phase 5)** | **Planned** | Org controls, compliance, plugins |
 
-**Test Results: 560/560 backend checks in the default chain** (584 with the OTP
-suite) — verified 2026-12-07; Playwright agent E2E **73/73** against the
-deployed production bundle (2026-12-07)
+**Test Results: 610/610 backend checks in the default chain** (634 with the OTP
+suite) — verified 2026-12-08; Playwright agent E2E **73/73** against the
+deployed production bundle (2026-12-08)
 
 | Test Suite | Passed | Total |
 |------------|--------|-------|
@@ -148,6 +149,7 @@ deployed production bundle (2026-12-07)
 | chat-admin | 40 | 40 |
 | chat-removed | 20 | 20 |
 | paging | 19 | 19 |
+| chat-list paging | 50 | 50 |
 | moderation | 50 | 50 |
 | route-contract | 17 | 17 |
 | ai | 96 | 96 |
@@ -155,7 +157,7 @@ deployed production bundle (2026-12-07)
 | ws-heartbeat | 6 | 6 |
 | media (voice-note MIME) | 14 | 14 |
 | free-providers (email/SMS/S3/TURN) | 84 | 84 |
-| **Total (default chain)** | **560** | **560** |
+| **Total (default chain)** | **610** | **610** |
 | otp (not in the default chain) | 24 | 24 |
 
 **Mobile client: 793/793 checks passing across 71 suites** (`npm --prefix mobile run test`,
@@ -248,7 +250,7 @@ messagingproject/
 │   │   │   └── handlers/              # auth, message, presence, typing, edit, delete,
 │   │   │                              #   pin, reaction, read-receipt, keyExchange,
 │   │   │                              #   webrtc, dashboard
-│   │   ├── test/                      # 30 files; the 18 default-chain suites run 560 checks
+│   │   ├── test/                      # 31 files; the 19 default-chain suites run 610 checks
 │   │   └── server.ts                  # Server entry point
 │   ├── test/                          # E2EE encryption & signal integration suites
 │   ├── package.json
@@ -389,7 +391,7 @@ npm run dev:webhook
 
 ### 4. Run Automated Tests
 ```bash
-# Backend tests — the default chain runs every suite (560 checks across 18 suites)
+# Backend tests — the default chain runs every suite (610 checks across 19 suites)
 cd backend && npm test
 
 # The OTP suite (24 more checks) is not in the default chain
@@ -416,8 +418,9 @@ npx playwright test tests/agents/e2ee-incognito.test.ts --project=chromium --hea
 
 # The full browser agent gate — 73 checks across ten suites
 # Run it against a FRESH backend/messaging.db: a long-lived dev database
-# accumulates hundreds of groups and the browser client loads the whole
-# chat list, which makes the stress test time out. See QA_REPORT.md
+# accumulates hundreds of groups. The browser's chat list is paged now, so
+# that no longer times the stress test out, but a fresh database still
+# keeps the run deterministic. See QA_REPORT.md
 # § "Playwright agent E2E — 2026-11-29".
 npm run dev            # terminal 1
 npx playwright test tests/agents --project=chromium
@@ -601,4 +604,4 @@ The UI shows per-message encryption badges (encrypted vs. unencrypted) because:
 
 **Repository:** https://github.com/hemanthkunta/Twine
 
-The latest work replaces the **paid** providers with **free** ones, without weakening a single behaviour: the one-time code goes **by email over SMTP** (a hand-written SMTP client — no gateway, no per-message bill) or by the existing free SMS webhook, one `identifier` field carries either a phone number or an address, media lives on **local disk** by default with an **S3-compatible** backend (MinIO, Cloudflare R2 — both free tiers) when you want one, TURN is the **bundled coturn** with the managed Metered key optional, and the **Web Push** path was already free (VAPID) — the old "FCM/APNs are paid and blocking us" framing was wrong; the mobile push blocker is a custom build, not a fee. The email accounts live in a new nullable `users.email` column, migrated in place with a foreign-key-safe table rebuild. The app also **ships on Azure** — `https://twine-app.azurewebsites.net/` — and the whole Playwright agent gate was re-run against the **artifact Azure serves** rather than the development server (**73/73, 0 failed, 0 retries consumed**, in one command). Everything is committed and pushed to `main`: 560 backend checks in the default chain (584 with OTP), a 793-check mobile suite with full feature parity, an 80-check browser unit gate, a 73-check browser agent gate, a deployment gate (`npm run verify:deploy` — 46 file-level checks + 4 production-seed scenarios), free OTP setup, 2FA, E2EE incognito tests and TURN configuration. Real SMS/email delivery to a handset or a mailbox, the Docker image build and a live S3 bucket are still pending.
+The latest work replaces the **paid** providers with **free** ones, without weakening a single behaviour: the one-time code goes **by email over SMTP** (a hand-written SMTP client — no gateway, no per-message bill) or by the existing free SMS webhook, one `identifier` field carries either a phone number or an address, media lives on **local disk** by default with an **S3-compatible** backend (MinIO, Cloudflare R2 — both free tiers) when you want one, TURN is the **bundled coturn** with the managed Metered key optional, and the **Web Push** path was already free (VAPID) — the old "FCM/APNs are paid and blocking us" framing was wrong; the mobile push blocker is a custom build, not a fee. The email accounts live in a new nullable `users.email` column, migrated in place with a foreign-key-safe table rebuild. The browser's **chat list is now paged** — an account with hundreds of conversations no longer downloads all of them (the filters and the search moved to the server, and a conversation outside the loaded window can still be opened). The app also **ships on Azure** — `https://twine-app.azurewebsites.net/` — and the whole Playwright agent gate was re-run against the **artifact Azure serves** rather than the development server (**73/73, 0 failed, 0 retries consumed**, in one command). Everything is committed and pushed to `main`: 610 backend checks in the default chain (634 with OTP), a 793-check mobile suite with full feature parity, a 100-check browser unit gate, a 73-check browser agent gate, a deployment gate (`npm run verify:deploy` — 46 file-level checks + 4 production-seed scenarios), free OTP setup, 2FA, E2EE incognito tests and TURN configuration. Real SMS/email delivery to a handset or a mailbox, the Docker image build and a live S3 bucket are still pending.

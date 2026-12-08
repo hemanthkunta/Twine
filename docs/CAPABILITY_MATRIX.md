@@ -84,7 +84,7 @@ Rows are sorted alphabetically by feature name inside each section.
 
 | Feature | Backend | Browser | Mobile | Notes |
 | --- | --- | --- | --- | --- |
-| Chat list paging | yes | yes | yes | `GET /chats?limit&offset` returns `{chats, total, has_more}`. The browser pages in `ApiService.getChats`; the mobile client loops pages of 100 in `ApiService.getChats` (`mobile/src/services/api.ts`). |
+| Chat list paging | yes | yes | yes | `GET /chats?limit&offset` returns `{chats, total, has_more}`, and the browser adds three things on top of it: a **server-side filter** (`filter=all\|direct\|groups\|channels\|unread`), a **server-side search** (`GET /chats/search?q=`) and an **opaque keyset cursor** (`cursor`, the `updated_at\|id` ordering key — `chats.updated_at` has second resolution, so the id is the tie-break; a cursor that cannot be read is a `400`, never a silent restart). The browser loads **one page at a time** (50 rows) and asks for the next one on demand (`client/src/App.tsx` — `loadChatPages` / `loadMoreChats`); a conversation that is not on the loaded page is still openable through `GET /chats/:id`, which answers the same row shape (`client/src/services/api.ts` — `getChatsPage`, `searchChats`, `getChat`). The filter and the search are on the server because a paged list cannot be filtered over the rows a client happens to hold. The phone walks the legacy offset pages in `ApiService.getChats` (`mobile/src/services/api.ts`) — that path is unchanged. |
 | Clear chat history | yes | yes | yes | `POST /chats/:id/clear`; the browser calls it from the chat context menu (`client/src/App.tsx`); the mobile client from `ChatSettingsSheet` (`mobile/src/services/chatSettings.service.ts`). The route deletes every message for everyone on every device, and both UIs say so before they do it. |
 | Delete message | yes | yes | yes | WebSocket frame `chat:delete_message` (`backend/src/ws/handlers/editHandler.ts`). Only the **sender** may delete. The browser sends it (`client/src/App.tsx`); the mobile client through `mobile/src/services/messageActions.service.ts` (`MessageActionsService.remove`), and it handles the `chat:message_deleted` broadcast. |
 | Disappearing messages | yes | yes | yes | `PUT /chats/:id/disappearing` (whole seconds, `0` = off, max 31536000; the route answers with the server-confirmed TTL) plus the 15-second sweep in `backend/src/server.ts` that deletes expired rows. The browser exposes it in `DisappearingTimerModal`; the mobile client in `ChatSettingsSheet`. The phone also **honours** the timer it receives: `mobile/src/services/messageExpiry.ts` reads the server's SQLite-UTC `messages.expires_at` stamp, drops expired messages from a loaded history, and the offline cache (`mobile/src/services/offlineStorage.ts`) refuses to hand out an expired body. |
@@ -299,16 +299,6 @@ Rows are sorted alphabetically by feature name inside each section.
   counter is a plain Redis integer with no timestamp, so the server cannot say *when* a post was
   viewed; `analytics.service.ts` documents this and buckets by the hour the post was published. The
   blocker is that view events are counted, not timestamped.
-
-- **The browser client loads the whole chat list.** `ApiService.getChats` pages through *every* chat
-  (`limit`/`offset` until `has_more` is false) and the client renders them all. The server side is
-  fast — the batched `ChatService.buildChats` answers a 142-chat page in ~20 ms — but the client
-  does the work, and every incoming message touches that list. The symptom is measurable: the
-  Playwright stress test *"long-running conversation persistence"* (30 messages in five rounds under a
-  120 s budget) **times out** against a long-lived development database that has accumulated ~380
-  extra groups for one user, and **passes in 17 s** against a fresh one. A production account with
-  hundreds of conversations will feel the same. The blocker is a lazily loaded chat list in the
-  browser client (the server already pages; the client simply asks for all of it).
 
 - **The Docker stack has never been started.** The `Dockerfile` and the Compose files are correct by
   inspection and by the deployment-configuration gate (`npm run verify:deploy` — **46** file-level

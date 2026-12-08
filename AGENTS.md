@@ -747,8 +747,8 @@ Written up in `QA_REPORT.md` § "History transfer between devices".
   **87** scanned endpoints, the phone's feature services to **83**) · the Playwright agent gate
   **73/73 — 0 failed, 0 flaky** (11.8 min against a **fresh** `backend/messaging.db`, `--retries=1`,
   no retry consumed). *(That day's figure; the mobile suite is **793/793 across 71 suites**, the backend
-  chain **560/560 across 18 suites** and the browser vitest **80/80 across 11 files** now — see
-  "Gates (2026-12-07) — the free-provider wave" below.)*
+  chain **610/610 across 19 suites** and the browser vitest **100/100 across 12 files** now — see
+  "Gates (2026-12-08) — the browser chat-list paging wave" below.)*
 - **A live end-to-end run, not only the suites.** A temporary probe drove the **browser's own crypto
   module** against the **running backend** — the join the unit suites cannot make, because the backend
   suite drives the server's half and the browser suites drive the client against a stand-in. Two real
@@ -1115,6 +1115,47 @@ the fourth has a free path. The wave replaces the framing with the code — no b
   used (the S3 backend was exercised against an in-process stub), and the **Docker image has never
   been built** — Docker is not installed on this machine.
 
+### The browser chat list is paged (2026-12-08)
+
+The browser client loaded **every** conversation an account had — `ApiService.getChats` paged through
+the whole list and the client rendered all of it. The symptom was measurable: the Playwright stress
+test *"long-running conversation persistence"* **timed out** against a long-lived development
+database with ~380 extra groups for one user, and passed in 17 s against a fresh one.
+
+- **The list is paged with an opaque keyset cursor.** `GET /chats?limit&cursor&filter` — the cursor
+  is an opaque `updated_at|id` pair (base64url). `chats.updated_at` has second resolution, so the id
+  is the tie-break; a timestamp-only cursor would skip or repeat rows in a burst. A cursor is handed
+  out **only when there is a next page** (both the keyset and the legacy-offset branches).
+- **The filters and the search moved to the server** — a paged list cannot be filtered over the rows
+  a client holds. `filter` is `all|direct|groups|channels|unread`; the unread condition mirrors the
+  per-chat unread counter **exactly**, so the Unread tab and the account badge cannot disagree.
+  `GET /chats/search?q=` is registered **before** `GET /chats/:id` (Express matches in order). A
+  malformed `filter` falls back to `all`; an unreadable cursor is a `400 {"error":"Invalid cursor"}`.
+- **One row shape for three readers.** The paged list, the search and the single chat all go through
+  one `buildChatsByIds` helper in `backend/src/services/chat.service.ts`.
+- **A conversation outside the loaded window can still be opened** — `GET /chats/:id` returns the
+  single chat, and the browser keeps the active conversation in **detached** state so it stays
+  openable when its row is not on a loaded page. `seenChatIdsRef` distinguishes a genuinely new
+  conversation from one merely beyond the loaded window.
+- **`unread_total` on `GET /chats`** is the account badge's number, computed server-side; the browser
+  keeps it live with a local delta on a realtime increment and on mark-read.
+- **The forward picker still needs the whole list** and fetches it itself on mount
+  (`client/src/components/ForwardMessageModal.tsx`) — the history-transfer export needs the same
+  thing (`client/src/services/e2ee.ts`).
+- **New suites:** `backend/src/test/chat_list_paging.test.ts` (50 checks) — wired into the default
+  chain as `npm run test:chat-list`, so the chain is **19 suites** — and
+  `client/tests/chatListPaging.test.tsx` (20 checks).
+- **Measured, not assumed.** A throwaway script seeded a temporary database with **401 conversations**
+  for Alice, booted the compiled backend in production mode, served the built client through
+  `scripts/serve-production-build.mjs` and ran the exact stress test that used to time out:
+  **passed in 37.5 s**. The script was deleted after the run.
+- **Gates:** backend **610/610** across the **19** suites of the default chain (634 with the OTP
+  suite) and `npm --prefix backend run build` exit 0 · client vitest **100/100** across 12 files,
+  `npx tsc --noEmit -p client` exit 0 and `npm --prefix client run build` exit 0 · the route-contract
+  guard **17/17** · the Playwright agent gate **73/73 — 0 failed, 0 flaky** (13.2 min, `npm run
+  test:agents:prod`, `--retries=1`, **no retry consumed**). The mobile suite was **not** re-run: no
+  file under `mobile/` changed in this wave, and its last green run is **793/793 across 71 suites**.
+
 ### Gates (2026-12-08)
 
 - the Playwright agent gate is **73/73 — 0 failed, 0 flaky** against a production build of the current code — `node scripts/run-agent-gate-prod.mjs --project chromium --retries 1`, **15.3 min**, **no retry consumed**
@@ -1122,12 +1163,24 @@ the fourth has a free path. The wave replaces the framing with the code — no b
 - the live deployment at `https://twine-app.azurewebsites.net/` was walked in a real browser: sign-in, the chat list, a decrypted E2EE conversation, the reaction pills, the thread / forward / translate / pin actions, the safety-number modal, Settings → Security (2FA *"Not enabled"*) and the Phone OTP form all rendered — and a message typed in the browser was verified **persisted server-side** (`msg_fe852fe7de984050`)
 - **the refresh-token rotation has a live defect** (recorded, not fixed — the application source was out of scope for that session): `AuthService.refreshAccessToken` is a non-atomic SELECT-then-UPDATE with no `result.changes` check, so two refreshes that present the same token produce one **200** and one **401** — reproduced in **7 of 8** iterations and **8 of 8** on a second run against live Azure; the client's de-duplication is **per tab** while the token is shared through `localStorage`, so a second tab loses the race and its `setToken(null, null)` wipes the *other* tab's credentials; `auth:unauthorized` has **no listener** in `client/src`, so a rejected refresh leaves a signed-in but dead UI. See `docs/AZURE_DEPLOYMENT.md` § 7.
 
+### Gates (2026-12-08) — the browser chat-list paging wave
+
+- backend **610/610** across the **19** suites of the default chain (634 with the OTP suite) and
+  `npm --prefix backend run build` exit 0
+- mobile **793/793** across 71 suites and `npx tsc --noEmit -p mobile` exit 0 — *last run 2026-12-07;
+  no file under `mobile/` changed in this wave*
+- client vitest **100/100** across 12 files, `npx tsc --noEmit -p client` exit 0 and
+  `npm --prefix client run build` exit 0
+- the route-contract guard **17/17**
+- the Playwright agent gate is **73/73 — 0 failed, 0 flaky**, 2026-12-08, against a production build
+  of the current code — `npm run test:agents:prod`, `--retries=1` and **no retry consumed** (13.2 min)
+
 ### Gates (2026-12-07)
 
-*(Those were that wave's figures; the current gates are backend **560/560** across the **18** suites
-of the default chain (584 with the OTP suite), mobile **793/793** across 71 suites, client vitest
-**80/80** across 11 files and the route-contract guard **17/17** — see
-"The paid providers were optional all along (2026-12-07)" above.)*
+*(Those were that wave's figures; the current gates are backend **610/610** across the **19** suites
+of the default chain (634 with the OTP suite), mobile **793/793** across 71 suites, client vitest
+**100/100** across 12 files and the route-contract guard **17/17** — see
+"The browser chat list is paged (2026-12-08)" above.)*
 
 - backend **476/476** across the **17** suites of the default chain (500 with the OTP suite) and
   `npm --prefix backend run build` exit 0
@@ -1162,10 +1215,10 @@ of the default chain (584 with the OTP suite), mobile **793/793** across 71 suit
 
 ### Gates (2026-12-05)
 
-*(Those were that wave's figures; the current gates are backend **560/560** across the eighteen suites
-of the default chain (584 with the OTP suite), mobile **793/793** across 71 suites, client vitest
-**80/80** across 11 files and the route-contract guard **17/17** — see
-"Gates (2026-12-07) — the free-provider wave" above.)*
+*(Those were that wave's figures; the current gates are backend **610/610** across the nineteen suites
+of the default chain (634 with the OTP suite), mobile **793/793** across 71 suites, client vitest
+**100/100** across 12 files and the route-contract guard **17/17** — see
+"Gates (2026-12-08) — the browser chat-list paging wave" above.)*
 
 - backend **456/456** across the fifteen suites of the default chain (480 with the OTP suite) and
   `npm --prefix backend run build` exit 0

@@ -14,6 +14,95 @@ const DEFAULT_CHAT_PAGE_SIZE = 50;
 const MAX_CHAT_PAGE_SIZE = 200;
 
 /**
+ * The ways a chat list can be narrowed.
+ *
+ * The filters are applied by the **server**, not by the client: a list that is
+ * paged can only be filtered over the rows the client happens to hold, so a
+ * client-side filter would quietly hide every conversation that is not on the
+ * page it loaded. The browser's sidebar filters (Direct / Groups / Channels /
+ * Unread) are therefore a query, not a `filter()` over the rows in hand.
+ */
+export type ChatListFilter = 'all' | 'direct' | 'groups' | 'channels' | 'unread';
+
+/**
+ * A filter name the server does not know is treated as `all`.
+ *
+ * A bad query parameter must not produce an empty list or an error page: it
+ * produces the whole list, which is what the caller meant anyway.
+ */
+export function normalizeChatListFilter(value: unknown): ChatListFilter {
+    switch (String(value ?? '').trim().toLowerCase()) {
+        case 'direct':
+            return 'direct';
+        case 'groups':
+        case 'group':
+            return 'groups';
+        case 'channels':
+        case 'channel':
+            return 'channels';
+        case 'unread':
+            return 'unread';
+        default:
+            return 'all';
+    }
+}
+
+/**
+ * One row of the chat list, with the ordering key the cursor is built from.
+ */
+interface ChatOrderRow {
+    id: string;
+    updated_at: string | null;
+    type: string;
+}
+
+/**
+ * One page of the chat list.
+ */
+export interface ChatListPage {
+    /** The conversations on this page. */
+    chats: Chat[];
+    /** How many conversations the account has under the same filter. */
+    total: number;
+    /** Whether there is a page after this one. */
+    has_more: boolean;
+    /**
+     * The cursor for the page **after** this one, or `null` when there is
+     * none.
+     *
+     * The cursor is the ordering key of the last row of this page, so the next
+     * page starts exactly where this one stopped — even when a conversation
+     * received a message in between and moved to the top of the list.
+     */
+    next_cursor: string | null;
+    /**
+     * Unread messages across **every** chat of the user, not only the ones on
+     * this page.
+     *
+     * The client shows one badge for the whole account. A client that only
+     * ever holds one page would otherwise count the unread messages of the
+     * chats it happens to have loaded and report a number that is wrong in
+     * both directions — too small while older pages are missing, too large
+     * once a chat has been read.
+     */
+    unread_total: number;
+}
+
+/**
+ * A chat-list cursor that cannot be read.
+ *
+ * The route turns this into a `400`: the client asked for the page *after*
+ * the one it holds, and answering with the newest page would leave it
+ * re-reading the conversations it already has.
+ */
+export class InvalidChatCursorError extends Error {
+    constructor() {
+        super('Invalid chat cursor');
+        this.name = 'InvalidChatCursorError';
+    }
+}
+
+/**
  * One row of the chat list, with everything the client needs to render the
  * chat-list entry itself (as opposed to the chat's messages, which are
  * hydrated separately).
@@ -583,46 +672,20 @@ export class ChatService {
     }
 
     /**
-     * Load a page of the user's chat list.
+     * The chat-list rows of a known set of chat ids, in the order the server
+     * ordered them.
      *
-     * The page is bounded so a long-lived account cannot make the client
-     * download an unbounded payload; `total` and `has_more` let the client
-     * page through the rest.
+     * Every chat-list reader — the paged list, the search and the single-chat
+     * read — goes through here, so all three answer with the **same** row
+     * shape. A client that reads one chat on its own gets the same fields as
+     * a client that read the whole list, which is what lets the browser open
+     * a conversation that is not on the page it holds.
      */
-    static async getUserChatsPage(
-        userId: string,
-        options: { limit?: number; offset?: number } = {}
-    ): Promise<{ chats: Chat[]; total: number; has_more: boolean }> {
-        // Ensure Saved Messages chat exists
-        await this.getOrCreateSavedMessagesChat(userId);
-
-        const limit = Math.min(
-            Math.max(Math.trunc(options.limit ?? DEFAULT_CHAT_PAGE_SIZE), 1),
-            MAX_CHAT_PAGE_SIZE
-        );
-        const offset = Math.max(Math.trunc(options.offset ?? 0), 0);
-
-        const total =
-            BaseService.queryOne<{ count: number }>(
-                `SELECT COUNT(*) as count
-                 FROM chats c
-                 JOIN chat_members cm ON c.id = cm.chat_id
-                 WHERE cm.user_id = ?`,
-                [userId]
-            )?.count ?? 0;
-
-        const idRows = BaseService.query<{ id: string }>(
-            `SELECT c.id
-             FROM chats c
-             JOIN chat_members cm ON c.id = cm.chat_id AND cm.user_id = ?
-             ORDER BY (c.type = 'SAVED') DESC, c.updated_at DESC, c.id ASC
-             LIMIT ? OFFSET ?`,
-            [userId, limit, offset]
-        );
-        const chatIds = idRows.map((r) => r.id);
-        if (chatIds.length === 0) {
-            return { chats: [], total, has_more: offset < total };
-        }
+    private static async buildChatsByIds(
+        chatIds: string[],
+        userId: string
+    ): Promise<Chat[]> {
+        if (chatIds.length === 0) return [];
 
         const rows = BaseService.queryIn<ChatListRow>(
             `SELECT c.id AS id, c.type AS type, c.title AS title,
@@ -642,12 +705,318 @@ export class ChatService {
             [userId]
         );
 
-        const chats = await this.buildChats(rows, userId);
+        return this.buildChats(rows, userId);
+    }
+
+    /**
+     * The SQL that narrows the chat list, and the parameters it binds.
+     *
+     * The unread filter repeats the conditions of the unread counter: a
+     * message counts as unread when it came from somebody else, was not
+     * deleted, is newer than the viewer's own clear-history mark, and carries
+     * no READ receipt from the viewer. The same four conditions decide the
+     * per-chat badge and whether a chat appears under "Unread" — if the two
+     * disagreed, the tab and the badge would tell different stories.
+     */
+    private static filterClause(
+        filter: ChatListFilter,
+        userId: string
+    ): { clause: string; params: unknown[] } {
+        switch (filter) {
+            case 'direct':
+                return { clause: `AND c.type = 'DIRECT'`, params: [] };
+            case 'groups':
+                return { clause: `AND c.type IN ('GROUP', 'SUPERGROUP')`, params: [] };
+            case 'channels':
+                return { clause: `AND c.type = 'CHANNEL'`, params: [] };
+            case 'unread':
+                return {
+                    clause: `AND EXISTS (
+                        SELECT 1
+                        FROM messages m
+                        JOIN chat_members cm2 ON cm2.chat_id = m.chat_id AND cm2.user_id = ?
+                        WHERE m.chat_id = c.id
+                          AND m.sender_id != cm2.user_id
+                          AND m.is_deleted = 0
+                          AND m.created_at > COALESCE(cm2.cleared_at, '')
+                          AND NOT EXISTS (
+                              SELECT 1 FROM message_receipts mr
+                              WHERE mr.message_id = m.id
+                                AND mr.user_id = cm2.user_id
+                                AND mr.status = 'READ'
+                          )
+                    )`,
+                    params: [userId],
+                };
+            default:
+                return { clause: '', params: [] };
+        }
+    }
+
+    /**
+     * Encode the ordering key of a chat-list row as an opaque cursor.
+     *
+     * The key is `(updated_at, id)`. `updated_at` alone is not enough: it has
+     * **second** resolution, so a hundred chats can share one stamp, and a
+     * cursor carrying only the stamp would either repeat those rows or skip
+     * them. The id is the tie-break, so it travels with the cursor.
+     */
+    private static encodeChatCursor(updatedAt: string, id: string): string {
+        return Buffer.from(`${updatedAt}|${id}`, 'utf8').toString('base64url');
+    }
+
+    /**
+     * Read a chat-list cursor back.
+     *
+     * A cursor that cannot be read is an error, not a silent "start from the
+     * newest page": the client asked for the page *after* the one it holds, and
+     * answering with the newest page would leave it re-reading the
+     * conversations it already has.
+     */
+    private static decodeChatCursor(cursor: string): { updatedAt: string; id: string } {
+        let raw: string;
+        try {
+            raw = Buffer.from(cursor, 'base64url').toString('utf8');
+        } catch {
+            throw new InvalidChatCursorError();
+        }
+        const separator = raw.lastIndexOf('|');
+        const id = separator > 0 ? raw.slice(separator + 1) : '';
+        const updatedAt = separator > 0 ? raw.slice(0, separator) : '';
+        if (!updatedAt || !id) {
+            throw new InvalidChatCursorError();
+        }
+        return { updatedAt, id };
+    }
+
+    static async getUserChatsPage(
+        userId: string,
+        options: {
+            limit?: number;
+            offset?: number;
+            filter?: ChatListFilter | string;
+            cursor?: string | null;
+        } = {}
+    ): Promise<ChatListPage> {
+        // Ensure Saved Messages chat exists
+        await this.getOrCreateSavedMessagesChat(userId);
+
+        const limit = Math.min(
+            Math.max(Math.trunc(options.limit ?? DEFAULT_CHAT_PAGE_SIZE), 1),
+            MAX_CHAT_PAGE_SIZE
+        );
+        const offset = Math.max(Math.trunc(options.offset ?? 0), 0);
+        const filter = normalizeChatListFilter(options.filter);
+        const { clause, params: filterParams } = this.filterClause(filter, userId);
+
+        const total =
+            BaseService.queryOne<{ count: number }>(
+                `SELECT COUNT(*) as count
+                 FROM chats c
+                 JOIN chat_members cm ON c.id = cm.chat_id
+                 WHERE cm.user_id = ? ${clause}`,
+                [userId, ...filterParams]
+            )?.count ?? 0;
+
+        const unreadTotal =
+            BaseService.queryOne<{ count: number }>(
+                `SELECT COUNT(*) as count
+                 FROM messages m
+                 JOIN chat_members cm ON cm.chat_id = m.chat_id AND cm.user_id = ?
+                 WHERE m.sender_id != cm.user_id
+                   AND m.is_deleted = 0
+                   AND m.created_at > COALESCE(cm.cleared_at, '')
+                   AND NOT EXISTS (
+                       SELECT 1 FROM message_receipts mr
+                       WHERE mr.message_id = m.id
+                         AND mr.user_id = cm.user_id
+                         AND mr.status = 'READ'
+                   )`,
+                [userId]
+            )?.count ?? 0;
+
+        const decoded = options.cursor ? this.decodeChatCursor(options.cursor) : null;
+
+        let rows: ChatOrderRow[];
+        let hasMore = false;
+        let nextCursor: string | null = null;
+
+        if (decoded) {
+            // The page **after** the cursor.
+            //
+            // This is a keyset page, not an offset page: the comparison is on
+            // the ordering key itself, so a conversation that received a
+            // message while the client was reading cannot shift the page
+            // boundary and make a row disappear. An offset would.
+            rows = BaseService.query<ChatOrderRow>(
+                `SELECT c.id AS id, c.updated_at AS updated_at, c.type AS type
+                 FROM chats c
+                 JOIN chat_members cm ON c.id = cm.chat_id AND cm.user_id = ?
+                 ${clause}
+                   AND c.type != 'SAVED'
+                   AND (COALESCE(c.updated_at, '') < ?
+                        OR (COALESCE(c.updated_at, '') = ? AND c.id > ?))
+                 ORDER BY COALESCE(c.updated_at, '') DESC, c.id ASC
+                 LIMIT ?`,
+                [
+                    userId,
+                    ...filterParams,
+                    decoded.updatedAt,
+                    decoded.updatedAt,
+                    decoded.id,
+                    limit + 1,
+                ]
+            );
+            hasMore = rows.length > limit;
+            if (hasMore) rows.pop();
+            const last = rows[rows.length - 1];
+            // No cursor without a next page: the client would ask for a page
+            // that does not exist and get an empty answer.
+            nextCursor =
+                hasMore && last ? this.encodeChatCursor(last.updated_at ?? '', last.id) : null;
+        } else if (offset > 0) {
+            // The legacy offset page — what the phone walks through the list.
+            // It answers exactly as it did before the cursor existed.
+            rows = BaseService.query<ChatOrderRow>(
+                `SELECT c.id AS id, c.updated_at AS updated_at, c.type AS type
+                 FROM chats c
+                 JOIN chat_members cm ON c.id = cm.chat_id AND cm.user_id = ?
+                 ${clause}
+                 ORDER BY (c.type = 'SAVED') DESC, c.updated_at DESC, c.id ASC
+                 LIMIT ? OFFSET ?`,
+                [userId, ...filterParams, limit, offset]
+            );
+            hasMore = offset + rows.length < total;
+        } else {
+            // The first page: the Saved Messages chat first, then the rest by
+            // recency.
+            //
+            // Two rows more than asked for: one to tell whether there is
+            // another page, and one because the Saved chat does not count
+            // against the page — a page holds `limit` conversations either way.
+            rows = BaseService.query<ChatOrderRow>(
+                `SELECT c.id AS id, c.updated_at AS updated_at, c.type AS type
+                 FROM chats c
+                 JOIN chat_members cm ON c.id = cm.chat_id AND cm.user_id = ?
+                 ${clause}
+                 ORDER BY (c.type = 'SAVED') DESC, COALESCE(c.updated_at, '') DESC, c.id ASC
+                 LIMIT ?`,
+                [userId, ...filterParams, limit + 2]
+            );
+            const saved = rows.filter((r) => r.type === 'SAVED');
+            const regular = rows.filter((r) => r.type !== 'SAVED');
+            const room = Math.max(1, limit - saved.length);
+            hasMore = regular.length > room;
+            const kept = regular.slice(0, room);
+            rows = [...saved, ...kept];
+            const last = kept[kept.length - 1];
+            // No cursor without a next page: the client would ask for a page
+            // that does not exist and get an empty answer.
+            nextCursor =
+                hasMore && last ? this.encodeChatCursor(last.updated_at ?? '', last.id) : null;
+        }
+
+        const chats = await this.buildChatsByIds(
+            rows.map((r) => r.id),
+            userId
+        );
         return {
             chats,
             total,
-            has_more: offset + chats.length < total,
+            has_more: hasMore,
+            next_cursor: nextCursor,
+            unread_total: unreadTotal,
         };
+    }
+
+    /**
+     * The chats of a user whose title — or whose peer's name — matches a
+     * query.
+     *
+     * The search is a **server** search on purpose. The browser's sidebar used
+     * to filter the rows it already held, which was free only because the
+     * browser held every chat; with a paged list the same search would have
+     * quietly stopped finding the conversations that are not on the page.
+     *
+     * The match is on the same text the sidebar shows: the chat's own title
+     * (a group or a channel) or the display name / username of the other
+     * member (a direct chat). An empty query matches nothing — the caller
+     * asks for the whole list with `GET /chats`, not with a search.
+     */
+    static async searchUserChats(
+        userId: string,
+        query: string,
+        options: { limit?: number } = {}
+    ): Promise<Chat[]> {
+        const needle = String(query ?? '').trim().toLowerCase();
+        if (needle.length === 0) return [];
+
+        const limit = Math.min(
+            Math.max(Math.trunc(options.limit ?? DEFAULT_CHAT_PAGE_SIZE), 1),
+            MAX_CHAT_PAGE_SIZE
+        );
+        const pattern = `%${needle}%`;
+
+        const idRows = BaseService.query<{ id: string }>(
+            `SELECT c.id
+             FROM chats c
+             JOIN chat_members cm ON c.id = cm.chat_id AND cm.user_id = ?
+             WHERE (
+                 LOWER(COALESCE(c.title, '')) LIKE ?
+                 OR EXISTS (
+                     SELECT 1
+                     FROM chat_members cm2
+                     JOIN users u ON u.id = cm2.user_id
+                     WHERE cm2.chat_id = c.id
+                       AND cm2.user_id != cm.user_id
+                       AND (LOWER(COALESCE(u.display_name, '')) LIKE ?
+                            OR LOWER(COALESCE(u.username, '')) LIKE ?)
+                 )
+             )
+             ORDER BY (c.type = 'SAVED') DESC, c.updated_at DESC, c.id ASC
+             LIMIT ?`,
+            [userId, pattern, pattern, pattern, limit]
+        );
+
+        const chatIds = idRows.map((r) => r.id);
+        if (chatIds.length === 0) return [];
+        return this.buildChatsByIds(chatIds, userId);
+    }
+
+    /**
+     * One chat of the user, in the same shape a chat-list row has.
+     *
+     * The chat list is paged, so a client can hold a chat that is not on the
+     * page it loaded — a conversation opened from a search result, or a chat
+     * that was created while the list was showing older pages. Fetching that
+     * one row is what keeps the conversation pane openable; without it the
+     * client would know the id and nothing else.
+     *
+     * A user who is not a member of the chat gets `null`: the row carries the
+     * viewer's role, the mute flag and the unread count, so it must never be
+     * handed to somebody who cannot see the chat.
+     */
+    static async getUserChatById(chatId: string, userId: string): Promise<Chat | null> {
+        const rows = BaseService.query<ChatListRow>(
+            `SELECT c.id AS id, c.type AS type, c.title AS title,
+                    c.description AS description, c.avatar_url AS avatar_url,
+                    c.creator_id AS creator_id, c.is_e2ee AS is_e2ee,
+                    c.disappearing_ttl_seconds AS disappearing_ttl_seconds,
+                    c.created_at AS created_at, c.updated_at AS updated_at,
+                    (SELECT COUNT(*) FROM chat_members mc WHERE mc.chat_id = c.id) AS member_count,
+                    (SELECT pm.message_id FROM pinned_messages pm WHERE pm.chat_id = c.id LIMIT 1) AS pinned_message_id,
+                    cm.is_muted AS is_muted,
+                    cm.role AS viewer_role
+             FROM chats c
+             JOIN chat_members cm ON c.id = cm.chat_id AND cm.user_id = ?
+             WHERE c.id = ?`,
+            [userId, chatId]
+        );
+
+        if (rows.length === 0) return null;
+
+        const chats = await this.buildChats(rows, userId);
+        return chats[0] ?? null;
     }
 
     static async getUserChats(

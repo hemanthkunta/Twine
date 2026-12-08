@@ -71,6 +71,16 @@ export interface ChatBan {
     user?: UserSummary;
 }
 
+/**
+ * The ways a chat list can be narrowed.
+ *
+ * The filter is applied by the **server**: the chat list is paged, so a list
+ * can only be filtered over the rows the client happens to hold — a
+ * client-side filter would quietly hide every conversation that is not on the
+ * page it loaded.
+ */
+export type ChatListFilter = 'all' | 'direct' | 'groups' | 'channels' | 'unread';
+
 export interface Chat {
     id: string;
     type: ChatType;

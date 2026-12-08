@@ -44,6 +44,25 @@ interface UseRealtimeSubscriptionsParams {
     setCallSummaryData: React.Dispatch<React.SetStateAction<any | null>>;
     setTransportMode: React.Dispatch<React.SetStateAction<TransportMode>>;
     refreshChats: () => void | Promise<void>;
+    /**
+     * Report that the account badge moved by the given number of messages.
+     *
+     * The badge counts the unread messages of **every** conversation of the
+     * account, so it cannot be computed from the rows in hand. The server
+     * answers with the real number on every list read; this keeps it right
+     * in between.
+     */
+    onUnreadDelta?: (delta: number) => void;
+    /**
+     * Whether the account knows this conversation.
+     *
+     * The chat list is paged, so a message can arrive for a conversation that
+     * is not on the loaded page. The two cases must be told apart: a **new**
+     * conversation has to be fetched (the list must show it), while one that
+     * sits beyond the loaded window cannot be fetched by a refresh — doing
+     * that would be a request per message for nothing.
+     */
+    isKnownChat?: (chatId: string) => boolean;
 }
 
 /**
@@ -69,12 +88,22 @@ export function useRealtimeSubscriptions({
     setCallSummaryData,
     setTransportMode,
     refreshChats,
+    onUnreadDelta,
+    isKnownChat,
 }: UseRealtimeSubscriptionsParams) {
-    // Callers re-create refreshChats every render; keep the latest one in a ref
-    // so the subscriptions below never need to be torn down and re-attached.
+    // Callers re-create these every render; keep the latest ones in refs so
+    // the subscriptions below never need to be torn down and re-attached.
     const refreshChatsRef = useRef(refreshChats);
     useEffect(() => {
         refreshChatsRef.current = refreshChats;
+    });
+    const onUnreadDeltaRef = useRef(onUnreadDelta);
+    useEffect(() => {
+        onUnreadDeltaRef.current = onUnreadDelta;
+    });
+    const isKnownChatRef = useRef(isKnownChat);
+    useEffect(() => {
+        isKnownChatRef.current = isKnownChat;
     });
 
     useEffect(() => {
@@ -162,10 +191,38 @@ export function useRealtimeSubscriptions({
                     }
                 }
 
+                // The account badge counts the unread messages of **every**
+                // conversation, so a message that is not in the open
+                // conversation moves it — whether or not that conversation is
+                // among the loaded rows.
+                //
+                // The account's **own** message does not: the server counts a
+                // conversation as unread only for messages from somebody else,
+                // and the sender's other devices receive this frame too.
+                if (
+                    activeChatRef.current !== chat_id &&
+                    message.sender_id !== currentUserIdRef.current
+                ) {
+                    onUnreadDeltaRef.current?.(1);
+                }
+
                 setChats((prev) => {
                     const existingIdx = prev.findIndex((c) => c.id === chat_id);
                     if (existingIdx === -1) {
-                        refreshChatsRef.current();
+                        // The conversation is not on the loaded page. It may be
+                        // a **new** conversation — which the list must show —
+                        // or one the current filter excludes, or one that sits
+                        // on a page the reader never opened.
+                        //
+                        // A conversation that receives a message moves to the
+                        // top of the list (the server stamps `chats.updated_at`
+                        // on every message), so a refresh brings it in. A
+                        // conversation this client has already seen does not
+                        // need one: the refresh would re-read the same pages
+                        // and would not change what is on screen.
+                        if (!isKnownChatRef.current?.(chat_id)) {
+                            refreshChatsRef.current();
+                        }
                         return prev;
                     }
                     const updated = [...prev];

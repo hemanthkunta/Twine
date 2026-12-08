@@ -1,11 +1,19 @@
 # QA_REPORT — Twine / "Aether" Messaging Platform
 
-**Status as of 2026-12-06:** the **app-gap audit is fully remediated** — Phases 0–6 of
+**Status as of 2026-12-08:** the **app-gap audit is fully remediated** — Phases 0–6 of
 `docs/APP_GAP_PLAN.md` are implemented, covering the backend's fabricated analytics, the browser's
 simulated features and the mobile client's feature parity and security gaps (see [App-gap audit and
-remediation](#app-gap-audit-and-remediation--2026-11-29)). The gates: backend **560/560** across the
-eighteen suites of the default chain (584 with OTP), mobile **793/793 across 71 suites**, client vitest
-**80/80** across 11 files and three typechecks/builds exit 0. The latest work of 2026-12-07 was the
+remediation](#app-gap-audit-and-remediation--2026-11-29)). The gates: backend **610/610** across the
+nineteen suites of the default chain (634 with OTP), mobile **793/793 across 71 suites**, client vitest
+**100/100** across 12 files and three typechecks/builds exit 0. The latest work of 2026-12-08 was the
+**browser chat-list wave** (see [The browser chat list is paged](#the-browser-chat-list-is-paged--2026-12-08))
+— the browser loaded **every** conversation an account had, so an account with hundreds of
+conversations was slow (the Playwright stress test timed out against a long-lived development
+database); the list is now **paged** with an opaque keyset cursor, the filters and the search moved
+**to the server** (a paged list cannot be filtered over the rows a client holds), and a conversation
+outside the loaded window can still be opened through a single-chat route. Measured, not assumed:
+with **401 conversations** on the account the stress test that used to time out now **passes in
+37.5 s**. Before it was the
 **free-provider wave** (see [The paid providers were optional all along](#the-paid-providers-were-optional-all-along--2026-12-07))
 — the platform was framed as if four things needed a paid service (an SMS gateway, a push provider,
 object storage and a TURN server). Three of the four were never paid at all and the fourth has a free
@@ -1483,9 +1491,9 @@ identity key", "the two ends agree on the transfer key", "the envelope came back
 | Check | Result |
 |---|---|
 | `npm --prefix backend run test:history-transfer` | **64/64** — the suite grew from 59 with "a completed transfer refuses another batch", "the late batch did not reopen the acknowledged one", "the late batch was not stored" and "the source can close the transfer too" |
-| `npm --prefix backend run test` (default chain) | **449/449** across fifteen suites (**473** with the OTP suite) *(that day's figure; the chain is **456/456** now — **480** with the OTP suite)* |
+| `npm --prefix backend run test` (default chain) | **449/449** across fifteen suites (**473** with the OTP suite) *(that day's figure; the chain is **610/610** now across **nineteen** suites — **634** with the OTP suite)* |
 | `npm --prefix backend run build` | exit 0 |
-| `npm --prefix client run test:ci` | **76/76** across ten files (the typecheck, the test typecheck and vitest) *(that day's figure; it is **80/80** across 11 files now)* |
+| `npm --prefix client run test:ci` | **76/76** across ten files (the typecheck, the test typecheck and vitest) *(that day's figure; it is **100/100** across 12 files now)* |
 | `npx tsc --noEmit -p mobile` | exit 0 |
 | `npm --prefix mobile run test` (jest-expo) | **709/709** across 63 suites (the two new suites are `mobile/__tests__/historyTransfer.test.ts`, **65** checks, and `mobile/__tests__/historyTransferSheet.test.tsx`, **16** checks — 81 checks in the history-transfer suites) *(that day's figure; the suite is **793/793 across 71 suites** now — see [The paid providers were optional all along](#the-paid-providers-were-optional-all-along--2026-12-07))* |
 | `npx playwright test tests/agents --project=chromium` | **73/73 — 0 failed, 0 flaky**, 11.8 min against a **fresh** `backend/messaging.db`, `--retries=1` and **no retry consumed** |
@@ -2056,12 +2064,99 @@ no-op — a false negative that cost a run.
 
 ---
 
+## The browser chat list is paged — 2026-12-08
+
+### The finding
+
+The browser client loaded **every** conversation an account had. `ApiService.getChats` paged through
+the whole list (`limit`/`offset` until `has_more` was false) and the client rendered all of it. The
+server side was already fast — the batched `ChatService.buildChats` answers a 142-chat page in ~20 ms
+— but the **client** did the work, and every incoming message touched that list. The symptom was
+measurable: the Playwright stress test *"long-running conversation persistence"* **timed out** against
+a long-lived development database that had accumulated ~380 extra groups for one user, and passed in
+17 s against a fresh one. A production account with hundreds of conversations felt the same.
+
+### Why the filters had to move to the server
+
+A paged list cannot be filtered over the rows a client holds — the client would be filtering a
+window of the account's conversations and calling it the answer. So the tabs and the search moved
+to the server with the paging.
+
+| What | Where | What it does |
+|---|---|---|
+| `GET /chats?limit&cursor&filter` | `backend/src/services/chat.service.ts` | A **keyset** page: the cursor is an opaque `updated_at\|id` pair (base64url). `chats.updated_at` has second resolution, so the id is the tie-break — a timestamp-only cursor would skip or repeat rows in a burst. `filter` is `all\|direct\|groups\|channels\|unread`; the unread condition mirrors the per-chat unread counter **exactly**, so the Unread tab and the account badge cannot disagree. A malformed `filter` falls back to `all`; an unreadable cursor is a `400 {"error":"Invalid cursor"}` |
+| `GET /chats/search?q=` | `backend/src/services/chat.service.ts` | Server-side search over the account's conversations. An empty `q` is `{ chats: [] }`, not the whole list. Registered **before** `GET /chats/:id` — Express matches in order |
+| `GET /chats/:id` | `backend/src/services/chat.service.ts` | The **single** chat, so a conversation outside the loaded window can still be opened. The backend funnels the paged list, the search and the single chat through one `buildChatsByIds` helper, so all three answer with the same row shape |
+| `unread_total` on `GET /chats` | `backend/src/services/chat.service.ts` | The account badge's number, computed server-side. The browser keeps it live with a local delta on a realtime increment and on mark-read |
+| `client/src/App.tsx` | the browser | Page 1 only, then **"load more"**. The active conversation is held in **detached** state — its row may not be on a loaded page, and it stays openable. `seenChatIdsRef` distinguishes a genuinely new conversation from one that is merely beyond the loaded window |
+| `client/src/components/ForwardMessageModal.tsx` | the browser | The forward picker still needs the **whole** list, so it fetches it itself on mount — the history-transfer export needs the same thing (`client/src/services/e2ee.ts`) |
+| `client/src/components/ChatList.tsx` | the browser | The tabs and the search box are controlled props driven by App; the load-more control carries `data-testid="load-more-chats"` |
+
+### Two details that are easy to get wrong
+
+- **A cursor is handed out only when there is a next page** — in both the keyset and the
+  legacy-offset branches. A cursor that points at nothing is a client that asks forever.
+- The **first** page keeps `limit` rows *in total* (the `SAVED` chat included) while the later pages
+  exclude `SAVED`, which is delivered on page 1 only.
+
+### The suites
+
+| Suite | Checks | Covers |
+|-------|--------|--------|
+| `backend/src/test/chat_list_paging.test.ts` (new suite, wired into the default chain as `test:chat-list`) | 50 | The keyset page and its opaque cursor; the tie-break on same-second rows; the `all/direct/groups/channels/unread` filters; the unread filter agreeing with the per-chat counter; the server-side search (and the empty `q`); the single-chat route; the `unread_total` badge number; the malformed filter falling back to `all`; the unreadable cursor's `400`; the "no cursor when there is no next page" rule; the shared row shape across the three readers; the route order (search before `:id`) |
+| `client/tests/chatListPaging.test.tsx` (new suite) | 20 | The browser's page-1 load and the **load more** control; the controlled tabs and the server-side search; the detached active conversation; the unread badge's live delta; and the client/contract agreement with the backend's response shape |
+
+### Direct evidence, not an assumption
+
+The capability matrix claimed the whole-list load was a real gap, so it was measured rather than
+argued. A throwaway script seeded a temporary database with **401 conversations for Alice** (400
+extra groups), booted the compiled backend in production mode, served the built client through
+`scripts/serve-production-build.mjs` and ran the exact stress test that used to time out:
+
+```
+[exp] chats in db: 401; Alice's conversations: 401
+[1/1] [chromium] › tests\agents\parallel-runner.test.ts:239:3 › Parallel Agent Tests - Stress › long-running conversation persistence
+  1 passed (37.5s)
+[exp] the stress test finished in 39.1s — exit code 0
+```
+
+The script was deleted after the run; it is not part of the repository.
+
+### Gates
+
+backend **610/610** across the **19** suites of the default chain (634 with the OTP suite) and
+`npm --prefix backend run build` exit 0 · client vitest **100/100** across 12 files and
+`npx tsc --noEmit -p client` exit 0 · `npm --prefix client run build` exit 0 · the route-contract
+guard **17/17** · the Playwright agent gate **73/73 — 0 failed, 0 flaky** (13.2 min, `npm run
+test:agents:prod`, `--retries=1`, **no retry consumed**). The mobile suite was **not** re-run: no
+file under `mobile/` changed in this wave, and its last green run is **793/793 across 71 suites**.
+
+---
+
+## Gates (2026-12-08) — the browser chat-list paging wave
+
+| Gate | Result |
+|---|---|
+| `npm --prefix backend run test` (default chain, **19 suites**) | **610/610** — schema 6, security 11, comprehensive 30, 2FA 31, core 28, forward 12, analytics 19, poll 13, chat-admin 40, chat-removed 20, paging 19, **chat-list 50**, moderation 50, route-contract 17, ai 96, history-transfer 64, ws-heartbeat 6, media 14, free-providers 84 |
+| `npm --prefix backend run test:otp` (not in the default chain) | **24/24** — 634 with it (last run 2026-12-07; no backend change since) |
+| `npm --prefix backend run build` | exit 0 |
+| `npm --prefix mobile run test` (jest-expo, 71 suites) | **793/793** — *last run 2026-12-07; no file under `mobile/` changed in this wave* |
+| `npx tsc --noEmit -p mobile` | exit 0 |
+| `npm --prefix client run test:ci` (vitest, 12 files) | **100/100** |
+| `npx tsc --noEmit -p client` | exit 0 |
+| `npm --prefix client run build` | exit 0 |
+| The route-contract guard | **17/17** (part of the backend chain) |
+| `npm run verify:deploy` | **46 file-level checks, 0 failed** + **4 production-seed scenarios, all correct** — *last run 2026-12-07; no deployment file changed in this wave* |
+| The Playwright agent gate | **73/73 — 0 failed, 0 flaky**, 2026-12-08, against a production build of the current code — `npm run test:agents:prod`, **13.2 min**, **no retry consumed** |
+
+---
+
 ## Gates (2026-12-07)
 
-*(Those were that wave's figures; the current gates are backend **560/560** across the **18** suites
-of the default chain (584 with the OTP suite), mobile **793/793** across 71 suites, client vitest
-**80/80** across 11 files and the route-contract guard **17/17** — see
-[The paid providers were optional all along](#the-paid-providers-were-optional-all-along--2026-12-07).)*
+*(Those were that wave's figures; the current gates are backend **610/610** across the **19** suites
+of the default chain (634 with the OTP suite), mobile **793/793** across 71 suites, client vitest
+**100/100** across 12 files and the route-contract guard **17/17** — see
+[The browser chat list is paged](#the-browser-chat-list-is-paged--2026-12-08).)*
 
 | Gate | Result |
 |---|---|

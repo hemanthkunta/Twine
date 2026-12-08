@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import {
     Heart,
     Shield,
@@ -15,6 +15,7 @@ import {
     User,
     UserSummary,
     Chat,
+    ChatListFilter,
     Message,
     ReceiptStatus,
     TransportMode,
@@ -74,11 +75,83 @@ import { useRealtimeSubscriptions } from './hooks/useRealtimeSubscriptions';
  */
 const HISTORY_PAGE_SIZE = 50;
 
+/**
+ * How many conversations one page of the chat list holds.
+ *
+ * The sidebar loads one page and asks for the next one when the reader wants
+ * more. A long-lived account with hundreds of conversations used to make the
+ * browser download **all** of them — and open the sealed preview of each one
+ * — before it could show the list.
+ */
+const CHAT_LIST_PAGE_SIZE = 50;
+
+/**
+ * How long the sidebar waits before it asks the server for search results.
+ *
+ * The search is a server query (the list is paged, so a client-side filter
+ * would only see the rows it happens to hold), and a query per keystroke
+ * would be a query per keystroke.
+ */
+const CHAT_SEARCH_DEBOUNCE_MS = 250;
+
 export function App() {
     const [currentUser, setCurrentUser] = useState<User | null>(null);
     const [currentDeviceId, setCurrentDeviceId] = useState<number>(1);
     const [demoUsers, setDemoUsers] = useState<UserSummary[]>([]);
     const [chats, setChats] = useState<Chat[]>([]);
+    /**
+     * The chat list is **paged**.
+     *
+     * The browser used to download every conversation of the account and open
+     * the sealed preview of each one before it could show the sidebar. It now
+     * holds one page and asks for the next one when the reader wants more.
+     *
+     * - `chatFilter` — the sidebar filter. It is applied by the **server**:
+     *   a paged list can only be filtered over the rows the client happens to
+     *   hold, so a client-side filter would quietly hide every conversation
+     *   that is not on the page it loaded.
+     * - `chatSearchQuery` — the sidebar search box. Also a server query, for
+     *   the same reason.
+     * - `chatsHasMore` / `chatsCursor` — whether the server has another page
+     *   under the current filter, and the token that page is asked for with.
+     * - `unreadTotal` — the unread messages across **every** chat of the
+     *   account. It cannot be computed from the rows in hand: a client that
+     *   held one page would report a number that is wrong in both
+     *   directions — too small while older pages are missing, too large once
+     *   a chat has been read.
+     */
+    const [chatFilter, setChatFilter] = useState<ChatListFilter>('all');
+    const [chatSearchQuery, setChatSearchQuery] = useState('');
+    const [chatSearchResults, setChatSearchResults] = useState<Chat[]>([]);
+    const [chatSearching, setChatSearching] = useState(false);
+    const [chatsTotal, setChatsTotal] = useState(0);
+    const [chatsHasMore, setChatsHasMore] = useState(false);
+    const [chatsCursor, setChatsCursor] = useState<string | null>(null);
+    const [loadingMoreChats, setLoadingMoreChats] = useState(false);
+    const [unreadTotal, setUnreadTotal] = useState(0);
+    /**
+     * The open conversation when its row is not on a loaded page.
+     *
+     * A paged list can hold a conversation that is not among the rows in
+     * hand — one opened from a search result, or from the global search. The
+     * row is fetched on its own, and the conversation pane needs it: the
+     * peer's identity and the group's sender chains live on it.
+     */
+    const [detachedChat, setDetachedChat] = useState<Chat | null>(null);
+
+    /**
+     * Move the account badge by the number of messages that just became
+     * unread (or read).
+     *
+     * The badge counts the unread messages of **every** conversation of the
+     * account, so it cannot be computed from the rows in hand. The server
+     * answers with the real number on every list read; this keeps it right
+     * in between, while the realtime layer reports what happened.
+     */
+    const onUnreadDelta = useCallback((delta: number) => {
+        if (!delta) return;
+        setUnreadTotal((prev) => Math.max(0, prev + delta));
+    }, []);
     const [activeChatId, setActiveChatId] = useState<string | null>(null);
     const [messages, setMessages] = useState<Message[]>([]);
     // Paging back through a chat's history.
@@ -215,20 +288,92 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
     const currentUsernameRef = useRef<string | null>(null);
     currentUsernameRef.current = currentUser?.username ?? null;
 
+    /**
+     * Every chat row the client knows: the loaded pages plus the rows a
+     * search brought back.
+     *
+     * The realtime layer looks a chat up by id to find the peer's identity
+     * and the group's sender chains. A conversation that is only known
+     * through a search result is still a conversation of this account, so it
+     * belongs in the lookup.
+     */
+    const knownChats = useMemo(() => {
+        if (chatSearchResults.length === 0) return chats;
+        const byId = new Map(chats.map((c) => [c.id, c]));
+        for (const chat of chatSearchResults) {
+            if (!byId.has(chat.id)) byId.set(chat.id, chat);
+        }
+        return Array.from(byId.values());
+    }, [chats, chatSearchResults]);
+
+    // The filter the list is loaded under. It is read by the loaders, which
+    // are called from the realtime layer (through a ref) and must not close
+    // over a stale filter.
+    const chatFilterRef = useRef<ChatListFilter>('all');
+    chatFilterRef.current = chatFilter;
+
+    // How many pages of the chat list the reader has asked for. A refresh
+    // re-reads the same number of pages, so the list does not collapse back
+    // to one page every time a message arrives.
+    const loadedChatPagesRef = useRef(1);
+
+    // The row of the open conversation when it is not on a loaded page.
+    const detachedChatRef = useRef<Chat | null>(null);
+    detachedChatRef.current = detachedChat;
+
+    /**
+     * The open conversation's row.
+     *
+     * The chat list is paged, so a conversation can be open whose row is not
+     * among the loaded ones — it came from a search result, or from the
+     * global search. The row is fetched on its own (see the detached-chat
+     * effect) and is merged here.
+     */
+    const activeChat = useMemo(
+        () =>
+            knownChats.find((c) => c.id === activeChatId) ??
+            (detachedChat && detachedChat.id === activeChatId ? detachedChat : undefined),
+        [knownChats, detachedChat, activeChatId]
+    );
+
+    /**
+     * Whether the open conversation's row is known.
+     *
+     * The history waits for it: the peer's identity and the group's sender
+     * chains live on the row, and a history opened without them is a history
+     * of placeholders.
+     */
+    const activeChatReady = Boolean(activeChat);
+
+    /**
+     * Every conversation id this client has ever seen.
+     *
+     * The realtime layer needs to tell two cases apart when a message
+     * arrives for a conversation that is not on the loaded page: a **new**
+     * conversation (the list must show it) and one the client already knows
+     * but does not hold a row for any more — a conversation the current
+     * filter excludes, or one that sits on a page the reader never opened.
+     *
+     * The set only grows: a conversation the client has seen stays known,
+     * even when a later filter or a smaller page leaves its row out of the
+     * list. It is emptied when the account changes.
+     */
+    const seenChatIdsRef = useRef<Set<string>>(new Set());
+    useEffect(() => {
+        for (const chat of knownChats) seenChatIdsRef.current.add(chat.id);
+        if (detachedChat) seenChatIdsRef.current.add(detachedChat.id);
+    }, [knownChats, detachedChat]);
+
     const activeChatPeerRef = useRef<string | null>(null);
-    activeChatPeerRef.current = activeChatId
-        ? chats.find((c) => c.id === activeChatId)?.peer_user?.id ?? null
-        : null;
+    activeChatPeerRef.current = activeChat?.peer_user?.id ?? null;
 
     // Latest chat list, and the open chat itself. Group E2EE needs the whole Chat
     // object (not just its id) to locate a sender's ratchet, and reading these from
     // refs keeps them out of effect dependency arrays.
     const chatsRef = useRef<Chat[]>([]);
-    chatsRef.current = chats;
+    chatsRef.current = knownChats;
     const activeChatObjRef = useRef<Chat | null>(null);
-    activeChatObjRef.current = activeChatId
-        ? chats.find((c) => c.id === activeChatId) ?? null
-        : null;
+    activeChatObjRef.current = activeChat ?? null;
 
     const activeCallRef = useRef<any>(null);
     activeCallRef.current = activeCall;
@@ -450,60 +595,219 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
         setTimeout(() => setScreenshotAlert(null), 4500);
     };
 
-    // 2. Fetch chats when currentUser changes
+    // 2. Fetch chats when currentUser changes, and again when the sidebar
+    // filter changes.
+    //
+    // The filter is a server query, so a different filter is a different
+    // list — the page count starts over.
     useEffect(() => {
         if (!currentUser) return;
+        loadedChatPagesRef.current = 1;
         refreshChats();
-    }, [currentUser]);
+    }, [currentUser, chatFilter]);
+
+    /**
+     * Open the sealed previews of the loaded rows.
+     *
+     * A sealed message has an empty content_text, so the chat list would
+     * otherwise show a blank preview. Anything still sealed falls back to a
+     * placeholder rather than an empty line.
+     *
+     * Group keys are deliberately NOT provisioned here. This loop runs on
+     * every login and every `chat:created`/message refresh, once per chat;
+     * for a user in 100 groups it would fire hundreds of member/sender-key
+     * requests each time, drain the API rate-limit bucket, and make
+     * unrelated actions fail with 429. The conversation pane provisions keys
+     * for the chat actually being read.
+     */
+    const openPreviews = async (rows: Chat[]) => {
+        if (!currentUser) return;
+        await Promise.all(
+            rows.map(async (chat) => {
+                const last = chat.last_message;
+                if (!last || last.content_text || !last.ciphertext_payload) return;
+                await E2EEService.decryptIncoming(
+                    last,
+                    currentUser.id,
+                    currentDeviceId,
+                    chat.peer_user?.id ?? null,
+                    chat,
+                    { provisionGroupKeys: false }
+                );
+                if (!last.content_text) {
+                    last.content_text = 'Encrypted message';
+                }
+            })
+        );
+    };
+
+    /**
+     * Read the first `pageCount` pages of the chat list.
+     *
+     * The pages are walked with the server's cursor, so the list is exactly
+     * what the server ordered — a conversation that received a message while
+     * the client was reading cannot shift the page boundary and make a row
+     * disappear.
+     */
+    const loadChatPages = async (pageCount: number, filter: ChatListFilter) => {
+        const rows: Chat[] = [];
+        let cursor: string | null = null;
+        let total = 0;
+        let hasMore = false;
+        let unread = 0;
+
+        for (let page = 0; page < Math.max(1, pageCount); page++) {
+            const result = await ApiService.getChatsPage({
+                limit: CHAT_LIST_PAGE_SIZE,
+                filter,
+                cursor,
+            });
+            total = result.total;
+            hasMore = result.has_more;
+            unread = result.unread_total;
+            rows.push(...result.chats);
+            cursor = result.next_cursor;
+            if (!hasMore || !cursor) break;
+        }
+
+        return { rows, total, hasMore, cursor, unread };
+    };
 
     const refreshChats = async () => {
         try {
-            const res = await ApiService.getChats();
+            const result = await loadChatPages(
+                loadedChatPagesRef.current,
+                chatFilterRef.current
+            );
 
-            // A sealed message has an empty content_text, so the chat list would
-            // otherwise show a blank preview. Open each direct chat's last
-            // message; anything still sealed falls back to a placeholder rather
-            // than an empty line.
-            //
-            // Group keys are deliberately NOT provisioned here. This loop runs on
-            // every login and every `chat:created`/message refresh, once per chat;
-            // for a user in 100 groups it would fire hundreds of member/sender-key
-            // requests each time, drain the API rate-limit bucket, and make
-            // unrelated actions fail with 429. The conversation pane provisions
-            // keys for the chat actually being read.
-            if (currentUser) {
-                await Promise.all(
-                    res.chats.map(async (chat) => {
-                        const last = chat.last_message;
-                        if (!last || last.content_text || !last.ciphertext_payload) return;
-                        await E2EEService.decryptIncoming(
-                            last,
-                            currentUser.id,
-                            currentDeviceId,
-                            chat.peer_user?.id ?? null,
-                            chat,
-                            { provisionGroupKeys: false }
-                        );
-                        if (!last.content_text) {
-                            last.content_text = 'Encrypted message';
-                        }
-                    })
-                );
-            }
+            await openPreviews(result.rows);
 
-            setChats(res.chats);
+            setChats(result.rows);
+            setChatsTotal(result.total);
+            setChatsHasMore(result.hasMore);
+            setChatsCursor(result.cursor);
+            setUnreadTotal(result.unread);
             // Mute state is persisted server-side (chat_members.is_muted); mirror it
             // so it survives a reload instead of living only in component state.
-            setMutedChatIds(
-                new Set(res.chats.filter((chat) => chat.is_muted).map((chat) => chat.id))
-            );
-            if (!activeChatRef.current && res.chats.length > 0) {
-                setActiveChatId(res.chats[0].id);
+            // The list is paged, so only the rows in hand are known — the set is
+            // merged, not replaced, and a row that says "not muted" clears it.
+            setMutedChatIds((prev) => {
+                const next = new Set(prev);
+                for (const chat of result.rows) {
+                    if (chat.is_muted) next.add(chat.id);
+                    else next.delete(chat.id);
+                }
+                return next;
+            });
+            if (!activeChatRef.current && result.rows.length > 0) {
+                setActiveChatId(result.rows[0].id);
             }
         } catch (err) {
             console.error('Failed to load chats:', err);
         }
     };
+
+    /**
+     * Ask the server for the next page of the chat list.
+     *
+     * The page count is remembered: a later refresh re-reads the same number
+     * of pages, so the list does not collapse back to one page every time a
+     * message arrives.
+     */
+    const loadMoreChats = async () => {
+        if (loadingMoreChats || !chatsHasMore) return;
+        setLoadingMoreChats(true);
+        try {
+            loadedChatPagesRef.current += 1;
+            const result = await loadChatPages(
+                loadedChatPagesRef.current,
+                chatFilterRef.current
+            );
+            await openPreviews(result.rows);
+            setChats(result.rows);
+            setChatsTotal(result.total);
+            setChatsHasMore(result.hasMore);
+            setChatsCursor(result.cursor);
+            setUnreadTotal(result.unread);
+        } catch (err) {
+            // The page was not loaded: the count goes back, so the reader can
+            // try again instead of the button silently doing nothing.
+            loadedChatPagesRef.current = Math.max(1, loadedChatPagesRef.current - 1);
+            console.error('Failed to load more chats:', err);
+        } finally {
+            setLoadingMoreChats(false);
+        }
+    };
+
+    /**
+     * Search the conversations by name.
+     *
+     * The search is a **server** query: the chat list is paged, so a search
+     * over the rows the client happens to hold would stop finding the
+     * conversations that are not on the page it loaded.
+     */
+    useEffect(() => {
+        const query = chatSearchQuery.trim();
+        if (query.length === 0) {
+            setChatSearchResults([]);
+            setChatSearching(false);
+            return;
+        }
+
+        let cancelled = false;
+        setChatSearching(true);
+        const timer = setTimeout(() => {
+            ApiService.searchChats(query)
+                .then((res) => {
+                    if (cancelled) return;
+                    setChatSearchResults(res.chats ?? []);
+                    setChatSearching(false);
+                })
+                .catch((err) => {
+                    if (cancelled) return;
+                    console.warn('Chat search failed:', err);
+                    setChatSearchResults([]);
+                    setChatSearching(false);
+                });
+        }, CHAT_SEARCH_DEBOUNCE_MS);
+
+        return () => {
+            cancelled = true;
+            clearTimeout(timer);
+        };
+    }, [chatSearchQuery]);
+
+    /**
+     * Fetch the row of the open conversation when it is not on a loaded page.
+     *
+     * A paged list can hold a conversation that is not among the rows in
+     * hand — one opened from a search result, or from the global search. The
+     * conversation pane needs the row: the peer's identity and the group's
+     * sender chains live on it.
+     */
+    useEffect(() => {
+        if (!activeChatId) {
+            setDetachedChat(null);
+            return;
+        }
+        if (knownChats.some((c) => c.id === activeChatId)) {
+            setDetachedChat(null);
+            return;
+        }
+        if (detachedChatRef.current?.id === activeChatId) return;
+
+        let cancelled = false;
+        ApiService.getChat(activeChatId)
+            .then((res) => {
+                if (!cancelled && res.chat) setDetachedChat(res.chat);
+            })
+            .catch((err) => {
+                console.warn('Could not load the conversation:', err);
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [activeChatId, knownChats]);
 
     // 3. Load messages and smart replies when active chat changes
     useEffect(() => {
@@ -514,6 +818,15 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
             setHasOlderMessages(false);
             return;
         }
+        // The row of this conversation is not known yet.
+        //
+        // The chat list is paged, so a conversation can be opened whose row is
+        // not among the loaded ones — from a search result, or from the
+        // global search. The row is fetched on its own, and the history
+        // waits for it: the peer's identity and the group's sender chains
+        // live on it, and a history opened without them is a history of
+        // placeholders.
+        if (!activeChatReady) return;
         // The paging cursor belongs to the chat that is open now; a different
         // chat has a different history.
         setHistoryCursor(null);
@@ -616,9 +929,19 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
                             readIds.has(message.id) ? { ...message, status: 'READ' } : message
                         );
 
+                        // The account badge counts the unread messages of
+                        // **every** conversation, so clearing a conversation
+                        // takes its unread count off the badge. The server's
+                        // own `unread_total` is authoritative on the next
+                        // refresh; this keeps the badge right in between.
+                        const clearedUnread =
+                            chatsRef.current.find((c) => c.id === activeChatId)?.unread_count ?? 0;
+
                         setChats((prev) =>
                             prev.map((c) => (c.id === activeChatId ? { ...c, unread_count: 0 } : c))
                         );
+
+                        if (clearedUnread > 0) onUnreadDelta(-clearedUnread);
 
                         // Tell the WebSocket server so the original sender
                         // receives the real-time READ receipt.
@@ -698,7 +1021,7 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
                 console.warn('Network offline or fetch error, using local messages:', err);
                 setTransportMode('MESH');
             });
-    }, [activeChatId, currentUser, currentDeviceId]);
+    }, [activeChatId, currentUser, currentDeviceId, activeChatReady]);
 
     /**
      * Load the page of history *before* the one the pane holds.
@@ -780,6 +1103,8 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
         setCallSummaryData,
         setTransportMode,
         refreshChats,
+        onUnreadDelta,
+        isKnownChat: (chatId: string) => seenChatIdsRef.current.has(chatId),
     });
 
     /**
@@ -1037,6 +1362,14 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
         wsClient.disconnect();
         setMessages([]);
         setChats([]);
+        setChatSearchResults([]);
+        setChatSearchQuery('');
+        setUnreadTotal(0);
+        setChatsHasMore(false);
+        setChatsCursor(null);
+        loadedChatPagesRef.current = 1;
+        seenChatIdsRef.current = new Set();
+        setDetachedChat(null);
         setActiveChatId(null);
         try {
             await offlineStorage.clearUserData();
@@ -1065,6 +1398,14 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
         setActiveChatId(null);
         setMessages([]);
         setChats([]);
+        setChatSearchResults([]);
+        setChatSearchQuery('');
+        setUnreadTotal(0);
+        setChatsHasMore(false);
+        setChatsCursor(null);
+        loadedChatPagesRef.current = 1;
+        seenChatIdsRef.current = new Set();
+        setDetachedChat(null);
         try {
             await offlineStorage.clearUserData();
         } catch (e) {
@@ -1181,8 +1522,6 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
         }
     };
 
-    const activeChat = chats.find((c) => c.id === activeChatId);
-
     /**
      * Whether the signed-in account may moderate this chat.
      *
@@ -1294,7 +1633,7 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
                         >
                             <ChatList
                                 currentUser={currentUser}
-                                chats={chats}
+                                chats={chatSearchQuery.trim() ? chatSearchResults : chats}
                                 activeChatId={activeChatId}
                                 onSelectChat={(id) => {
                                     setActiveChatId(id);
@@ -1312,6 +1651,16 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
                                 onLogout={handleLogout}
                                 onlineUserIds={onlineUserIds}
                                 typingUsers={typingUsers}
+                                filter={chatFilter}
+                                onFilterChange={setChatFilter}
+                                search={chatSearchQuery}
+                                onSearchChange={setChatSearchQuery}
+                                hasMore={chatsHasMore}
+                                loadingMore={loadingMoreChats}
+                                onLoadMore={() => {
+                                    void loadMoreChats();
+                                }}
+                                searching={chatSearching}
                             />
                         </div>
 
@@ -1531,7 +1880,7 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
             {currentUser && !mobileChatOpen && (
                 <MobileBottomNav
                     activeTab={mobileTab}
-                    unreadCount={chats.reduce((acc, c) => acc + (c.unread_count || 0), 0)}
+                    unreadCount={unreadTotal}
                     onSelectTab={(tab) => setMobileTab(tab)}
                     onOpenMeshRadar={() => setShowMeshRadarModal(true)}
                     onOpenSettings={() => setShowSettingsModal(true)}
@@ -1670,7 +2019,7 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
                 <ForwardMessageModal
                     message={forwardingMessage}
                     userId={currentUser!.id}
-                    chats={chats}
+                    chats={knownChats}
                     currentChatId={activeChat?.id}
                     onClose={() => setForwardingMessage(null)}
                     onForwarded={(_targets, forwarded) => {

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { X, Forward, Search, EyeOff } from 'lucide-react';
 import { Chat, Message } from '../types/index';
 import { E2EEService } from '../services/e2ee';
@@ -10,6 +10,14 @@ import { UserAvatar } from './UserAvatar';
 interface ForwardMessageModalProps {
     message: Message;
     userId: string;
+    /**
+     * The conversations the caller already holds.
+     *
+     * The chat *list* is paged, so this is only the page the sidebar has
+     * loaded — a message can be forwarded to **any** conversation of the
+     * account, so the modal reads the whole list itself (see below) and
+     * falls back to this until that answer arrives.
+     */
     chats: Chat[];
     /** Chat the message currently lives in — pre-checked by default. */
     currentChatId?: string;
@@ -32,15 +40,39 @@ export const ForwardMessageModal: React.FC<ForwardMessageModalProps> = ({
     const [search, setSearch] = useState('');
     const [sending, setSending] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    /**
+     * Every conversation of the account.
+     *
+     * The sidebar list is paged — it holds one page of the conversations — so
+     * the modal cannot offer "forward to…" from the rows the caller happens
+     * to have loaded. It reads the whole list when it opens; until that
+     * answer arrives the rows the caller passed are shown, so the modal is
+     * never empty.
+     */
+    const [allChats, setAllChats] = useState<Chat[]>(chats);
+
+    useEffect(() => {
+        let cancelled = false;
+        ApiService.getChats()
+            .then((res) => {
+                if (!cancelled && res.chats?.length) setAllChats(res.chats);
+            })
+            .catch(() => {
+                // The caller keeps the rows it already had.
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, []);
 
     const filteredChats = useMemo(() => {
         const q = search.trim().toLowerCase();
-        if (!q) return chats;
-        return chats.filter((c) => {
+        if (!q) return allChats;
+        return allChats.filter((c) => {
             const title = (c.title || c.peer_user?.display_name || '').toLowerCase();
             return title.includes(q);
         });
-    }, [chats, search]);
+    }, [allChats, search]);
 
     const toggle = (chatId: string) => {
         setSelected((prev) => {
@@ -58,14 +90,14 @@ export const ForwardMessageModal: React.FC<ForwardMessageModalProps> = ({
             const deviceId = DeviceService.getCurrentDeviceId();
             const source = { ...message };
             await E2EEService.decryptIncoming(source, userId, deviceId,
-                chats.find(c => c.id === source.chat_id)?.peer_user?.id,
-                chats.find(c => c.id === source.chat_id));
+                allChats.find(c => c.id === source.chat_id)?.peer_user?.id,
+                allChats.find(c => c.id === source.chat_id));
             if (source.ciphertext_payload && (!source.content_text || /^\[(Encrypted|Unable|Untrusted|No envelope)/.test(source.content_text))) {
                 throw new Error('Open and decrypt this message before forwarding it.');
             }
             const destinationPayloads: Record<string, string> = {};
             for (const id of selected) {
-                const destination = chats.find(c => c.id === id);
+                const destination = allChats.find(c => c.id === id);
                 if (!destination) throw new Error('Destination chat is unavailable.');
                 if (source.content_text) {
                     const sealed = await E2EEService.sealForChat(source.content_text, destination, userId, deviceId);

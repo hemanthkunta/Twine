@@ -2,7 +2,7 @@ import { Router, Request, Response, NextFunction } from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import { AuthService } from '../services/auth.service.js';
-import { ChatService } from '../services/chat.service.js';
+import { ChatService, InvalidChatCursorError } from '../services/chat.service.js';
 import { MessageService } from '../services/message.service.js';
 import { GroupService } from '../services/group.service.js';
 import { MediaService } from '../services/media.service.js';
@@ -469,10 +469,28 @@ router.get('/chats', authMiddleware, async (req: Request, res: Response) => {
     const userId = (req as any).user.id;
     const limit = Number.parseInt(String((req.query.limit as string) ?? ''), 10);
     const offset = Number.parseInt(String((req.query.offset as string) ?? ''), 10);
-    const page = await ChatService.getUserChatsPage(userId, {
-        limit: Number.isFinite(limit) ? limit : undefined,
-        offset: Number.isFinite(offset) ? offset : undefined,
-    });
+    const filter = String((req.query.filter as string) ?? '').trim().toLowerCase();
+    const cursor = String((req.query.cursor as string) ?? '').trim();
+
+    let page;
+    try {
+        page = await ChatService.getUserChatsPage(userId, {
+            limit: Number.isFinite(limit) ? limit : undefined,
+            offset: Number.isFinite(offset) ? offset : undefined,
+            filter: filter || undefined,
+            cursor: cursor || undefined,
+        });
+    } catch (err: any) {
+        // A cursor that cannot be read is the client's mistake, not a server
+        // error: answering with the newest page would leave it re-reading the
+        // conversations it already has.
+        if (err instanceof InvalidChatCursorError) {
+            res.status(400).json({ error: 'Invalid cursor' });
+            return;
+        }
+        throw err;
+    }
+
     const chats = page.chats.map((c) => {
         if (c.peer_user) {
             c.peer_user.is_online = c.peer_user.is_bot
@@ -481,7 +499,71 @@ router.get('/chats', authMiddleware, async (req: Request, res: Response) => {
         }
         return c;
     });
-    res.json({ chats, total: page.total, has_more: page.has_more });
+    res.json({
+        chats,
+        total: page.total,
+        has_more: page.has_more,
+        next_cursor: page.next_cursor,
+        unread_total: page.unread_total,
+    });
+});
+
+/**
+ * The chats of the caller whose title — or whose peer's name — matches a
+ * query.
+ *
+ * The search runs on the server because the chat list is **paged**: a client
+ * that filtered the rows it happened to hold would stop finding the
+ * conversations that are not on the page it loaded. The route is registered
+ * before `/chats/:id` on purpose — Express matches in order, and a
+ * `/chats/search` request would otherwise be read as a chat whose id is
+ * "search".
+ */
+router.get('/chats/search', authMiddleware, async (req: Request, res: Response) => {
+    const userId = (req as any).user.id;
+    const query = String((req.query.q as string) ?? '').trim();
+    if (query.length === 0) {
+        res.json({ chats: [] });
+        return;
+    }
+    const chats = await ChatService.searchUserChats(userId, query);
+    res.json({
+        chats: chats.map((c) => {
+            if (c.peer_user) {
+                c.peer_user.is_online = c.peer_user.is_bot
+                    ? true
+                    : PresenceService.isUserOnline(c.peer_user.id);
+            }
+            return c;
+        }),
+    });
+});
+
+/**
+ * One chat of the caller, in the same shape a chat-list row has.
+ *
+ * The chat list is paged, so a client can name a chat that is not on the page
+ * it holds — a conversation opened from a search result, or a chat that was
+ * created while the list was showing older pages. This route hands back that
+ * one row so the conversation pane can open it.
+ *
+ * A caller who is not a member of the chat gets a 404: the row carries the
+ * viewer's role, the mute flag and the unread count, so it must never be
+ * handed to somebody who cannot see the chat.
+ */
+router.get('/chats/:id', authMiddleware, async (req: Request, res: Response) => {
+    const userId = (req as any).user.id;
+    const chat = await ChatService.getUserChatById(req.params.id, userId);
+    if (!chat) {
+        res.status(404).json({ error: 'Chat not found' });
+        return;
+    }
+    if (chat.peer_user) {
+        chat.peer_user.is_online = chat.peer_user.is_bot
+            ? true
+            : PresenceService.isUserOnline(chat.peer_user.id);
+    }
+    res.json({ chat });
 });
 
 router.post('/chats/direct', authMiddleware, async (req: Request, res: Response) => {

@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
-import { Search, Plus, Shield, LogOut, Users, Radio, Settings, Bot, Sparkles, Download, Heart } from 'lucide-react';
-import { Chat, User } from '../types/index';
+import React from 'react';
+import { Search, Plus, Shield, LogOut, Users, Radio, Settings, Bot, Sparkles, Download, Heart, Loader2 } from 'lucide-react';
+import { Chat, ChatListFilter, User } from '../types/index';
 import { UserAvatar } from './UserAvatar';
 import { StatusTicks } from './StatusTicks';
 
@@ -17,6 +17,26 @@ interface ChatListProps {
   onLogout: () => void;
   onlineUserIds: Set<string>;
   typingUsers: Map<string, string>;
+  /**
+   * The sidebar filter.
+   *
+   * The filter is **controlled by the parent** because it is applied by the
+   * server: the chat list is paged, so a list can only be filtered over the
+   * rows the client happens to hold — a client-side filter would quietly hide
+   * every conversation that is not on the page it loaded.
+   */
+  filter: ChatListFilter;
+  onFilterChange: (filter: ChatListFilter) => void;
+  /** The sidebar search box — also controlled, because the search is a server query. */
+  search: string;
+  onSearchChange: (query: string) => void;
+  /** Whether the server has more conversations under the current filter. */
+  hasMore: boolean;
+  /** Whether the next page is being fetched right now. */
+  loadingMore: boolean;
+  onLoadMore: () => void;
+  /** Whether a search is running right now. */
+  searching?: boolean;
 }
 
 export const ChatList: React.FC<ChatListProps> = ({
@@ -32,23 +52,15 @@ export const ChatList: React.FC<ChatListProps> = ({
   onLogout,
   onlineUserIds,
   typingUsers,
+  filter,
+  onFilterChange,
+  search,
+  onSearchChange,
+  hasMore,
+  loadingMore,
+  onLoadMore,
+  searching,
 }) => {
-  const [search, setSearch] = useState('');
-  const [activeTab, setActiveTab] = useState<'all' | 'direct' | 'groups' | 'channels' | 'unread'>('all');
-
-  const filteredChats = chats.filter((chat) => {
-    const title = (chat.peer_user?.display_name || chat.title || '').toLowerCase();
-    const matchesSearch = title.includes(search.toLowerCase());
-    if (!matchesSearch) return false;
-
-    if (activeTab === 'unread') return (chat.unread_count || 0) > 0;
-    if (activeTab === 'direct') return chat.type === 'DIRECT';
-    if (activeTab === 'groups') return chat.type === 'GROUP' || chat.type === 'SUPERGROUP';
-    if (activeTab === 'channels') return chat.type === 'CHANNEL';
-
-    return true;
-  });
-
   const formatMessageTime = (dateStr?: string) => {
     if (!dateStr) return '';
     try {
@@ -118,7 +130,7 @@ export const ChatList: React.FC<ChatListProps> = ({
             <input
               type="text"
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => onSearchChange(e.target.value)}
               placeholder="Search chats, groups, channels..."
               className="w-full pl-9 pr-3 py-1.5 bg-theme-input border border-theme rounded-xl text-theme-primary text-xs placeholder-theme-muted focus:border-[#2f88ff] focus:outline-none transition-colors"
             />
@@ -143,18 +155,18 @@ export const ChatList: React.FC<ChatListProps> = ({
 
         {/* Filter Pills */}
         <div className="flex space-x-1 overflow-x-auto pb-0.5 scrollbar-none">
-          {[
+          {([
             { id: 'all', label: 'All' },
             { id: 'direct', label: 'Direct' },
             { id: 'groups', label: 'Groups' },
             { id: 'channels', label: 'Channels' },
             { id: 'unread', label: 'Unread' },
-          ].map((tab) => (
+          ] as Array<{ id: ChatListFilter; label: string }>).map((tab) => (
             <button
               key={tab.id}
-              onClick={() => setActiveTab(tab.id as any)}
+              onClick={() => onFilterChange(tab.id)}
               className={`px-2.5 py-1 rounded-lg text-xs font-semibold whitespace-nowrap transition-all ${
-                activeTab === tab.id
+                filter === tab.id
                   ? 'bg-theme-active text-white shadow-sm'
                   : 'text-theme-secondary hover:text-theme-primary hover:bg-theme-hover'
               }`}
@@ -168,18 +180,26 @@ export const ChatList: React.FC<ChatListProps> = ({
       {/* Chat List Feed */}
       <div className="flex-1 overflow-y-auto min-h-0 divide-y divide-[rgba(255,255,255,0.02)] scrollbar-thin">
 
-        {filteredChats.length === 0 ? (
+        {chats.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-48 text-center px-4">
-            <p className="text-xs text-[#7f91a4] mb-2">No conversations found</p>
-            <button
-              onClick={onNewChat}
-              className="text-xs font-medium text-[#3fc5f0] hover:underline"
-            >
-              Start a new conversation →
-            </button>
+            <p className="text-xs text-[#7f91a4] mb-2">
+              {searching
+                ? 'Searching…'
+                : search.trim()
+                  ? 'No conversations match that search'
+                  : 'No conversations found'}
+            </p>
+            {!search.trim() && (
+              <button
+                onClick={onNewChat}
+                className="text-xs font-medium text-[#3fc5f0] hover:underline"
+              >
+                Start a new conversation →
+              </button>
+            )}
           </div>
         ) : (
-          filteredChats.map((chat) => {
+          chats.map((chat) => {
             const isSelected = chat.id === activeChatId;
             const isDirect = chat.type === 'DIRECT';
             const isChannel = chat.type === 'CHANNEL';
@@ -270,6 +290,27 @@ export const ChatList: React.FC<ChatListProps> = ({
               </div>
             );
           })
+        )}
+
+        {/* Load more */}
+        {/*
+          The chat list is paged: the client holds one page of it and asks
+          for the next one when the reader wants more. The button is hidden
+          while a search is running — a search is its own query with its own
+          answer, not a page of the list.
+        */}
+        {hasMore && !search.trim() && (
+          <div className="p-3 flex justify-center">
+            <button
+              onClick={onLoadMore}
+              disabled={loadingMore}
+              data-testid="load-more-chats"
+              className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-theme-input border border-theme text-theme-primary hover:bg-theme-hover disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5 transition-colors"
+            >
+              {loadingMore && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              {loadingMore ? 'Loading…' : 'Load more conversations'}
+            </button>
+          </div>
         )}
       </div>
     </aside>

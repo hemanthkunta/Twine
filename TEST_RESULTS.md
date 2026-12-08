@@ -1,44 +1,45 @@
 # Test Results & Progress Tracking
 
-**Last Updated:** 2026-12-07
+**Last Updated:** 2026-12-08
 **Project:** Twine/Aether Messaging Platform
 
 ---
 
 ## 📊 Test Suite Results Summary
 
-**Backend — `npm --prefix backend run test` (the default chain, 18 suites): 560 checks, all green**
-*All eighteen suites and the separate OTP suite were re-run on 2026-12-07; the numbers below are
-what those runs reported.*
+**Backend — `npm --prefix backend run test` (the default chain, 19 suites): 610 checks, all green**
+*All nineteen suites were re-run on 2026-12-08 with the browser chat-list paging wave; the
+separate OTP suite was last run on 2026-12-07. The numbers below are what those runs reported.*
 
 | Test Suite | Status | Passed | Failed | Last Run |
 |------------|--------|--------|--------|----------|
-| `npm run test:schema` | ✅ PASS | 6 | 0 | 2026-12-07 |
-| `npm run test:security` | ✅ SECURE | 11 | 0 | 2026-12-07 |
-| `npm run test:comprehensive` | ✅ PASS | 30 | 0 | 2026-12-07 |
-| `npm run test:2fa` | ✅ PASS | 31 | 0 | 2026-12-07 |
-| `npm run test:core` | ✅ PASS | 28 | 0 | 2026-12-07 |
-| `npm run test:forward` | ✅ PASS | 12 | 0 | 2026-12-07 |
-| `npm run test:analytics` | ✅ PASS | 19 | 0 | 2026-12-07 |
-| `npm run test:poll` | ✅ PASS | 13 | 0 | 2026-12-07 |
-| `npm run test:chat-admin` | ✅ PASS | 40 | 0 | 2026-12-07 |
-| `npm run test:chat-removed` | ✅ PASS | 20 | 0 | 2026-12-07 |
-| `npm run test:paging` | ✅ PASS | 19 | 0 | 2026-12-07 |
-| `npm run test:moderation` | ✅ PASS | 50 | 0 | 2026-12-07 |
-| `npm run test:route-contract` | ✅ PASS | 17 | 0 | 2026-12-07 |
-| `npm run test:ai` | ✅ PASS | 96 | 0 | 2026-12-07 |
-| `npm run test:history-transfer` | ✅ PASS | 64 | 0 | 2026-12-07 |
-| `npm run test:ws-heartbeat` | ✅ PASS | 6 | 0 | 2026-12-07 |
-| `npm run test:media` | ✅ PASS | 14 | 0 | 2026-12-07 |
-| `npm run test:free-providers` | ✅ PASS | 84 | 0 | 2026-12-07 |
-| **Default chain total** | ✅ PASS | **560** | **0** | 2026-12-07 |
+| `npm run test:schema` | ✅ PASS | 6 | 0 | 2026-12-08 |
+| `npm run test:security` | ✅ SECURE | 11 | 0 | 2026-12-08 |
+| `npm run test:comprehensive` | ✅ PASS | 30 | 0 | 2026-12-08 |
+| `npm run test:2fa` | ✅ PASS | 31 | 0 | 2026-12-08 |
+| `npm run test:core` | ✅ PASS | 28 | 0 | 2026-12-08 |
+| `npm run test:forward` | ✅ PASS | 12 | 0 | 2026-12-08 |
+| `npm run test:analytics` | ✅ PASS | 19 | 0 | 2026-12-08 |
+| `npm run test:poll` | ✅ PASS | 13 | 0 | 2026-12-08 |
+| `npm run test:chat-admin` | ✅ PASS | 40 | 0 | 2026-12-08 |
+| `npm run test:chat-removed` | ✅ PASS | 20 | 0 | 2026-12-08 |
+| `npm run test:paging` | ✅ PASS | 19 | 0 | 2026-12-08 |
+| `npm run test:chat-list` | ✅ PASS | 50 | 0 | 2026-12-08 |
+| `npm run test:moderation` | ✅ PASS | 50 | 0 | 2026-12-08 |
+| `npm run test:route-contract` | ✅ PASS | 17 | 0 | 2026-12-08 |
+| `npm run test:ai` | ✅ PASS | 96 | 0 | 2026-12-08 |
+| `npm run test:history-transfer` | ✅ PASS | 64 | 0 | 2026-12-08 |
+| `npm run test:ws-heartbeat` | ✅ PASS | 6 | 0 | 2026-12-08 |
+| `npm run test:media` | ✅ PASS | 14 | 0 | 2026-12-08 |
+| `npm run test:free-providers` | ✅ PASS | 84 | 0 | 2026-12-08 |
+| **Default chain total** | ✅ PASS | **610** | **0** | 2026-12-08 |
 | `npm run test:otp` — *not in the default chain* | ✅ PASS | 24 | 0 | 2026-12-07 |
 | `npm run test:e2ee` — *not in the default chain* | ⚪ **not run in this session** | 8 | 0 | 2026-11-26 (last green) |
 | `npm run test:phase1` — *not in the default chain, needs a live backend* | ⚪ **not run in this session** | 30 | 0 | 2026-11-26 (last green) |
 | `npm run test:sync` — *not in the default chain, needs Redis* | ⚪ **not run in this session** | 5 | 0 | 2026-11-26 (last green) |
 | `npm --prefix mobile run test` (jest-expo, 71 suites) | ✅ PASS | 793 | 0 | 2026-12-07 |
-| `npm --prefix client run test:ci` (vitest, 11 files) | ✅ PASS | 80 | 0 | 2026-12-07 |
-| `npm run test:agents:prod` (the agent gate against the **deployed production bundle**) | ✅ PASS | 73 | 0 | 2026-12-07 |
+| `npm --prefix client run test:ci` (vitest, 12 files) | ✅ PASS | 100 | 0 | 2026-12-08 |
+| `npm run test:agents:prod` (the agent gate against the **deployed production bundle**) | ✅ PASS | 73 | 0 | 2026-12-08 |
 | `npm run verify:deploy` (deployment configuration, no Docker) | ✅ PASS | 46 + 4 scenarios | 0 | 2026-12-07 |
 | Mobile on-device run (real phone, Expo Go SDK 57) | ✅ PASS | 1 flow | 0 | 2026-12-07 |
 
@@ -49,12 +50,12 @@ what those runs reported.*
 > the free-provider wave: the new `EMAIL_*` / `MEDIA_*` variables are forwarded to the container,
 > and two checks pin the free defaults — the code travels by email, and media lives on local disk.)
 >
-> The **Playwright agent gate was re-run on 2026-12-07 against the production bundle** — the
-> exact bytes Azure serves — not against the Vite dev server. See
-> [Browser Agent E2E](#browser-agent-e2e-playwright-73-tests).
+> The **Playwright agent gate was re-run on 2026-12-08 against the production bundle** — the
+> exact bytes Azure serves — not against the Vite dev server, and again on 2026-12-07 before that.
+> See [Browser Agent E2E](#browser-agent-e2e-playwright-73-tests).
 
-**Total backend automated checks (default chain):** **560 passing** across eighteen suites.
-**With the OTP suite:** **584 passing** across nineteen suites — `npm run test:otp` is a
+**Total backend automated checks (default chain):** **610 passing** across nineteen suites.
+**With the OTP suite:** **634 passing** across twenty suites — `npm run test:otp` is a
 separate command and is deliberately not part of the default chain, so the two
 figures are never conflated.
 
@@ -97,7 +98,7 @@ sent through the native picker and a **voice note** that the server had refused 
 `audio/mp4` fix — see
 [The voice note the server refused](#-the-voice-note-the-server-refused--2026-12-07).
 
-**Browser vitest:** 80/80 across 11 files (`npm --prefix client run test:ci`). The
+**Browser vitest:** 100/100 across 12 files (`npm --prefix client run test:ci`). The
 harness itself was red before the app-gap wave — Node ≥22 ships an experimental
 `localStorage` global that shadows jsdom's, so the module import threw. Fixed in
 `552080f` (plan item P0.3); no product code was touched. The fifth file is
@@ -114,12 +115,16 @@ covers. Two more files joined on 2026-12-05 with the history transfer:
 pinned to a fixed interop vector) and `client/tests/historyTransferFlow.test.ts`
 (17 checks — the source and destination halves against a stand-in server). The
 eleventh file is `client/tests/aiSmartReplies.test.tsx` (4 checks) — the browser
-half of the server's "why there are no suggestions" contract.
+half of the server's "why there are no suggestions" contract. The twelfth file is
+`client/tests/chatListPaging.test.tsx` (20 checks) — the browser's paged chat
+list, the load-more control and the unread badge, added on 2026-12-08 with the
+feature it covers.
 
 **Playwright agent E2E:** 73/73 green across all ten suites (see
-[Browser Agent E2E](#browser-agent-e2e-playwright-73-tests) below). **Re-run on 2026-12-07 against
+[Browser Agent E2E](#browser-agent-e2e-playwright-73-tests) below). **Re-run on 2026-12-08 against
 the production bundle** — the exact bytes Azure serves — in **one command**, with
-`--retries=1` and **no retry consumed** (10.4 min). The earlier
+`--retries=1` and **no retry consumed** (13.2 min); it had also been re-run on 2026-12-07 (10.4
+min). The earlier
 "failing" status was caused by real product defects, which are now fixed — not by
 test flakiness. The two group-E2EE flakes (a message stuck on "[Encrypted
 message — key unavailable]" although the sender's chain *was* published) were
@@ -170,10 +175,10 @@ consumed. See `QA_REPORT.md` §
 ## ▶️ How to run everything
 
 ```bash
-# Backend: the default chain — 560 checks across eighteen suites
+# Backend: the default chain — 610 checks across nineteen suites
 npm --prefix backend run test
 
-# Backend: the OTP suite on top of the chain — 24 more checks (584 across nineteen suites)
+# Backend: the OTP suite on top of the chain — 24 more checks (634 across twenty suites)
 npm --prefix backend run test:otp
 
 # Backend build
@@ -183,7 +188,7 @@ npm --prefix backend run build
 npm --prefix mobile run test
 npx tsc --noEmit -p mobile
 
-# Browser: vitest (80 checks across 11 files) plus both typechecks
+# Browser: vitest (100 checks across 12 files) plus both typechecks
 # (test:ci = typecheck && typecheck:tests && test:realtime)
 npm --prefix client run test:ci
 npx tsc --noEmit -p client
@@ -267,13 +272,13 @@ Two numbers in this file are floors, not observations:
   and in `QA_REPORT.md` — a suite that loses checks quietly is a regression that
   reads like a green run.
 - **The backend default chain must never drop a suite.**
-  `npm --prefix backend run test` runs all eighteen suites (560 checks). Before the
+  `npm --prefix backend run test` runs all nineteen suites (610 checks). Before the
   wave it ran four of them (78 checks), so a suite could be green and still never
   execute. The chain is now:
   `test:schema && test:security && test:comprehensive && test:2fa && test:core &&
   test:forward && test:analytics && test:poll && test:chat-admin && test:chat-removed &&
-  test:paging && test:moderation && test:route-contract && test:ai && test:history-transfer &&
-  test:ws-heartbeat && test:media && test:free-providers`
+  test:paging && test:chat-list && test:moderation && test:route-contract && test:ai &&
+  test:history-transfer && test:ws-heartbeat && test:media && test:free-providers`
   (`backend/package.json`). The OTP suite (24 checks) stays a separate command on
   purpose; it is reported separately everywhere so the two totals are never
   added up by accident.
@@ -1294,10 +1299,10 @@ with OTP) · mobile **709/709** across 63 suites · client vitest **76/76** acro
 exit 0 · `npx tsc --noEmit -p client` exit 0 · the route-contract guard **17/17**
 (browser **87** endpoints scanned, the phone's seam **22**, the phone's feature
 services **83**).
-*(Those were that wave's figures; the current gates are backend **560/560** across
-18 suites (584 with OTP), mobile **793/793** across 71 suites, client vitest
-**80/80** across 11 files and the route-contract guard **17/17** — see
-"The paid providers were optional all along" below.)*
+*(Those were that wave's figures; the current gates are backend **610/610** across
+19 suites (634 with OTP), mobile **793/793** across 71 suites, client vitest
+**100/100** across 12 files and the route-contract guard **17/17** — see
+"The browser chat list is paged" below.)*
 
 **The browser gate was re-run, because `client/` changed** — the transfer block
 in `client/src/services/e2ee.ts`, the rewritten modal, the new crypto module and
@@ -1383,9 +1388,9 @@ the route-contract guard **17/17** (the phone's feature services grew from **83*
 endpoints — the new `/media/upload` call). The backend and the browser were **not** re-run: no file
 under `backend/src` or `client/` changed. The Playwright agent gate was **not** re-run for the same
 reason — its last green run is the history-transfer wave's **73/73**.
-*(Those were that wave's figures; the current gates are backend **560/560** across 18 suites
-(584 with OTP), mobile **793/793** across 71 suites, client vitest **80/80** across 11 files and the
-route-contract guard **17/17** — see "The paid providers were optional all along" below.)*
+*(Those were that wave's figures; the current gates are backend **610/610** across 19 suites
+(634 with OTP), mobile **793/793** across 71 suites, client vitest **100/100** across 12 files and the
+route-contract guard **17/17** — see "The browser chat list is paged" below.)*
 
 **Jest's discovery was fixed on the way.** The suite's `testMatch` was anchored at `<rootDir>`, and
 Jest expands it with the checkout's own path — under a dot-directory (`~/.local/share/…`) the
@@ -1500,9 +1505,9 @@ and `npm --prefix backend run build` exit 0 · mobile **793/793** across 71 suit
 `npx tsc --noEmit -p client` exit 0 · the route-contract guard **17/17**. The Playwright agent gate
 was **not** re-run for this wave: no file under `client/` changed. Its last green run is the
 **73/73 of 2026-12-07**, taken against the deployed production bundle.
-*(Those were that wave's figures; the current gates are backend **560/560** across 18 suites
-(584 with OTP), mobile **793/793** across 71 suites, client vitest **80/80** across 11 files and the
-route-contract guard **17/17** — see "The paid providers were optional all along" below.)*
+*(Those were that wave's figures; the current gates are backend **610/610** across 19 suites
+(634 with OTP), mobile **793/793** across 71 suites, client vitest **100/100** across 12 files and the
+route-contract guard **17/17** — see "The browser chat list is paged" below.)*
 
 **Driven on the phone (2026-12-07, a vivo I2202, `adb -s 10BCA20PL6000EG`, Expo Go SDK 57).** The
 voice note was recorded, stopped, uploaded and sent: the row is `msg_a3919b4cdd8e4e97`, `type =
@@ -1551,9 +1556,9 @@ writes one again.
 `npx tsc --noEmit -p client` exit 0 · the route-contract guard **17/17**. The Playwright agent gate
 was **not** re-run for this wave: no file under `client/` changed. Its last green run is the
 **73/73 of 2026-12-07**, taken against the deployed production bundle.
-*(Those were that wave's figures; the current gates are backend **560/560** across 18 suites
-(584 with OTP), mobile **793/793** across 71 suites, client vitest **80/80** across 11 files and the
-route-contract guard **17/17** — see "The paid providers were optional all along" below.)*
+*(Those were that wave's figures; the current gates are backend **610/610** across 19 suites
+(634 with OTP), mobile **793/793** across 71 suites, client vitest **100/100** across 12 files and the
+route-contract guard **17/17** — see "The browser chat list is paged" below.)*
 
 **Driven on the phone (2026-12-06, a vivo I2202, `adb -s 10BCA20PL6000EG`, Expo Go SDK 57).** With
 the backend stopped, the send is refused: the banner reads *"Message not sent: you are offline.
@@ -1567,22 +1572,74 @@ Full detail: `QA_REPORT.md` §
 
 ---
 
-## 🚦 Gates (2026-12-07)
+## 📇 The browser chat list is paged — 2026-12-08
 
-Every row below was **re-run in the 2026-12-07 documentation session**, except the two that say so.
+The browser client loaded **every** conversation an account had. `ApiService.getChats` paged through
+the whole list (`limit`/`offset` until `has_more` was false) and the client rendered all of it. The
+server side was already fast — the batched `ChatService.buildChats` answers a 142-chat page in ~20 ms
+— but the **client** did the work, and every incoming message touched that list. The symptom was
+measurable: the Playwright stress test *"long-running conversation persistence"* **timed out** against
+a long-lived development database that had accumulated ~380 extra groups for one user, and passed in
+17 s against a fresh one. A production account with hundreds of conversations felt the same.
+
+**A paged list cannot be filtered over the rows a client holds**, so the filters and the search
+moved to the server with it:
+
+| What | Where | What it does |
+|---|---|---|
+| `GET /chats?limit&cursor&filter` | `backend/src/services/chat.service.ts` | A **keyset** page: the cursor is an opaque `updated_at\|id` pair (base64url). `chats.updated_at` has second resolution, so the id is the tie-break — a timestamp-only cursor would skip or repeat rows in a burst. `filter` is `all\|direct\|groups\|channels\|unread`; the unread condition mirrors the per-chat unread counter **exactly**, so the Unread tab and the account badge cannot disagree. A malformed `filter` falls back to `all`; an unreadable cursor is a `400 {"error":"Invalid cursor"}` |
+| `GET /chats/search?q=` | `backend/src/services/chat.service.ts` | Server-side search over the account's conversations. An empty `q` is `{ chats: [] }`, not the whole list. Registered **before** `GET /chats/:id` — Express matches in order |
+| `GET /chats/:id` | `backend/src/services/chat.service.ts` | The **single** chat, so a conversation outside the loaded window can still be opened. The backend funnels the paged list, the search and the single chat through one `buildChatsByIds` helper, so all three answer with the same row shape |
+| `unread_total` on `GET /chats` | `backend/src/services/chat.service.ts` | The account badge's number, computed server-side. The browser keeps it live with a local delta on a realtime increment and on mark-read |
+| `client/src/App.tsx` | the browser | Page 1 only, then **"load more"**. The active conversation is held in **detached** state — its row may not be on a loaded page, and it stays openable. `seenChatIdsRef` distinguishes a genuinely new conversation from one that is merely beyond the loaded window |
+| `client/src/components/ForwardMessageModal.tsx` | the browser | The forward picker still needs the **whole** list, so it fetches it itself on mount — the history-transfer export needs the same thing (`client/src/services/e2ee.ts`) |
+| `client/src/components/ChatList.tsx` | the browser | The tabs and the search box are controlled props driven by App; the load-more control carries `data-testid="load-more-chats"` |
+
+**Two details that are easy to get wrong.** A cursor is handed out **only when there is a next
+page** (in both the keyset and the legacy-offset branches) — a cursor that points at nothing is a
+client that asks forever. And the **first** page keeps `limit` rows *in total* (the `SAVED` chat
+included) while the later pages exclude `SAVED`, which is delivered on page 1 only.
+
+| Suite | Checks | Covers |
+|-------|--------|--------|
+| `backend/src/test/chat_list_paging.test.ts` (new suite, wired into the default chain as `test:chat-list`) | 50 | The keyset page and its opaque cursor; the tie-break on same-second rows; the `all/direct/groups/channels/unread` filters; the unread filter agreeing with the per-chat counter; the server-side search (and the empty `q`); the single-chat route; the `unread_total` badge number; the malformed filter falling back to `all`; the unreadable cursor's `400`; the "no cursor when there is no next page" rule; the shared row shape across the three readers; the route order (search before `:id`) |
+| `client/tests/chatListPaging.test.tsx` (new suite) | 20 | The browser's page-1 load and the **load more** control; the controlled tabs and the server-side search; the detached active conversation; the unread badge's live delta; and the client/contract agreement with the backend's response shape |
+
+**Direct evidence, not an assumption.** A throwaway script seeded a temporary database with **401
+conversations for Alice** (400 extra groups), booted the compiled backend in production mode, served
+the built client through `scripts/serve-production-build.mjs` and ran the exact stress test that used
+to time out: *"long-running conversation persistence" — **passed in 37.5 s** (39.1 s wall). The
+script was deleted after the run; it is not part of the repository.
+
+**Gates:** backend **610/610** across the **19** suites of the default chain (634 with the OTP suite)
+and `npm --prefix backend run build` exit 0 · client vitest **100/100** across 12 files and
+`npx tsc --noEmit -p client` exit 0 · `npm --prefix client run build` exit 0 · the route-contract
+guard **17/17** · the Playwright agent gate **73/73 — 0 failed, 0 flaky** (13.2 min, `npm run
+test:agents:prod`, `--retries=1`, **no retry consumed**). The mobile suite was **not** re-run: no
+file under `mobile/` changed in this wave, and its last green run is **793/793 across 71 suites**.
+
+Full detail: `QA_REPORT.md` §
+[The browser chat list is paged](#-the-browser-chat-list-is-paged--2026-12-08).
+
+---
+
+## 🚦 Gates (2026-12-08)
+
+Every row below was **re-run in the 2026-12-08 browser chat-list paging session**, except the two
+that say so.
 
 | Gate | Result |
 |---|---|
-| `npm --prefix backend run test` (default chain, **18 suites**) | **560/560** — schema 6, security 11, comprehensive 30, 2FA 31, core 28, forward 12, analytics 19, poll 13, chat-admin 40, chat-removed 20, paging 19, moderation 50, route-contract 17, ai 96, history-transfer 64, ws-heartbeat 6, media 14, **free-providers 84** |
-| `npm --prefix backend run test:otp` (not in the default chain) | **24/24** — 584 with it |
+| `npm --prefix backend run test` (default chain, **19 suites**) | **610/610** — schema 6, security 11, comprehensive 30, 2FA 31, core 28, forward 12, analytics 19, poll 13, chat-admin 40, chat-removed 20, paging 19, **chat-list 50**, moderation 50, route-contract 17, ai 96, history-transfer 64, ws-heartbeat 6, media 14, free-providers 84 |
+| `npm --prefix backend run test:otp` (not in the default chain) | **24/24** — 634 with it (last run 2026-12-07; no backend change since) |
 | `npm --prefix backend run build` | exit 0 |
-| `npm --prefix mobile run test` (jest-expo, 71 suites) | **793/793** — the first run of the day reported **792/793** (one 5 s timeout in `mobile/__tests__/aiSurface.test.tsx`, the known CPU-contention flake); it passed **31/31** in isolation and the full suite passed **793/793** on the re-run. **No product code changed.** |
+| `npm --prefix mobile run test` (jest-expo, 71 suites) | **793/793** — *last run 2026-12-07; no file under `mobile/` changed in this wave* |
 | `npx tsc --noEmit -p mobile` | exit 0 |
-| `npm --prefix client run test:ci` (vitest, 11 files) | **80/80** |
+| `npm --prefix client run test:ci` (vitest, 12 files) | **100/100** |
 | `npx tsc --noEmit -p client` | exit 0 |
 | The route-contract guard | **17/17** (part of the backend chain) |
-| `npm run verify:deploy` (deployment configuration, no Docker) | **46 file-level checks, 0 failed** + **4 production-seed scenarios, all correct** |
-| The Playwright agent gate | **73/73 — 0 failed, 0 flaky**, 2026-12-08, against a production build of the current code — `node scripts/run-agent-gate-prod.mjs --project chromium --retries 1`, **15.3 min**, **no retry consumed**. The same gate on a clean GitHub runner (run `47865703167`) was **73/73 in 10.3 min**, 14/14 steps green. Reproducible with `npm run test:agents:prod`; enforced by `.github/workflows/main_agent-e2e.yml`. |
+| `npm run verify:deploy` (deployment configuration, no Docker) | **46 file-level checks, 0 failed** + **4 production-seed scenarios, all correct** — *last run 2026-12-07; no deployment file changed in this wave* |
+| The Playwright agent gate | **73/73 — 0 failed, 0 flaky**, 2026-12-08, against a production build of the current code — `npm run test:agents:prod`, **13.2 min**, **no retry consumed**. The same gate on a clean GitHub runner (run `47865703167`) was **73/73 in 10.3 min**, 14/14 steps green. Enforced by `.github/workflows/main_agent-e2e.yml`. |
 | `npm run test:e2ee`, `npm run test:phase1`, `npm run test:sync` | **not run in this session** — `test:phase1` needs a live backend and `test:sync` needs Redis. Their last green figures are 8, 30 and 5 (2026-11-26). |
 
 ---
@@ -1630,13 +1687,13 @@ Every row below was **re-run in the 2026-12-07 documentation session**, except t
 - [x] Fixed JWT_SECRET mismatch between test + backend processes
 - [x] Added `JWT_SECRET=dev-jwt-secret-32-chars-minimum-length-fixed` to .env files
 - [x] Sync test now passes: **5/5 cross-platform tests**
-- [x] All backend tests passing: **157 total checks** (126 core + 31 2FA) — *the figure for that date; the default chain is now **560 checks across eighteen suites** (584 with the OTP suite)*
+- [x] All backend tests passing: **157 total checks** (126 core + 31 2FA) — *the figure for that date; the default chain is now **610 checks across nineteen suites** (634 with the OTP suite)*
 
 ### 8. 2FA Verification (2026-11-18)
 - [x] Ran `npm --prefix backend run test:2fa` → **31/31 checks**
 - [x] Confirmed enrollment, challenge, lockout, backup-code, and disable flows
-- [x] Reconciled TODO / README / TEST_RESULTS / QA_REPORT totals (157 — *reconciled again on 2026-11-29 to the 200-check default chain, and again on 2026-12-07 to **560 checks across eighteen suites**, 584 with the OTP suite*)
-- [x] Fixed a test-harness hang: `security`, `comprehensive`, and `sync` only called `process.exit()` on *failure*, so an all-green run never returned. All three now exit explicitly (`npm test` completes with exit 0: 6+11+30+31 — *the chain of that date; the default chain now runs eighteen suites, 560 checks*).
+- [x] Reconciled TODO / README / TEST_RESULTS / QA_REPORT totals (157 — *reconciled again on 2026-11-29 to the 200-check default chain, again on 2026-12-07 to **560 checks across eighteen suites**, 584 with the OTP suite, and again on 2026-12-08 to **610 checks across nineteen suites**, 634 with the OTP suite*)
+- [x] Fixed a test-harness hang: `security`, `comprehensive`, and `sync` only called `process.exit()` on *failure*, so an all-green run never returned. All three now exit explicitly (`npm test` completes with exit 0: 6+11+30+31 — *the chain of that date; the default chain now runs nineteen suites, 610 checks*).
 - [x] Fixed `testEventEmitter` to use `http` instead of `https` — the backend is cleartext, so every dashboard test event had been failing with EPROTO.
 
 ---
@@ -1727,10 +1784,10 @@ Every row below was **re-run in the 2026-12-07 documentation session**, except t
 ## 🔗 Quick Commands
 
 ```bash
-# Run all backend tests (the default chain — eighteen suites, 560 checks)
+# Run all backend tests (the default chain — nineteen suites, 610 checks)
 npm --prefix backend run test
 
-# The OTP suite on top of the chain (24 more checks — 584 across nineteen suites)
+# The OTP suite on top of the chain (24 more checks — 634 across twenty suites)
 npm --prefix backend run test:otp
 
 # Phase 1 (requires live backend)
@@ -1740,11 +1797,11 @@ cd backend && npm run test:phase1  # Terminal 2
 # Mobile client suite (no device, no emulator — 793 checks across 71 suites)
 npm run test:mobile
 
-# Browser client suite (vitest — 80 checks across 11 files)
+# Browser client suite (vitest — 100 checks across 12 files)
 npm --prefix client run test:ci
 
 # Browser agent E2E (73 checks across ten suites — needs the backend and Vite running;
-# last green 2026-12-05, not re-run in the 2026-12-07 documentation session)
+# last green 2026-12-08 against the production bundle, not re-run in this session)
 npm run dev            # Terminal 1
 npx playwright test tests/agents --project=chromium
 

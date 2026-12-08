@@ -2,6 +2,7 @@
     User,
     UserSummary,
     Chat,
+    ChatListFilter,
     ChatMember,
     ChatBan,
     Message,
@@ -544,12 +545,114 @@ export class ApiService {
     }
 
     /**
+     * One page of the user's chat list.
+     *
+     * The server bounds the list, so a client can hold a page of it and ask
+     * for the rest as it needs it. The page carries the total number of chats
+     * under the same filter, whether there is another page, the cursor for
+     * that page, and the unread count across **every** chat — the account
+     * badge cannot be computed from one page.
+     *
+     * The **filter** is applied by the server: a paged list can only be
+     * filtered over the rows the client happens to hold, so a client-side
+     * filter would quietly hide every conversation that is not on the page it
+     * loaded.
+     *
+     * The **cursor** is the paging token. It is the ordering key of the last
+     * row of the page the client holds, so the next page starts exactly where
+     * that one stopped — even when a conversation received a message in
+     * between and moved to the top of the list. An offset would skip or
+     * repeat a row in that case.
+     */
+    static async getChatsPage(options: {
+        limit?: number;
+        offset?: number;
+        filter?: ChatListFilter;
+        cursor?: string | null;
+    } = {}): Promise<{
+        chats: Chat[];
+        total: number;
+        has_more: boolean;
+        next_cursor: string | null;
+        unread_total: number;
+    }> {
+        const limit = Math.max(1, Math.trunc(options.limit ?? 50));
+        const query = new URLSearchParams();
+        query.set('limit', String(limit));
+
+        const cursor = options.cursor?.trim();
+        if (cursor) {
+            query.set('cursor', cursor);
+        } else {
+            const offset = Math.max(0, Math.trunc(options.offset ?? 0));
+            if (offset > 0) query.set('offset', String(offset));
+        }
+
+        const filter = options.filter && options.filter !== 'all' ? options.filter : null;
+        if (filter) query.set('filter', filter);
+
+        const page = await this.request<{
+            chats: Chat[];
+            total?: number;
+            has_more?: boolean;
+            next_cursor?: string | null;
+            unread_total?: number;
+        }>(`/chats?${query.toString()}`);
+
+        return {
+            chats: page.chats ?? [],
+            total: page.total ?? 0,
+            has_more: page.has_more === true,
+            next_cursor: page.next_cursor ?? null,
+            unread_total: page.unread_total ?? 0,
+        };
+    }
+
+    /**
+     * The chats of the signed-in user whose title — or whose peer's name —
+     * matches a query.
+     *
+     * The search runs on the server because the chat list is **paged**: a
+     * client that filtered the rows it happened to hold would stop finding
+     * the conversations that are not on the page it loaded.
+     */
+    static async searchChats(
+        query: string,
+        options: { limit?: number } = {}
+    ): Promise<{ chats: Chat[] }> {
+        const needle = String(query ?? '').trim();
+        if (needle.length === 0) return { chats: [] };
+
+        const limit = Math.max(1, Math.trunc(options.limit ?? 50));
+        const result = await this.request<{ chats?: Chat[] }>(
+            `/chats/search?q=${encodeURIComponent(needle)}&limit=${limit}`
+        );
+        return { chats: result.chats ?? [] };
+    }
+
+    /**
+     * One chat of the signed-in user, in the same shape a chat-list row has.
+     *
+     * The chat list is paged, so a client can name a chat that is not on the
+     * page it holds — a conversation opened from a search result, or a chat
+     * created while the list was showing older pages. This reads that one row.
+     */
+    static async getChat(chatId: string): Promise<{ chat: Chat }> {
+        return this.request(`/chats/${encodeURIComponent(chatId)}`);
+    }
+
+    /**
      * Load every chat of the signed-in user.
      *
      * The server bounds the chat list (`limit`/`offset`) so that a long-lived
      * account cannot force an unbounded payload onto every client, so the
      * pages are fetched and concatenated here. The returned shape is
      * unchanged for callers.
+     *
+     * This is the **whole** list on purpose: it is what the history transfer
+     * exports (every chat of the account is a candidate) and what the forward
+     * picker offers (a message can be forwarded to any conversation). The chat
+     * *list* itself uses `getChatsPage()` and never walks the whole account.
      */
     static async getChats(): Promise<{ chats: Chat[] }> {
         const chats: Chat[] = [];

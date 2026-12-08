@@ -1,7 +1,18 @@
 # PROJECT_PROGRESS — Twine messenger
 
 Persistent status file for the Twine real-time messaging platform.
-Last verified checkpoint: **the stale-row cleanup (2026-12-08)** — five checklist
+Last verified checkpoint: **the browser chat list is paged (2026-12-08)** — the
+one measurable performance defect left in the browser is closed. The sidebar used
+to download **every** conversation of the account and render them all, which is
+what made the Playwright stress test time out against a long-lived database with
+~380 extra groups (17 s against a fresh one). The list is now loaded **one page
+at a time** (50 rows) over an **opaque keyset cursor** (`updated_at|id` — the
+stamp has second resolution, so the id is the tie-break), the **filter** and the
+**search** moved to the server (a paged list cannot be filtered over the rows a
+client happens to hold), a conversation outside the loaded window is still
+openable through `GET /chats/:id`, and the account badge reads the server's
+`unread_total` instead of guessing from the rows in hand. The previous
+checkpoint was the stale-row cleanup of 2026-12-08 — five checklist
 rows still described a state the code had already left behind, and each was
 checked against the code before it was corrected: the phone's **file attachments**
 shipped on 2026-12-05, the mobile suite is **793/793 across 71 suites** (not
@@ -95,7 +106,9 @@ outside production only (`SEED_DEMO_USERS=true` opts in).
 
 ### Clients
 - **Browser**: full feature parity, including the 10-second acknowledgement
-  timeout and the offline outbox. 80/80 vitest across 11 files.
+  timeout and the offline outbox. 100/100 vitest across 12 files. The chat list
+  is **paged** — one page at a time, with the filter and the search on the
+  server (see *The browser chat list is paged* below).
 - **Mobile**: 793/793 across 71 suites. Every phone feature that the browser
   has is implemented on the phone (search, polls, threads, schedule + pending
   list, forward, voice notes, react/edit/delete/pin, group administration,
@@ -195,7 +208,80 @@ under the ESM root package, and the maintained Playwright gate has never
 reproduced it. Closing it on the strength of a spec that cannot run would be
 exactly the kind of claim this file exists to prevent.
 
-### Device-verified on real hardware
+### The browser chat list is paged (2026-12-08)
+
+The browser downloaded **every** conversation of the account and rendered them
+all. The server already paged; the client simply asked for all of it. The
+symptom was measurable — the Playwright stress test *"long-running conversation
+persistence"* timed out against a long-lived development database that had
+accumulated ~380 extra groups for one user, and passed in 17 s against a fresh
+one. This was the one measurable performance defect left in the browser.
+
+- **The list is loaded one page at a time.** `CHAT_LIST_PAGE_SIZE = 50`; the
+  sidebar asks for the next page on demand (`client/src/App.tsx` —
+  `loadChatPages` / `loadMoreChats`), and a refresh re-reads the number of
+  pages the reader has opened, so the list does not collapse back to one page
+  every time a message arrives.
+- **The page is a keyset page, not an offset page.** `GET /chats?cursor=…`
+  hands out an **opaque** cursor — base64url of `updated_at|id`. The stamp has
+  second resolution, so a hundred chats can share one; the id is the
+  tie-break. A cursor that cannot be read is a `400 {"error":"Invalid cursor"}`
+  (a typed `InvalidChatCursorError`, never a regex on the message), never a
+  silent restart from the newest page. The legacy `limit`/`offset` path is
+  **unchanged** — that is what the phone walks.
+- **The filter and the search moved to the server.** `GET /chats?filter=all|
+  direct|groups|channels|unread` and `GET /chats/search?q=`. A paged list
+  cannot be filtered over the rows a client happens to hold — a client-side
+  filter would quietly hide every conversation that is not on the loaded page.
+  The unread filter's SQL repeats the per-chat unread counter's four
+  conditions exactly, so the **Unread tab and the account badge cannot
+  disagree**.
+- **A conversation outside the loaded window is still openable.** `GET
+  /chats/:id` answers the same row shape as a list row (`viewer_role`, the mute
+  flag, the unread count) and `404`s for a non-member. The browser keeps a
+  detached row for the conversation it has open, so it survives a filter change
+  or a smaller page.
+- **The badge is the server's number.** `GET /chats` answers `unread_total`
+  across **every** chat of the account. A client that held one page would
+  report a number wrong in both directions — too small while older pages are
+  missing, too large once a chat has been read. The browser keeps it live with
+  a local delta on a realtime increment and on mark-read, and the server's
+  number is authoritative on the next refresh.
+- **The two readers that genuinely need every chat still get every chat.**
+  `ApiService.getChats()` is kept for the **history transfer** (every chat of
+  the account is an export candidate) and the **forward picker** (a message can
+  be forwarded to any conversation) — the forward modal reads the whole list
+  itself on mount instead of trusting the page the sidebar holds.
+- **A new conversation is still noticed.** The realtime layer tells a **new**
+  conversation from one the client already knows: the list is refreshed for a
+  conversation it has never seen, and not for one that already sits beyond the
+  loaded window — a refresh would re-read the same pages and change nothing.
+
+The server keeps its side cheap: every chat-list reader (the paged list, the
+search and the single chat) funnels through one `buildChatsByIds` helper, so
+all three answer with the same row shape and the same set-based queries. The
+**new backend suite** `backend/src/test/chat_list_paging.test.ts` (50 checks —
+the paging walk, the same-second tie-break, keyset stability when a row moves,
+the filters, the unread-filter/badge agreement, the search, the single-chat
+read, the 404 for a non-member, the broken cursor and the legacy offset page)
+is wired into the default chain as `npm run test:chat-list`, so the chain is
+**19 suites**. The browser's half is pinned by
+`client/tests/chatListPaging.test.tsx` (20 checks — the page-1 load, the load
+more control, the controlled tabs and the server-side search, the detached
+active conversation and the badge's live delta).
+
+**The gap was measured, not assumed.** A throwaway script seeded a temporary
+database with **401 conversations** for Alice, booted the compiled backend in
+production mode, served the built client through
+`scripts/serve-production-build.mjs` and ran the exact stress test that used
+to time out: *"long-running conversation persistence" — **passed in 37.5 s**
+(39.1 s wall). The script was deleted after the run; it is not in the repo.
+With the wave, the gates are backend **610/610** across **19** suites (634 with
+OTP), client vitest **100/100** across 12 files, and the Playwright agent gate
+**73/73** re-run on 2026-12-08 against a production build of the current code
+(13.2 min, no retry consumed).
+
+
 - **I2202 (vivo)**: file picker → upload → `FILE` message; offline send refusal
   (banner *"Message not sent: you are offline…"*, composer text kept, **no
   bubble**); back navigation; "the phone says what happened"; the settings
@@ -240,19 +326,12 @@ exactly the kind of claim this file exists to prevent.
 
 ## 4. Pending work (mine, next)
 
-1. **Re-run the Playwright agent gate** (73 tests) against a fresh
-   `backend/messaging.db` — the last green run is the history-transfer wave.
-2. **The browser loads the whole chat list.** `ApiService.getChats()` pages
-   through *every* chat and renders them all; the server already pages. The
-   Playwright stress test times out against a long-lived database with ~380
-   extra groups (17 s against a fresh one). A lazily loaded list is the fix —
-   this is the one measurable performance defect left.
-3. **`#42` — request-body schema validation** (still ad-hoc `if (!field)`
+1. **`#42` — request-body schema validation** (still ad-hoc `if (!field)`
    checks in `backend/src/http/routes.ts`).
-4. **Keep the nine doc surfaces honest** (`README.md`, `AGENTS.md`,
+2. **Keep the nine doc surfaces honest** (`README.md`, `AGENTS.md`,
    `mobile/AGENTS.md`, `TEST_RESULTS.md`, `QA_REPORT.md`, `TODO.md`,
    `docs/APP_GAP_PLAN.md`, `docs/CAPABILITY_MATRIX.md`) plus this file.
-5. **The next device sweep, if a phone is free** — the I2202 sweep (2026-12-07)
+3. **The next device sweep, if a phone is free** — the I2202 sweep (2026-12-07)
    closed the operator checklist on the I2202; the **V2146** has not been driven
    through it (it was the history-transfer device).
 
@@ -311,14 +390,14 @@ exactly the kind of claim this file exists to prevent.
 
 | Gate | Result |
 |---|---|
-| Backend default chain | **560/560** across 18 suites (584 with OTP) |
+| Backend default chain | **610/610** across 19 suites (634 with OTP) |
 | Backend build | `npm --prefix backend run build` exit 0 |
 | Mobile Jest | **793/793** across 71 suites (~70 s, alone) |
 | Mobile typecheck | `npx tsc --noEmit -p mobile` exit 0 |
-| Browser vitest | **80/80** across 11 files |
+| Browser vitest | **100/100** across 12 files |
 | Browser typecheck | `npx tsc --noEmit -p client` exit 0 |
 | Route-contract guard | **17/17** |
-| Playwright agent E2E | **73/73** — 0 failed, 0 flaky (history-transfer wave; **re-run pending**) |
+| Playwright agent E2E | **73/73** — 0 failed, 0 flaky (re-run 2026-12-08 against a production build of the current code, 13.2 min, no retry consumed) |
 | Deployment gate | `npm run verify:deploy` — **46** file-level checks + 4 production-seed scenarios, 0 failed |
 
 ---
