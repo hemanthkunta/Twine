@@ -60,7 +60,7 @@ the app root.
 | WebSockets | enabled |
 | HTTPS only | `true`, minimum TLS 1.2 |
 | Deployment source | GitHub Actions (`scmType: GitHubAction`) |
-| Storage | Azure Files share `twine-data` mounted at `/home/data` |
+| Storage | Azure Files share `data` (in storage account `twine66733`) mounted at `/home/data` |
 
 ### Why the plan is Basic and not Free
 
@@ -78,15 +78,35 @@ The Basic plan in this subscription **does not carry a free offer**:
 from the day the site is upgraded. The measured Basic rate for Central India
 (Linux) is **1.6724 INR/hour** (retail price, ≈ **40 INR/day** for the plan).
 
-> The free offer until **2027-02-27** belongs to a **different** plan —
-> `twine-india-rg/twine-plan`, which hosts `twine-backend-11234`. It does
-> **not** cover `twine-app`. Two Basic plans in one subscription have two
-> separate free-offer states; they are not shared.
+> **Both** Basic plans in this subscription bill at the full rate. The
+> `twine-india-rg/twine-plan` was believed to carry a free offer until
+> **2027-02-27**, but re-reading the plan on 2026-12-08 returned
+> `freeOfferExpirationTime: null`, and the consumption data agrees: 166
+> metered hours at 1.6724 INR/hour is **277.61 INR** — the full rate, with
+> nothing discounted. A free offer that does not appear on the plan and is
+> not visible in the usage is not a free offer.
 
 The plan also cannot be moved onto that other plan: Azure refused with
 *"Cannot change the site twine-app to the App Service Plan twine-plan due to
 hosting constraints"*. Upgrading the site’s own plan in place is the supported
 route.
+
+### Why the live plan stays Basic — F1 measured, not assumed
+
+The Free tier was measured rather than ruled out by folklore:
+
+- **F1 accepts the WebSocket upgrade.** `twine-app-19431` (F1) answered a
+  `GET /ws` upgrade with **101**, so WebSockets are *not* the blocker.
+- **Always On is the blocker.** Azure refuses `alwaysOn` on F1 outright
+  (*"AlwaysOn cannot be set for this site as the plan does not allow it"*).
+  Without it the site is stopped after a period of inactivity and every wake
+  is a cold start — and the **OTP relay** would be asleep when the backend’s
+  webhook `POST` arrives, which is exactly the delivery path that must not
+  drop a code.
+- F1 also caps CPU time (3 hours/day) and bandwidth (150 GB/month).
+
+Moving the live app and the relay to F1 would save **≈ 21.84 INR/month** and
+cost the Always On guarantee on both. The Basic plan stays.
 
 ### What it costs, measured
 
@@ -95,14 +115,68 @@ CostManagement API (INR):
 
 | Resource group | What | Pre-tax (month-to-date) |
 |---|---|---|
-| `twine-india-rg` | Basic plan (`twine-backend-11234`) | 242.49 INR |
-| `ppl-auction-rg` | Basic plan (`ppl-season2-auction-live`) | 186.69 INR |
-| `twine-rg` | Container Registry | 93.52 INR |
-| `twine-rg` | Basic plan (`twine-app`) | 0.04 INR |
+| `twine-india-rg` | Basic plan (`twine-backend-11234`) | 277.61 INR |
+| `ppl-auction-rg` | Basic plan (`ppl-season2-auction-live`) | 220.14 INR |
+| `twine-rg` | Container Registry (`twineacr35314`) | 107.06 INR |
+| `twine-rg` | Basic plan (`twine-app` + `twine-sms-relay`) | 21.84 INR |
+| `twine-rg` | Storage (`twine66733`) | 0.77 INR |
+| `twine-app-rg` | Free plan (`twine-app-19431`) | 0.00 INR |
+| **Total** | | **627.43 INR** |
 
-The `twine-app` line is near zero because the plan was upgraded to Basic only
-on 2026-12-07, the last day of the billing month — it will accrue at
-**≈ 40 INR/day** for every day it stays on Basic.
+Measured 2026-12-08 from `Microsoft.Consumption/usageDetails` for
+2026-12-01 → 2026-12-08, summing `properties.costInBillingCurrency`. The
+CostManagement query endpoint rejects `grouping` for `ActualCost`, so the
+per-resource-group breakdown comes from the Consumption API instead.
+
+The Basic plan bills **≈ 1.6724 INR/hour** (≈ 40 INR/day). The `twine-rg`
+line was near zero on 2026-12-07 because the plan had been upgraded only
+that day; it is now the **live** app and the relay, and it has to stay Basic
+(see above).
+
+### What else is in the subscription’s bill
+
+Four other resources carry cost or could. None of them is the live
+deployment, and **nothing was deleted** — the operating rule is that this
+deployment stays reversible: a resource is stopped or left alone, never
+removed.
+
+| Resource | What it is | Status |
+|---|---|---|
+| `twine-india-rg/twine-plan` → `twine-backend-11234` | a **stale predecessor** of this app | **stopped** 2026-12-08 |
+| `twine-rg/twineacr35314` | an empty Container Registry | **left in place** — see below |
+| `twine-app-rg/…_asp_7850` → `twine-app-19431` | a free-tier site whose `/` 404s | left running (free) |
+| `ppl-auction-rg/ppl-auction-plan` → `ppl-season2-auction-live` | an **unrelated** app | untouched |
+
+**`twine-backend-11234` — stopped, not deleted.** It was proven to be a
+superseded deployment rather than a live one:
+
+- it serves an **obsolete bundle** (`assets/index-DKtXmq4I.js`) where the live
+  app serves `assets/index-L6EQ1cWz.js`;
+- `GET /api/auth/demo-users` answers **200** there — it runs in **development**
+  mode — while the live app answers **403** (production);
+- it holds **only seed data** (2 chats / 1 message for Alice, against the live
+  app’s 3 / 2);
+- it has **no Azure Files mount**, so its SQLite database lives on the
+  container’s ephemeral disk — there is nothing durable to lose;
+- no workflow and no compose file references it.
+
+It was the **single biggest Twine line** at 277.61 INR month-to-date, and it
+was the only app on its plan, so stopping it stops that plan’s meter. It was
+**stopped**, not deleted, so it comes back with:
+
+```bash
+az webapp start -n twine-backend-11234 -g twine-india-rg
+```
+
+**`twineacr35314` — idle, and it cannot be paused.** It has **zero
+repositories**, zero tasks, **0 bytes** stored and **0 pushes / 0 pulls** over
+its whole life, and nothing in the repository references it (the workflows
+deploy a zip; the compose files use public Docker Hub images). A Basic ACR
+bills a **fixed daily rate** whether or not it is used, and — unlike an App
+Service — it has **no stopped state and no free tier, so deletion is the only
+way to stop the charge.** It was left in place deliberately, so the 107.06
+INR month-to-date continues. That is the price of the no-deletion rule, and it
+is recorded here rather than quietly forgotten.
 
 The subscription is **Azure for Students** and its
 `subscriptionPolicies.spendingLimit` is **`On`**, so there is no overage
