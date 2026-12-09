@@ -1,11 +1,17 @@
 # QA_REPORT — Twine / "Aether" Messaging Platform
 
-**Status as of 2026-12-08:** the **app-gap audit is fully remediated** — Phases 0–6 of
+**Status as of 2026-12-09:** the **app-gap audit is fully remediated** — Phases 0–6 of
 `docs/APP_GAP_PLAN.md` are implemented, covering the backend's fabricated analytics, the browser's
 simulated features and the mobile client's feature parity and security gaps (see [App-gap audit and
-remediation](#app-gap-audit-and-remediation--2026-11-29)). The gates: backend **610/610** across the
-nineteen suites of the default chain (634 with OTP), mobile **793/793 across 71 suites**, client vitest
-**100/100** across 12 files and three typechecks/builds exit 0. The latest work of 2026-12-08 was the
+remediation](#app-gap-audit-and-remediation--2026-11-29)). The gates: backend **782/782** across the
+twenty suites of the default chain (806 with OTP), mobile **793/793 across 71 suites**, client vitest
+**100/100** across 12 files and three typechecks/builds exit 0. The latest work of 2026-12-09 was the
+**request-body wave** (see [Every request body is described once](#every-request-body-is-described-once--2026-12-09))
+— every route that read a request body checked it with its own ad-hoc `if (!field)` and **none** of
+them checked a type, so a number where a string was expected reached the service and could answer
+with an internal error message instead of a refusal; all **41** bodies are now described **once** and
+read by one helper, with every missing-value wording and machine-readable code kept exactly as it
+was. Before it was the
 **browser chat-list wave** (see [The browser chat list is paged](#the-browser-chat-list-is-paged--2026-12-08))
 — the browser loaded **every** conversation an account had, so an account with hundreds of
 conversations was slow (the Playwright stress test timed out against a long-lived development
@@ -1491,7 +1497,7 @@ identity key", "the two ends agree on the transfer key", "the envelope came back
 | Check | Result |
 |---|---|
 | `npm --prefix backend run test:history-transfer` | **64/64** — the suite grew from 59 with "a completed transfer refuses another batch", "the late batch did not reopen the acknowledged one", "the late batch was not stored" and "the source can close the transfer too" |
-| `npm --prefix backend run test` (default chain) | **449/449** across fifteen suites (**473** with the OTP suite) *(that day's figure; the chain is **610/610** now across **nineteen** suites — **634** with the OTP suite)* |
+| `npm --prefix backend run test` (default chain) | **449/449** across fifteen suites (**473** with the OTP suite) *(that day's figure; the chain is **782/782** now across **twenty** suites — **806** with the OTP suite)* |
 | `npm --prefix backend run build` | exit 0 |
 | `npm --prefix client run test:ci` | **76/76** across ten files (the typecheck, the test typecheck and vitest) *(that day's figure; it is **100/100** across 12 files now)* |
 | `npx tsc --noEmit -p mobile` | exit 0 |
@@ -2064,6 +2070,121 @@ no-op — a false negative that cost a run.
 
 ---
 
+## Every request body is described once — 2026-12-09
+
+### The finding
+
+Every route that read a request body checked it with its own ad-hoc `if (!field)` test — one per
+route, each with its own wording, and **none** of them checking a type. A number where a string was
+expected reached the service, and a service that called `.trim()` on it answered with an internal
+error message (`params.phoneNumber.trim is not a function`) instead of a refusal. A route that
+checked several fields in one `if` refused with a combined message, so the client could not tell
+which field was missing; a route that checked one field at a time refused with a message that did
+not say what the field should be.
+
+The count: **41** `req.body` reads across the **94** routes of `backend/src/http/routes.ts`.
+
+### The shape of the fix
+
+| What | Where | What it does |
+|---|---|---|
+| `validateBody(schema, body)` | `backend/src/http/validation.ts` | Checks a body against a description and answers `{ok:true, body}` or `{ok:false, error, code, field}`. The **first** problem wins, and the fields are checked in the order the schema names them — which is the order the route used to check them in |
+| `readBody(res, schema, raw)` | `backend/src/http/validation.ts` | What the routes use: it validates and answers the refusal itself — `400` with `{error}` plus `{code}` **only when the schema carries one**. A route that never named a code does not gain one |
+| 41 schemas | `backend/src/http/bodySchemas.ts` | One description per body: the kind of a field, whether it is required, its bounds, its length limits, the values it may take |
+
+All **41** `req.body` reads now go through `readBody`. **One** route is deliberately left reading
+`req.body` directly: `POST /ai/call-summary`, which fills its own gaps (`durationSeconds || 120`,
+`callerName || 'Peer'`) and never 400s on a bad body. The new suite asserts that it still answers
+`200` with no body at all, so the exception is stated rather than assumed.
+
+### The wording is a contract, so it did not change
+
+Both clients show the server's own words, and one of them branches on the machine-readable code
+(`mobile/src/services/historyTransfer.service.ts` branches on `TRANSFER_001…014`). A missing value
+therefore keeps the route's **exact** wording and its **exact** code:
+
+| Route | The refusal it still answers with |
+|---|---|
+| `POST /auth/register` | `phoneNumber, username, displayName, and password are required` · `VALIDATION_001` |
+| `POST /auth/login` | `identifier and password are required` · `VALIDATION_002` |
+| `POST /auth/request-otp` | `identifier is required (a phone number or an email address)` |
+| `POST /auth/verify-otp` | `identifier and otp are required` |
+| `PUT /users/profile` | `displayName must be a string` (only for a wrong **type** — the profile had no presence check) |
+| `POST /chats/direct` | `targetUserId is required` |
+| `POST /groups/create` | `Title is required` |
+| `POST /messages/forward` | `messageId is required` · `targetChatIds must be a non-empty array` |
+| `POST /chats/:id/schedule` | `content is required` · `scheduledAt must be a valid ISO timestamp` |
+| `PUT /chats/:id/disappearing` | `ttlSeconds must be a non-negative integer (0 = off)` · `TTL cannot exceed one year` |
+| `POST /media/upload` | `base64Data, fileName, and mimeType are required` |
+| `POST /ai/moderate` | `text is required` |
+| `POST /polls/create` | `chatId, question, and at least 2 options are required` |
+| `POST /keys/bundle` | `Missing required pre-key bundle fields` · `KEYS_002` |
+| `POST /devices` | `Invalid deviceId` · `DEVICE_001` |
+| `POST /chats/:id/sender-keys` | `At least one wrapped key is required` · `KEYS_002` |
+| `POST /history-transfer/initiate` | `Missing required fields: sourceDeviceId, destDeviceId, destUserId` · `TRANSFER_001` |
+
+A value of the **wrong type** gets a precise wording of its own (`phoneNumber must be a string`).
+That is a new wording, and it is deliberate: the old path called a value that *was* there "is
+required", or leaked an internal error message. No client branches on these message strings (there
+is no `VALIDATION_00`, `KEYS_00`, `TRANSFER_0` or `DEVICE_00` match anywhere under `client/src`).
+
+### Three details keep the old behaviour
+
+- **The combined checks.** A route that looked at several fields in one `if` refused with one
+  message naming all of them. An `allOf` group reproduces that — the same wording, the same order,
+  and checked **before** the per-field rules, because that is the order the old `if` used.
+- **The legacy name.** The one-time-code routes accept `identifier` and the older `phoneNumber`. An
+  `alias` resolves the legacy name before the required check and writes the value back under the
+  field's own name, so the route sees one key and an older client keeps working. The field wins
+  when both are sent.
+- **The request's own body is never touched.** The helper works on a copy, so a route cannot
+  accidentally mutate what the client sent.
+
+### The rules that are not about the body still come first
+
+- `POST /chats/:id/members` and `PUT /chats/:id/members/:userId` check the administration rule
+  **before** the body — a member who may not administer the chat gets `403`, not a `400` about
+  their body.
+- `PUT /chats/:id/disappearing` and `POST /chats/:id/sender-keys` check the membership **before**
+  the body — a non-member gets `403` (`KEYS_403` for the sender keys), not a body refusal.
+- `POST /chats/:id/bans` checks the body **before** the ban, which is what the route did.
+
+### Two accepted wording differences
+
+Both are `400`s with a **more** accurate wording, and both come from the old truthiness check
+refusing a legitimate `0` for the wrong reason:
+
+| Body | Before | Now |
+|---|---|---|
+| `POST /keys/bundle` with `deviceId: 0` | `Missing required pre-key bundle fields` · `KEYS_002` | `Invalid deviceId` · `KEYS_001` |
+| `POST /history-transfer/initiate` with `sourceDeviceId: 0` | `Missing required fields: sourceDeviceId, destDeviceId, destUserId` · `TRANSFER_001` | `Invalid deviceId` · `TRANSFER_002` |
+
+### The suite
+
+`backend/src/test/request_validation.test.ts` — **172 checks**, wired into the default chain as
+`npm run test:validation` (the chain is now **20 suites**). It has two halves:
+
+- **the helper** — what "required" means (`0` is sent, `''` is not, `null` is not), the first
+  problem wins, the combined check comes before the single-field rules, the bounds, the enum, the
+  array sizes, a nested member, the alias, the extra keys are left alone, the request's own body is
+  never touched, and a schema that names no code carries none;
+- **the routes** — over HTTP against the real router: the exact old wording and code for every
+  route above, a good body still works, the ordering proofs (the `403` before the `400`), the alias
+  proof (`/auth/request-otp` with `phoneNumber: 123` refuses with `identifier must be a string`,
+  which is only possible if the alias was consulted), and the permissive call summary.
+
+### Gates
+
+backend **782/782** across the **20** suites of the default chain (806 with the OTP suite) and
+`npm --prefix backend run build` exit 0 · client vitest **100/100** across 12 files and
+`npx tsc --noEmit -p client` exit 0 · `npm --prefix client run build` exit 0 · the route-contract
+guard **17/17** · the Playwright agent gate **73/73 — 0 failed, 0 flaky** (11.0 min, `npm run
+test:agents:prod`, `--retries=1`, **no retry consumed** — the backend routes changed, so the gate
+was re-run). The mobile suite was **not** re-run: no file under `mobile/` changed in this wave, and
+its last green run is **793/793 across 71 suites**.
+
+---
+
 ## The browser chat list is paged — 2026-12-08
 
 ### The finding
@@ -2153,10 +2274,10 @@ file under `mobile/` changed in this wave, and its last green run is **793/793 a
 
 ## Gates (2026-12-07)
 
-*(Those were that wave's figures; the current gates are backend **610/610** across the **19** suites
-of the default chain (634 with the OTP suite), mobile **793/793** across 71 suites, client vitest
+*(Those were that wave's figures; the current gates are backend **782/782** across the **20** suites
+of the default chain (806 with the OTP suite), mobile **793/793** across 71 suites, client vitest
 **100/100** across 12 files and the route-contract guard **17/17** — see
-[The browser chat list is paged](#the-browser-chat-list-is-paged--2026-12-08).)*
+[Every request body is described once](#every-request-body-is-described-once--2026-12-09).)*
 
 | Gate | Result |
 |---|---|
@@ -3020,7 +3141,12 @@ both. This is the second bug this session that the existing suites could not cat
 - [ ] **#39 — no refresh-token rotation on the client.** The backend implements
   `refreshAccessToken`; the client never calls it.
 - [ ] **#41 — polls are an in-memory `Map`**, so they are lost on restart.
-- [ ] **#42 — no request-body schema validation** (ad-hoc `if (!field)` checks).
+- [x] **#42 — no request-body schema validation** (ad-hoc `if (!field)` checks) — **DONE (2026-12-09)**:
+  every one of the **41** bodies the server accepts is described **once** and read by one helper
+  (`backend/src/http/bodySchemas.ts` + `backend/src/http/validation.ts`); the missing-value wording
+  and the machine-readable code of every route are unchanged, and a wrong type now gets a precise
+  refusal instead of an internal error. See
+  [Every request body is described once](#every-request-body-is-described-once--2026-12-09).
 
 ---
 
@@ -3121,7 +3247,8 @@ sender keys — and `e2eeGroup.service.ts` is still broken (#35).
    suites entirely; that is the strongest argument for fixing the harness first.
 5. **#20e cluster fan-out / #19 metrics auth / SSRF** — production readiness and the remaining
    security items.
-6. **#39/#41/#42** — product capability gaps.
+6. **#39/#41/#42** — product capability gaps. *(#42 was closed on 2026-12-09 — see
+   [Every request body is described once](#every-request-body-is-described-once--2026-12-09).)*
 
 *See `TODO.md` for the consolidated, deduplicated backlog. `TODO-NEW.md`, `TODO-CODING.md` and
 `TODO-SECURITY.md` were collapsed into it and removed.*

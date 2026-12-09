@@ -1,45 +1,46 @@
 # Test Results & Progress Tracking
 
-**Last Updated:** 2026-12-08
+**Last Updated:** 2026-12-09
 **Project:** Twine/Aether Messaging Platform
 
 ---
 
 ## 📊 Test Suite Results Summary
 
-**Backend — `npm --prefix backend run test` (the default chain, 19 suites): 610 checks, all green**
-*All nineteen suites were re-run on 2026-12-08 with the browser chat-list paging wave; the
-separate OTP suite was last run on 2026-12-07. The numbers below are what those runs reported.*
+**Backend — `npm --prefix backend run test` (the default chain, 20 suites): 782 checks, all green**
+*All twenty suites were re-run on 2026-12-09 with the request-body validation wave; the
+separate OTP suite was last run on 2026-12-09 as well. The numbers below are what those runs reported.*
 
 | Test Suite | Status | Passed | Failed | Last Run |
 |------------|--------|--------|--------|----------|
-| `npm run test:schema` | ✅ PASS | 6 | 0 | 2026-12-08 |
-| `npm run test:security` | ✅ SECURE | 11 | 0 | 2026-12-08 |
-| `npm run test:comprehensive` | ✅ PASS | 30 | 0 | 2026-12-08 |
-| `npm run test:2fa` | ✅ PASS | 31 | 0 | 2026-12-08 |
-| `npm run test:core` | ✅ PASS | 28 | 0 | 2026-12-08 |
-| `npm run test:forward` | ✅ PASS | 12 | 0 | 2026-12-08 |
-| `npm run test:analytics` | ✅ PASS | 19 | 0 | 2026-12-08 |
-| `npm run test:poll` | ✅ PASS | 13 | 0 | 2026-12-08 |
-| `npm run test:chat-admin` | ✅ PASS | 40 | 0 | 2026-12-08 |
-| `npm run test:chat-removed` | ✅ PASS | 20 | 0 | 2026-12-08 |
-| `npm run test:paging` | ✅ PASS | 19 | 0 | 2026-12-08 |
-| `npm run test:chat-list` | ✅ PASS | 50 | 0 | 2026-12-08 |
-| `npm run test:moderation` | ✅ PASS | 50 | 0 | 2026-12-08 |
-| `npm run test:route-contract` | ✅ PASS | 17 | 0 | 2026-12-08 |
-| `npm run test:ai` | ✅ PASS | 96 | 0 | 2026-12-08 |
-| `npm run test:history-transfer` | ✅ PASS | 64 | 0 | 2026-12-08 |
-| `npm run test:ws-heartbeat` | ✅ PASS | 6 | 0 | 2026-12-08 |
-| `npm run test:media` | ✅ PASS | 14 | 0 | 2026-12-08 |
-| `npm run test:free-providers` | ✅ PASS | 84 | 0 | 2026-12-08 |
-| **Default chain total** | ✅ PASS | **610** | **0** | 2026-12-08 |
-| `npm run test:otp` — *not in the default chain* | ✅ PASS | 24 | 0 | 2026-12-07 |
+| `npm run test:schema` | ✅ PASS | 6 | 0 | 2026-12-09 |
+| `npm run test:security` | ✅ SECURE | 11 | 0 | 2026-12-09 |
+| `npm run test:comprehensive` | ✅ PASS | 30 | 0 | 2026-12-09 |
+| `npm run test:2fa` | ✅ PASS | 31 | 0 | 2026-12-09 |
+| `npm run test:core` | ✅ PASS | 28 | 0 | 2026-12-09 |
+| `npm run test:forward` | ✅ PASS | 12 | 0 | 2026-12-09 |
+| `npm run test:analytics` | ✅ PASS | 19 | 0 | 2026-12-09 |
+| `npm run test:poll` | ✅ PASS | 13 | 0 | 2026-12-09 |
+| `npm run test:chat-admin` | ✅ PASS | 40 | 0 | 2026-12-09 |
+| `npm run test:chat-removed` | ✅ PASS | 20 | 0 | 2026-12-09 |
+| `npm run test:paging` | ✅ PASS | 19 | 0 | 2026-12-09 |
+| `npm run test:chat-list` | ✅ PASS | 50 | 0 | 2026-12-09 |
+| `npm run test:moderation` | ✅ PASS | 50 | 0 | 2026-12-09 |
+| `npm run test:route-contract` | ✅ PASS | 17 | 0 | 2026-12-09 |
+| `npm run test:ai` | ✅ PASS | 96 | 0 | 2026-12-09 |
+| `npm run test:history-transfer` | ✅ PASS | 64 | 0 | 2026-12-09 |
+| `npm run test:ws-heartbeat` | ✅ PASS | 6 | 0 | 2026-12-09 |
+| `npm run test:media` | ✅ PASS | 14 | 0 | 2026-12-09 |
+| `npm run test:free-providers` | ✅ PASS | 84 | 0 | 2026-12-09 |
+| `npm run test:validation` | ✅ PASS | 172 | 0 | 2026-12-09 |
+| **Default chain total** | ✅ PASS | **782** | **0** | 2026-12-09 |
+| `npm run test:otp` — *not in the default chain* | ✅ PASS | 24 | 0 | 2026-12-09 |
 | `npm run test:e2ee` — *not in the default chain* | ⚪ **not run in this session** | 8 | 0 | 2026-11-26 (last green) |
 | `npm run test:phase1` — *not in the default chain, needs a live backend* | ⚪ **not run in this session** | 30 | 0 | 2026-11-26 (last green) |
 | `npm run test:sync` — *not in the default chain, needs Redis* | ⚪ **not run in this session** | 5 | 0 | 2026-11-26 (last green) |
 | `npm --prefix mobile run test` (jest-expo, 71 suites) | ✅ PASS | 793 | 0 | 2026-12-07 |
-| `npm --prefix client run test:ci` (vitest, 12 files) | ✅ PASS | 100 | 0 | 2026-12-08 |
-| `npm run test:agents:prod` (the agent gate against the **deployed production bundle**) | ✅ PASS | 73 | 0 | 2026-12-08 |
+| `npm --prefix client run test:ci` (vitest, 12 files) | ✅ PASS | 100 | 0 | 2026-12-09 |
+| `npm run test:agents:prod` (the agent gate against the **deployed production bundle**) | ✅ PASS | 73 | 0 | 2026-12-09 |
 | `npm run verify:deploy` (deployment configuration, no Docker) | ✅ PASS | 46 + 4 scenarios | 0 | 2026-12-07 |
 | Mobile on-device run (real phone, Expo Go SDK 57) | ✅ PASS | 1 flow | 0 | 2026-12-07 |
 
@@ -50,12 +51,13 @@ separate OTP suite was last run on 2026-12-07. The numbers below are what those 
 > the free-provider wave: the new `EMAIL_*` / `MEDIA_*` variables are forwarded to the container,
 > and two checks pin the free defaults — the code travels by email, and media lives on local disk.)
 >
-> The **Playwright agent gate was re-run on 2026-12-08 against the production bundle** — the
-> exact bytes Azure serves — not against the Vite dev server, and again on 2026-12-07 before that.
+> The **Playwright agent gate was re-run on 2026-12-09 against a production build of the current
+> code** (the backend routes changed in the request-body wave), and on 2026-12-08 against the
+> **deployed production bundle** — the exact bytes Azure serves — not against the Vite dev server.
 > See [Browser Agent E2E](#browser-agent-e2e-playwright-73-tests).
 
-**Total backend automated checks (default chain):** **610 passing** across nineteen suites.
-**With the OTP suite:** **634 passing** across twenty suites — `npm run test:otp` is a
+**Total backend automated checks (default chain):** **782 passing** across twenty suites.
+**With the OTP suite:** **806 passing** across twenty-one suites — `npm run test:otp` is a
 separate command and is deliberately not part of the default chain, so the two
 figures are never conflated.
 
@@ -175,10 +177,10 @@ consumed. See `QA_REPORT.md` §
 ## ▶️ How to run everything
 
 ```bash
-# Backend: the default chain — 610 checks across nineteen suites
+# Backend: the default chain — 782 checks across twenty suites
 npm --prefix backend run test
 
-# Backend: the OTP suite on top of the chain — 24 more checks (634 across twenty suites)
+# Backend: the OTP suite on top of the chain — 24 more checks (806 across twenty-one suites)
 npm --prefix backend run test:otp
 
 # Backend build
@@ -272,13 +274,14 @@ Two numbers in this file are floors, not observations:
   and in `QA_REPORT.md` — a suite that loses checks quietly is a regression that
   reads like a green run.
 - **The backend default chain must never drop a suite.**
-  `npm --prefix backend run test` runs all nineteen suites (610 checks). Before the
+  `npm --prefix backend run test` runs all twenty suites (782 checks). Before the
   wave it ran four of them (78 checks), so a suite could be green and still never
   execute. The chain is now:
   `test:schema && test:security && test:comprehensive && test:2fa && test:core &&
   test:forward && test:analytics && test:poll && test:chat-admin && test:chat-removed &&
   test:paging && test:chat-list && test:moderation && test:route-contract && test:ai &&
-  test:history-transfer && test:ws-heartbeat && test:media && test:free-providers`
+  test:history-transfer && test:ws-heartbeat && test:media && test:free-providers &&
+  test:validation`
   (`backend/package.json`). The OTP suite (24 checks) stays a separate command on
   purpose; it is reported separately everywhere so the two totals are never
   added up by accident.
@@ -1299,10 +1302,10 @@ with OTP) · mobile **709/709** across 63 suites · client vitest **76/76** acro
 exit 0 · `npx tsc --noEmit -p client` exit 0 · the route-contract guard **17/17**
 (browser **87** endpoints scanned, the phone's seam **22**, the phone's feature
 services **83**).
-*(Those were that wave's figures; the current gates are backend **610/610** across
-19 suites (634 with OTP), mobile **793/793** across 71 suites, client vitest
+*(Those were that wave's figures; the current gates are backend **782/782** across
+20 suites (806 with OTP), mobile **793/793** across 71 suites, client vitest
 **100/100** across 12 files and the route-contract guard **17/17** — see
-"The browser chat list is paged" below.)*
+"Every request body is described once" below.)*
 
 **The browser gate was re-run, because `client/` changed** — the transfer block
 in `client/src/services/e2ee.ts`, the rewritten modal, the new crypto module and
@@ -1388,9 +1391,9 @@ the route-contract guard **17/17** (the phone's feature services grew from **83*
 endpoints — the new `/media/upload` call). The backend and the browser were **not** re-run: no file
 under `backend/src` or `client/` changed. The Playwright agent gate was **not** re-run for the same
 reason — its last green run is the history-transfer wave's **73/73**.
-*(Those were that wave's figures; the current gates are backend **610/610** across 19 suites
-(634 with OTP), mobile **793/793** across 71 suites, client vitest **100/100** across 12 files and the
-route-contract guard **17/17** — see "The browser chat list is paged" below.)*
+*(Those were that wave's figures; the current gates are backend **782/782** across 20 suites
+(806 with OTP), mobile **793/793** across 71 suites, client vitest **100/100** across 12 files and the
+route-contract guard **17/17** — see "Every request body is described once" below.)*
 
 **Jest's discovery was fixed on the way.** The suite's `testMatch` was anchored at `<rootDir>`, and
 Jest expands it with the checkout's own path — under a dot-directory (`~/.local/share/…`) the
@@ -1505,9 +1508,9 @@ and `npm --prefix backend run build` exit 0 · mobile **793/793** across 71 suit
 `npx tsc --noEmit -p client` exit 0 · the route-contract guard **17/17**. The Playwright agent gate
 was **not** re-run for this wave: no file under `client/` changed. Its last green run is the
 **73/73 of 2026-12-07**, taken against the deployed production bundle.
-*(Those were that wave's figures; the current gates are backend **610/610** across 19 suites
-(634 with OTP), mobile **793/793** across 71 suites, client vitest **100/100** across 12 files and the
-route-contract guard **17/17** — see "The browser chat list is paged" below.)*
+*(Those were that wave's figures; the current gates are backend **782/782** across 20 suites
+(806 with OTP), mobile **793/793** across 71 suites, client vitest **100/100** across 12 files and the
+route-contract guard **17/17** — see "Every request body is described once" below.)*
 
 **Driven on the phone (2026-12-07, a vivo I2202, `adb -s 10BCA20PL6000EG`, Expo Go SDK 57).** The
 voice note was recorded, stopped, uploaded and sent: the row is `msg_a3919b4cdd8e4e97`, `type =
@@ -1556,9 +1559,9 @@ writes one again.
 `npx tsc --noEmit -p client` exit 0 · the route-contract guard **17/17**. The Playwright agent gate
 was **not** re-run for this wave: no file under `client/` changed. Its last green run is the
 **73/73 of 2026-12-07**, taken against the deployed production bundle.
-*(Those were that wave's figures; the current gates are backend **610/610** across 19 suites
-(634 with OTP), mobile **793/793** across 71 suites, client vitest **100/100** across 12 files and the
-route-contract guard **17/17** — see "The browser chat list is paged" below.)*
+*(Those were that wave's figures; the current gates are backend **782/782** across 20 suites
+(806 with OTP), mobile **793/793** across 71 suites, client vitest **100/100** across 12 files and the
+route-contract guard **17/17** — see "Every request body is described once" below.)*
 
 **Driven on the phone (2026-12-06, a vivo I2202, `adb -s 10BCA20PL6000EG`, Expo Go SDK 57).** With
 the backend stopped, the send is refused: the banner reads *"Message not sent: you are offline.
@@ -1620,6 +1623,72 @@ file under `mobile/` changed in this wave, and its last green run is **793/793 a
 
 Full detail: `QA_REPORT.md` §
 [The browser chat list is paged](#-the-browser-chat-list-is-paged--2026-12-08).
+
+---
+
+## 🧾 Every request body is described once — 2026-12-09
+
+Every route that read a request body checked it with its own ad-hoc `if (!field)` — one per route,
+each with its own wording, and **none** of them checking a type. A number where a string was
+expected reached the service, and a service that called `.trim()` on it answered with an internal
+error message (`params.phoneNumber.trim is not a function`) instead of a refusal.
+
+| What | Where | What it does |
+|---|---|---|
+| `validateBody(schema, body)` | `backend/src/http/validation.ts` | Checks a body against a description and answers `{ok:true, body}` or `{ok:false, error, code, field}`. The **first** problem wins, and the fields are checked in the order the schema names them — the order the route used to check them in |
+| `readBody(res, schema, raw)` | `backend/src/http/validation.ts` | What the routes use: it validates and answers the refusal itself — `400` with `{error}`, plus `{code}` **only when the schema carries one**. A route that never named a code does not gain one |
+| 41 schemas | `backend/src/http/bodySchemas.ts` | One description per body: the kind of a field, whether it is required, its bounds, its length limits, the values it may take |
+
+All **41** `req.body` reads in `backend/src/http/routes.ts` now go through `readBody`. **One** route is
+deliberately left reading `req.body` directly: `POST /ai/call-summary`, which fills its own gaps
+(`durationSeconds || 120`, `callerName || 'Peer'`) and never 400s on a bad body — the new suite
+asserts that it still answers `200` with no body at all.
+
+**The wording is a contract, so it did not change.** A missing value keeps the route's exact wording
+and its exact code (`VALIDATION_00x`, `TRANSFER_00x`, `KEYS_00x`, `DEVICE_00x`,
+`CHAT_ADMIN_ERROR_CODES`, and the plain-worded messages like `'targetUserId is required'`). A **wrong
+type** gets a precise wording of its own (`phoneNumber must be a string`) — the old path called a
+value that was there "is required", or leaked an internal error message. No client branches on those
+message strings.
+
+**Three details keep the old behaviour:** an `allOf` group reproduces a check that looked at several
+fields at once, with the combined wording it used; an `alias` lets a field arrive under a legacy name
+(`phoneNumber` for `identifier`) without the route knowing about it; the helper works on a copy, so
+the request's own body is never touched. **The rules that are not about the body still come first** —
+a member who may not administer a chat gets `403`, not a `400` about their body.
+
+| Suite | Checks | Covers |
+|-------|--------|--------|
+| `backend/src/test/request_validation.test.ts` (new suite, wired into the default chain as `test:validation`) | 172 | The helper: what "required" means (`0` is sent, `''` is not, `null` is not), the first problem wins, the combined check before the single-field rules, the bounds, the enum, the array sizes, a nested member, the alias, the extra keys are left alone, the request's own body is never touched, a schema that names no code carries none. The routes, over HTTP against the real router: the exact old wording and code, a good body still works, the ordering proofs (the `403` before the `400`), the alias proof, and the permissive call summary |
+
+**Gates:** backend **782/782** across the **20** suites of the default chain (806 with the OTP suite)
+and `npm --prefix backend run build` exit 0 · client vitest **100/100** across 12 files and
+`npx tsc --noEmit -p client` exit 0 · `npm --prefix client run build` exit 0 · the route-contract
+guard **17/17** · the Playwright agent gate **73/73 — 0 failed, 0 flaky** (11.0 min, `npm run
+test:agents:prod`, `--retries=1`, **no retry consumed** — the backend routes changed, so the gate was
+re-run). The mobile suite was **not** re-run: no file under `mobile/` changed in this wave, and its
+last green run is **793/793 across 71 suites**.
+
+Full detail: `QA_REPORT.md` §
+[Every request body is described once](#every-request-body-is-described-once--2026-12-09).
+
+---
+
+## 🚦 Gates (2026-12-09) — the request-body validation wave
+
+| Gate | Result |
+|---|---|
+| `npm --prefix backend run test` (default chain, **20 suites**) | **782/782** — schema 6, security 11, comprehensive 30, 2FA 31, core 28, forward 12, analytics 19, poll 13, chat-admin 40, chat-removed 20, paging 19, chat-list 50, moderation 50, route-contract 17, ai 96, history-transfer 64, ws-heartbeat 6, media 14, free-providers 84, **validation 172** |
+| `npm --prefix backend run test:otp` (not in the default chain) | **24/24** — 806 with it (run 2026-12-09) |
+| `npm --prefix backend run build` | exit 0 |
+| `npm --prefix mobile run test` (jest-expo, 71 suites) | **793/793** — *last run 2026-12-07; no file under `mobile/` changed in this wave* |
+| `npx tsc --noEmit -p mobile` | exit 0 |
+| `npm --prefix client run test:ci` (vitest, 12 files) | **100/100** |
+| `npx tsc --noEmit -p client` | exit 0 |
+| `npm --prefix client run build` | exit 0 |
+| The route-contract guard | **17/17** (part of the backend chain) |
+| `npm run verify:deploy` (deployment configuration, no Docker) | **46 file-level checks, 0 failed** + **4 production-seed scenarios, all correct** — *last run 2026-12-07; no deployment file changed in this wave* |
+| The Playwright agent gate | **73/73 — 0 failed, 0 flaky**, 2026-12-09, against a production build of the current code — `npm run test:agents:prod`, **11.0 min**, **no retry consumed**. The backend routes changed, so the gate was re-run. |
 
 ---
 
@@ -1687,13 +1756,13 @@ that say so.
 - [x] Fixed JWT_SECRET mismatch between test + backend processes
 - [x] Added `JWT_SECRET=dev-jwt-secret-32-chars-minimum-length-fixed` to .env files
 - [x] Sync test now passes: **5/5 cross-platform tests**
-- [x] All backend tests passing: **157 total checks** (126 core + 31 2FA) — *the figure for that date; the default chain is now **610 checks across nineteen suites** (634 with the OTP suite)*
+- [x] All backend tests passing: **157 total checks** (126 core + 31 2FA) — *the figure for that date; the default chain is now **782 checks across twenty suites** (806 with the OTP suite)*
 
 ### 8. 2FA Verification (2026-11-18)
 - [x] Ran `npm --prefix backend run test:2fa` → **31/31 checks**
 - [x] Confirmed enrollment, challenge, lockout, backup-code, and disable flows
-- [x] Reconciled TODO / README / TEST_RESULTS / QA_REPORT totals (157 — *reconciled again on 2026-11-29 to the 200-check default chain, again on 2026-12-07 to **560 checks across eighteen suites**, 584 with the OTP suite, and again on 2026-12-08 to **610 checks across nineteen suites**, 634 with the OTP suite*)
-- [x] Fixed a test-harness hang: `security`, `comprehensive`, and `sync` only called `process.exit()` on *failure*, so an all-green run never returned. All three now exit explicitly (`npm test` completes with exit 0: 6+11+30+31 — *the chain of that date; the default chain now runs nineteen suites, 610 checks*).
+- [x] Reconciled TODO / README / TEST_RESULTS / QA_REPORT totals (157 — *reconciled again on 2026-11-29 to the 200-check default chain, again on 2026-12-07 to **560 checks across eighteen suites**, 584 with the OTP suite, again on 2026-12-08 to **610 checks across nineteen suites**, 634 with the OTP suite, and again on 2026-12-09 to **782 checks across twenty suites**, 806 with the OTP suite*)
+- [x] Fixed a test-harness hang: `security`, `comprehensive`, and `sync` only called `process.exit()` on *failure*, so an all-green run never returned. All three now exit explicitly (`npm test` completes with exit 0: 6+11+30+31 — *the chain of that date; the default chain now runs twenty suites, 782 checks*).
 - [x] Fixed `testEventEmitter` to use `http` instead of `https` — the backend is cleartext, so every dashboard test event had been failing with EPROTO.
 
 ---
@@ -1784,10 +1853,10 @@ that say so.
 ## 🔗 Quick Commands
 
 ```bash
-# Run all backend tests (the default chain — nineteen suites, 610 checks)
+# Run all backend tests (the default chain — twenty suites, 782 checks)
 npm --prefix backend run test
 
-# The OTP suite on top of the chain (24 more checks — 634 across twenty suites)
+# The OTP suite on top of the chain (24 more checks — 806 across twenty-one suites)
 npm --prefix backend run test:otp
 
 # Phase 1 (requires live backend)

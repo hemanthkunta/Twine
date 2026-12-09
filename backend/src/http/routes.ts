@@ -33,6 +33,49 @@ import { MetricsService } from '../services/metrics.service.js';
 import { LinkPreviewService } from '../services/LinkPreviewService.js';
 import { checkDbHealth, db } from '../db/index.js';
 import { config } from '../config/index.js';
+import { readBody } from './validation.js';
+import {
+    ADD_MEMBERS_BODY,
+    AI_MODERATE_BODY,
+    AI_SEMANTIC_SEARCH_BODY,
+    AI_SUGGEST_TOPICS_BODY,
+    AI_SUMMARIZE_BODY,
+    AI_TRANSCRIBE_VOICE_BODY,
+    AI_TRANSLATE_BODY,
+    BAN_BODY,
+    DEMO_LOGIN_BODY,
+    DEVICE_REGISTER_BODY,
+    DIRECT_CHAT_BODY,
+    DISAPPEARING_BODY,
+    FORWARD_BODY,
+    GROUP_CREATE_BODY,
+    HISTORY_TRANSFER_ACK_BODY,
+    HISTORY_TRANSFER_AUTHORIZE_BODY,
+    HISTORY_TRANSFER_BATCH_BODY,
+    HISTORY_TRANSFER_INITIATE_BODY,
+    HISTORY_TRANSFER_SIGN_BODY,
+    KEY_BUNDLE_BODY,
+    KEY_PUBLISH_BODY,
+    LINK_PREVIEW_BODY,
+    LOGIN_BODY,
+    MEDIA_UPLOAD_BODY,
+    POLL_CREATE_BODY,
+    POLL_VOTE_BODY,
+    PROFILE_BODY,
+    PUSH_SUBSCRIBE_BODY,
+    PUSH_UNSUBSCRIBE_BODY,
+    REFRESH_BODY,
+    REGISTER_BODY,
+    REQUEST_OTP_BODY,
+    SCHEDULE_BODY,
+    SENDER_KEYS_BODY,
+    SET_ROLE_BODY,
+    TWO_FACTOR_BACKUP_CODES_BODY,
+    TWO_FACTOR_CHALLENGE_BODY,
+    TWO_FACTOR_DISABLE_BODY,
+    TWO_FACTOR_VERIFY_BODY,
+    VERIFY_OTP_BODY,
+} from './bodySchemas.js';
 
 export const router = Router();
 
@@ -119,24 +162,17 @@ export function authMiddleware(req: Request, res: Response, next: NextFunction) 
 
 // 1. Auth Endpoints (Protected with Auth Rate Limiter)
 router.post('/auth/register', authRateLimiter, (req: Request, res: Response) => {
+    const body = readBody(res, REGISTER_BODY, req.body);
+    if (!body) return;
+
     try {
-        const { phoneNumber, username, displayName, password, bio, avatarUrl } = req.body;
-
-        if (!phoneNumber || !username || !displayName || !password) {
-            res.status(400).json({
-                error: 'phoneNumber, username, displayName, and password are required',
-                code: 'VALIDATION_001',
-            });
-            return;
-        }
-
         const result = AuthService.register({
-            phoneNumber,
-            username,
-            displayName,
-            password,
-            bio,
-            avatarUrl,
+            phoneNumber: body.phoneNumber,
+            username: body.username,
+            displayName: body.displayName,
+            password: body.password,
+            bio: body.bio,
+            avatarUrl: body.avatarUrl,
             deviceName: 'Web Browser',
             deviceType: 'web',
             ipAddress: req.ip,
@@ -151,18 +187,11 @@ router.post('/auth/register', authRateLimiter, (req: Request, res: Response) => 
 });
 
 router.post('/auth/login', authRateLimiter, (req: Request, res: Response) => {
+    const body = readBody(res, LOGIN_BODY, req.body);
+    if (!body) return;
+
     try {
-        const { identifier, password } = req.body;
-
-        if (!identifier || !password) {
-            res.status(400).json({
-                error: 'identifier and password are required',
-                code: 'VALIDATION_002',
-            });
-            return;
-        }
-
-        const result = AuthService.loginWithTwoFactor(identifier, password, {
+        const result = AuthService.loginWithTwoFactor(body.identifier, body.password, {
             deviceName: 'Web Browser',
             deviceType: 'web',
             ipAddress: req.ip,
@@ -183,18 +212,11 @@ router.post('/auth/login', authRateLimiter, (req: Request, res: Response) => {
 });
 
 router.post('/auth/refresh', authRateLimiter, (req: Request, res: Response) => {
+    const body = readBody(res, REFRESH_BODY, req.body);
+    if (!body) return;
+
     try {
-        const { refreshToken } = req.body;
-
-        if (!refreshToken || typeof refreshToken !== 'string') {
-            res.status(400).json({
-                error: 'refreshToken is required',
-                code: 'VALIDATION_003',
-            });
-            return;
-        }
-
-        const result = AuthService.refreshAccessToken(refreshToken);
+        const result = AuthService.refreshAccessToken(body.refreshToken);
 
         res.json(result);
     } catch {
@@ -213,13 +235,11 @@ router.post('/auth/demo-login', authRateLimiter, (req: Request, res: Response) =
         return;
     }
 
+    const body = readBody(res, DEMO_LOGIN_BODY, req.body);
+    if (!body) return;
+
     try {
-        const { userId } = req.body;
-        if (!userId) {
-            res.status(400).json({ error: 'userId is required' });
-            return;
-        }
-        const result = AuthService.demoLogin(userId);
+        const result = AuthService.demoLogin(body.userId);
         res.json(result);
     } catch (err: any) {
         res.status(400).json({ error: err.message || 'Demo login failed' });
@@ -234,14 +254,11 @@ router.post('/auth/demo-login', authRateLimiter, (req: Request, res: Response) =
 // The legacy `phoneNumber` field is still accepted, so an older client keeps
 // working.
 router.post('/auth/request-otp', authRateLimiter, async (req: Request, res: Response) => {
+    const body = readBody(res, REQUEST_OTP_BODY, req.body);
+    if (!body) return;
+
     try {
-        const { identifier, phoneNumber } = req.body;
-        const value = identifier ?? phoneNumber;
-        if (!value) {
-            res.status(400).json({ error: 'identifier is required (a phone number or an email address)' });
-            return;
-        }
-        const result = await AuthService.requestOTP({ identifier: value });
+        const result = await AuthService.requestOTP({ identifier: body.identifier });
         res.json(result);
     } catch (err: any) {
         res.status(400).json({ error: err.message || 'Request OTP failed' });
@@ -249,14 +266,14 @@ router.post('/auth/request-otp', authRateLimiter, async (req: Request, res: Resp
 });
 
 router.post('/auth/verify-otp', authRateLimiter, async (req: Request, res: Response) => {
+    const body = readBody(res, VERIFY_OTP_BODY, req.body);
+    if (!body) return;
+
     try {
-        const { identifier, phoneNumber, otp } = req.body;
-        const value = identifier ?? phoneNumber;
-        if (!value || !otp) {
-            res.status(400).json({ error: 'identifier and otp are required' });
-            return;
-        }
-        const result = await AuthService.verifyOTPAndSignInWithChallenge({ identifier: value, otp });
+        const result = await AuthService.verifyOTPAndSignInWithChallenge({
+            identifier: body.identifier,
+            otp: body.otp,
+        });
 
         // Accounts with 2FA enabled get a challenge instead of a session.
         if (result.kind === 'challenge') {
@@ -292,14 +309,12 @@ router.post('/auth/2fa/enable', twofaEnableLimiter, authMiddleware, async (req: 
 // otherwise the token is checked against the active secret.
 // A wrong token is a normal response ({ valid: false }), not an error.
 router.post('/auth/2fa/verify', twofaVerifyLimiter, authMiddleware, (req: Request, res: Response) => {
+    const body = readBody(res, TWO_FACTOR_VERIFY_BODY, req.body);
+    if (!body) return;
+
     try {
         const userId = (req as any).user.id;
-        const { token } = req.body;
-        if (!token) {
-            res.status(400).json({ error: 'token is required' });
-            return;
-        }
-        const result = AuthService.verifyTwoFactorToken(userId, token);
+        const result = AuthService.verifyTwoFactorToken(userId, body.token);
         res.json(result);
     } catch (err: any) {
         res.status(400).json({ error: err.message || 'Verify 2FA failed' });
@@ -309,13 +324,14 @@ router.post('/auth/2fa/verify', twofaVerifyLimiter, authMiddleware, (req: Reques
 // Complete a login challenge with a TOTP code or an unused backup code.
 // On success the normal sign-in response is returned and the challenge is consumed.
 router.post('/auth/2fa/challenge', twofaChallengeLimiter, async (req: Request, res: Response) => {
+    const body = readBody(res, TWO_FACTOR_CHALLENGE_BODY, req.body);
+    if (!body) return;
+
     try {
-        const { challengeId, token } = req.body;
-        if (!challengeId || !token) {
-            res.status(400).json({ error: 'challengeId and token are required' });
-            return;
-        }
-        const session = await AuthService.completeTwoFactorChallenge(challengeId, token);
+        const session = await AuthService.completeTwoFactorChallenge(
+            body.challengeId,
+            body.token
+        );
         res.json(session);
     } catch (err: any) {
         res.status(400).json({ error: err.message || 'Two-factor verification failed' });
@@ -324,14 +340,12 @@ router.post('/auth/2fa/challenge', twofaChallengeLimiter, async (req: Request, r
 
 // Disable 2FA: requires TOTP token or backup code
 router.post('/auth/2fa/disable', twofaDisableLimiter, authMiddleware, async (req: Request, res: Response) => {
+    const body = readBody(res, TWO_FACTOR_DISABLE_BODY, req.body);
+    if (!body) return;
+
     try {
         const userId = (req as any).user.id;
-        const { token } = req.body;
-        if (!token) {
-            res.status(400).json({ error: 'token (TOTP or backup code) is required' });
-            return;
-        }
-        const success = await AuthService.disable2FA(userId, token);
+        const success = await AuthService.disable2FA(userId, body.token);
         if (!success) {
             res.status(400).json({ error: 'Invalid token or backup code' });
             return;
@@ -344,14 +358,12 @@ router.post('/auth/2fa/disable', twofaDisableLimiter, authMiddleware, async (req
 
 // Regenerate backup codes: requires valid TOTP token
 router.post('/auth/2fa/backup-codes', twofaBackupCodesLimiter, authMiddleware, async (req: Request, res: Response) => {
+    const body = readBody(res, TWO_FACTOR_BACKUP_CODES_BODY, req.body);
+    if (!body) return;
+
     try {
         const userId = (req as any).user.id;
-        const { token } = req.body;
-        if (!token) {
-            res.status(400).json({ error: 'token is required' });
-            return;
-        }
-        const backupCodes = await AuthService.regenerateBackupCodes(userId, token);
+        const backupCodes = await AuthService.regenerateBackupCodes(userId, body.token);
         if (!backupCodes) {
             res.status(400).json({ error: 'Invalid token' });
             return;
@@ -404,8 +416,15 @@ router.get('/auth/me', authMiddleware, (req: Request, res: Response) => {
 // 2. Profile & Sessions
 router.put('/users/profile', authMiddleware, (req: Request, res: Response) => {
     const userId = (req as any).user.id;
+    const body = readBody(res, PROFILE_BODY, req.body);
+    if (!body) return;
     try {
-        const updated = AuthService.updateProfile(userId, req.body);
+        const updated = AuthService.updateProfile(userId, {
+            displayName: body.displayName,
+            bio: body.bio,
+            avatarUrl: body.avatarUrl,
+            username: body.username,
+        });
         PresenceService.sendToUser(userId, {
             type: 'user:profile_updated',
             payload: { user: updated },
@@ -568,13 +587,10 @@ router.get('/chats/:id', authMiddleware, async (req: Request, res: Response) => 
 
 router.post('/chats/direct', authMiddleware, async (req: Request, res: Response) => {
     const userId = (req as any).user.id;
-    const { targetUserId } = req.body;
-    if (!targetUserId) {
-        res.status(400).json({ error: 'targetUserId is required' });
-        return;
-    }
+    const body = readBody(res, DIRECT_CHAT_BODY, req.body);
+    if (!body) return;
     try {
-        const chat = await ChatService.getOrCreateDirectChat(userId, targetUserId);
+        const chat = await ChatService.getOrCreateDirectChat(userId, body.targetUserId);
         if (chat.peer_user) {
             chat.peer_user.is_online = chat.peer_user.is_bot
                 ? true
@@ -588,19 +604,16 @@ router.post('/chats/direct', authMiddleware, async (req: Request, res: Response)
 
 router.post('/groups/create', authMiddleware, async (req: Request, res: Response) => {
     const userId = (req as any).user.id;
-    const { title, description, avatarUrl, type, memberIds } = req.body;
-    if (!title) {
-        res.status(400).json({ error: 'Title is required' });
-        return;
-    }
+    const body = readBody(res, GROUP_CREATE_BODY, req.body);
+    if (!body) return;
     try {
         const group = await GroupService.createGroup({
             creatorId: userId,
-            title,
-            description,
-            avatarUrl,
-            type: type || 'GROUP',
-            memberIds: memberIds || [],
+            title: body.title,
+            description: body.description,
+            avatarUrl: body.avatarUrl,
+            type: body.type || 'GROUP',
+            memberIds: body.memberIds || [],
         });
         res.status(201).json({ chat: group });
     } catch (err: any) {
@@ -680,7 +693,21 @@ const broadcastChatRemoved = (
 router.post('/chats/:id/members', authMiddleware, async (req: Request, res: Response) => {
     const actorId = (req as any).user.id;
     const chatId = req.params.id;
-    const body = req.body ?? {};
+
+    // The administration rules come first: somebody who may not administer
+    // this chat is told that, and not told about their body.
+    try {
+        ChatAdminService.requireAdmin(chatId, actorId);
+    } catch (err: any) {
+        answerChatAdminError(res, err);
+        return;
+    }
+
+    const body = readBody(res, ADD_MEMBERS_BODY, req.body);
+    if (!body) return;
+
+    // An empty selection is the service's business — it owns the rule
+    // ("No user was given"), so the body may name nobody at all.
     const userIds: string[] = Array.isArray(body.userIds)
         ? body.userIds
         : body.userId
@@ -717,10 +744,22 @@ router.delete('/chats/:id/members/:userId', authMiddleware, (req: Request, res: 
 router.put('/chats/:id/members/:userId', authMiddleware, (req: Request, res: Response) => {
     const actorId = (req as any).user.id;
     const chatId = req.params.id;
-    const role = (req.body ?? {}).role;
+
+    // The administration rules come before the body, exactly as they do
+    // inside the service: somebody who may not administer this chat is told
+    // that, and not told about their body.
+    try {
+        ChatAdminService.requireAdmin(chatId, actorId);
+    } catch (err: any) {
+        answerChatAdminError(res, err);
+        return;
+    }
+
+    const body = readBody(res, SET_ROLE_BODY, req.body);
+    if (!body) return;
 
     try {
-        ChatAdminService.setRole(chatId, req.params.userId, role, actorId);
+        ChatAdminService.setRole(chatId, req.params.userId, body.role, actorId);
         broadcastMembersUpdated(chatId);
         res.json({ members: ChatService.getChatMembers(chatId) });
     } catch (err: any) {
@@ -771,25 +810,20 @@ router.get('/chats/:id/bans', authMiddleware, (req: Request, res: Response) => {
 router.post('/chats/:id/bans', authMiddleware, (req: Request, res: Response) => {
     const actorId = (req as any).user.id;
     const chatId = req.params.id;
-    const body = req.body ?? {};
-    const targetUserId: string = body.userId;
-    const reason: string | undefined =
-        typeof body.reason === 'string' ? body.reason : undefined;
+    const body = readBody(res, BAN_BODY, req.body);
+    if (!body) return;
 
     try {
-        if (!targetUserId) {
-            res.status(400).json({
-                error: 'userId is required',
-                code: CHAT_ADMIN_ERROR_CODES.userNotFound,
-            });
-            return;
-        }
-
-        const ban = ChatAdminService.banMember(chatId, targetUserId, actorId, reason);
+        const ban = ChatAdminService.banMember(
+            chatId,
+            body.userId,
+            actorId,
+            body.reason
+        );
         broadcastMembersUpdated(chatId);
         // The banned person is out of the chat now, so the member-list
         // broadcast does not reach them — they have to be told separately.
-        broadcastChatRemoved([targetUserId], chatId, 'banned');
+        broadcastChatRemoved([body.userId], chatId, 'banned');
         res.status(201).json({ ban, bans: ChatAdminService.listBans(chatId) });
     } catch (err: any) {
         answerChatAdminError(res, err);
@@ -922,22 +956,16 @@ router.get('/messages/search', authMiddleware, async (req: Request, res: Respons
 // only see "Forwarded" without the original sender's name.
 router.post('/messages/forward', authMiddleware, async (req: Request, res: Response) => {
     const userId = (req as any).user.id;
-    const { messageId, targetChatIds, hideAttribution, destinationPayloads } = req.body ?? {};
-
-    if (typeof messageId !== 'string' || messageId.trim() === '') {
-        return res.status(400).json({ error: 'messageId is required' });
-    }
-    if (!Array.isArray(targetChatIds) || targetChatIds.length === 0) {
-        return res.status(400).json({ error: 'targetChatIds must be a non-empty array' });
-    }
+    const body = readBody(res, FORWARD_BODY, req.body);
+    if (!body) return;
 
     try {
         const messages = await MessageService.forwardMessage({
             userId,
-            messageId,
-            targetChatIds,
-            hideAttribution: Boolean(hideAttribution),
-            destinationPayloads,
+            messageId: body.messageId,
+            targetChatIds: body.targetChatIds,
+            hideAttribution: Boolean(body.hideAttribution),
+            destinationPayloads: body.destinationPayloads,
         });
         res.json({ messages });
     } catch (err: any) {
@@ -957,26 +985,19 @@ router.post('/messages/forward', authMiddleware, async (req: Request, res: Respo
 router.post('/chats/:id/schedule', authMiddleware, (req: Request, res: Response) => {
     const userId = (req as any).user.id;
     const chatId = req.params.id;
-    const { content, type, replyToMessageId, mediaUrl, mediaMetadata, scheduledAt } =
-        req.body ?? {};
-
-    if (typeof content !== 'string' || content.trim() === '') {
-        return res.status(400).json({ error: 'content is required' });
-    }
-    const when = new Date(scheduledAt);
-    if (!scheduledAt || isNaN(when.getTime())) {
-        return res.status(400).json({ error: 'scheduledAt must be a valid ISO timestamp' });
-    }
+    const body = readBody(res, SCHEDULE_BODY, req.body);
+    if (!body) return;
+    const when = new Date(body.scheduledAt);
 
     try {
         const scheduled = ScheduledMessageService.create({
             chatId,
             senderId: userId,
-            contentText: content,
-            type,
-            replyToMessageId,
-            mediaUrl,
-            mediaMetadata,
+            contentText: body.content,
+            type: body.type,
+            replyToMessageId: body.replyToMessageId,
+            mediaUrl: body.mediaUrl,
+            mediaMetadata: body.mediaMetadata,
             scheduledAt: when,
         });
         res.json({ scheduled });
@@ -1023,13 +1044,9 @@ router.put('/chats/:id/disappearing', authMiddleware, (req: Request, res: Respon
     if (!ChatService.isChatMember(chatId, userId)) {
         return res.status(403).json({ error: 'Not a member of this chat' });
     }
-    const { ttlSeconds } = req.body ?? {};
-    if (typeof ttlSeconds !== 'number' || !Number.isInteger(ttlSeconds) || ttlSeconds < 0) {
-        return res.status(400).json({ error: 'ttlSeconds must be a non-negative integer (0 = off)' });
-    }
-    if (ttlSeconds > 31536000) {
-        return res.status(400).json({ error: 'TTL cannot exceed one year' });
-    }
+    const body = readBody(res, DISAPPEARING_BODY, req.body);
+    if (!body) return;
+    const ttlSeconds = body.ttlSeconds;
     ChatService.setDisappearingTtl(chatId, ttlSeconds);
 
     // Let every member's client update the chat (header badge, composer hint).
@@ -1198,13 +1215,16 @@ router.post('/chats/:id/unmute', authMiddleware, (req: Request, res: Response) =
 
 // 6. Media Uploads
 router.post('/media/upload', authMiddleware, uploadRateLimiter, async (req: Request, res: Response) => {
+    const body = readBody(res, MEDIA_UPLOAD_BODY, req.body);
+    if (!body) return;
+
     try {
-        const { base64Data, fileName, mimeType, waveform } = req.body;
-        if (!base64Data || !fileName || !mimeType) {
-            res.status(400).json({ error: 'base64Data, fileName, and mimeType are required' });
-            return;
-        }
-        const uploaded = await MediaService.saveBase64Media({ base64Data, fileName, mimeType, waveform });
+        const uploaded = await MediaService.saveBase64Media({
+            base64Data: body.base64Data,
+            fileName: body.fileName,
+            mimeType: body.mimeType,
+            waveform: body.waveform,
+        });
         db.prepare('INSERT INTO media_upload_owners (media_url, user_id) VALUES (?, ?)').run(uploaded.url, (req as any).user.id);
         res.json({ media: uploaded });
     } catch (err: any) {
@@ -1215,12 +1235,9 @@ router.post('/media/upload', authMiddleware, uploadRateLimiter, async (req: Requ
 // 7. AI Assistant Endpoints
 router.post('/ai/summarize', authMiddleware, async (req: Request, res: Response) => {
     const userId = (req as any).user.id;
-    const { chatId } = req.body;
-
-    if (!chatId) {
-        res.status(400).json({ error: 'chatId is required' });
-        return;
-    }
+    const body = readBody(res, AI_SUMMARIZE_BODY, req.body);
+    if (!body) return;
+    const chatId = body.chatId;
 
     if (!ChatService.isChatMember(chatId, userId)) {
         res.status(403).json({
@@ -1268,23 +1285,17 @@ router.get('/ai/smart-replies/:chatId', authMiddleware, async (req: Request, res
 });
 
 router.post('/ai/translate', authMiddleware, (req: Request, res: Response) => {
-    const { text, targetLang } = req.body;
-    if (!text || !targetLang) {
-        res.status(400).json({ error: 'text and targetLang are required' });
-        return;
-    }
-    const translated = AIService.translateMessage(text, targetLang);
-    res.json({ original: text, translated, targetLang });
+    const body = readBody(res, AI_TRANSLATE_BODY, req.body);
+    if (!body) return;
+    const translated = AIService.translateMessage(body.text, body.targetLang);
+    res.json({ original: body.text, translated, targetLang: body.targetLang });
 });
 
 router.post('/ai/semantic-search', authMiddleware, async (req: Request, res: Response) => {
     const userId = (req as any).user.id;
-    const { query, chatId } = req.body;
-
-    if (!query) {
-        res.status(400).json({ error: 'query is required' });
-        return;
-    }
+    const body = readBody(res, AI_SEMANTIC_SEARCH_BODY, req.body);
+    if (!body) return;
+    const { query, chatId } = body;
 
     if (chatId && !ChatService.isChatMember(chatId, userId)) {
         res.status(403).json({
@@ -1302,25 +1313,21 @@ router.post('/ai/semantic-search', authMiddleware, async (req: Request, res: Res
 });
 
 router.post('/ai/transcribe-voice', authMiddleware, (req: Request, res: Response) => {
-    const { audioUrl, duration } = req.body;
-    if (!audioUrl) {
-        res.status(400).json({ error: 'audioUrl is required' });
-        return;
-    }
-    const transcription = AIService.transcribeVoice(audioUrl, duration);
+    const body = readBody(res, AI_TRANSCRIBE_VOICE_BODY, req.body);
+    if (!body) return;
+    const transcription = AIService.transcribeVoice(body.audioUrl, body.duration);
     res.json(transcription);
 });
 
 router.post('/ai/moderate', authMiddleware, (req: Request, res: Response) => {
-    const { text, sensitivity } = req.body;
-    if (!text) {
-        res.status(400).json({ error: 'text is required' });
-        return;
-    }
-    const moderation = AIService.moderateContent(text, sensitivity || 'MEDIUM');
+    const body = readBody(res, AI_MODERATE_BODY, req.body);
+    if (!body) return;
+    const moderation = AIService.moderateContent(body.text, body.sensitivity || 'MEDIUM');
     res.json(moderation);
 });
 
+// The call summary is the one body route with no schema: it tolerates
+// whatever it is given and fills the gaps itself.
 router.post('/ai/call-summary', authMiddleware, (req: Request, res: Response) => {
     const { durationSeconds, callerName } = req.body;
     const summary = AIService.generateCallSummary(durationSeconds || 120, callerName || 'Peer');
@@ -1329,12 +1336,9 @@ router.post('/ai/call-summary', authMiddleware, (req: Request, res: Response) =>
 
 router.post('/ai/suggest-topics', authMiddleware, async (req: Request, res: Response) => {
     const userId = (req as any).user.id;
-    const { chatId, chatTitle } = req.body;
-
-    if (!chatId) {
-        res.status(400).json({ error: 'chatId is required' });
-        return;
-    }
+    const body = readBody(res, AI_SUGGEST_TOPICS_BODY, req.body);
+    if (!body) return;
+    const chatId = body.chatId;
 
     if (!ChatService.isChatMember(chatId, userId)) {
         res.status(403).json({
@@ -1344,13 +1348,15 @@ router.post('/ai/suggest-topics', authMiddleware, async (req: Request, res: Resp
     }
 
     const messages = await MessageService.getChatMessages(chatId, 30);
-    const suggestions = AIService.suggestGroupTopics(chatTitle || 'Group', messages);
+    const suggestions = AIService.suggestGroupTopics(body.chatTitle || 'Group', messages);
     res.json(suggestions);
 });
 
 // 8. Polls & Quizzes
 router.post('/polls/create', authMiddleware, async (req: Request, res: Response) => {
     const userId = (req as any).user.id;
+    const body = readBody(res, POLL_CREATE_BODY, req.body);
+    if (!body) return;
     const {
         chatId,
         question,
@@ -1360,14 +1366,7 @@ router.post('/polls/create', authMiddleware, async (req: Request, res: Response)
         correctOptionId,
         correctOptionIndex,
         explanation,
-    } = req.body;
-
-    if (!chatId || !question || !options || options.length < 2) {
-        res.status(400).json({
-            error: 'chatId, question, and at least 2 options are required',
-        });
-        return;
-    }
+    } = body;
 
     if (!ChatService.isChatMember(chatId, userId)) {
         res.status(403).json({
@@ -1430,17 +1429,11 @@ router.post('/polls/create', authMiddleware, async (req: Request, res: Response)
 
 router.post('/polls/vote', authMiddleware, async (req: Request, res: Response) => {
     const userId = (req as any).user.id;
-    const { pollId, optionId } = req.body;
-
-    if (!pollId || !optionId) {
-        res.status(400).json({
-            error: 'pollId and optionId are required',
-        });
-        return;
-    }
+    const body = readBody(res, POLL_VOTE_BODY, req.body);
+    if (!body) return;
 
     try {
-        const poll = await MessageService.votePoll(pollId, optionId, userId);
+        const poll = await MessageService.votePoll(body.pollId, body.optionId, userId);
 
         if (!poll) {
             res.status(404).json({
@@ -1526,15 +1519,18 @@ router.get('/federation/status', authMiddleware, (_req: Request, res: Response) 
 router.get('/push/config', authMiddleware, (_req, res) => {
     res.json({ publicKey: PushNotificationService.getPublicKey() });
 });
-router.delete('/push/subscribe', authMiddleware, (req, res) => {
-    PushNotificationService.removeSubscription((req as any).user.id, req.body.endpoint);
+router.delete('/push/subscribe', authMiddleware, (req: Request, res: Response) => {
+    const body = readBody(res, PUSH_UNSUBSCRIBE_BODY, req.body);
+    if (!body) return;
+    PushNotificationService.removeSubscription((req as any).user.id, body.endpoint);
     res.json({ success: true });
 });
 router.post('/push/subscribe', authMiddleware, (req: Request, res: Response) => {
     const userId = (req as any).user.id;
-    const { subscription } = req.body;
+    const body = readBody(res, PUSH_SUBSCRIBE_BODY, req.body);
+    if (!body) return;
     try {
-        PushNotificationService.saveSubscription({ ...subscription, userId });
+        PushNotificationService.saveSubscription({ ...body.subscription, userId });
         res.json({ success: true });
     } catch (error: any) {
         res.status(400).json({ error: error.message });
@@ -1581,7 +1577,11 @@ function parseDeviceId(value: unknown): number | null {
 
 router.post('/keys/publish', authMiddleware, (req: Request, res: Response) => {
     const userId = (req as any).user.id;
-    const { publicKey } = req.body ?? {};
+    const body = readBody(res, KEY_PUBLISH_BODY, req.body);
+    if (!body) return;
+    const { publicKey } = body;
+    // The schema checks the shape; the directory checks that the key is
+    // actually base64 — a key of the right length can still be nonsense.
     if (!KeyDirectoryService.isValidPublicKey(publicKey)) {
         res.status(400).json({ error: 'Invalid public key format', code: 'KEYS_001' });
         return;
@@ -1607,6 +1607,8 @@ router.get('/keys/:userId', authMiddleware, (req: Request, res: Response) => {
 // E2EE Key Exchange - Pre-key Bundle Exchange (X3DH)
 router.post('/keys/bundle', authMiddleware, async (req: Request, res: Response) => {
     const userId = (req as any).user.id;
+    const body = readBody(res, KEY_BUNDLE_BODY, req.body);
+    if (!body) return;
     const {
         registrationId,
         deviceId,
@@ -1617,21 +1619,7 @@ router.post('/keys/bundle', authMiddleware, async (req: Request, res: Response) 
         signedPreKeySignature,
         identityKey,
         oneTimePreKeys
-    } = req.body ?? {};
-
-    // Validate required fields
-    if (!registrationId || !deviceId || !preKeyId || !preKeyPublic ||
-        !signedPreKeyId || !signedPreKeyPublic ||
-        !signedPreKeySignature || !identityKey) {
-        res.status(400).json({ error: 'Missing required pre-key bundle fields', code: 'KEYS_002' });
-        return;
-    }
-
-    // Validate deviceId is a positive integer
-    if (typeof deviceId !== 'number' || deviceId <= 0 || !Number.isSafeInteger(deviceId)) {
-        res.status(400).json({ error: 'Invalid deviceId', code: 'KEYS_001' });
-        return;
-    }
+    } = body;
 
     // Verify the device is registered to this user and not revoked
     const device = KeyDirectoryService.getDevice(userId, deviceId);
@@ -1842,12 +1830,10 @@ function evictExcessDevices(userId: string, keepDeviceId: number): void {
  */
 router.post('/devices', authMiddleware, (req: Request, res: Response) => {
     const userId = (req as any).user.id;
-    const { deviceId, deviceName, publicKey, installId } = req.body ?? {};
+    const body = readBody(res, DEVICE_REGISTER_BODY, req.body);
+    if (!body) return;
+    const { deviceId, deviceName, publicKey, installId } = body;
 
-    if (deviceId !== undefined && (typeof deviceId !== 'number' || !Number.isSafeInteger(deviceId) || deviceId <= 0)) {
-        res.status(400).json({ error: 'Invalid deviceId', code: 'DEVICE_001' });
-        return;
-    }
     if (publicKey !== undefined && publicKey !== null && publicKey !== '' && !KeyDirectoryService.isValidPublicKey(publicKey)) {
         res.status(400).json({ error: 'Invalid public key format', code: 'DEVICE_002' });
         return;
@@ -1971,7 +1957,18 @@ router.get('/keys/bundle/:userId/:deviceId', authMiddleware, async (req: Request
 router.post('/chats/:id/sender-keys', authMiddleware, (req: Request, res: Response) => {
     const userId = (req as any).user.id;
     const chatId = req.params.id;
-    const { keys } = req.body ?? {};
+
+    // The membership rule comes first, exactly as it does inside the
+    // service: somebody who is not in this chat is told that, and not told
+    // about their body.
+    if (!ChatService.isChatMember(chatId, userId)) {
+        res.status(403).json({ error: 'You are not a member of this chat', code: 'KEYS_403' });
+        return;
+    }
+
+    const body = readBody(res, SENDER_KEYS_BODY, req.body);
+    if (!body) return;
+    const { keys } = body;
     try {
         // SenderKeyService validates membership (sender + every recipient),
         // the sealed {n,c} shape of each wrap, and per-request caps before
@@ -2027,15 +2024,9 @@ router.get('/turn-credentials', authMiddleware, async (req: Request, res: Respon
 // Link Preview Endpoint
 router.post('/links/preview', authMiddleware, async (req: Request, res: Response) => {
     const userId = (req as any).user.id;
-    const { url } = req.body;
-
-    if (!url || typeof url !== 'string') {
-        res.status(400).json({
-            error: 'URL is required',
-            code: 'VALIDATION_001',
-        });
-        return;
-    }
+    const body = readBody(res, LINK_PREVIEW_BODY, req.body);
+    if (!body) return;
+    const { url } = body;
 
     try {
         // Check if we have a cached preview first
@@ -2094,37 +2085,21 @@ router.get('/ready', (_req: Request, res: Response) => {
 // Initiate a history transfer from source device
 router.post('/history-transfer/initiate', authMiddleware, async (req: Request, res: Response) => {
     const userId = (req as any).user.id;
+    const body = readBody(res, HISTORY_TRANSFER_INITIATE_BODY, req.body);
+    if (!body) return;
     const {
         sourceDeviceId,
         destDeviceId,
         destUserId,
         policy,
         sourceEphemeralPubKey
-    } = req.body ?? {};
-
-    if (!sourceDeviceId || !destDeviceId || !destUserId) {
-        res.status(400).json({ error: 'Missing required fields: sourceDeviceId, destDeviceId, destUserId', code: 'TRANSFER_001' });
-        return;
-    }
-
-    if (typeof sourceDeviceId !== 'number' || sourceDeviceId <= 0 || !Number.isInteger(sourceDeviceId) ||
-        typeof destDeviceId !== 'number' || destDeviceId <= 0 || !Number.isInteger(destDeviceId)) {
-        res.status(400).json({ error: 'Invalid deviceId', code: 'TRANSFER_002' });
-        return;
-    }
+    } = body;
 
     // The source's ephemeral X25519 public key travels with the request: the
     // server keeps the public half only, so a server-generated key would
-    // leave the source unable to derive the transfer key.
-    if (typeof sourceEphemeralPubKey !== 'string' || sourceEphemeralPubKey.length === 0) {
-        res.status(400).json({ error: 'Missing required fields: sourceEphemeralPubKey', code: 'TRANSFER_011' });
-        return;
-    }
+    // leave the source unable to derive the transfer key. The schema has
+    // already refused a missing key and a key that is not 32 bytes.
     const sourceEphemeralKey = Buffer.from(sourceEphemeralPubKey, 'base64');
-    if (sourceEphemeralKey.length !== 32) {
-        res.status(400).json({ error: 'Invalid sourceEphemeralPubKey', code: 'TRANSFER_011' });
-        return;
-    }
 
     try {
         const result = await HistoryTransferService.initiateTransfer(
@@ -2151,12 +2126,9 @@ router.post('/history-transfer/initiate', authMiddleware, async (req: Request, r
 // Destination device approves the transfer
 router.post('/history-transfer/authorize', authMiddleware, async (req: Request, res: Response) => {
     const userId = (req as any).user.id;
-    const { transferId, signature, destEphemeralPubKey } = req.body ?? {};
-
-    if (!transferId || !signature) {
-        res.status(400).json({ error: 'Missing required fields: transferId, signature', code: 'TRANSFER_001' });
-        return;
-    }
+    const body = readBody(res, HISTORY_TRANSFER_AUTHORIZE_BODY, req.body);
+    if (!body) return;
+    const { transferId, signature, destEphemeralPubKey } = body;
 
     try {
         const result = await HistoryTransferService.authorizeTransfer(
@@ -2179,12 +2151,9 @@ router.post('/history-transfer/authorize', authMiddleware, async (req: Request, 
 // trusting a pasted blob.
 router.post('/history-transfer/sign', authMiddleware, async (req: Request, res: Response) => {
     const userId = (req as any).user.id;
-    const { transferId, signature } = req.body ?? {};
-
-    if (!transferId || !signature) {
-        res.status(400).json({ error: 'Missing required fields: transferId, signature', code: 'TRANSFER_001' });
-        return;
-    }
+    const body = readBody(res, HISTORY_TRANSFER_SIGN_BODY, req.body);
+    if (!body) return;
+    const { transferId, signature } = body;
 
     try {
         const result = await HistoryTransferService.signTransferChallenge(userId, transferId, signature);
@@ -2247,24 +2216,13 @@ router.post('/history-transfer/complete/:transferId', authMiddleware, (req: Requ
 router.post('/history-transfer/batch/:transferId', authMiddleware, (req: Request, res: Response) => {
     const userId = (req as any).user.id;
     const { transferId } = req.params;
-    const { batchSeq, envelope, messageCount, totalBatches } = req.body ?? {};
+    const body = readBody(res, HISTORY_TRANSFER_BATCH_BODY, req.body);
+    if (!body) return;
+    const { batchSeq, envelope, messageCount, totalBatches } = body;
 
-    if (typeof batchSeq !== 'number' || !Number.isInteger(batchSeq) || batchSeq < 0) {
-        res.status(400).json({ error: 'Invalid batchSeq', code: 'TRANSFER_007' });
-        return;
-    }
-    if (typeof envelope !== 'string' || envelope.length === 0) {
-        res.status(400).json({ error: 'Missing envelope', code: 'TRANSFER_008' });
-        return;
-    }
-    if (messageCount !== undefined && (typeof messageCount !== 'number' || !Number.isInteger(messageCount) || messageCount < 0)) {
-        res.status(400).json({ error: 'Invalid messageCount', code: 'TRANSFER_007' });
-        return;
-    }
-    if (totalBatches !== undefined && (typeof totalBatches !== 'number' || !Number.isInteger(totalBatches) || totalBatches < 0)) {
-        res.status(400).json({ error: 'Invalid totalBatches', code: 'TRANSFER_007' });
-        return;
-    }
+    // The schema has already refused a batch sequence that is not a whole
+    // number, an envelope that is not a string, and a count that is not a
+    // whole number — with the wording and the code the route used.
 
     const status = HistoryTransferService.getTransferStatus(userId, transferId);
     if (!status) {
@@ -2361,12 +2319,12 @@ router.get('/history-transfer/batch/:transferId/:batchSeq', authMiddleware, (req
 router.post('/history-transfer/ack/:transferId', authMiddleware, (req: Request, res: Response) => {
     const userId = (req as any).user.id;
     const { transferId } = req.params;
-    const { batchSeq, success } = req.body ?? {};
+    const body = readBody(res, HISTORY_TRANSFER_ACK_BODY, req.body);
+    if (!body) return;
+    const { batchSeq, success } = body;
 
-    if (typeof batchSeq !== 'number' || !Number.isInteger(batchSeq) || batchSeq < 0) {
-        res.status(400).json({ error: 'Invalid batchSeq', code: 'TRANSFER_007' });
-        return;
-    }
+    // The schema has already refused a batch sequence that is not a whole
+    // number, with the wording and the code the route used.
 
     const status = HistoryTransferService.getTransferStatus(userId, transferId);
     if (!status) {

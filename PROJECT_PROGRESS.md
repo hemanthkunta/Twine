@@ -308,6 +308,66 @@ OTP), client vitest **100/100** across 12 files, and the Playwright agent gate
   restarting under `tsx watch` and the adb tunnel resetting, **not** from the
   heartbeat.
 
+### Every request body is described once (2026-12-09)
+
+`#42` was a **real code gap**, not a stale row: every route that read a request
+body checked it with its own ad-hoc `if (!field)` — one per route, each with its
+own wording, and **none** of them checking a type. A number where a string was
+expected reached the service, and a service that called `.trim()` on it answered
+with an internal error message (`params.phoneNumber.trim is not a function`)
+instead of a refusal.
+
+- **One description per body.** `backend/src/http/bodySchemas.ts` holds a schema
+  for each of the **41** bodies the server accepts — the kind of a field, whether
+  it is required, its bounds, its length limits.
+- **One reader.** `backend/src/http/validation.ts` — `validateBody(schema, body)`
+  answers `{ok:true, body}` or `{ok:false, error, code, field}`; `readBody(res,
+  schema, raw)` is what the routes use and it answers the refusal itself — `400`
+  with `{error}`, plus `{code}` **only when the schema carries one**. All **41**
+  `req.body` reads in `backend/src/http/routes.ts` go through `readBody`.
+- **The wording is a contract, so it did not change.** A missing value keeps the
+  route's exact wording and its exact code (`VALIDATION_00x`, `TRANSFER_00x`,
+  `KEYS_00x`, `DEVICE_00x`, `CHAT_ADMIN_ERROR_CODES`, and the plain-worded
+  messages like `'targetUserId is required'`). A **wrong type** gets a precise
+  wording of its own (`phoneNumber must be a string`) — the old path called a
+  value that was there "is required", or leaked an internal error message. No
+  client branches on those message strings.
+- **Three details keep the old behaviour:** an `allOf` group reproduces a check
+  that looked at several fields at once, with the combined wording it used; an
+  `alias` lets a field arrive under a legacy name (`phoneNumber` for
+  `identifier`) without the route knowing about it; the helper works on a copy,
+  so the request's own body is never touched.
+- **The rules that are not about the body still come first.** A member who may
+  not administer a chat is told that, not told about their body — `403` before
+  `400` — and the same for a non-member on the disappearing timer and on the
+  sender keys.
+- **One route is deliberately permissive.** `POST /ai/call-summary` fills its own
+  gaps (`durationSeconds || 120`, `callerName || 'Peer'`) and never 400s on a bad
+  body; the new suite asserts that it still answers `200` with no body at all.
+- **Two accepted wording differences,** both 400s with a more accurate wording,
+  and both from the old truthiness check refusing a legitimate `0` for the wrong
+  reason: `POST /keys/bundle` with `deviceId: 0` answers `'Invalid deviceId'`
+  (`KEYS_001`) instead of the combined `'Missing required pre-key bundle fields'`
+  (`KEYS_002`), and `POST /history-transfer/initiate` with `sourceDeviceId: 0`
+  answers `'Invalid deviceId'` (`TRANSFER_002`) instead of `TRANSFER_001`.
+- **The new suite** is `backend/src/test/request_validation.test.ts` (172 checks)
+  — the helper (what "required" means: `0` is sent, `''` is not, `null` is not;
+  the first problem wins; the combined check before the single-field rules; the
+  bounds; the alias; the extra keys are left alone; the request's own body is
+  never touched) and the routes over HTTP against the real router (the exact old
+  wording and code, the ordering proofs, the permissive call summary). It is
+  wired into the default chain as `npm run test:validation`, so the chain is
+  **20 suites**.
+- **Gates:** backend **782/782** across the **20** suites of the default chain
+  (806 with the OTP suite) and `npm --prefix backend run build` exit 0 · client
+  vitest **100/100** across 12 files, `npx tsc --noEmit -p client` exit 0 and
+  `npm --prefix client run build` exit 0 · the route-contract guard **17/17** ·
+  the Playwright agent gate **73/73 — 0 failed, 0 flaky** (11.0 min,
+  `npm run test:agents:prod`, `--retries=1`, **no retry consumed** — the backend
+  routes changed, so the gate was re-run). The mobile suite was **not** re-run:
+  no file under `mobile/` changed in this wave, and its last green run is
+  **793/793 across 71 suites**.
+
 ---
 
 ## 3. Partially complete
@@ -326,14 +386,17 @@ OTP), client vitest **100/100** across 12 files, and the Playwright agent gate
 
 ## 4. Pending work (mine, next)
 
-1. **`#42` — request-body schema validation** (still ad-hoc `if (!field)`
-   checks in `backend/src/http/routes.ts`).
-2. **Keep the nine doc surfaces honest** (`README.md`, `AGENTS.md`,
+1. **Keep the nine doc surfaces honest** (`README.md`, `AGENTS.md`,
    `mobile/AGENTS.md`, `TEST_RESULTS.md`, `QA_REPORT.md`, `TODO.md`,
    `docs/APP_GAP_PLAN.md`, `docs/CAPABILITY_MATRIX.md`) plus this file.
-3. **The next device sweep, if a phone is free** — the I2202 sweep (2026-12-07)
+2. **The next device sweep, if a phone is free** — the I2202 sweep (2026-12-07)
    closed the operator checklist on the I2202; the **V2146** has not been driven
    through it (it was the history-transfer device).
+3. **The protocol work** — the `@ai` trigger inside a sealed chat (the trigger
+   lives in the plaintext, so the copilot cannot fire in an encrypted
+   conversation), and **signed group sender-key wraps** (the one open
+   cryptographic weakness: a malicious server can substitute a wrap under
+   another member's `sender_id`). Both are real code gaps, not stale rows.
 
 ---
 
@@ -353,8 +416,11 @@ OTP), client vitest **100/100** across 12 files, and the Playwright agent gate
 - **A live S3 bucket** — the S3-compatible media backend was exercised against
   an in-process stub; no live bucket (MinIO, R2) has been used.
 - **Mobile calls** — need a custom development build with `react-native-webrtc`.
-- **Signed group sender-key wraps** — the one open cryptographic weakness: a
-  malicious server can substitute a wrap under another member's `sender_id`.
+
+The **signed group sender-key wraps** are **not** an external dependency — they
+are our own protocol work, so they are listed under §4 pending work, not here.
+They are the one open cryptographic weakness: a malicious server can substitute a
+wrap under another member's `sender_id`.
 
 ---
 
@@ -390,14 +456,14 @@ OTP), client vitest **100/100** across 12 files, and the Playwright agent gate
 
 | Gate | Result |
 |---|---|
-| Backend default chain | **610/610** across 19 suites (634 with OTP) |
+| Backend default chain | **782/782** across 20 suites (806 with OTP) |
 | Backend build | `npm --prefix backend run build` exit 0 |
 | Mobile Jest | **793/793** across 71 suites (~70 s, alone) |
 | Mobile typecheck | `npx tsc --noEmit -p mobile` exit 0 |
 | Browser vitest | **100/100** across 12 files |
 | Browser typecheck | `npx tsc --noEmit -p client` exit 0 |
 | Route-contract guard | **17/17** |
-| Playwright agent E2E | **73/73** — 0 failed, 0 flaky (re-run 2026-12-08 against a production build of the current code, 13.2 min, no retry consumed) |
+| Playwright agent E2E | **73/73** — 0 failed, 0 flaky (re-run 2026-12-09 against a production build of the current code, 11.0 min, no retry consumed) |
 | Deployment gate | `npm run verify:deploy` — **46** file-level checks + 4 production-seed scenarios, 0 failed |
 
 ---

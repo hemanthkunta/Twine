@@ -8,7 +8,7 @@ This file provides guidance to agents working with this Telegram-style real-time
 - `npm run dev` — tsx watch on `src/server.ts`
 - `npm run build` — `tsc` (outputs to `dist/`)
 - `npm run start` — `node dist/server.js`
-- `npm run test` — runs schema + security + comprehensive suites
+- `npm run test` — runs the full default chain (20 suites: schema, security, comprehensive, 2FA, core, forward, analytics, poll, chat-admin, chat-removed, paging, chat-list, moderation, route-contract, ai, history-transfer, ws-heartbeat, media, free-providers, validation)
 - `npm run test:e2e` — full E2E test (requires running server)
 - `npm run test:phase1` — Phase 1 MVP suite (requires running server)
 - `npm run test:otp` — OTP regression (no server needed)
@@ -747,8 +747,8 @@ Written up in `QA_REPORT.md` § "History transfer between devices".
   **87** scanned endpoints, the phone's feature services to **83**) · the Playwright agent gate
   **73/73 — 0 failed, 0 flaky** (11.8 min against a **fresh** `backend/messaging.db`, `--retries=1`,
   no retry consumed). *(That day's figure; the mobile suite is **793/793 across 71 suites**, the backend
-  chain **610/610 across 19 suites** and the browser vitest **100/100 across 12 files** now — see
-  "Gates (2026-12-08) — the browser chat-list paging wave" below.)*
+  chain **782/782 across 20 suites** and the browser vitest **100/100 across 12 files** now — see
+  "Gates (2026-12-09) — the request-body validation wave" below.)*
 - **A live end-to-end run, not only the suites.** A temporary probe drove the **browser's own crypto
   module** against the **running backend** — the join the unit suites cannot make, because the backend
   suite drives the server's half and the browser suites drive the client against a stand-in. Two real
@@ -1156,6 +1156,65 @@ database with ~380 extra groups for one user, and passed in 17 s against a fresh
   test:agents:prod`, `--retries=1`, **no retry consumed**). The mobile suite was **not** re-run: no
   file under `mobile/` changed in this wave, and its last green run is **793/793 across 71 suites**.
 
+### Every request body is described once (2026-12-09)
+
+Every route that read a request body checked it with its own ad-hoc `if (!field)` — one per route,
+each with its own wording, and **none** of them checking a type. A number where a string was
+expected reached the service, and a service that called `.trim()` on it answered with an internal
+error message (`params.phoneNumber.trim is not a function`) instead of a refusal.
+
+- **One description per body.** `backend/src/http/bodySchemas.ts` holds a schema for each of the
+  **41** bodies the server accepts — the kind of a field, whether it is required, its bounds and its
+  length limits — and `backend/src/http/validation.ts` reads it. `validateBody(schema, body)`
+  answers `{ok:true, body}` or `{ok:false, error, code, field}`; `readBody(res, schema, raw)` is
+  what the routes use and it answers the refusal itself — `400` with `{error}`, plus `{code}` **only
+  when the schema carries one**. All **41** `req.body` reads in `backend/src/http/routes.ts` now go
+  through `readBody`.
+- **The wording is a contract, so it did not change.** A missing value keeps the route's exact
+  wording and its exact code (`VALIDATION_00x`, `TRANSFER_00x`, `KEYS_00x`, `DEVICE_00x`,
+  `CHAT_ADMIN_ERROR_CODES`, and the plain-worded messages like `'targetUserId is required'`). A
+  **wrong type** gets a precise wording of its own (`phoneNumber must be a string`) — the old path
+  called a value that was there "is required", or leaked an internal error message. No client
+  branches on those message strings.
+- **Three details keep the old behaviour.** An `allOf` group reproduces a check that looked at
+  several fields at once, with the combined wording it used; an `alias` lets a field arrive under a
+  legacy name (`phoneNumber` for `identifier`) without the route knowing about it; the fields are
+  checked in the order the schema names them, which is the order the route used to check them in.
+- **The rules that are not about the body still come first.** A member who may not administer a chat
+  is told that, not told about their body (403 before 400), and the same for a non-member on the
+  disappearing timer and on the sender keys. The route-contract guard (**17/17**) is green.
+- **One route is deliberately left without a schema** — `POST /ai/call-summary`, which fills its own
+  gaps (`durationSeconds || 120`, `callerName || 'Peer'`) and never 400s on a bad body. The new
+  suite says so out loud instead of leaving it to a comment.
+- **New suite:** `backend/src/test/request_validation.test.ts` (172 checks) — wired into the default
+  chain as `npm run test:validation`, so the chain is **20 suites**. It covers the helper (what
+  "required" means, the first problem wins, the alias, the bounds, the extra keys, the request's own
+  body is never touched) and the routes (the exact old wording and code, the ordering proofs, the
+  permissive call summary).
+- **Two accepted wording differences,** both 400s with a more accurate wording: a `deviceId` of `0`
+  answers `'Invalid deviceId'` (`KEYS_001` / `TRANSFER_002`) instead of the combined
+  `'Missing required pre-key bundle fields'` (`KEYS_002`), because the old truthiness check refused
+  a legitimate `0` for the wrong reason.
+- **Gates:** backend **782/782** across the **20** suites of the default chain (806 with the OTP
+  suite) and `npm --prefix backend run build` exit 0 · client vitest **100/100** across 12 files,
+  `npx tsc --noEmit -p client` exit 0 and `npm --prefix client run build` exit 0 · the route-contract
+  guard **17/17** · the Playwright agent gate **73/73 — 0 failed, 0 flaky** (11.0 min, `npm run
+  test:agents:prod`, `--retries=1`, **no retry consumed** — the backend routes changed, so the gate
+  was re-run). The mobile suite was **not** re-run: no file under `mobile/` changed in this wave, and
+  its last green run is **793/793 across 71 suites**.
+
+### Gates (2026-12-09) — the request-body validation wave
+
+- backend **782/782** across the **20** suites of the default chain (806 with the OTP suite) and
+  `npm --prefix backend run build` exit 0
+- mobile **793/793** across 71 suites and `npx tsc --noEmit -p mobile` exit 0 — *last run 2026-12-07;
+  no file under `mobile/` changed in this wave*
+- client vitest **100/100** across 12 files, `npx tsc --noEmit -p client` exit 0 and
+  `npm --prefix client run build` exit 0
+- the route-contract guard **17/17**
+- the Playwright agent gate is **73/73 — 0 failed, 0 flaky**, 2026-12-09, against a production build
+  of the current code — `npm run test:agents:prod`, `--retries=1` and **no retry consumed** (11.0 min)
+
 ### Gates (2026-12-08)
 
 - the Playwright agent gate is **73/73 — 0 failed, 0 flaky** against a production build of the current code — `node scripts/run-agent-gate-prod.mjs --project chromium --retries 1`, **15.3 min**, **no retry consumed**
@@ -1177,10 +1236,10 @@ database with ~380 extra groups for one user, and passed in 17 s against a fresh
 
 ### Gates (2026-12-07)
 
-*(Those were that wave's figures; the current gates are backend **610/610** across the **19** suites
-of the default chain (634 with the OTP suite), mobile **793/793** across 71 suites, client vitest
+*(Those were that wave's figures; the current gates are backend **782/782** across the **20** suites
+of the default chain (806 with the OTP suite), mobile **793/793** across 71 suites, client vitest
 **100/100** across 12 files and the route-contract guard **17/17** — see
-"The browser chat list is paged (2026-12-08)" above.)*
+"Every request body is described once (2026-12-09)" above.)*
 
 - backend **476/476** across the **17** suites of the default chain (500 with the OTP suite) and
   `npm --prefix backend run build` exit 0
@@ -1215,10 +1274,10 @@ of the default chain (634 with the OTP suite), mobile **793/793** across 71 suit
 
 ### Gates (2026-12-05)
 
-*(Those were that wave's figures; the current gates are backend **610/610** across the nineteen suites
-of the default chain (634 with the OTP suite), mobile **793/793** across 71 suites, client vitest
+*(Those were that wave's figures; the current gates are backend **782/782** across the twenty suites
+of the default chain (806 with the OTP suite), mobile **793/793** across 71 suites, client vitest
 **100/100** across 12 files and the route-contract guard **17/17** — see
-"Gates (2026-12-08) — the browser chat-list paging wave" above.)*
+"Gates (2026-12-09) — the request-body validation wave" above.)*
 
 - backend **456/456** across the fifteen suites of the default chain (480 with the OTP suite) and
   `npm --prefix backend run build` exit 0
