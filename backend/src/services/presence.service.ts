@@ -143,6 +143,10 @@ export class PresenceService extends BaseService {
     }
 
     static isUserOnline(userId: string): boolean {
+        return this.isLocal(userId) || !!this.relay?.peers.online(userId);
+    }
+
+    static isLocal(userId: string): boolean {
         const clients = this.connections.get(userId);
         if (!clients) return false;
         for (const c of Array.from(clients)) {
@@ -154,7 +158,11 @@ export class PresenceService extends BaseService {
     }
 
     static getOnlineUserIds(): string[] {
-        return Array.from(this.connections.keys()).filter((userId) => this.isUserOnline(userId));
+        return [...new Set([...this.localUsers(), ...(this.relay?.peers.users() ?? [])])];
+    }
+
+    static localUsers(): string[] {
+        return Array.from(this.connections.keys()).filter(id => this.isLocal(id));
     }
 
     private static checkAndEmitOnlineUserCountChange(): void {
@@ -163,6 +171,12 @@ export class PresenceService extends BaseService {
             this.lastEmittedOnlineCount = currentOnlineCount;
             DashboardEventService.broadcastDashboardEvent('dashboard:online_user_count_change', { count: currentOnlineCount });
         }
+    }
+
+    static signal(userId: string, frame: WSFrame, onMiss?: () => void) {
+        const local = this.connections.has(userId) && this.sendToUser(userId, frame);
+        if (this.relay) this.relay.signal(userId, frame, local ? undefined : onMiss);
+        else if (!local) onMiss?.();
     }
 
     static sendToUser(userId: string, frame: WSFrame) {
@@ -293,6 +307,11 @@ export class PresenceService extends BaseService {
     }
 
     static broadcastPresence(userId: string, isOnline: boolean) {
+        this.relay?.presence(userId, isOnline);
+        if (!this.relay?.peers.online(userId)) this.notifyPresence(userId, isOnline);
+    }
+
+    static notifyPresence(userId: string, isOnline: boolean) {
         const payload: WSPresenceUpdatePayload = {
             user_id: userId,
             is_online: isOnline,

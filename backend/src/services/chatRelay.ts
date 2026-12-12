@@ -1,3 +1,4 @@
+import { PeerPresence } from './peerPresence.js';
 import { randomUUID } from 'node:crypto';
 import { Redis } from 'ioredis';
 import { config } from '../config/index.js';
@@ -7,7 +8,11 @@ const events = new Set([
     'chat:new_message', 'chat:message_edited', 'chat:message_deleted',
     'chat:messages_deleted', 'chat:reaction_updated', 'chat:receipt_update',
 ]);
-type Delivery = (users: string[], frame: WSFrame) => void;
+const signals = new Set([
+    'webrtc:incoming_call', 'webrtc:call_accepted', 'webrtc:ice_candidate',
+    'webrtc:call_ended', 'webrtc:renegotiate',
+]);
+type Delivery = (users: string[], frame: WSFrame) => boolean;
 
 // Redis Pub/Sub ignores database numbers. Every deployment must choose a
 // distinct namespace, even when its ordinary Redis keys use separate DBs.
@@ -18,7 +23,13 @@ export class ChatRelay {
     private readonly channel: string;
     private subscribed = false;
 
-    constructor(namespace: string, deliver: Delivery) {
+    readonly peers: PeerPresence;
+    private readonly heartbeat: NodeJS.Timeout;
+    private readonly pending = new Map<string, NodeJS.Timeout>();
+
+    constructor(namespace: string, deliver: Delivery, localUsers: () => string[],
+                notify: (id: string, online: boolean) => void) {
+        this.peers = new PeerPresence(notify);
         this.channel = 'twine:' + namespace + ':chat:v1';
         const options = {
             host: config.redisHost, port: config.redisPort, password: config.redisPassword,
@@ -30,18 +41,43 @@ export class ChatRelay {
         for (const connection of [this.publisher, this.subscriber]) {
             connection.on('error', error => console.warn('[chat relay]', error.message));
         }
+        const announce = (join = false) => {
+            if (this.ready) this.send({ kind: 'snapshot', users: localUsers(), join });
+        };
+        this.heartbeat = setInterval(() => {
+            this.peers.expire();
+            announce();
+        }, 10000);
+        this.heartbeat.unref();
+        this.publisher.on('ready', () => announce(true));
         this.subscriber.on('close', () => { this.subscribed = false; });
         this.subscriber.on('ready', () => {
             this.subscriber.subscribe(this.channel).then(() => {
                 this.subscribed = true;
+                announce(true);
             }).catch(() => this.subscriber.disconnect(true));
         });
         this.subscriber.on('message', (channel, data) => {
             try {
-                const { origin, users, frame } = JSON.parse(data);
-                if (channel !== this.channel || origin === this.origin || !events.has(frame?.type)) return;
+                const { origin, users, frame, kind, id, online, join, request } = JSON.parse(data);
+                if (channel !== this.channel || typeof origin !== 'string' || origin === this.origin) return;
+                if (kind === 'presence') {
+                    if (typeof id === 'string' && typeof online === 'boolean') this.peers.update(origin, id, online);
+                    return;
+                }
+                if (kind === 'ack') {
+                    clearTimeout(this.pending.get(request));
+                    this.pending.delete(request);
+                    return;
+                }
                 if (!Array.isArray(users) || !users.every(id => typeof id === 'string')) return;
-                deliver(users, frame);
+                if (kind === 'snapshot') {
+                    this.peers.replace(origin, users);
+                    if (join) announce();
+                    return;
+                }
+                if (!events.has(frame?.type) && !signals.has(frame?.type)) return;
+                if (deliver(users, frame) && request) this.send({ kind: 'ack', request });
             } catch (error) {
                 console.error('[chat relay] delivery failed', error);
             }
@@ -54,13 +90,39 @@ export class ChatRelay {
 
     publish(users: string[], frame: WSFrame) {
         if (!events.has(frame.type) || !users.length) return;
-        const data = JSON.stringify({ origin: this.origin, users, frame });
+        this.send({ users, frame });
+    }
+
+    presence(id: string, online: boolean) {
+        if (this.ready) this.send({ kind: 'presence', id, online });
+    }
+
+    signal(id: string, frame: WSFrame, onMiss?: () => void) {
+        if (!this.ready || !signals.has(frame.type)) return onMiss?.();
+        // A Redis subscriber count does not tell us whether a socket received
+        // the offer. Wait for a positive response from any peer gateway.
+        const request = onMiss ? randomUUID() : undefined;
+        if (request && onMiss) {
+            const timer = setTimeout(() => {
+                this.pending.delete(request);
+                onMiss();
+            }, 1500);
+            this.pending.set(request, timer);
+        }
+        this.send({ users: [id], frame, request });
+    }
+
+    private send(packet: object) {
+        const data = JSON.stringify({ origin: this.origin, ...packet });
         void this.publisher.publish(this.channel, data).catch(error =>
             console.error('[chat relay] publish failed', error.message)
         );
     }
 
     close() {
+        clearInterval(this.heartbeat);
+        for (const timer of this.pending.values()) clearTimeout(timer);
+        this.pending.clear();
         this.subscriber.disconnect();
         this.publisher.disconnect();
     }

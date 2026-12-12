@@ -797,7 +797,7 @@ export class MessageService {
             // chat:new_message with the forwardedFrom field populated.
             const memberIds = ChatService.getChatMemberIds(targetChatId);
             for (const memberId of memberIds) {
-                if (memberId !== userId && PresenceService.isUserOnline(memberId)) {
+                if (memberId !== userId && PresenceService.isLocal(memberId)) {
                     this.updateReceipt(msg.id, memberId, 'DELIVERED');
                     msg.status = 'DELIVERED';
                 }

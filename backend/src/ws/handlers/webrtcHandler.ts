@@ -47,7 +47,7 @@ export function handleWebRtcCallUser(
         return { clientSession, registeredClient };
     }
 
-    const delivered = PresenceService.sendToUser(payload.target_user_id, {
+    PresenceService.signal(payload.target_user_id, {
         type: 'webrtc:incoming_call',
         payload: {
             call_id: payload.call_id,
@@ -62,14 +62,13 @@ export function handleWebRtcCallUser(
             offer: payload.offer,
         },
         timestamp: Date.now(),
-    });
-    if (delivered === 0) {
+    }, () => {
         sendFrame('webrtc:call_ended', {
             call_id: payload.call_id,
             user_id: payload.target_user_id,
             reason: 'offline',
         });
-    }
+    });
 
     return { clientSession, registeredClient };
 }
@@ -104,7 +103,7 @@ export function handleWebRtcAnswer(
         return { clientSession, registeredClient };
     }
 
-    PresenceService.sendToUser(payload.target_user_id, {
+    PresenceService.signal(payload.target_user_id, {
         type: 'webrtc:call_accepted',
         payload: {
             call_id: payload.call_id,
@@ -148,7 +147,7 @@ export function handleWebRtcIceCandidate(
     }
 
     const icePayload = payload;
-    PresenceService.sendToUser(icePayload.target_user_id, {
+    PresenceService.signal(icePayload.target_user_id, {
         type: 'webrtc:ice_candidate',
         payload: {
             call_id: icePayload.call_id,
@@ -192,7 +191,7 @@ export function handleWebRtcHangup(
     }
 
     const hangupPayload = payload;
-    PresenceService.sendToUser(hangupPayload.target_user_id, {
+    PresenceService.signal(hangupPayload.target_user_id, {
         type: 'webrtc:call_ended',
         payload: {
             call_id: hangupPayload.call_id,
@@ -236,7 +235,7 @@ export function handleWebRtcRenegotiate(
     }
 
     const renPayload = payload;
-    PresenceService.sendToUser(renPayload.target_user_id, {
+    PresenceService.signal(renPayload.target_user_id, {
         type: 'webrtc:renegotiate',
         payload: {
             call_id: renPayload.call_id,

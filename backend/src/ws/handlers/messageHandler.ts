@@ -125,7 +125,7 @@ export async function handleSendMessage(
     // recipient (and the sender's other devices) rendered the wrong tick state.
     const deliveredTo: string[] = [];
     for (const memberId of memberIds) {
-        if (memberId !== clientSession.userId && PresenceService.isUserOnline(memberId)) {
+        if (memberId !== clientSession.userId && PresenceService.isLocal(memberId)) {
             MessageService.updateReceipt(message.id, memberId, 'DELIVERED');
             deliveredTo.push(memberId);
         }

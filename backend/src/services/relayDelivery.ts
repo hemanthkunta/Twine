@@ -7,7 +7,7 @@ export function startChatRelay(namespace: string) {
         // Do not republish incoming frames. Only a newly recorded delivery
         // creates a separate receipt for the sender's devices.
         const delivered = PresenceService.deliverLocal(users, frame);
-        if (frame.type !== 'chat:new_message') return;
+        if (frame.type !== 'chat:new_message') return delivered.size > 0;
         const message = frame.payload.message;
         for (const userId of delivered) {
             if (userId === message.sender_id) continue;
@@ -22,6 +22,9 @@ export function startChatRelay(namespace: string) {
                 timestamp: Date.now(),
             });
         }
+        return delivered.size > 0;
+    }, () => PresenceService.localUsers(), (id, online) => {
+        if (!PresenceService.isLocal(id)) PresenceService.notifyPresence(id, online);
     });
     PresenceService.relay = relay;
     return relay;

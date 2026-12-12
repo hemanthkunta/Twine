@@ -170,7 +170,7 @@ export class ScheduledMessageService {
                 // peers first, then chat:new_message to every member.
                 const memberIds = ChatService.getChatMemberIds(row.chat_id);
                 for (const memberId of memberIds) {
-                    if (memberId !== row.sender_id && PresenceService.isUserOnline(memberId)) {
+                    if (memberId !== row.sender_id && PresenceService.isLocal(memberId)) {
                         MessageService.updateReceipt(msg.id, memberId, 'DELIVERED');
                         msg.status = 'DELIVERED';
                     }

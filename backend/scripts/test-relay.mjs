@@ -98,6 +98,8 @@ try {
     db.run('UPDATE chats SET is_e2ee = 0 WHERE id = ?', [chat.id]);
     const alice = await connect(first, AuthService.login('alice', 'password123').token);
     const bob = await connect(second, AuthService.login('bob', 'password123').token);
+    const bobStatus = p => p.user_id === 'usr_bob_002';
+    assert.equal((await alice.receive('presence:update', bobStatus)).is_online, true);
     const other = await connect(first, AuthService.login('bob', 'password123').token);
     const send = text => alice.send('chat:send_message', {
         chat_id: chat.id, content: text, type: 'TEXT', temp_id: randomUUID(),
@@ -109,6 +111,20 @@ try {
     sockets[2].close();
     await once(sockets[2], 'close');
     await wait(100);
+    assert.ok(!alice.frames.some(f => f.type === 'presence:update' && bobStatus(f.payload) && !f.payload.is_online));
+    const offer = { call_id: 'video-1', target_user_id: 'usr_bob_002', call_type: 'video',
+        offer: { type: 'offer', sdp: 'offer-test' } };
+    alice.send('webrtc:call_user', offer);
+    assert.deepEqual((await bob.receive('webrtc:incoming_call')).offer, offer.offer);
+    bob.send('webrtc:answer', {call_id: offer.call_id, target_user_id: 'usr_alice_001',
+        answer: {type: 'answer', sdp: 'answer-test'}});
+    assert.equal((await alice.receive('webrtc:call_accepted')).answer.sdp, 'answer-test');
+    alice.send('webrtc:ice_candidate', {...offer, candidate: {candidate: 'ice-test'}});
+    assert.equal((await bob.receive('webrtc:ice_candidate')).candidate.candidate, 'ice-test');
+    alice.send('webrtc:renegotiate', {...offer, is_screen_sharing: true});
+    assert.equal((await bob.receive('webrtc:renegotiate')).is_screen_sharing, true);
+    alice.send('webrtc:hangup', {...offer, reason: 'ended'});
+    assert.equal((await bob.receive('webrtc:call_ended')).call_id, offer.call_id);
     send('remote');
     const { message } = await bob.receive('chat:new_message');
     assert.equal(message.content_text, 'remote');
@@ -133,10 +149,19 @@ try {
     outage = true;
     for (const link of links) link.destroy();
     await Promise.all([first, second].map(port => checkReady(port, 503)));
+    alice.send('webrtc:call_user', {...offer, call_id: 'during-outage'});
+    assert.equal((await alice.receive('webrtc:call_ended')).call_id, 'during-outage');
     outage = false;
     await Promise.all([first, second].map(port => checkReady(port, 200)));
     send('reconnected');
     assert.equal((await bob.receive('chat:new_message')).message.content_text, 'reconnected');
+    sockets[1].close();
+    await once(sockets[1], 'close');
+    assert.equal((await alice.receive('presence:update', bobStatus)).is_online, false);
+    alice.send('webrtc:call_user', {...offer, call_id: 'offline'});
+    assert.equal((await alice.receive('webrtc:call_ended')).call_id, 'offline');
+    assert.ok(!alice.frames.some(f => f.type === 'webrtc:call_ended'));
+    console.log('Cross-process presence, video signaling and offline checks passed');
     console.log('Outage, readiness and resubscription checks passed');
     console.log('Two-server delivery, multi-device fanout, receipts, edit, deletion and echo checks passed');
 } catch (error) {

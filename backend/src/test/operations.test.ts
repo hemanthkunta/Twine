@@ -12,6 +12,26 @@ const { MetricsService } = await import('../services/metrics.service.js');
 const { startJob } = await import('../services/maintenance.js');
 initDatabase();
 try {
+    const { PeerPresence } = await import('../services/peerPresence.js');
+    const transitions: [string, boolean][] = [];
+    const peers = new PeerPresence((id, online) => transitions.push([id, online]));
+    peers.replace('one', ['alice', 'bob', 'bob'], 0);
+    peers.replace('two', ['bob'], 15000);
+    peers.update('one', 'alice', true);
+    peers.expire(29999);
+    assert.ok(peers.online('alice'));
+    peers.expire(30000);
+    assert.ok(!peers.online('alice') && peers.online('bob'));
+    peers.replace('two', ['bob'], 40000);
+    peers.expire(45000);
+    assert.ok(peers.online('bob'));
+    peers.expire(70000);
+    assert.deepEqual(transitions, [['alice', true], ['bob', true], ['alice', false], ['bob', false]]);
+    peers.replace('two', ['alice'], 71000);
+    peers.replace('two', [], 72000);
+    assert.equal(peers.online('alice'), false);
+    console.log('Peer expiry, duplicate announcements, multi-device and snapshot reconciliation passed');
+
     MetricsService.recordHttpRequest('GET', '/chats/:id/messages', 200);
     assert.ok(MetricsService.getMetricsText().includes('path="/chats/:id/messages",status="200"'));
     let calls = 0;

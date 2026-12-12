@@ -56,9 +56,19 @@ numbers do not isolate Pub/Sub. Do not place SQLite on a network filesystem.
 
 The relay carries new messages, edits, deletions, reactions and receipts.
 A remote recipient can produce a DELIVERED receipt after the original SENT
-acknowledgment. Online status, calls, typing and push decisions remain local.
-Keep a single backend for deployments requiring those features across all
-connected users. This mode does not replicate storage or provide failover.
+acknowledgment. Presence changes propagate immediately. Each gateway also
+announces its locally connected users every 10 seconds. Peers expire on the
+first check after 30 seconds without a snapshot. This means a crashed gateway
+can leave stale presence for up to about 40 seconds. Online counts combine
+devices across gateways. Offline push decisions use this combined presence.
+
+WebRTC signaling includes offers, answers, ICE candidates, renegotiation and
+hangup. A remote gateway must confirm forwarding an offer to a socket within
+1.5 seconds or the caller receives an offline response. This confirms a socket
+send, not user acceptance or media connectivity. Redis carries no media.
+Typing indicators remain local. Storage replication and failover are separate
+deployment concerns. Upgrade every participating gateway before relying on
+the expanded relay.
 
 With the relay enabled, /api/ready returns 503 during Redis disconnection.
 The subscriber reconnects automatically. Pub/Sub does not replay dropped
