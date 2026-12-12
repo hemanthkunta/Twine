@@ -81,7 +81,7 @@ export function handleConnection(socket: WebSocket) {
     socket.on('error', (err: Error) => {
         console.error(`[WebSocket] ERROR user=${clientSession?.userId || 'unauthenticated'}:`, err);
 
-        MetricsService.decrementWsConnections();
+        // The close event owns connection accounting.
 
         if (registeredClient) {
             PresenceService.removeConnection(registeredClient);

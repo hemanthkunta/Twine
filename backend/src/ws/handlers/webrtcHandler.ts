@@ -47,18 +47,7 @@ export function handleWebRtcCallUser(
         return { clientSession, registeredClient };
     }
 
-    const targetOnline = PresenceService.isUserOnline(payload.target_user_id);
-
-    if (!targetOnline) {
-        sendFrame('webrtc:call_ended', {
-            call_id: payload.call_id,
-            user_id: payload.target_user_id,
-            reason: 'offline',
-        });
-        return { clientSession, registeredClient };
-    }
-
-    PresenceService.sendToUser(payload.target_user_id, {
+    const delivered = PresenceService.sendToUser(payload.target_user_id, {
         type: 'webrtc:incoming_call',
         payload: {
             call_id: payload.call_id,
@@ -74,6 +63,14 @@ export function handleWebRtcCallUser(
         },
         timestamp: Date.now(),
     });
+    if (delivered === 0) {
+        sendFrame('webrtc:call_ended', {
+            call_id: payload.call_id,
+            user_id: payload.target_user_id,
+            reason: 'offline',
+        });
+    }
+
     return { clientSession, registeredClient };
 }
 

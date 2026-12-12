@@ -1,3 +1,4 @@
+import { MetricsService } from './metrics.service.js';
 import crypto from 'node:crypto';
 import { BaseService } from './base.service.js';
 import { ChatService } from './chat.service.js';
@@ -182,6 +183,7 @@ export class ScheduledMessageService {
             } catch (err) {
                 // Another sweep delivered it, or the sender cancelled it while we waited.
                 if (err instanceof ScheduleNoLongerPending) continue;
+                MetricsService.recordDispatchFailure();
                 // Keep the original delivery time. Back off from 30 seconds to
                 // 15 minutes so a batch of failed jobs cannot monopolize the queue.
                 // A post-commit notification failure must never schedule a retry.

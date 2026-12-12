@@ -9,8 +9,8 @@ import { setupWebSocketGateway } from './ws/gateway.js';
 import { dirname, resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DashboardEventService } from './services/dashboardEventService.js';
-import { ScheduledMessageService } from './services/scheduledMessage.service.js';
-import { PresenceService } from './services/presence.service.js';
+import { startMaintenance } from './services/maintenance.js';
+import { MetricsService } from './services/metrics.service.js';
 import { ChatService } from './services/chat.service.js';
 import { getLogger } from './services/logger.service.js';
 import { existsSync } from 'node:fs';
@@ -80,68 +80,31 @@ const server = app.listen(config.port, () => {
     });
 });
 
-setupWebSocketGateway(server);
+const gateway = setupWebSocketGateway(server);
+MetricsService.init();
+const stopMaintenance = startMaintenance();
 
-// Background sweeps (self-rescheduling to avoid starvation under load):
-//  * dispatchDue: delivers scheduled_messages whose time has come through the
-//    normal send path (receipts + chat:new_message fanout).
-//  * deleteExpiredMessages: enforces per-chat disappearing TTLs by hard-deleting
-//    messages past expires_at and broadcasting chat:messages_deleted (batched).
-const SWEEP_INTERVAL_MS = 15_000;
-let sweepTimeout: NodeJS.Timeout | null = null;
-
-// Periodic cleanup for dead WebSocket connections (every 30s)
-const WS_CLEANUP_INTERVAL_MS = 30_000;
-let wsCleanupTimeout: NodeJS.Timeout | null = null;
-
-function runWsCleanup(): void {
-    const cleaned = PresenceService.cleanupDeadConnections();
-    if (cleaned > 0) {
-        console.log(`[WS Cleanup] removed ${cleaned} dead connections`);
-    }
-    wsCleanupTimeout = setTimeout(runWsCleanup, WS_CLEANUP_INTERVAL_MS);
-    wsCleanupTimeout.unref();
+let draining = false;
+async function shutdown() {
+    if (draining) return;
+    draining = true;
+    const deadline = setTimeout(() => {
+        console.error('Shutdown exceeded 15 seconds');
+        process.exit(1);
+    }, 15000);
+    const jobs = stopMaintenance();
+    const httpClosed = new Promise<void>(resolve => server.close(() => resolve()));
+    const socketsClosed = new Promise<void>(resolve => gateway.close(() => resolve()));
+    for (const socket of gateway.clients) socket.close(1001, 'Server restarting');
+    const forceClose = setTimeout(() => {
+        for (const socket of gateway.clients) socket.terminate();
+    }, 5000);
+    await Promise.all([jobs, httpClosed, socketsClosed]);
+    clearTimeout(forceClose);
+    db.close();
+    clearTimeout(deadline);
+    process.exit(0);
 }
 
-function runSweep(): void {
-    const start = Date.now();
-    ScheduledMessageService.dispatchDue().catch((err) =>
-        console.error('[Scheduled Sweep]', err)
-    );
-    try {
-        const removed = ScheduledMessageService.deleteExpiredMessages();
-        if (removed > 0) {
-            console.log(`[TTL Sweep] removed ${removed} expired message(s)`);
-        }
-    } catch (err) {
-        console.error('[TTL Sweep]', err);
-    }
-    const elapsed = Date.now() - start;
-    const nextDelay = Math.max(100, SWEEP_INTERVAL_MS - elapsed); // yield if overrun
-    sweepTimeout = setTimeout(runSweep, nextDelay);
-    sweepTimeout.unref(); // Don't keep process alive for sweep
-}
-
-runSweep(); // Start the first sweep
-runWsCleanup(); // Start the first WS cleanup
-
-// Handle graceful shutdown
-process.on('SIGTERM', () => {
-    console.log('SIGTERM received, shutting down gracefully');
-    if (sweepTimeout) clearTimeout(sweepTimeout);
-    if (wsCleanupTimeout) clearTimeout(wsCleanupTimeout);
-    server.close(() => {
-        console.log('👋 Server closed');
-        process.exit(0);
-    });
-});
-
-process.on('SIGINT', () => {
-    console.log('SIGINT received, shutting down gracefully');
-    if (sweepTimeout) clearTimeout(sweepTimeout);
-    if (wsCleanupTimeout) clearTimeout(wsCleanupTimeout);
-    server.close(() => {
-        console.log('👋 Server closed');
-        process.exit(0);
-    });
-});
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);

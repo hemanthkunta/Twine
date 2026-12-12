@@ -1,10 +1,30 @@
 import { WebSocket } from 'ws';
-import { AuthService } from '../services/auth.service.js';
-import { MessageService } from '../services/message.service.js';
-import { ChatService } from '../services/chat.service.js';
-import { initDatabase } from '../db/index.js';
+import { createServer } from 'node:http';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
+const dir = mkdtempSync(join(tmpdir(), 'twine-sync-'));
+process.env.NODE_ENV = 'test';
+process.env.DB_PATH = join(dir, 'sync.db');
+process.env.UPLOADS_DIR = join(dir, 'uploads');
+const { db, initDatabase } = await import('../db/index.js');
+const { AuthService } = await import('../services/auth.service.js');
+const { ChatService } = await import('../services/chat.service.js');
+const { MetricsService } = await import('../services/metrics.service.js');
+const { setupWebSocketGateway } = await import('../ws/gateway.js');
 initDatabase();
+const server = createServer();
+const gateway = setupWebSocketGateway(server);
+await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+const address = server.address();
+assert.ok(address && typeof address !== 'string');
+const WS_URL = `ws://127.0.0.1:${address.port}/ws`;
+process.on('exit', () => {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+});
 
 async function runCrossPlatformSyncSuite() {
     console.log('\n===============================================================');
@@ -15,7 +35,8 @@ async function runCrossPlatformSyncSuite() {
     const bobToken = AuthService.login('bob', 'password123').token;
     const chat = await ChatService.getOrCreateDirectChat('usr_alice_001', 'usr_bob_002');
 
-    const WS_URL = 'ws://localhost:4000/ws';
+    // The sync assertions compare literal message text.
+    db.run('UPDATE chats SET is_e2ee = 0 WHERE id = ?', [chat.id]);
 
     function connectClient(
         name: string,
@@ -95,6 +116,22 @@ async function runCrossPlatformSyncSuite() {
             'device_android_galaxy_03'
         );
         console.log('  ✅ All 3 multi-device clients authenticated over WebSockets.\n');
+
+        assert.match(MetricsService.getMetricsText(), /aerogram_ws_messages_received_total 3\n/);
+        const start = Date.now();
+        const call = { call_id: 'call-sync', target_user_id: 'usr_bob_002', call_type: 'video', offer: {type:'offer', sdp:'test'} };
+        const incoming = bobAndroid.receiveFrame('webrtc:incoming_call');
+        aliceWeb.ws.send(JSON.stringify({ type: 'webrtc:call_user', payload: call }));
+        assert.deepEqual((await incoming).offer, call.offer);
+        const accepted = aliceWeb.receiveFrame('webrtc:call_accepted');
+        bobAndroid.ws.send(JSON.stringify({type: 'webrtc:answer', payload: {
+            call_id: call.call_id, target_user_id: 'usr_alice_001', answer: {type:'answer', sdp:'reply'}
+        }}));
+        assert.equal((await accepted).answer.sdp, 'reply');
+        const ended = bobAndroid.receiveFrame('webrtc:call_ended');
+        aliceWeb.ws.send(JSON.stringify({type:'webrtc:hangup', payload: {...call, reason:'ended'}}));
+        assert.equal((await ended).call_id, call.call_id);
+        results.push({testName: 'Video offer, answer and hangup', latencyMs: Date.now() - start, passed: true});
 
         // Test 1: Web -> Android Real-time Message Sync
         console.log(
@@ -232,9 +269,25 @@ async function runCrossPlatformSyncSuite() {
         console.log(`  ✅ Message deletion synced across all devices in ${tDel1}ms`);
         results.push({ testName: 'Message Deletion Sync', latencyMs: tDel1, passed: true });
 
+        assert.equal(results.length, 6);
+        const { PresenceService } = await import('../services/presence.service.js');
+        // Simulate a device disconnecting between the open check and send().
+        const stale = PresenceService.registerConnection('usr_charlie_003', {
+            readyState: WebSocket.OPEN,
+            send() { throw new Error('simulated disconnect'); }
+        } as unknown as WebSocket);
+        const offlineStart = Date.now();
+        const offline = aliceWeb.receiveFrame('webrtc:call_ended');
+        aliceWeb.ws.send(JSON.stringify({type:'webrtc:call_user', payload: {...call, target_user_id:'usr_charlie_003'}}));
+        assert.equal((await offline).reason, 'offline');
+        PresenceService.removeConnection(stale);
+        results.push({testName: 'Disconnected callee feedback', latencyMs: Date.now() - offlineStart, passed: true});
         aliceWeb.ws.close();
         aliceAndroid.ws.close();
         bobAndroid.ws.close();
+        await new Promise<void>(resolve => gateway.close(() => resolve()));
+        server.close();
+        assert.match(MetricsService.getMetricsText(), /aerogram_ws_active_connections 0\n/);
 
         console.log('\n===============================================================');
         console.log('📊 CROSS-PLATFORM INTERCONNECTION & SYNC SUMMARY:');

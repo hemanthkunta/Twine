@@ -170,7 +170,7 @@ export class PresenceService extends BaseService {
             console.warn(
                 `[PresenceService] sendToUser: No active client connections for user ${userId}`
             );
-            return;
+            return 0;
         }
 
         const data = JSON.stringify(frame);
@@ -205,6 +205,7 @@ export class PresenceService extends BaseService {
         console.log(
             `[PresenceService] sendToUser: Sent frame "${frame.type}" to ${sentCount} active sockets of user ${userId}`
         );
+        return sentCount;
     }
 
     static broadcastToUsers(userIds: string[], frame: WSFrame, exclude?: string | WebSocket) {

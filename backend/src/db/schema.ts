@@ -301,6 +301,7 @@ export const SCHEMA_SQL = `
           delay_seconds INTEGER NOT NULL,
           retry_at TEXT NOT NULL
         );
+        CREATE INDEX IF NOT EXISTS idx_scheduled_owner ON scheduled_messages(chat_id, sender_id, scheduled_at) WHERE sent_message_id IS NULL;
         CREATE INDEX IF NOT EXISTS idx_scheduled_sent ON scheduled_messages(sent_message_id);
         -- Remove completed jobs before ON DELETE SET NULL can make them pending again.
         CREATE TRIGGER IF NOT EXISTS cleanup_delivered_schedule

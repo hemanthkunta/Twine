@@ -1,0 +1,22 @@
+groups:
+  - name: twine-maintenance
+    rules:
+      - alert: TwineMaintenanceStalled
+        expr: time() - aerogram_job_last_success_seconds > 120
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Twine {{ $labels.task }} stopped completing on {{ $labels.instance }}'
+      - alert: TwineRepeatedDispatchFailure
+        expr: increase(aerogram_dispatch_failures_total[10m]) >= 3
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Repeated scheduled message errors on {{ $labels.instance }}'
+      - alert: TwineMaintenanceErrors
+        expr: increase(aerogram_job_errors_total[5m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Twine {{ $labels.task }} failed on {{ $labels.instance }}'

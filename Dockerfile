@@ -29,6 +29,7 @@ COPY backend/package*.json ./
 RUN npm ci --omit=dev && mkdir -p /app/data /app/uploads && chown -R node:node /app
 
 COPY --from=backend-builder --chown=node:node /app/backend/dist ./dist
+COPY --chown=node:node backend/scripts/snapshot.mjs ./scripts/snapshot.mjs
 COPY --from=client-builder --chown=node:node /app/client/dist ./public
 
 USER node

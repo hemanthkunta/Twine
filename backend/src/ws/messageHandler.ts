@@ -7,7 +7,6 @@ import { PresenceService, ConnectedClient } from '../services/presence.service.j
 import { AIService } from '../services/ai.service.js';
 import { BlockService } from '../services/block.service.js';
 import { RateLimiter } from '../middleware/rateLimiter.js';
-import { MetricsService } from '../services/metrics.service.js';
 import { clusterBroker } from '../services/cluster.service.js';
 import { handleAuthHandshake } from './handlers/authHandler.js';
 import { handleSendMessage } from './handlers/messageHandler.js';
@@ -62,7 +61,6 @@ export async function handleMessage(
     clientSession: { userId: string; deviceId?: string } | null;
     registeredClient: ConnectedClient | null;
 }> {
-    MetricsService.recordWsMessageReceived();
     try {
         const frame: WSFrame = JSON.parse(raw.toString());
         const { type, payload, correlation_id = '' } = frame;

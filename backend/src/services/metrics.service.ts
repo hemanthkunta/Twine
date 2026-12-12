@@ -11,6 +11,24 @@ export class MetricsService {
   private static e2eEncryptionErrorsTotal = 0;
   private static e2eDecryptionErrorsTotal = 0;
 
+  private static jobs = new Map<string, { total: number; errors: number; last: number }>();
+
+  static recordJob(name: string, count: number | null) {
+    const job = this.jobs.get(name) ?? { total: 0, errors: 0, last: 0 };
+    if (count === null) job.errors++;
+    else {
+      job.total += count;
+      job.last = Math.floor(Date.now() / 1000);
+    }
+    this.jobs.set(name, job);
+  }
+
+  private static dispatchFailures = 0;
+
+  static recordDispatchFailure() {
+    this.dispatchFailures++;
+  }
+
   static init() {
     // Monitor event loop lag
     let lastTime = Date.now();
@@ -30,7 +48,7 @@ export class MetricsService {
       .replace(/\/(usr|msg|chat|grp|sess|cm|pol|blk)_[a-zA-Z0-9_-]+/g, '/:id')
       .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, ':id')
       .slice(0, 100);
-    const key = `${method}:${normalizedPath}:${statusCode}`;
+    const key = JSON.stringify([method, normalizedPath, statusCode]);
     this.httpRequestsTotal.set(key, (this.httpRequestsTotal.get(key) || 0) + 1);
   }
 
@@ -79,8 +97,8 @@ export class MetricsService {
     let text = `# HELP aerogram_http_requests_total Total number of HTTP requests\n`;
     text += `# TYPE aerogram_http_requests_total counter\n`;
     for (const [k, count] of this.httpRequestsTotal.entries()) {
-      const [method, path, status] = k.split(':');
-      text += `aerogram_http_requests_total{method="${method}",path="${path}",status="${status}"} ${count}\n`;
+      const [method, path, status] = JSON.parse(k);
+      text += `aerogram_http_requests_total{method="${method}",path=${JSON.stringify(path)},status="${status}"} ${count}\n`;
     }
 
     text += `\n# HELP aerogram_ws_active_connections Number of active WebSocket client connections\n`;
@@ -128,6 +146,12 @@ export class MetricsService {
     text += `# TYPE aerogram_e2e_decryption_errors_total counter\n`;
     text += `aerogram_e2e_decryption_errors_total ${this.e2eDecryptionErrorsTotal}\n`;
 
+    for (const [name, job] of this.jobs) {
+      text += `aerogram_job_items_total{task="${name}"} ${job.total}\n`;
+      text += `aerogram_job_errors_total{task="${name}"} ${job.errors}\n`;
+      text += `aerogram_job_last_success_seconds{task="${name}"} ${job.last}\n`;
+    }
+    text += `aerogram_dispatch_failures_total ${this.dispatchFailures}\n`;
     return text;
   }
 }

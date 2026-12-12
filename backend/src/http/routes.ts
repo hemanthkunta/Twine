@@ -31,7 +31,8 @@ import { RateLimiter } from '../middleware/rateLimiter.js';
 import { TurnService } from '../services/turn.service.js';
 import { MetricsService } from '../services/metrics.service.js';
 import { LinkPreviewService } from '../services/LinkPreviewService.js';
-import { checkDbHealth, db } from '../db/index.js';
+import { registerOperationsRoutes } from './operations.js';
+import { db } from '../db/index.js';
 import { config } from '../config/index.js';
 import { readBody } from './validation.js';
 import {
@@ -93,7 +94,7 @@ const twofaChallengeLimiter = RateLimiter.createMiddleware(20, 20.0 / 60.0); // 
 // Global request metric recording & general rate limit (300 req/min)
 router.use((req: Request, res: Response, next: NextFunction) => {
     res.on('finish', () => {
-        MetricsService.recordHttpRequest(req.method, req.route?.path || req.path, res.statusCode);
+        MetricsService.recordHttpRequest(req.method, req.route?.path || 'unmatched', res.statusCode);
     });
     next();
 });
@@ -2052,31 +2053,7 @@ router.post('/links/preview', authMiddleware, async (req: Request, res: Response
     }
 });
 
-// 14. Health & Readiness Probes & Prometheus Metrics
-router.get('/health', (_req: Request, res: Response) => {
-    res.json({
-        status: 'ok',
-        timestamp: new Date().toISOString(),
-        onlineUsersCount: PresenceService.getOnlineUserIds().length,
-    });
-});
-
-router.get('/ready', (_req: Request, res: Response) => {
-    const dbOk = checkDbHealth();
-    if (dbOk) {
-        res.json({
-            status: 'ready',
-            database: 'connected',
-            timestamp: new Date().toISOString(),
-        });
-    } else {
-        res.status(503).json({
-            status: 'not_ready',
-            database: 'disconnected',
-            timestamp: new Date().toISOString(),
-        });
-    }
-});
+registerOperationsRoutes(router, authMiddleware);
 
 // =============================================================================
 // History Transfer API
@@ -2344,9 +2321,4 @@ router.post('/history-transfer/ack/:transferId', authMiddleware, (req: Request, 
 router.get('/history-transfer/list', authMiddleware, (req: Request, res: Response) => {
     const userId = (req as any).user.id;
     res.json({ transfers: HistoryTransferService.listActiveTransfers(userId) });
-});
-
-router.get('/metrics', authMiddleware, (_req: Request, res: Response) => {
-    res.setHeader('Content-Type', 'text/plain; version=0.0.4');
-    res.send(MetricsService.getMetricsText());
 });
