@@ -83,7 +83,7 @@ export interface TransferBatchPayload {
  * The library has no public export for the raw curve primitives, so the
  * internal module is used — the same way the server verifies a signature.
  */
-interface SignalCrypto {
+export interface SignalCrypto {
   createKeyPair(privKey?: ArrayBuffer): Promise<{
     pubKey: ArrayBuffer;
     privKey: ArrayBuffer;

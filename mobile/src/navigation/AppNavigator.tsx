@@ -90,6 +90,10 @@ export default function AppNavigator() {
         <ChatScreen
           chat={screen.chat}
           onBack={() => setScreen({ name: 'chatList' })}
+          // A question asked in a sealed conversation is answered in the
+          // assistant's own conversation — the reader is taken there to read
+          // the answer.
+          onOpenAssistantChat={(chat) => setScreen({ name: 'chat', chat })}
         />
       );
 

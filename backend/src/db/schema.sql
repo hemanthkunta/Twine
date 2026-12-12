@@ -179,6 +179,16 @@ CREATE TABLE IF NOT EXISTS users (
             sender_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
             recipient_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
             wrapped_key TEXT NOT NULL,
+            -- The device that produced the wrap, and that device's Ed25519
+            -- signature over the canonical bytes
+            -- (chat_id, sender_id, sender_device_id, recipient_id, wrapped_key).
+            -- A recipient checks the signature against the key the directory
+            -- publishes for that device before it accepts the chain, so a wrap
+            -- the server minted on its own is refused instead of opened.
+            -- Nullable only for rows written before the signature existed; the
+            -- service refuses to write an unsigned wrap.
+            sender_device_id INTEGER,
+            signature TEXT,
             created_at TEXT DEFAULT (datetime('now')),
             updated_at TEXT DEFAULT (datetime('now')),
             UNIQUE(chat_id, sender_id, recipient_id)

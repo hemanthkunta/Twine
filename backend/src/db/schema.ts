@@ -196,6 +196,16 @@ export const SCHEMA_SQL = `
             sender_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
             recipient_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
             wrapped_key TEXT NOT NULL,
+            -- The device that produced the wrap, and that device's Ed25519
+            -- signature over the canonical bytes
+            -- (chat_id, sender_id, sender_device_id, recipient_id, wrapped_key).
+            -- A recipient checks the signature against the key the directory
+            -- publishes for that device before it accepts the chain, so a wrap
+            -- the server minted on its own is refused instead of opened.
+            -- Nullable only for rows written before the signature existed; the
+            -- service refuses to write an unsigned wrap.
+            sender_device_id INTEGER,
+            signature TEXT,
             created_at TEXT DEFAULT (datetime('now')),
             updated_at TEXT DEFAULT (datetime('now')),
             UNIQUE(chat_id, sender_id, recipient_id)
@@ -627,5 +637,34 @@ export const SCHEMA_MIGRATIONS: string[] = [
       updated_at TEXT DEFAULT (datetime('now')),
       UNIQUE(user_id, device_id)
     )`,
-    `CREATE INDEX IF NOT EXISTS idx_device_sync_user_device ON device_sync_state(user_id, device_id);`
+    `CREATE INDEX IF NOT EXISTS idx_device_sync_user_device ON device_sync_state(user_id, device_id);`,
+
+    // The assistant's own conversation is deliberately **not** encrypted.
+    //
+    // The assistant's keys live on the server, so it can only ever answer
+    // from what the server can see. A conversation that claims to be
+    // encrypted but is spoken to a service account on the server is a
+    // conversation the server cannot read — and a bot reply written into it
+    // was stored as a `[ENCRYPTED:base64]` placeholder that no client could
+    // ever open. The row is repaired here so an existing database stops
+    // producing unreadable answers.
+    `UPDATE chats
+        SET is_e2ee = 0
+      WHERE type = 'DIRECT'
+        AND is_e2ee = 1
+        AND id IN (SELECT chat_id FROM chat_members WHERE user_id = 'usr_ai_bot')`,
+
+    // Signed group sender-key wraps.
+    //
+    // A wrap is sealed to the recipient's key, so the server cannot read it,
+    // re-target it or edit it — but it *can* mint one of its own and file it
+    // under somebody else's `sender_id`. The sending device therefore signs the
+    // canonical wrap bytes with its own Ed25519 identity key, and the
+    // recipient checks that signature before it accepts the chain.
+    //
+    // These two columns are what carry the signature. They are nullable for a
+    // row written before the signature existed; the service refuses to write an
+    // unsigned wrap, and a client refuses to accept one.
+    `ALTER TABLE group_sender_keys ADD COLUMN sender_device_id INTEGER`,
+    `ALTER TABLE group_sender_keys ADD COLUMN signature TEXT`
 ];

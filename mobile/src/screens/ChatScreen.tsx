@@ -7,7 +7,6 @@ import {
   StyleSheet,
   KeyboardAvoidingView,
   Platform,
-  Alert,
 } from 'react-native';
 import { Chat, Message, Poll, SmartReplyReason } from '../types';
 import { useApp } from '../context/AppContext';
@@ -39,10 +38,20 @@ import { decideScroll, isFollowing } from '../services/conversationScroll';
 import { E2EEService } from '../services/e2ee';
 import OfflineStorageService from '../services/offlineStorage';
 import AIService from '../services/ai.service';
+import { planAssistantRoute } from '../services/assistantChannel';
 
 interface Props {
   chat: Chat;
   onBack: () => void;
+  /**
+   * Open a conversation.
+   *
+   * The phone's screens are a flat stack owned by the navigator, so a screen
+   * that wants to take the reader somewhere else asks for it. The assistant's
+   * conversation is where a routed question is answered, so the conversation
+   * screen asks the navigator to open it.
+   */
+  onOpenAssistantChat?: (chat: Chat) => void;
 }
 
 /** The chat kinds that have a member list and an administration behind it. */
@@ -50,7 +59,7 @@ function isGroupLike(chat: Chat): boolean {
   return chat.type === 'GROUP' || chat.type === 'SUPERGROUP' || chat.type === 'CHANNEL';
 }
 
-export default function ChatScreen({ chat, onBack }: Props) {
+export default function ChatScreen({ chat, onBack, onOpenAssistantChat }: Props) {
   const {
     state,
     dispatch,
@@ -59,6 +68,7 @@ export default function ChatScreen({ chat, onBack }: Props) {
     hasOlderMessages,
     loadingOlderMessages,
     sendMessage,
+    routeAssistantQuestion,
     sendMediaMessage,
     sendVoiceNote,
     sendTyping,
@@ -324,7 +334,36 @@ export default function ChatScreen({ chat, onBack }: Props) {
     }
   }, [chat.id, hasOlderMessages, loadingOlderMessages, loadOlderMessages]);
 
-  const handleSend = (text: string, replyToId?: string) => {
+  /**
+   * Route a question to the assistant's own conversation.
+   *
+   * The question leaves the sealed conversation entirely: it is sent into
+   * the assistant's conversation, which the server can read, and the reader
+   * is taken there to read the answer.
+   */
+  const askAssistant = async (prompt: string): Promise<boolean> => {
+    const assistantChat = await routeAssistantQuestion(chat.id, prompt);
+    if (!assistantChat) return false;
+    onOpenAssistantChat?.(assistantChat);
+    return true;
+  };
+
+  const handleSend = async (text: string, replyToId?: string) => {
+    /**
+     * A question for the assistant is **routed** when the conversation it
+     * was asked in is sealed: the server would never see the trigger there,
+     * so the question travels to the assistant's own conversation instead.
+     */
+    const plan = planAssistantRoute({
+      text,
+      // A sealed body never reaches the server — not the trigger and not
+      // the question — so the trigger cannot fire here.
+      bodyWillBeSealed: encrypted,
+      alreadyWithAssistant: Boolean(chat.peer_user?.is_bot),
+    });
+    if (plan) {
+      return askAssistant(plan.prompt);
+    }
     return sendMessage(chat.id, text, replyToId);
   };
 
@@ -356,18 +395,22 @@ export default function ChatScreen({ chat, onBack }: Props) {
    *
    * The trigger lives in the **plaintext** of the message: the assistant
    * reads what the server can see, so it cannot answer in a conversation the
-   * server never sees. The phone says so instead of putting a marker in the
-   * composer that nothing would answer.
+   * server never sees.
+   *
+   * In a conversation the server can read, the trigger simply goes into the
+   * composer and the assistant answers there. In a **sealed** conversation
+   * the server would never see the trigger at all, so the question is
+   * **routed** to the assistant's own conversation instead: the sealed
+   * conversation never receives the plaintext — not even the question — and
+   * the assistant answers there, saying that it cannot read the
+   * conversation the question came from.
    */
   const handleAskAI = () => {
-    if (encrypted) {
-      Alert.alert(
-        'The assistant cannot read this conversation',
-        'This conversation is end-to-end encrypted, so the server never sees what is written in it — and the assistant answers from what the server can read. Nothing you write here would reach it.',
-      );
+    if (!encrypted) {
+      insertInComposer('🤖 @ai summarize this thread');
       return;
     }
-    insertInComposer('🤖 @ai summarize this thread');
+    void askAssistant('summarize this thread');
   };
 
   /** A reply is an ordinary message that points at its parent. */

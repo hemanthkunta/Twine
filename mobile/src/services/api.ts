@@ -810,7 +810,12 @@ class ApiService {
 
   async publishSenderKeys(
     chatId: string,
-    keys: Array<{ recipientId: string; wrappedKey: string }>,
+    keys: Array<{
+      recipientId: string;
+      wrappedKey: string;
+      senderDeviceId?: number | null;
+      signature?: string | null;
+    }>,
   ) {
     return this.request<{ success: boolean; stored: number }>(
       'POST',
@@ -821,7 +826,13 @@ class ApiService {
 
   async getSenderKeys(chatId: string) {
     return this.request<{
-      keys: Array<{ sender_id: string; wrapped_key: string; updated_at?: string }>;
+      keys: Array<{
+        sender_id: string;
+        sender_device_id: number | null;
+        wrapped_key: string;
+        signature: string | null;
+        updated_at?: string;
+      }>;
       my_recipients: string[];
     }>('GET', '/chats/' + chatId + '/sender-keys');
   }

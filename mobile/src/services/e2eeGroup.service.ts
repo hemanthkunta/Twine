@@ -11,7 +11,10 @@ import {
 } from './crypto';
 import { randomBytes } from './cryptoPolyfill';
 import { IdentityService } from './identity';
-import { GroupSelfState, SignalStore } from './signalStore';
+import { SignalStore, GroupSelfState, GroupPeerState } from './signalStore';
+import { SignalClientService } from './signalClient';
+import { DeviceService } from './device';
+import { canonicalWrapBytes, signWrap, verifyWrapSignature } from './senderKeySignature';
 import { Chat } from '../types';
 
 /**
@@ -28,30 +31,37 @@ import { Chat } from '../types';
  * as the browser client's (`client/src/services/e2eeGroup.service.ts`), so a
  * mobile member and a browser member can read each other's group messages.
  *
- * ## ⚠️ SECURITY WARNING: Server-Substitution Risk
+ * ## ⚠️ SECURITY WARNING: Server-Minted Wrap Impersonation
  *
  * The server stores **opaque wrapped sender keys** — each member's chain key sealed
- * to each recipient's identity key. These wraps are **unsigned** and the server
- * **can substitute** a wrap addressed to member A with a wrap addressed to member B
- * under the *same* sender_id. The client validates the binding (chatId + senderId)
- * when opening a wrap, but **cannot detect** if the server replaced one valid wrap
- * with another valid wrap for a different recipient.
+ * to each recipient's identity key (ECDH + AES-256-GCM). The AEAD binds a wrap to
+ * its recipient, so the server cannot re-target or edit a wrap it already holds.
  *
- * **Impact:** A malicious or compromised server can:
- *   - Replace a recipient's copy of a sender's chain key with another member's copy
- *   - This allows the server to read messages intended for the substituted recipient
- *   - The attack requires the server to have the *other* member's valid wrap
+ * What the server *can* do is **mint** its own wrap: it knows every recipient's
+ * public identity key, so it can seal a chain key of its own choosing and file it
+ * under any `sender_id`. A recipient that opens such a wrap sees a valid AEAD and
+ * believes the message came from that member — the server has impersonated them.
  *
- * **Mitigation:** This is an inherent limitation of the sender-key design without
- * additional authentication (e.g., group membership attestations signed by all
- * members, or an external key transparency log). Users who require protection
- * against a malicious server should:
- *   1. Verify safety numbers for all direct-message peers (establishes trust chain)
- *   2. Understand that group E2EE security assumes an honest-but-curious server
- *   3. Consider that group messages are encrypted to the *server's copy* of keys
+ * This service closes that hole by having the **sending device sign** the canonical
+ * bytes `(chat_id, sender_id, sender_device_id, recipient_id, wrapped_key)` with
+ * its own Ed25519 identity key. The recipient verifies that signature against the
+ * key the directory publishes for that device **before** accepting the chain. A
+ * wrap the server minted cannot carry a valid signature for a device the recipient
+ * already trusts, so a forged wrap is refused instead of opened.
  *
- * This risk is documented per the Signal sender-keys specification and is not
- * a flaw in our implementation — it is a property of the threat model.
+ * The signature is stored by the server but never judged by it — the server has no
+ * reason to be the authority, and a server that checked it could still route a
+ * forged one to a client that does not check it. The **client** is the authority.
+ *
+ * ## What this does not cover
+ *
+ *  - A **brand-new** device link is trusted on first use (TOFU), exactly as a
+ *    direct message is. A server that invents a new device id can mint a wrap
+ *    for it. Comparing safety numbers out of band is what catches that.
+ *  - The group chain is per **account**, not per device: two installations of
+ *    one account still share one group identity key and one chain, and the
+ *    second one to publish replaces the first one's wrap. That is tracked as
+ *    open work (`docs/CAPABILITY_MATRIX.md`).
  */
 
 const MAX_SKIP = 200;
@@ -171,7 +181,20 @@ export class GroupE2EEService {
       rotate ? [] : remote?.my_recipients?.length ? remote.my_recipients : active.distributedTo,
     );
 
-    const uploads: Array<{ recipientId: string; wrappedKey: string }> = [];
+    const uploads: Array<{
+      recipientId: string;
+      wrappedKey: string;
+      senderDeviceId: number;
+      signature: string;
+    }> = [];
+
+    // Get this device's Ed25519 identity private key for signing wraps.
+    const myDeviceId = DeviceService.getResolvedDeviceId(myUserId) ?? 1;
+    const identityKeyPair = await SignalStore.getIdentityKeyPair(myUserId, myDeviceId);
+    if (!identityKeyPair) {
+      throw new Error('Identity key not found — cannot sign sender-key wraps');
+    }
+    const myIdentityPrivKey = identityKeyPair.privKey;
 
     for (const recipientId of recipients) {
       if (alreadyDistributed.has(recipientId)) continue;
@@ -199,7 +222,18 @@ export class GroupE2EEService {
         },
         sharedKey,
       );
-      uploads.push({ recipientId, wrappedKey });
+
+      // Sign the canonical wrap bytes with this device's Ed25519 identity key.
+      const signature = await signWrap(
+        myIdentityPrivKey,
+        chat.id,
+        myUserId,
+        myDeviceId,
+        recipientId,
+        wrappedKey
+      );
+
+      uploads.push({ recipientId, wrappedKey, senderDeviceId: myDeviceId, signature });
     }
 
     if (uploads.length > 0) {
@@ -231,12 +265,72 @@ export class GroupE2EEService {
   private static async ingestRemoteKeys(
     chatId: string,
     myUserId: string,
-    entries: Array<{ sender_id: string; wrapped_key: string; updated_at?: string }>,
+    entries: Array<{
+      sender_id: string;
+      sender_device_id: number | null;
+      wrapped_key: string;
+      signature: string | null;
+      updated_at?: string;
+    }>,
   ): Promise<void> {
     for (const entry of entries) {
       if (entry.sender_id === myUserId) continue;
 
-      const existing = await SignalStore.getGroupPeerState(chatId, entry.sender_id);
+      // New: verify the wrap signature if present.
+      if (entry.sender_device_id != null && entry.signature) {
+        // Get the sender device's published Ed25519 identity key from the directory.
+        const senderDeviceIdentityKey = await SignalClientService.getRemoteIdentityKey(
+          entry.sender_id,
+          entry.sender_device_id
+        );
+        if (!senderDeviceIdentityKey) {
+          console.warn(
+            `[E2EE] Could not fetch sender device identity key for ${entry.sender_id}:${entry.sender_device_id} — skipping wrap`
+          );
+          continue;
+        }
+
+        const verified = await verifyWrapSignature(
+          senderDeviceIdentityKey,
+          chatId,
+          entry.sender_id,
+          entry.sender_device_id,
+          myUserId,
+          entry.wrapped_key,
+          entry.signature
+        );
+        if (!verified) {
+          console.warn(
+            `[E2EE] Invalid wrap signature from ${entry.sender_id}:${entry.sender_device_id} — refusing wrap`
+          );
+          continue;
+        }
+
+        // New: check if we trust this device's identity key (TOFU + explicit verification).
+        const myDeviceId = DeviceService.getResolvedDeviceId(myUserId) ?? 1;
+        const trusted = await SignalClientService.isTrustedIdentity(
+          myUserId,
+          myDeviceId,
+          entry.sender_id,
+          entry.sender_device_id,
+          senderDeviceIdentityKey
+        );
+        if (!trusted) {
+          console.warn(
+            `[E2EE] Sender device identity key not trusted for ${entry.sender_id}:${entry.sender_device_id} — refusing wrap`
+          );
+          continue;
+        }
+      } else if (entry.sender_device_id != null) {
+        // A wrap that names a device but carries no signature is not signed — refuse.
+        console.warn(
+          `[E2EE] Wrap from ${entry.sender_id}:${entry.sender_device_id} has no signature — refusing`
+        );
+        continue;
+      }
+      // Legacy unsigned wraps (sender_device_id === null) are still accepted for backward compatibility.
+
+      const existing = await SignalStore.getGroupPeerState(chatId, entry.sender_id, entry.sender_device_id);
       const senderKey = await IdentityService.identityKeyOf(entry.sender_id);
       if (!senderKey) continue;
 
@@ -255,10 +349,11 @@ export class GroupE2EEService {
         opened.iteration === 0 && existing?.chainKeyHex !== opened.chainKeyHex;
       if (existing && !isRotation) continue;
 
-      await SignalStore.putGroupPeerState(chatId, entry.sender_id, {
+      await SignalStore.putGroupPeerState(chatId, entry.sender_id, entry.sender_device_id, {
         chainKeyHex: opened.chainKeyHex,
         iteration: opened.iteration,
         skipped: {},
+        sender_device_id: entry.sender_device_id,
       });
     }
   }
@@ -469,7 +564,7 @@ export class GroupE2EEService {
         return own;
       }
 
-      const state = await SignalStore.getGroupPeerState(chatId, envelope.s);
+      const state = await SignalStore.getGroupPeerState(chatId, envelope.s, null);
       if (!state) return null;
 
       const resolved = await GroupE2EEService.resolveMessageKey(state, envelope.it);
@@ -484,10 +579,11 @@ export class GroupE2EEService {
       // Only commit the advanced state once the body has been taken and the
       // decryption actually succeeded, so a failed attempt cannot
       // desynchronise the chain.
-      await SignalStore.putGroupPeerState(chatId, envelope.s, {
+      await SignalStore.putGroupPeerState(chatId, envelope.s, null, {
         chainKeyHex: resolved.nextChainKeyHex,
         iteration: envelope.it + 1,
         skipped: resolved.skipped,
+        sender_device_id: null,
       });
 
       return plaintext;

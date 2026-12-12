@@ -865,7 +865,12 @@ export class ApiService {
      */
     static async publishSenderKeys(
         chatId: string,
-        keys: Array<{ recipientId: string; wrappedKey: string }>
+        keys: Array<{
+            recipientId: string;
+            wrappedKey: string;
+            senderDeviceId?: number | null;
+            signature?: string | null;
+        }>
     ): Promise<{ success: boolean; stored: number }> {
         return this.request(`/chats/${chatId}/sender-keys`, {
             method: 'POST',
@@ -878,7 +883,13 @@ export class ApiService {
      * already distributed to (so one round trip answers "is anything missing?").
      */
     static async getSenderKeys(chatId: string): Promise<{
-        keys: Array<{ sender_id: string; wrapped_key: string; updated_at: string }>;
+        keys: Array<{
+            sender_id: string;
+            sender_device_id: number | null;
+            wrapped_key: string;
+            signature: string | null;
+            updated_at: string;
+        }>;
         my_recipients: string[];
     }> {
         return this.request(`/chats/${chatId}/sender-keys`);

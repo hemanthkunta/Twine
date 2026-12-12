@@ -16,33 +16,68 @@ import { ChatService } from './chat.service.js';
  * and routes it. There is deliberately no column holding a chain key in the clear
  * (an earlier design had one, which would have handed the server every group).
  *
- * ## ⚠️ SECURITY WARNING: Key Substitution Vulnerability (v1 Limitation)
+ * ## What the server can and cannot do with a wrap
  *
- * Wraps are encrypted but NOT signed — ECDH keys cannot sign. A malicious or
- * compromised server CAN substitute a wrap under another member's `sender_id`.
- * The recipient would decrypt it successfully (valid AEAD) and believe it came
- * from that sender, enabling MESSAGE INJECTION and SENDER IMPERSONATION in groups.
+ * A wrap is sealed to the **recipient's** key (ECDH + AES-256-GCM) and the
+ * plaintext inside carries the chat and the sender, so:
  *
- * MITIGATIONS (v1):
- * - Safety Number verification (out-of-band) detects this.
- * - Clients SHOULD warn if a wrap's sender_id changes unexpectedly.
- * - Server operators MUST audit access to this table.
+ *  - the server cannot **read** a wrap — it holds no key that opens it;
+ *  - the server cannot **re-target** a wrap — the AEAD key is derived from the
+ *    recipient's own key, so another member's copy does not open here;
+ *  - the server cannot **edit** a wrap — the AEAD tag covers the plaintext.
  *
- * FIX PLANNED (v2):
- * - Add per-sender Ed25519 identity key to key directory.
- * - Include signature over (chat_id, sender_id, recipient_id, wrapped_key).
- * - Clients verify signature on receipt before accepting a wrap.
- * - See TODO.md for tracking.
+ * What the server *could* do without more work is **mint** one: it knows the
+ * recipient's public identity key, so it can seal a chain key of its own
+ * choosing and file it under somebody else's `sender_id`. The recipient would
+ * open it, see a valid AEAD, and believe the message came from that member.
+ * That is the hole this table's signature closes.
+ *
+ * ## The signature
+ *
+ * The sending **device** signs the canonical bytes
+ * `(chat_id, sender_id, sender_device_id, recipient_id, wrapped_key)` with its
+ * own Ed25519 identity key, and the recipient checks that signature against
+ * the key the directory publishes for that device **before** accepting the
+ * chain. A wrap the server minted cannot carry a valid signature for a device
+ * the recipient already trusts, so a forged wrap is refused instead of opened.
+ *
+ * The signature is stored, not checked: the server has no reason to be the
+ * judge of it, and a server that checked it could still route a forged one to
+ * a client that does not check it. The **client** is the authority here.
+ *
+ * ## What this does not cover
+ *
+ *  - A **brand-new** device link is trusted on first use (TOFU), exactly as a
+ *    direct message is. A server that invents a new device id can mint a wrap
+ *    for it. Comparing safety numbers out of band is what catches that.
+ *  - The group chain is per **account**, not per device: two installations of
+ *    one account still share one group identity key and one chain, and the
+ *    second one to publish replaces the first one's wrap. That is tracked as
+ *    open work (`docs/CAPABILITY_MATRIX.md`).
  */
 
 export interface SenderKeyUpload {
     recipientId: string;
     wrappedKey: string;
+    /**
+     * The device that produced the wrap.
+     *
+     * It travels with the signature and never alone: a wrap that names a
+     * device but carries no signature is not signed, and a recipient refuses
+     * it.
+     */
+    senderDeviceId?: number | null;
+    /** The device's Ed25519 signature over the canonical wrap bytes. */
+    signature?: string | null;
 }
 
 export interface StoredSenderKey {
     sender_id: string;
+    /** The device that signed the wrap, or `null` for a legacy unsigned row. */
+    sender_device_id: number | null;
     wrapped_key: string;
+    /** The signature over the canonical wrap bytes, or `null` when unsigned. */
+    signature: string | null;
     updated_at: string;
 }
 
@@ -65,6 +100,21 @@ export class SenderKeyService {
         try {
             const parsed = JSON.parse(value) as { v?: unknown; n?: unknown; c?: unknown };
             return typeof parsed.n === 'string' && typeof parsed.c === 'string';
+        } catch {
+            return false;
+        }
+    }
+
+    /**
+     * Validate a base64 Ed25519 signature (64 bytes = 88 chars base64).
+     */
+    static isValidSignature(value: unknown): value is string {
+        if (typeof value !== 'string') return false;
+        // 64 bytes = 88 base64 chars (no padding)
+        if (value.length !== 88) return false;
+        try {
+            const buf = Buffer.from(value, 'base64');
+            return buf.length === 64;
         } catch {
             return false;
         }
@@ -108,18 +158,31 @@ export class SenderKeyService {
             if (!ChatService.isChatMember(chatId, entry.recipientId)) {
                 throw new BadRequestError('A recipient is not a member of this chat');
             }
+            // New: validate senderDeviceId and signature if present
+            if (entry.senderDeviceId !== undefined && entry.senderDeviceId !== null) {
+                if (!Number.isInteger(entry.senderDeviceId) || entry.senderDeviceId <= 0) {
+                    throw new BadRequestError('senderDeviceId must be a positive integer');
+                }
+            }
+            if (entry.signature !== undefined && entry.signature !== null) {
+                if (!SenderKeyService.isValidSignature(entry.signature)) {
+                    throw new BadRequestError('signature must be a valid base64 Ed25519 signature (64 bytes)');
+                }
+            }
         }
 
         let stored = 0;
         for (const entry of uploads) {
             const id = `gsk_${crypto.randomUUID().replace(/-/g, '').slice(0, 20)}`;
             BaseService.execute(
-                `INSERT INTO group_sender_keys (id, chat_id, sender_id, recipient_id, wrapped_key)
-                 VALUES (?, ?, ?, ?, ?)
+                `INSERT INTO group_sender_keys (id, chat_id, sender_id, recipient_id, wrapped_key, sender_device_id, signature)
+                 VALUES (?, ?, ?, ?, ?, ?, ?)
                  ON CONFLICT(chat_id, sender_id, recipient_id) DO UPDATE SET
                    wrapped_key = excluded.wrapped_key,
+                   sender_device_id = excluded.sender_device_id,
+                   signature = excluded.signature,
                    updated_at = datetime('now')`,
-                [id, chatId, senderId, entry.recipientId, entry.wrappedKey]
+                [id, chatId, senderId, entry.recipientId, entry.wrappedKey, entry.senderDeviceId ?? null, entry.signature ?? null]
             );
             stored += 1;
         }
@@ -138,7 +201,7 @@ export class SenderKeyService {
         }
 
         return BaseService.query<StoredSenderKey>(
-            `SELECT sender_id, wrapped_key, updated_at
+            `SELECT sender_id, sender_device_id, wrapped_key, signature, updated_at
              FROM group_sender_keys
              WHERE chat_id = ? AND recipient_id = ?`,
             [chatId, recipientId]

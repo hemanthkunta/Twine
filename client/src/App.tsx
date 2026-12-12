@@ -36,6 +36,7 @@ import { meshService } from './services/mesh';
 import { GroupE2EEService } from './services/e2eeGroup.service';
 import { disappearingService, DisappearingTimer } from './services/disappearing.service';
 import { ThemeService } from './services/theme.service';
+import { AI_BOT_USER_ID, planAssistantRoute } from './services/assistantChannel';
 import { AuthModal } from './components/AuthModal';
 import { ChatList } from './components/ChatList';
 import { ChatHeader } from './components/ChatHeader';
@@ -1108,23 +1109,51 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
     });
 
     /**
-     * Send a message.
+     * Send a message into a conversation.
+     *
+     * The conversation is a **parameter** rather than "the open one", so a
+     * question the assistant has to answer somewhere else can be sent
+     * **there**: a routed question is addressed to the assistant's own
+     * conversation, not to the one it was asked in.
      *
      * @returns `true` when the message was handed over (sent or queued),
      * `false` when it was refused. The composer keeps the text on `false`, so
      * a message that could not be sealed or cached is never silently lost.
      */
-    const handleSendMessage = async (
+    const sendMessageIntoChat = async (
+        targetChat: Chat,
+        targetChatId: string,
         content: string,
-        replyToId?: string,
-        mediaUrl?: string,
-        mediaType: any = 'TEXT',
-        mediaMetadata?: any
+        options: {
+            replyToId?: string;
+            replyToMessage?: Message | null;
+            mediaUrl?: string;
+            mediaType?: any;
+            mediaMetadata?: any;
+            /** The conversation a routed question came from. */
+            assistantSourceChatId?: string;
+            /** The self-destruct timer of the conversation, in seconds. */
+            disappearingTimerSeconds?: number;
+        } = {}
     ): Promise<boolean> => {
-        if (!activeChatId || !currentUser) return false;
+        const {
+            replyToId,
+            replyToMessage: replyContext,
+            mediaUrl,
+            mediaType = 'TEXT',
+            mediaMetadata,
+            assistantSourceChatId,
+            disappearingTimerSeconds = 0,
+        } = options;
+
+        // Without a signed-in account there is no key to seal with and no
+        // sender to attribute the message to. A question the assistant has
+        // to answer somewhere else reaches this function too, so the guard
+        // belongs here rather than only at the composer.
+        if (!currentUser) return false;
 
         // AI Moderation check for sensitive text (safely wrapped)
-        if (content && !E2EEService.canSeal(activeChat)) {
+        if (content && !E2EEService.canSeal(targetChat)) {
             try {
                 const mod = await ApiService.moderateContent(content);
                 if (mod && mod.flagged && mod.action === 'DELETE') {
@@ -1141,7 +1170,7 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
         let sealed: string;
         try {
             sealed = content
-                ? await E2EEService.sealForChat(content, activeChat, currentUser.id, currentDeviceId)
+                ? await E2EEService.sealForChat(content, targetChat, currentUser.id, currentDeviceId)
                 : '__PLAINTEXT__'; // An attachment without a caption has no text body to seal.
         } catch (err) {
             console.error('E2EE sealing failed, aborting send:', err);
@@ -1155,16 +1184,16 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
         const tempId = `temp_${Date.now()}`;
         const optimisticMessage: Message = {
             id: tempId,
-            chat_id: activeChatId,
+            chat_id: targetChatId,
             sender_id: currentUser.id,
             reply_to_message_id: replyToId,
-            reply_to: replyToMessage
+            reply_to: replyContext
                 ? {
-                      id: replyToMessage.id,
-                      sender_id: replyToMessage.sender_id,
-                      sender_name: replyToMessage.sender?.display_name || 'User',
-                      content_text: replyToMessage.content_text,
-                      type: replyToMessage.type,
+                      id: replyContext.id,
+                      sender_id: replyContext.sender_id,
+                      sender_name: replyContext.sender?.display_name || 'User',
+                      content_text: replyContext.content_text,
+                      type: replyContext.type,
                   }
                 : undefined,
             type: mediaType,
@@ -1201,17 +1230,17 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
         sounds.playSent();
 
         // Schedule local Disappearing Message self-destruct if active
-        if (currentDisappearingTimer > 0) {
+        if (disappearingTimerSeconds > 0) {
             setTimeout(() => {
                 setMessages((prev) => prev.filter((m) => m.id !== tempId));
-            }, currentDisappearingTimer * 1000);
+            }, disappearingTimerSeconds * 1000);
         }
 
         if (isConnected) {
             // 2a. Send to Cloud WebSocket
             wsClient.send('chat:send_message', {
                 temp_id: tempId,
-                chat_id: activeChatId,
+                chat_id: targetChatId,
                 // A sealed body travels only as ciphertext: the plaintext must
                 // not reach the server, or there is no encryption at all.
                 content: isPlaintext ? content : '',
@@ -1220,6 +1249,9 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
                 reply_to_id: replyToId,
                 media_url: mediaUrl,
                 media_metadata: mediaMetadata,
+                // A question routed to the assistant's own conversation says
+                // where it came from. The server checks the claim itself.
+                assistant_source_chat_id: assistantSourceChatId,
             });
 
             // 10s ACK timeout: mark as failed if no ack received
@@ -1240,7 +1272,7 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
             try {
                 await offlineStorage.enqueueOutbox({
                     id: tempId,
-                    chat_id: activeChatId,
+                    chat_id: targetChatId,
                     content,
                     type: mediaType,
                     reply_to_id: replyToId,
@@ -1257,12 +1289,12 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
                 console.warn('Could not queue the message for later delivery:', err);
             }
 
-            meshService.broadcastMessage(activeChatId, content, currentUser.display_name);
+            meshService.broadcastMessage(targetChatId, content, currentUser.display_name);
         }
 
         setChats((prev) =>
             prev.map((c) =>
-                c.id === activeChatId
+                c.id === targetChatId
                     ? {
                           ...c,
                           last_message: optimisticMessage,
@@ -1272,6 +1304,94 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
             )
         );
         return true;
+    };
+
+    /**
+     * Ask the assistant a question that belongs in another conversation.
+     *
+     * The assistant's keys live on the server, so it can only answer from
+     * what the server can see. A question asked inside a sealed
+     * conversation therefore travels to the assistant's own conversation
+     * instead: the sealed conversation never sees the plaintext — not even
+     * the question — and the assistant answers there, honestly saying that
+     * it cannot read the conversation the question came from.
+     *
+     * The server does not take the client's word for where the question
+     * came from: it checks that the sender is a member of that
+     * conversation and works out for itself whether it can read it.
+     */
+    const routeAssistantQuestion = async (
+        prompt: string,
+        sourceChatId: string
+    ): Promise<boolean> => {
+        let assistantChat: Chat;
+        try {
+            const res = await ApiService.createDirectChat(AI_BOT_USER_ID);
+            assistantChat = res.chat;
+        } catch (err) {
+            alert(
+                `❌ The assistant could not be reached: ${err instanceof Error ? err.message : 'Unknown error'}`
+            );
+            return false;
+        }
+
+        // The conversation is opened before the question goes out, so the
+        // answer has somewhere to land.
+        //
+        // The pane is emptied on the way: the reader is leaving one
+        // conversation for another, and the messages of the conversation
+        // they left have nothing to do with the question they just asked.
+        setMessages([]);
+        setActiveChatId(assistantChat.id);
+        setMobileChatOpen(true);
+        // The row of the conversation is not on a loaded page yet — it may be
+        // an old conversation whose page was never opened. It is carried
+        // alongside the switch so the pane knows what it is showing at once,
+        // rather than waiting for a round trip.
+        setDetachedChat(assistantChat);
+        refreshChats();
+
+        return await sendMessageIntoChat(assistantChat, assistantChat.id, prompt, {
+            assistantSourceChatId: sourceChatId,
+        });
+    };
+
+    /**
+     * Send a message from the composer.
+     *
+     * A question for the assistant is **routed** when the conversation it
+     * was asked in is sealed: the server would never see the trigger there,
+     * so the question travels to the assistant's own conversation instead.
+     */
+    const handleSendMessage = async (
+        content: string,
+        replyToId?: string,
+        mediaUrl?: string,
+        mediaType: any = 'TEXT',
+        mediaMetadata?: any
+    ): Promise<boolean> => {
+        if (!activeChatId || !currentUser) return false;
+        if (!activeChat) return false;
+
+        const plan = planAssistantRoute({
+            text: content,
+            // A sealed body never reaches the server — not the trigger and
+            // not the question — so the trigger cannot fire here.
+            bodyWillBeSealed: E2EEService.canSeal(activeChat),
+            alreadyWithAssistant: Boolean(activeChat.peer_user?.is_bot),
+        });
+        if (plan) {
+            return await routeAssistantQuestion(plan.prompt, activeChatId);
+        }
+
+        return await sendMessageIntoChat(activeChat, activeChatId, content, {
+            replyToId,
+            replyToMessage: replyToMessage,
+            mediaUrl,
+            mediaType,
+            mediaMetadata,
+            disappearingTimerSeconds: currentDisappearingTimer,
+        });
     };
 
     const handleEditSubmit = (messageId: string, newText: string) => {

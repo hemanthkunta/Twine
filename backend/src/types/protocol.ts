@@ -334,6 +334,22 @@ export interface WSSendMessagePayload {
     media_url?: string;
     media_metadata?: MediaMetadata;
     poll?: Poll;
+    /**
+     * The conversation a question was **asked in**, when the question was
+     * routed to the assistant's own conversation.
+     *
+     * The assistant's keys live on the server, so it can only ever answer
+     * from what the server can see. A question asked inside a sealed
+     * conversation therefore travels to the assistant's conversation instead
+     * — the sealed conversation never sees the plaintext — and this field
+     * says where the question came from.
+     *
+     * The server does **not** trust the field: it checks that the sender is
+     * a member of that conversation and works out for itself whether the
+     * conversation is readable. A field that names a conversation the sender
+     * is not in is ignored.
+     */
+    assistant_source_chat_id?: string;
 }
 
 export interface WSEditMessagePayload {

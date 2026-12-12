@@ -7,6 +7,7 @@ import { PresenceService } from './presence.service.js';
 import { LinkPreviewData } from './LinkPreviewService.js';
 import { SignalProtocolService } from './signalProtocol.service.js';
 import { DashboardEventService } from './dashboardEventService.js';
+import { AI_BOT_USER_ID } from './ai.service.js';
 import { PushNotificationService } from './push.service.js';
 import {
     Message,
@@ -84,44 +85,113 @@ interface MessageFormatContext {
     polls: Map<string, Poll>;
 }
 
+/**
+ * What a message is made of.
+ *
+ * The shape is shared by {@link MessageService.createMessage} (a person's
+ * message) and {@link MessageService.createAssistantMessage} (the
+ * assistant's reply), so both write the same kind of row.
+ */
+interface CreateMessageParams {
+    chatId: string;
+    senderId: string;
+    contentText: string;
+    type?: MessageType;
+    replyToMessageId?: string;
+    ciphertextPayload?: string;
+    mediaUrl?: string;
+    mediaMetadata?: {
+        width?: number;
+        height?: number;
+        duration?: number;
+        size?: number;
+        blurhash?: string;
+        mime_type?: string;
+        file_name?: string;
+        waveform?: number[];
+        pollId?: string;
+    };
+    /** Set (with forwardedFromSenderId unless attribution is hidden) when
+     *  this message is a forward of another message. Internal — populated
+     *  by forwardMessage, not by client sends. */
+    forwardedFromMessageId?: string;
+    forwardedFromSenderId?: string;
+    /** Disappearing-message TTL in seconds. When omitted (or undefined),
+     *  the chat's `disappearing_ttl_seconds` default applies; an explicit
+     *  0 forces a persistent message. */
+    ttlSeconds?: number;
+}
+
 export class MessageService {
-    static async createMessage(params: {
+    static async createMessage(params: CreateMessageParams): Promise<Message> {
+        return this.insertMessage(params, { requireMembership: true });
+    }
+
+    /**
+     * The assistant's reply.
+     *
+     * The assistant is a **service account**: it has no device, no password
+     * and no key material on any client. It answers in the conversation it
+     * was asked in, so its reply has to be able to land in a conversation it
+     * is not a member of — the group somebody asked the question in. The
+     * membership rule exists to stop a *person* posting into somebody else's
+     * conversation; the assistant has no such power, because it can only
+     * answer a question that was asked by a member of that conversation.
+     *
+     * The bot is deliberately **not** given a roster seat: a seat would
+     * change the member count of every conversation it answered in, and it
+     * would have to be taken away again when it left.
+     *
+     * A **sealed** conversation is refused outright (`null`): the assistant
+     * holds no private key, so a reply it could write there would be stored
+     * in a form no client could open. A question asked in a sealed
+     * conversation is routed to the assistant's own conversation instead.
+     */
+    static async createAssistantMessage(params: {
         chatId: string;
-        senderId: string;
         contentText: string;
-        type?: MessageType;
         replyToMessageId?: string;
-        ciphertextPayload?: string;
-        mediaUrl?: string;
-        mediaMetadata?: {
-            width?: number;
-            height?: number;
-            duration?: number;
-            size?: number;
-            blurhash?: string;
-            mime_type?: string;
-            file_name?: string;
-            waveform?: number[];
-            pollId?: string;
-        };
-        /** Set (with forwardedFromSenderId unless attribution is hidden) when
-         *  this message is a forward of another message. Internal — populated
-         *  by forwardMessage, not by client sends. */
-        forwardedFromMessageId?: string;
-        forwardedFromSenderId?: string;
-        /** Disappearing-message TTL in seconds. When omitted (or undefined),
-         *  the chat's `disappearing_ttl_seconds` default applies; an explicit
-         *  0 forces a persistent message. */
-        ttlSeconds?: number;
-    }): Promise<Message> {
-        // Enforce chat membership authorization
-        if (!ChatService.isChatMember(params.chatId, params.senderId)) {
-            throw new Error(
-                `User ${params.senderId} is not authorized to send messages in chat ${params.chatId}`
-            );
+    }): Promise<Message | null> {
+        if (await ChatService.isChatE2EE(params.chatId)) {
+            return null;
         }
-        if (!await ChatService.isAllowedToSend(params.chatId, params.senderId)) {
-            throw new Error('You are not allowed to send messages in this chat');
+        return this.insertMessage(
+            {
+                chatId: params.chatId,
+                senderId: AI_BOT_USER_ID,
+                contentText: params.contentText,
+                type: 'TEXT',
+                replyToMessageId: params.replyToMessageId,
+            },
+            { requireMembership: false }
+        );
+    }
+
+    /**
+     * The write both message paths share.
+     *
+     * `requireMembership` is the difference between a person's message and
+     * the assistant's reply. It is `false` on exactly one path, and that
+     * path fixes the sender to the assistant account itself.
+     */
+    private static async insertMessage(
+        params: CreateMessageParams,
+        options: { requireMembership: boolean }
+    ): Promise<Message> {
+        // Enforce chat membership authorization
+        //
+        // The assistant's reply is the one exception, and it reaches this
+        // point only through `createAssistantMessage`, which fixes the
+        // sender to the assistant account.
+        if (options.requireMembership) {
+            if (!ChatService.isChatMember(params.chatId, params.senderId)) {
+                throw new Error(
+                    `User ${params.senderId} is not authorized to send messages in chat ${params.chatId}`
+                );
+            }
+            if (!await ChatService.isAllowedToSend(params.chatId, params.senderId)) {
+                throw new Error('You are not allowed to send messages in this chat');
+            }
         }
 
         // Enforce maximum payload text limit (10,000 characters)

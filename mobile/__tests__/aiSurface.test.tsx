@@ -78,6 +78,28 @@ const GROUP: Chat = {
   updated_at: '2026-01-01 00:00:00',
 } as unknown as Chat;
 
+/**
+ * The assistant's own conversation.
+ *
+ * The assistant is a service account: no device, no key material on any
+ * client, so its conversation is spoken in the clear. A question asked in a
+ * sealed conversation is routed here, because the server can only answer
+ * what it can read.
+ */
+const ASSISTANT_CHAT: Chat = {
+  id: 'chat_alice_bot_1',
+  type: 'DIRECT',
+  is_e2ee: false,
+  created_at: '2026-01-01 00:00:00',
+  updated_at: '2026-01-01 00:00:00',
+  peer_user: {
+    id: 'usr_ai_bot',
+    username: 'aether_ai',
+    display_name: 'Aether AI',
+    is_bot: true,
+  },
+} as unknown as Chat;
+
 function message(overrides: Record<string, unknown> = {}): Message {
   return {
     id: 'msg_1',
@@ -673,6 +695,11 @@ describe('mobile AI in the conversation', () => {
     loadingOlderMessages: jest.fn((_chatId: string) => false),
     markRead: jest.fn(async (_chatId: string) => {}),
     sendMessage: jest.fn(async () => true),
+    /**
+     * The routed question: it leaves the sealed conversation and travels
+     * to the assistant's own conversation.
+     */
+    routeAssistantQuestion: jest.fn(async (_sourceChatId: string, _prompt: string) => ASSISTANT_CHAT),
     sendMediaMessage: jest.fn(async () => {}),
     sendVoiceNote: jest.fn(async () => {}),
     sendTyping: jest.fn(),
@@ -740,13 +767,26 @@ describe('mobile AI in the conversation', () => {
     });
   });
 
-  it('refuses the @ai trigger in an encrypted conversation', async () => {
+  it('routes the @ai question out of an encrypted conversation', async () => {
+    // The server never sees a sealed body, so a trigger typed in a sealed
+    // conversation would never reach it — the old behaviour put a marker
+    // in the composer that nothing answered, and the phone refused with an
+    // alert. Now the question is **routed** to the assistant's own
+    // conversation: the sealed conversation receives nothing at all — not
+    // even the question — and the reader is taken to the answer.
     const alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
     const sheetSpy = jest
       .spyOn(ActionSheetIOS, 'showActionSheetWithOptions')
       .mockImplementation(() => {});
+    const onOpenAssistantChat = jest.fn();
 
-    const screen = await render(<ChatScreen chat={DIRECT} onBack={jest.fn()} />);
+    const screen = await render(
+      <ChatScreen
+        chat={DIRECT}
+        onBack={jest.fn()}
+        onOpenAssistantChat={onOpenAssistantChat}
+      />,
+    );
 
     // The menu is built by the platform; drive the "Ask Aether AI" entry.
     await fireEvent.press(screen.getByTestId('open-attach-menu'));
@@ -756,11 +796,23 @@ describe('mobile AI in the conversation', () => {
       call[1](index);
     });
 
-    // The server never sees the text, so the phone says so instead of putting
-    // a marker in the composer that nothing would answer.
-    expect(alertSpy).toHaveBeenCalled();
-    expect(String(alertSpy.mock.calls[0][0])).toMatch(/cannot read this conversation/);
+    await waitFor(() => {
+      expect(context.routeAssistantQuestion).toHaveBeenCalledWith(
+        DIRECT.id,
+        'summarize this thread',
+      );
+    });
+
+    // The question went to the assistant's own conversation, and the
+    // reader was taken there to read the answer.
+    expect(onOpenAssistantChat).toHaveBeenCalledWith(ASSISTANT_CHAT);
+    expect(onOpenAssistantChat.mock.calls[0][0].id).toBe(ASSISTANT_CHAT.id);
+
+    // Nothing went into the sealed conversation: no trigger in the
+    // composer, and no message sent to it.
     expect(screen.getByTestId('message-input').props.value).toBe('');
+    expect(context.sendMessage).not.toHaveBeenCalled();
+    expect(alertSpy).not.toHaveBeenCalled();
   });
 
   it('offers the @ai trigger in a conversation the server can read', async () => {
@@ -768,8 +820,15 @@ describe('mobile AI in the conversation', () => {
     const sheetSpy = jest
       .spyOn(ActionSheetIOS, 'showActionSheetWithOptions')
       .mockImplementation(() => {});
+    const onOpenAssistantChat = jest.fn();
 
-    const screen = await render(<ChatScreen chat={SAVED} onBack={jest.fn()} />);
+    const screen = await render(
+      <ChatScreen
+        chat={SAVED}
+        onBack={jest.fn()}
+        onOpenAssistantChat={onOpenAssistantChat}
+      />,
+    );
 
     await fireEvent.press(screen.getByTestId('open-attach-menu'));
     const call = sheetSpy.mock.calls[0];
@@ -784,6 +843,13 @@ describe('mobile AI in the conversation', () => {
         '🤖 @ai summarize this thread',
       );
     });
+
+    // The server can read this conversation, so the trigger reaches it and
+    // the assistant answers **here**. Routing it to the assistant's own
+    // conversation would take the question away from the people who were
+    // talking.
+    expect(context.routeAssistantQuestion).not.toHaveBeenCalled();
+    expect(onOpenAssistantChat).not.toHaveBeenCalled();
   });
 
   it('asks again when a message arrives, so the suggestions answer it', async () => {

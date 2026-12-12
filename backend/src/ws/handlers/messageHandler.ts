@@ -3,7 +3,7 @@ import { ChatService } from '../../services/chat.service.js';
 import { MessageService } from '../../services/message.service.js';
 import { PresenceService, ConnectedClient } from '../../services/presence.service.js';
 import { BlockService } from '../../services/block.service.js';
-import { AIService } from '../../services/ai.service.js';
+import { AIService, AI_BOT_USER_ID, assistantPrompt, isAssistantTrigger } from '../../services/ai.service.js';
 import {
     WSSendMessagePayload,
     WSMessageAckPayload,
@@ -66,6 +66,36 @@ export async function handleSendMessage(
 
     const memberIds = ChatService.getChatMemberIds(msgPayload.chat_id);
 
+    // The assistant's own conversation.
+    //
+    // The assistant is a service account: it has no device and no key
+    // material on any client, so a conversation with it is spoken in the
+    // clear and the server can read it — which is the only way it can
+    // answer at all.
+    const isAssistantChat = memberIds.includes(AI_BOT_USER_ID);
+
+    // Whether the server can read this conversation.
+    //
+    // A sealed conversation stores its bodies as ciphertext and leaves the
+    // text empty, so the server never sees what was said in it. The
+    // assistant's answers are produced **by the server**, so it cannot
+    // answer inside a sealed conversation — not because it would refuse,
+    // but because anything it wrote there would be unreadable by the
+    // clients. A question asked in a sealed conversation is routed to the
+    // assistant's own conversation instead, and it is answered there.
+    const chatIsSealed = await ChatService.isChatE2EE(msgPayload.chat_id);
+
+    // The trigger, and the question inside it.
+    //
+    // The trigger used to be recognised in one place only — here — and only
+    // when the text **started** with `@ai`. Both clients' "Ask Aether AI"
+    // button inserted `🤖 @ai …`, which that test never matched, so the
+    // button inserted a marker nothing answered. The rule is shared now
+    // (`isAssistantTrigger`), and the clients ask the same question.
+    const rawText = msgPayload.content || '';
+    const hasAITrigger = isAssistantTrigger(rawText);
+    const cleanPrompt = hasAITrigger ? assistantPrompt(rawText) : rawText;
+
     // Block check: verify if sender has blocked any recipient, or any recipient has blocked sender
     // For 1:1 chats, this checks the single peer. For groups, checks all members.
     for (const memberId of memberIds) {
@@ -79,7 +109,10 @@ export async function handleSendMessage(
     const message = await MessageService.createMessage({
         chatId: msgPayload.chat_id,
         senderId: clientSession.userId,
-        contentText: msgPayload.content || '',
+        // The trigger itself is not stored: the assistant is asked a
+        // question, not shown a command. An empty remainder ("@ai" on its
+        // own) keeps the original text, so the row is never empty.
+        contentText: isAssistantChat && hasAITrigger ? cleanPrompt || rawText : rawText,
         type: msgPayload.type || 'TEXT',
         replyToMessageId: msgPayload.reply_to_id,
         ciphertextPayload: msgPayload.ciphertext_payload,
@@ -141,35 +174,84 @@ export async function handleSendMessage(
         });
     }
 
-    // 🤖 Check for AI Bot trigger (@ai or Direct AI Chat)
-    const isDirectAIChat = memberIds.includes('usr_ai_bot');
-    const text = message.content_text || '';
-    const hasAITrigger = text.trim().toLowerCase().startsWith('@ai');
-
-    if (isDirectAIChat || hasAITrigger) {
+    // 🤖 The assistant answers.
+    //
+    // Two ways in:
+    //
+    //  - a question asked **in** the assistant's own conversation (any
+    //    message there is addressed to it);
+    //  - a question that carries the `@ai` trigger, asked in a conversation
+    //    the server can read.
+    //
+    // A question asked in a conversation the server **cannot** read never
+    // arrives here: the client routes it to the assistant's conversation
+    // instead, with `assistant_source_chat_id` saying where it came from.
+    // A trigger that *does* arrive in a sealed conversation — a client that
+    // sent the plaintext instead of sealing it — is not answered there
+    // either: the assistant would have nothing to read, and its answer
+    // could not be opened by anybody.
+    if (isAssistantChat || (hasAITrigger && !chatIsSealed)) {
         setTimeout(() => {
             // Send typing indicator from AI bot
-            PresenceService.broadcastTyping(message.chat_id, 'usr_ai_bot', memberIds, true);
+            PresenceService.broadcastTyping(message.chat_id, AI_BOT_USER_ID, memberIds, true);
 
             setTimeout(async () => {
                 PresenceService.broadcastTyping(
                     message.chat_id,
-                    'usr_ai_bot',
+                    AI_BOT_USER_ID,
                     memberIds,
                     false
                 );
                 try {
-                    const cleanPrompt = text.replace(/^@ai\s*/i, '');
                     const history = await MessageService.getChatMessages(message.chat_id, 10);
-                    const botReplyText = AIService.generateBotResponse(cleanPrompt, history);
 
-                    const botMessage = await MessageService.createMessage({
+                    // The conversation a **routed** question came from.
+                    //
+                    // The server does not take the client's word for it: the
+                    // sender has to be a member of that conversation, and the
+                    // server works out for itself whether it can read it. A
+                    // conversation the server cannot read is reported as
+                    // such, so the assistant says so instead of answering
+                    // from nothing.
+                    const sourceChatId = msgPayload.assistant_source_chat_id;
+                    const routed =
+                        Boolean(sourceChatId) &&
+                        ChatService.isChatMember(sourceChatId!, clientSession.userId);
+
+                    let contextMessages = history;
+                    let contextUnreadable = false;
+
+                    if (routed) {
+                        contextMessages = await MessageService.getChatMessages(sourceChatId!, 10);
+                        contextUnreadable =
+                            (await ChatService.isChatE2EE(sourceChatId!)) ||
+                            !AIService.hasReadableMessages(contextMessages);
+                    } else {
+                        // The question is not part of the thread it asks
+                        // about. Summarising a conversation that ends with
+                        // "summarize this conversation" reports the request
+                        // back as one of its findings.
+                        contextMessages = contextMessages.filter((m) => m.id !== message.id);
+                    }
+
+                    const botReplyText = AIService.generateBotResponse(
+                        cleanPrompt,
+                        contextMessages,
+                        { contextUnreadable },
+                    );
+
+                    // The assistant writes through its own path: it is a
+                    // service account with no roster seat, so it may answer
+                    // in a conversation it is not a member of — but never in
+                    // a sealed one, which `createAssistantMessage` refuses.
+                    const botMessage = await MessageService.createAssistantMessage({
                         chatId: message.chat_id,
-                        senderId: 'usr_ai_bot',
                         contentText: botReplyText,
-                        type: 'TEXT',
                         replyToMessageId: message.id,
                     });
+                    if (!botMessage) {
+                        return;
+                    }
 
                     const botFrame = {
                         type: 'chat:new_message',

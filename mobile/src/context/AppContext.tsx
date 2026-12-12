@@ -20,6 +20,7 @@ import { VoiceNoteService, type VoiceRecording } from '../services/voiceNote.ser
 import FileAttachmentService from '../services/documentPicker.service';
 import { BlockService } from '../services/block.service';
 import AIService from '../services/ai.service';
+import { AI_BOT_USER_ID } from '../services/assistantChannel';
 import { filterExpiredMessages } from '../services/messageExpiry';
 import {
   MessageActionsService,
@@ -439,6 +440,22 @@ interface AppContextType {
     content: string,
     replyToId?: string,
   ) => Promise<boolean>;
+  /**
+   * Ask the assistant a question that belongs in another conversation.
+   *
+   * The assistant's keys live on the server, so it can only answer from
+   * what the server can see. A question asked inside a sealed
+   * conversation therefore travels to the assistant's own conversation
+   * instead: the sealed conversation never sees the plaintext — not even
+   * the question.
+   *
+   * @returns the assistant's conversation, so the reader can be taken to
+   * the answer — or `null` when the question did not go out.
+   */
+  routeAssistantQuestion: (
+    sourceChatId: string,
+    prompt: string,
+  ) => Promise<Chat | null>;
   sendImageMessage: (chatId: string) => Promise<void>;
   sendMediaMessage: (chatId: string, kind: MediaKind) => Promise<void>;
   /**
@@ -1304,47 +1321,40 @@ export function AppProvider({ children }: { children: ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const sendMessageAction = useCallback(
-    async (chatId: string, content: string, replyToId?: string): Promise<boolean> => {
+  /**
+   * Open a conversation with a person.
+   *
+   * The conversation is put in the state as well, so the reader can open it
+   * straight away — a conversation that exists on the server but not on the
+   * phone is a conversation the phone cannot show.
+   */
+  const createDirectChat = useCallback(async (userId: string) => {
+    const res = await api.createDirectChat(userId);
+    dispatch({ type: 'ADD_CHAT', chat: res.chat });
+    return res.chat;
+  }, []);
+
+  /**
+   * Send a text message into a conversation.
+   *
+   * The conversation is a **parameter** rather than "the one the state
+   * holds", so a question the assistant has to answer somewhere else can be
+   * sent **there**: a routed question is addressed to the assistant's own
+   * conversation, not to the one it was asked in.
+   *
+   * @returns `true` when the message went out, `false` when it was refused.
+   */
+  const sendMessageIntoChat = useCallback(
+    async (
+      targetChat: Chat,
+      content: string,
+      replyToId?: string,
+      options?: { assistantSourceChatId?: string },
+    ): Promise<boolean> => {
       const user = stateRef.current.user;
-      const chat = chatFor(chatId);
+      const chat = targetChat;
+      const chatId = targetChat.id;
       if (!user) return false;
-
-      // A blocked conversation is refused before the body is sealed: blocking
-      // is symmetric, so the other side would not receive the message either.
-      // The conversation is not deleted — it comes back when the contact is
-      // unblocked.
-      //
-      // A blocked conversation is **not** in the chat list, so the peer is
-      // looked up in the map of the blocked chats; otherwise the send would
-      // be dropped without a word.
-      const blockedPeerId =
-        chat?.type === 'DIRECT' && chat.peer_user
-          ? chat.peer_user.id
-          : blockedChatPeersRef.current.get(chatId) ?? null;
-      if (
-        blockedPeerId &&
-        stateRef.current.blockedUserIds.includes(blockedPeerId)
-      ) {
-        dispatch({
-          type: 'SET_SEND_ERROR',
-          error: 'Message not sent: you blocked this contact.',
-        });
-        return false;
-      }
-
-      if (!chat) {
-        // The conversation is not in the state — the chat list has not been
-        // loaded yet, or it failed to load. A refusal without a word is the
-        // same defect as a lost message: the person is left with a composer
-        // that will not empty and no idea why.
-        dispatch({
-          type: 'SET_SEND_ERROR',
-          error:
-            'Message not sent: this conversation is not loaded. Reopen it and try again.',
-        });
-        return false;
-      }
 
       /**
        * The socket is the only way a message leaves the phone.
@@ -1453,6 +1463,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
         content: isPlaintext ? content : '',
         ciphertext_payload: isPlaintext ? undefined : sealed,
         reply_to_id: replyToId,
+        // A question routed to the assistant's own conversation says where it
+        // came from. The server checks the claim itself.
+        assistant_source_chat_id: options?.assistantSourceChatId,
       });
 
       if (!sent) {
@@ -1487,7 +1500,99 @@ export function AppProvider({ children }: { children: ReactNode }) {
       // The message is on its way.
       return true;
     },
-    [chatFor],
+    [],
+  );
+
+  /**
+   * Send a text message to a conversation the state holds.
+   *
+   * The conversation is looked up first: a send to a conversation that is
+   * not loaded is refused with a reason, not dropped without a word.
+   */
+  const sendMessageAction = useCallback(
+    async (chatId: string, content: string, replyToId?: string): Promise<boolean> => {
+      const user = stateRef.current.user;
+      if (!user) return false;
+      const chat = chatFor(chatId);
+
+      // A blocked conversation is refused before the body is sealed: blocking
+      // is symmetric, so the other side would not receive the message either.
+      // The conversation is not deleted — it comes back when the contact is
+      // unblocked.
+      //
+      // A blocked conversation is **not** in the chat list, so the peer is
+      // looked up in the map of the blocked chats; otherwise the send would
+      // be dropped without a word.
+      const blockedPeerId =
+        chat?.type === 'DIRECT' && chat.peer_user
+          ? chat.peer_user.id
+          : blockedChatPeersRef.current.get(chatId) ?? null;
+      if (
+        blockedPeerId &&
+        stateRef.current.blockedUserIds.includes(blockedPeerId)
+      ) {
+        dispatch({
+          type: 'SET_SEND_ERROR',
+          error: 'Message not sent: you blocked this contact.',
+        });
+        return false;
+      }
+
+      if (!chat) {
+        // The conversation is not in the state — the chat list has not been
+        // loaded yet, or it failed to load. A refusal without a word is the
+        // same defect as a lost message: the person is left with a composer
+        // that will not empty and no idea why.
+        dispatch({
+          type: 'SET_SEND_ERROR',
+          error:
+            'Message not sent: this conversation is not loaded. Reopen it and try again.',
+        });
+        return false;
+      }
+
+      return sendMessageIntoChat(chat, content, replyToId);
+    },
+    [chatFor, sendMessageIntoChat],
+  );
+
+  /**
+   * Ask the assistant a question that belongs in another conversation.
+   *
+   * The assistant's keys live on the server, so it can only answer from
+   * what the server can see. A question asked inside a sealed
+   * conversation therefore travels to the assistant's own conversation
+   * instead: the sealed conversation never sees the plaintext — not even
+   * the question — and the assistant answers there, honestly saying that
+   * it cannot read the conversation the question came from.
+   *
+   * The server does not take the phone's word for where the question came
+   * from: it checks that the sender is a member of that conversation and
+   * works out for itself whether it can read it.
+   *
+   * @returns the assistant's conversation, so the reader can be taken to
+   * the answer — or `null` when the question did not go out.
+   */
+  const routeAssistantQuestion = useCallback(
+    async (sourceChatId: string, prompt: string): Promise<Chat | null> => {
+      let assistantChat: Chat;
+      try {
+        assistantChat = await createDirectChat(AI_BOT_USER_ID);
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : 'Unknown error';
+        dispatch({
+          type: 'SET_SEND_ERROR',
+          error: 'Message not sent: the assistant could not be reached — ' + reason,
+        });
+        return null;
+      }
+
+      const sent = await sendMessageIntoChat(assistantChat, prompt, undefined, {
+        assistantSourceChatId: sourceChatId,
+      });
+      return sent ? assistantChat : null;
+    },
+    [createDirectChat, sendMessageIntoChat],
   );
 
   const sendTyping = useCallback((chatId: string, isTyping = true) => {
@@ -1854,12 +1959,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const createDirectChat = useCallback(async (userId: string) => {
-    const res = await api.createDirectChat(userId);
-    dispatch({ type: 'ADD_CHAT', chat: res.chat });
-    return res.chat;
-  }, []);
-
   const clearE2eeError = useCallback(() => {
     dispatch({ type: 'SET_E2EE_ERROR', error: null });
   }, []);
@@ -1888,6 +1987,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     hasOlderMessages: (chatId: string) => state.hasOlderMessages[chatId] === true,
     loadingOlderMessages: (chatId: string) => state.loadingOlderMessages[chatId] === true,
     sendMessage: sendMessageAction,
+    routeAssistantQuestion,
     sendImageMessage,
     sendMediaMessage,
     sendVoiceNote,

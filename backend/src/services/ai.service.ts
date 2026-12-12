@@ -1,6 +1,47 @@
 import { Message } from '../types/protocol.js';
 
 /**
+ * The account the built-in assistant answers as.
+ *
+ * It is a **service account**: it has no device, no password and no key
+ * material, so a conversation with it cannot be sealed — there is nobody on
+ * the other end to hold a private key. The assistant reads what the server
+ * can read, which is why its own conversation is deliberately readable and
+ * why a question asked from a sealed chat has to be *routed* to it rather
+ * than answered in place.
+ */
+export const AI_BOT_USER_ID = 'usr_ai_bot';
+
+/**
+ * The `@ai` trigger, recognised the same way everywhere.
+ *
+ * The trigger used to be recognised in one place only — the websocket
+ * handler — and only when the text **started** with `@ai`. Both clients'
+ * "Ask Aether AI" button inserted `🤖 @ai …`, which that test never
+ * matched, so the button inserted a marker nothing answered. An optional
+ * leading robot emoji is part of the trigger now, and the clients ask the
+ * server's rule (below) rather than keeping their own.
+ */
+const ASSISTANT_TRIGGER = /^\s*(?:🤖\s*)?@ai\b/i;
+const ASSISTANT_TRIGGER_PREFIX = /^\s*(?:🤖\s*)?@ai\s*/i;
+
+/** Whether this text asks the assistant for something. */
+export function isAssistantTrigger(text: string): boolean {
+    return ASSISTANT_TRIGGER.test(text ?? '');
+}
+
+/**
+ * The question inside a trigger.
+ *
+ * The trigger itself is removed: the assistant is asked a question, not
+ * shown a command. An empty remainder is still a question ("@ai" on its
+ * own asks the assistant what it can do).
+ */
+export function assistantPrompt(text: string): string {
+    return (text ?? '').replace(ASSISTANT_TRIGGER_PREFIX, '').trim();
+}
+
+/**
  * Why the smart-reply list is what it is.
  *
  * An empty list has more than one cause, and only one of them is "the server
@@ -777,15 +818,45 @@ export class AIService {
 
   /**
    * Handles natural language queries to @aether_ai
+   *
+   * `options.contextUnreadable` says that the question was **routed** here
+   * from a conversation the server cannot read — a sealed group or a sealed
+   * direct chat. The assistant's private key lives on the server, so it can
+   * only ever answer from what the server can see; without this flag it
+   * would answer "summarize this thread" by summarising the *question* and
+   * presenting the result as a summary of the thread, which is an invention.
+   * With the flag it says plainly that it cannot read the conversation.
    */
-  static handleBotQuery(query: string, contextMessages: Message[]): string {
+  static handleBotQuery(
+    query: string,
+    contextMessages: Message[],
+    options?: { contextUnreadable?: boolean }
+  ): string {
     const q = query.toLowerCase();
+    const contextUnreadable = options?.contextUnreadable === true;
 
     if (q.includes('summarize') || q.includes('summary')) {
+      if (contextUnreadable) {
+        return `${AIService.SEALED_CONTEXT_NOTE}\n\nI cannot summarise a thread I cannot read. If you paste the text you want summarised into this chat, I will summarise it.`;
+      }
       const s = this.summarizeChat(contextMessages);
       return `✨ **Aether AI Conversation Summary:**\n\n${s.summary}\n\n**Key Takeaways:**\n${s.keyPoints.map((k) => `• ${k}`).join('\n')}\n\n**Action Items:**\n${s.actionItems.map((a) => `• ${a}`).join('\n')}`;
     }
 
+    const answer = this.answerGeneralQuestion(q, query);
+    return contextUnreadable
+      ? `${AIService.SEALED_CONTEXT_NOTE}\n\n${answer}`
+      : answer;
+  }
+
+  /**
+   * The part of the answer that does not depend on the conversation.
+   *
+   * Split out of {@link handleBotQuery} so the sealed-context note can be
+   * put in front of it without the summary branch answering with the
+   * question itself.
+   */
+  private static answerGeneralQuestion(q: string, query: string): string {
     if (q.includes('help') || q.includes('what can you do')) {
       return `🤖 **Aether AI Capabilities:**\n\n• **In-Thread Summaries**: Ask me to summarize any chat.\n• **Semantic Search**: Find topics conceptually.\n• **Live Call Summaries**: Auto-transcribe WebRTC calls.\n• **Group AI Moderation**: Filter spam and toxicity.\n• **Offline BLE/LoRa Mesh**: P2P communication off-grid.`;
     }
@@ -797,7 +868,33 @@ export class AIService {
     return `✨ I am **Aether AI**. I analyzed your query "${query.slice(0, 40)}...". Let me know if you would like me to summarize recent messages, analyze call transcripts, or check security safety numbers!`;
   }
 
-  static generateBotResponse(query: string, contextMessages: Message[]): string {
-    return this.handleBotQuery(query, contextMessages);
+  /**
+   * What the assistant says when the question came from a conversation it
+   * cannot read.
+   *
+   * The sentence is the truth and nothing more: the conversation is sealed,
+   * the server never sees its messages, and the assistant — whose keys live
+   * on the server — cannot read it either.
+   */
+  static readonly SEALED_CONTEXT_NOTE =
+    '🔒 I received your question, but I cannot read the conversation it came from: that conversation is end-to-end encrypted, so the server never sees its messages and neither can I.';
+
+  /**
+   * Whether the server can read **any** of these messages.
+   *
+   * The question a routed answer depends on: a conversation whose messages
+   * are all sealed gives the assistant no context at all, and an answer that
+   * pretended otherwise would be invented.
+   */
+  static hasReadableMessages(messages: Message[] | null | undefined): boolean {
+    return (messages ?? []).some(isReadable);
+  }
+
+  static generateBotResponse(
+    query: string,
+    contextMessages: Message[],
+    options?: { contextUnreadable?: boolean }
+  ): string {
+    return this.handleBotQuery(query, contextMessages, options);
   }
 }

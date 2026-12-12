@@ -174,12 +174,22 @@ export class E2EEService {
     return run;
   }
 
-  /** Direct chats between two humans are the only sealable conversations. */
+  /**
+   * Direct chats between two humans are the only sealable conversations.
+   *
+   * The assistant is **not** a human: it is a service account with no
+   * device and no key material on any client, so there is nobody on the
+   * other end to hold a private key. A sealed message to it could never
+   * be opened, and its answers are produced **by the server**, which has
+   * to be able to read the conversation to answer at all. The assistant's
+   * conversation is therefore spoken in the clear.
+   */
   static isSealable(chat: Chat | null | undefined): boolean {
     return Boolean(
       chat &&
         chat.type === 'DIRECT' &&
         chat.peer_user?.id &&
+        !chat.peer_user?.is_bot &&
         !chat.is_saved_messages,
     );
   }

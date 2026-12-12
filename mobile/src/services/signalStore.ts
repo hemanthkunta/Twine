@@ -100,6 +100,8 @@ export interface GroupPeerState {
   chainKeyHex: string;
   iteration: number;
   skipped: Record<string, string>;
+  /** The device that signed the chain this state belongs to. */
+  sender_device_id: number | null;
 }
 
 export interface DeviceRecord {
@@ -736,13 +738,17 @@ export class SignalStore {
   static async getGroupPeerState(
     chatId: string,
     senderId: string,
+    senderDeviceId: number | null = null,
   ): Promise<GroupPeerState | null> {
+    // Chain state is still per sender account (per the current design).
+    // senderDeviceId is accepted for call-site clarity but not used in the key.
     return readJson<GroupPeerState>(storageKey('grouppeer', `${chatId}:${senderId}`));
   }
 
   static async putGroupPeerState(
     chatId: string,
     senderId: string,
+    senderDeviceId: number | null,
     state: GroupPeerState,
   ): Promise<void> {
     await writeJson(storageKey('grouppeer', `${chatId}:${senderId}`), state);

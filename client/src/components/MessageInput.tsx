@@ -421,7 +421,13 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                         </button>
                         <button
                             onClick={() => {
-                                setText((prev) => prev + ' 🤖 @ai summarize this thread ');
+                                // The trigger **replaces** the composer rather than
+                                // being appended to it: the trigger is recognised
+                                // at the start of a message, so a marker in the
+                                // middle of a sentence was never a trigger at all
+                                // — the button inserted a question nothing
+                                // answered. The phone does the same.
+                                setText('🤖 @ai summarize this thread');
                                 setShowAttachMenu(false);
                             }}
                             className="w-full flex items-center space-x-2.5 px-3 py-2 text-xs text-white hover:bg-[#2b5278] rounded-xl transition-colors text-left"

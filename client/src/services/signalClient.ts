@@ -1089,6 +1089,25 @@ export class SignalClientService {
     return store.setPeerVerified(peerUserId, peerDeviceId, verified);
   }
 
+  /**
+   * Check if a peer device's identity key is trusted (TOFU or explicit verification).
+   *
+   * This mirrors the trust logic used by the Signal protocol for direct messages,
+   * but applied to group sender-key wrap verification. Returns true if the key
+   * is trusted (first use or matches pinned key), false if the key changed and
+   * the pin was explicitly verified.
+   */
+  static async isTrustedIdentity(
+    myUserId: string,
+    myDeviceId: number,
+    peerUserId: string,
+    peerDeviceId: number,
+    identityKey: ArrayBuffer,
+  ): Promise<boolean> {
+    const store = this.getStore(myUserId, myDeviceId);
+    return store.acceptPublishedIdentity(peerUserId, peerDeviceId, identityKey);
+  }
+
   /** Get the local device's Signal identity key (Ed25519 public key). */
   static async getLocalIdentityKey(userId: string, deviceId: number): Promise<ArrayBuffer | null> {
     const store = this.getStore(userId, deviceId);

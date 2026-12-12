@@ -178,6 +178,23 @@ export class ChatService {
             throw new Error('Cannot start a direct chat with yourself');
         }
 
+        // A conversation with the **assistant** is deliberately not encrypted.
+        //
+        // The assistant is a service account: it has no device, no password
+        // and no key material on any client, so there is nobody on the other
+        // end to hold a private key — a sealed message to it could never be
+        // opened, and the send failed with "Peer has no active devices". Its
+        // answers are produced **by the server**, so the server has to be
+        // able to read the conversation; a row that claims to be encrypted
+        // and is not only produces unreadable `[ENCRYPTED:base64]` replies.
+        //
+        // The rule is about the *peer*, not about the caller: one of the two
+        // users may be the assistant.
+        const peerIsBot = BaseService.queryOne<{ is_bot: number }>(
+            'SELECT is_bot FROM users WHERE id IN (?, ?) AND is_bot = 1 LIMIT 1',
+            [userAId, userBId]
+        );
+
         // The whole lookup-then-create runs inside one IMMEDIATE transaction:
         // the write lock is taken before the first read, so a second caller
         // waits for this one to commit and then observes the chat it created.
@@ -198,15 +215,23 @@ export class ChatService {
                 )
                 .get(userAId, userBId) as { id: string } | undefined;
 
-            if (existing) return existing.id;
+            if (existing) {
+                // Repair an older row: the assistant's conversation used to be
+                // created with the encryption flag on, and a reply written
+                // into it was stored as a placeholder no client could open.
+                if (peerIsBot) {
+                    conn.prepare('UPDATE chats SET is_e2ee = 0 WHERE id = ? AND is_e2ee = 1').run(existing.id);
+                }
+                return existing.id;
+            }
 
             // Deterministic id: two concurrent creators compute the same value,
             // and INSERT OR IGNORE makes the second one a no-op even if the
             // transaction above were ever bypassed.
             const id = ChatService.directChatId(userAId, userBId);
             conn
-                .prepare(`INSERT OR IGNORE INTO chats (id, type, is_e2ee) VALUES (?, 'DIRECT', 1)`)
-                .run(id);
+                .prepare(`INSERT OR IGNORE INTO chats (id, type, is_e2ee) VALUES (?, 'DIRECT', ?)`)
+                .run(id, peerIsBot ? 0 : 1);
             conn
                 .prepare(
                     `INSERT OR IGNORE INTO chat_members (id, chat_id, user_id, role) VALUES (?, ?, ?, 'MEMBER')`
