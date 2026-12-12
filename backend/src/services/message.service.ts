@@ -357,10 +357,7 @@ export class MessageService {
         const rows = BaseService.query<MessageRowWithSender>(query, params);
         rows.reverse();
 
-        const messages: Message[] = [];
-        for (const r of rows) {
-            messages.push(await this.formatMessageRow(r));
-        }
+        const messages = await this.formatPage(rows);
         return messages;
     }
 
@@ -473,10 +470,7 @@ export class MessageService {
 
         rows.reverse();
 
-        const messages: Message[] = [];
-        for (const r of rows) {
-            messages.push(await this.formatMessageRow(r));
-        }
+        const messages = await this.formatPage(rows);
         return { messages, hasMore, nextCursor };
     }
 
@@ -954,28 +948,39 @@ export class MessageService {
         // concurrent reader sees the committed set and never counts it twice.
         return BaseService.transaction(conn => {
             const unread = conn.prepare(`
-                SELECT m.id FROM messages m
+                SELECT m.id, (
+                    SELECT mr.rowid FROM message_receipts mr
+                    WHERE mr.message_id = m.id AND mr.user_id = ? LIMIT 1
+                ) AS receipt
+                FROM messages m
                 WHERE m.chat_id = ? AND m.sender_id != ?
                   AND ${ChatService.NOT_CLEARED_PREDICATE}
                   AND NOT EXISTS (
                       SELECT 1 FROM message_receipts mr
                       WHERE mr.message_id = m.id AND mr.user_id = ? AND mr.status = 'READ'
                   )
-            `).all(chatId, userId, userId, userId) as { id: string }[];
-            if (!unread.length) return [];
+            `).all(userId, chatId, userId, userId, userId) as { id: string; receipt: number | null }[];
+            const fresh: string[] = [];
+            const existing: number[] = [];
+            for (const row of unread) {
+                if (row.receipt === null) fresh.push(row.id);
+                else existing.push(row.receipt);
+            }
 
-            const update = conn.prepare(`
-                UPDATE message_receipts SET status = 'READ', timestamp = datetime('now')
-                WHERE id = (SELECT id FROM message_receipts WHERE message_id = ? AND user_id = ? LIMIT 1)
-            `);
-            const insert = conn.prepare(`
-                INSERT INTO message_receipts (id, message_id, user_id, status)
-                VALUES (?, ?, ?, 'READ')
-            `);
-            for (const { id } of unread) {
-                if (!update.run(id, userId).changes) {
-                    insert.run('rcpt_' + crypto.randomUUID().replace(/-/g, '').slice(0, 16), id, userId);
-                }
+            // A single JSON binding keeps large chats below SQLite's parameter
+            // limit. Preserve receipt IDs when promoting SENT or DELIVERED.
+            if (fresh.length) {
+                conn.prepare(`
+                    INSERT INTO message_receipts (id, message_id, user_id, status)
+                    SELECT 'rcpt_' || lower(hex(randomblob(8))), value, ?, 'READ'
+                    FROM json_each(?)
+                `).run(userId, JSON.stringify(fresh));
+            }
+            if (existing.length) {
+                conn.prepare(`
+                    UPDATE message_receipts SET status = 'READ', timestamp = datetime('now')
+                    WHERE rowid IN (SELECT value FROM json_each(?))
+                `).run(JSON.stringify(existing));
             }
             return unread.map(row => row.id);
         }, true);
@@ -1416,6 +1421,11 @@ export class MessageService {
             messages.set(row.id, await this.formatMessageRow(row, ctx));
         }
         return messages;
+    }
+
+    private static async formatPage(rows: MessageRowWithSender[]): Promise<Message[]> {
+        const context = await this.buildFormatContext(rows);
+        return Promise.all(rows.map(row => this.formatMessageRow(row, context)));
     }
 
     private static async formatMessageRow(

@@ -136,3 +136,11 @@ chat also requests ten pages of recent history. The 96 timed requests exclude
 fixture creation and a warmup. Results describe this workload only.
 
 Use `npm run test:load-chat -- --large` for 32 chats, 64,000 messages and 384 timed requests.
+
+The load test issues two simultaneous read-all requests per chat from one
+HTTP process. The Redis integration test additionally races read-all requests
+on separate backend processes and checks that one message produces a single
+view and a receipt on both sockets. Use both tests when changing receipt
+storage. The load test alone does not measure the cost of broadcasting to
+connected devices. Compare at least three runs on the same host and report
+the median of the per-run p95 values.

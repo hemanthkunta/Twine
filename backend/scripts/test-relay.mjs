@@ -166,6 +166,33 @@ try {
     for (const client of [alice, bob, other]) {
         assert.equal(client.frames.filter(f => f.type === 'chat:new_message').length, 0);
     }
+    // Two independent servers race to read the same chat. Only one may
+    // increment the views and both sockets should see the resulting receipt.
+    db.exec(`
+        INSERT INTO chats(id,type,is_e2ee) VALUES ('read_race','GROUP',0);
+        INSERT INTO chat_members(id,chat_id,user_id) VALUES
+            ('race_a','read_race','usr_alice_001'), ('race_b','read_race','usr_bob_002');
+        INSERT INTO messages(id,chat_id,sender_id,content_text)
+            VALUES ('race_msg','read_race','usr_bob_002','concurrent');
+    `);
+    const results = await Promise.all([first, second].map(async port => {
+        const response = await fetch('http://127.0.0.1:' + port + '/api/chats/read_race/read-all', {
+            method: 'POST', headers: { Authorization: 'Bearer ' + token },
+        });
+        assert.equal(response.status, 200);
+        return response.json();
+    }));
+    assert.deepEqual(results.flatMap(result => result.readMessageIds), ['race_msg']);
+    for (const client of [alice, bob]) {
+        const update = await client.receive('chat:receipt_update', p => p.message_id === 'race_msg');
+        assert.equal(update.status, 'READ');
+        assert.equal(update.user_id, 'usr_alice_001');
+    }
+    const history = await fetch('http://127.0.0.1:' + second + '/api/chats/read_race/messages', {
+        headers: { Authorization: 'Bearer ' + token },
+    });
+    assert.equal((await history.json()).messages[0].views_count, 1);
+    console.log('Concurrent cross-server reads, receipt fanout and single view passed');
     outage = true;
     for (const link of links) link.destroy();
     await Promise.all([first, second].map(port => checkReady(port, 503)));

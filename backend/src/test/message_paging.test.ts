@@ -199,6 +199,24 @@ try {
         legacy.body?.messages?.every((m: any) => m.content_text.startsWith('older-'))
     );
 
+    // Batch formatting must preserve the same metadata as a single lookup.
+    const { MessageService } = await import('../services/message.service.js');
+    db.exec(`
+        UPDATE messages SET reply_to_message_id='msg_paging_burst-11',
+            forwarded_from_message_id='msg_paging_burst-10', forwarded_from_sender_id='usr_bob_002'
+            WHERE id='msg_paging_burst-12';
+        INSERT INTO message_receipts(id,message_id,user_id,status)
+            VALUES ('r1','msg_paging_burst-12','usr_bob_002','READ');
+        INSERT INTO message_reactions(id,message_id,user_id,emoji)
+            VALUES ('react','msg_paging_burst-12','usr_bob_002','👍');
+    `);
+    const expected = await Promise.all([11, 12].map(n => MessageService.getMessageById('msg_paging_burst-' + n)));
+    const page = await MessageService.getChatMessagesPage('chat_paging_group', 2);
+    assert.deepEqual(page.messages, expected);
+    assert.deepEqual(await MessageService.getChatMessages('chat_paging_group', 2), expected);
+    check('paged and legacy history preserve replies, reactions, forwarding and receipts',
+        page.messages[0].thread_message_count === 1 && page.messages[1].status === 'READ');
+
     // --- a non-member may not read the history ------------------------------
     const stranger = await call('/chats/chat_paging_group/messages?limit=5', bob);
     check('a non-member cannot read the history', stranger.status === 403);

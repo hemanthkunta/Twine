@@ -911,7 +911,9 @@ router.post('/chats/:id/read-all', authMiddleware, async (req: Request, res: Res
     if (readMessageIds.length > 0) {
         const memberIds = ChatService.getChatMemberIds(chatId);
 
-        for (const messageId of readMessageIds) {
+        // A remote gateway can have listeners even if this process has none.
+        const notify = PresenceService.relay || memberIds.some(id => PresenceService.isLocal(id));
+        for (const messageId of notify ? readMessageIds : []) {
             const updateFrame = {
                 type: 'chat:receipt_update' as const,
                 payload: {
