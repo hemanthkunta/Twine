@@ -33,6 +33,7 @@
     "test:security": "tsx src/test/security_audit_suite.ts",
     "test:comprehensive": "tsx src/test/comprehensive_suite.ts",
     "test:sync": "tsx src/test/cross_platform_sync_suite.ts",
+    "test:relay": "npm run build && node scripts/test-relay.mjs",
     "test:e2e": "tsx src/test/e2e_test.ts",
     "test:otp": "tsx src/test/otp_flow.test.ts",
     "test:core": "tsx src/test/core_audit.test.ts",

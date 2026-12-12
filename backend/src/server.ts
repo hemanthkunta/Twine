@@ -9,6 +9,8 @@ import { setupWebSocketGateway } from './ws/gateway.js';
 import { dirname, resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DashboardEventService } from './services/dashboardEventService.js';
+import { startChatRelay } from './services/relayDelivery.js';
+import { PresenceService } from './services/presence.service.js';
 import { startMaintenance } from './services/maintenance.js';
 import { MetricsService } from './services/metrics.service.js';
 import { ChatService } from './services/chat.service.js';
@@ -68,6 +70,10 @@ if (existsSync(publicDir)) {
     });
 }
 
+if (process.env.TWINE_CHAT_RELAY?.trim()) {
+    startChatRelay(process.env.TWINE_CHAT_RELAY.trim());
+}
+
 // Start server
 const server = app.listen(config.port, () => {
     console.log(`🚀 Server running on http://localhost:${config.port}`);
@@ -101,6 +107,7 @@ async function shutdown() {
     }, 5000);
     await Promise.all([jobs, httpClosed, socketsClosed]);
     clearTimeout(forceClose);
+    PresenceService.relay?.close();
     db.close();
     clearTimeout(deadline);
     process.exit(0);

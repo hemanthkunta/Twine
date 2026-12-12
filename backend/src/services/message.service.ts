@@ -915,50 +915,32 @@ export class MessageService {
         userId: string,
         status: ReceiptStatus
     ): { updated: boolean; chat_id: string } {
-        const msg = BaseService.queryOne<{ chat_id: string }>(
-            'SELECT chat_id FROM messages WHERE id = ?',
-            [messageId]
-        );
-        if (!msg) return { updated: false, chat_id: '' };
+        // Several gateways can observe delivery for the same account. Serialize
+        // the read and write so a late delivery cannot overwrite a read receipt.
+        return BaseService.transaction(conn => {
+            const msg = conn.prepare('SELECT chat_id FROM messages WHERE id = ?')
+                .get(messageId) as { chat_id: string } | undefined;
+            if (!msg) return { updated: false, chat_id: '' };
 
-        const existing = BaseService.queryOne(
-            `
-      SELECT * FROM message_receipts WHERE message_id = ? AND user_id = ?
-    `,
-            [messageId, userId]
-        ) as any;
-
-        if (existing) {
-            const weight: Record<ReceiptStatus, number> = {
-                QUEUED: 0,
-                SENT: 1,
-                DELIVERED: 2,
-                READ: 3,
-                FAILED: -1,
-            };
-            if (weight[status] > (weight[existing.status as ReceiptStatus] || 0)) {
-                BaseService.execute(
-                    `
-            UPDATE message_receipts SET status = ?, timestamp = datetime('now')
-            WHERE id = ?
-          `,
-                    [status, existing.id]
-                );
-                return { updated: true, chat_id: msg.chat_id };
+            const existing = conn.prepare(
+                'SELECT id, status FROM message_receipts WHERE message_id = ? AND user_id = ?'
+            ).get(messageId, userId) as { id: string; status: ReceiptStatus } | undefined;
+            if (existing) {
+                const weight: Record<ReceiptStatus, number> = {
+                    QUEUED: 0, SENT: 1, DELIVERED: 2, READ: 3, FAILED: -1,
+                };
+                if (weight[status] <= weight[existing.status]) {
+                    return { updated: false, chat_id: msg.chat_id };
+                }
+                conn.prepare("UPDATE message_receipts SET status = ?, timestamp = datetime('now') WHERE id = ?")
+                    .run(status, existing.id);
+            } else {
+                const id = `rcpt_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
+                conn.prepare('INSERT INTO message_receipts (id, message_id, user_id, status) VALUES (?, ?, ?, ?)')
+                    .run(id, messageId, userId, status);
             }
-            return { updated: false, chat_id: msg.chat_id };
-        }
-
-        const rcptId = `rcpt_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
-        BaseService.execute(
-            `
-      INSERT INTO message_receipts (id, message_id, user_id, status)
-      VALUES (?, ?, ?, ?)
-    `,
-            [rcptId, messageId, userId, status]
-        );
-
-        return { updated: true, chat_id: msg.chat_id };
+            return { updated: true, chat_id: msg.chat_id };
+        }, true);
     }
 
     static markChatMessagesAsRead(chatId: string, userId: string): string[] {

@@ -42,5 +42,30 @@ The tasks dispatch, expiry and connections count delivered messages, expired
 messages and removed connections respectively. Investigate repeated failures in
 the scheduled dispatch logs and check database storage before restarting workers.
 
-The deployment still assumes one active server for local socket delivery.
+The default deployment uses one active server for local socket delivery.
 The sync suite simulates devices over loopback and checks signaling only.
+
+## Optional chat relay on a single host
+
+Set TWINE_CHAT_RELAY to a unique deployment name on every participating
+backend to enable Redis Pub/Sub. Leave it unset for local delivery only.
+Use the same Redis host, port, shared application settings, local SQLite
+database file and uploads directory across processes. Use a separate Redis
+instance for deployments with different trust boundaries. Redis database
+numbers do not isolate Pub/Sub. Do not place SQLite on a network filesystem.
+
+The relay carries new messages, edits, deletions, reactions and receipts.
+A remote recipient can produce a DELIVERED receipt after the original SENT
+acknowledgment. Online status, calls, typing and push decisions remain local.
+Keep a single backend for deployments requiring those features across all
+connected users. This mode does not replicate storage or provide failover.
+
+With the relay enabled, /api/ready returns 503 during Redis disconnection.
+The subscriber reconnects automatically. Pub/Sub does not replay dropped
+events. Clients must refresh history after an outage. Do not use this mode
+where missed live updates are unacceptable.
+
+Run the integration test from backend/ using a disposable local Redis server.
+Set REDIS_PORT to its mapped loopback port and run npm run test:relay.
+The test creates a temporary database, starts two local servers, and simulates
+loss and restoration of their Redis connections through a local TCP proxy.

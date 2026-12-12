@@ -1,3 +1,4 @@
+import type { ChatRelay } from './chatRelay.js';
 import { WebSocket } from 'ws';
 import { AuthService } from './auth.service.js';
 import { BaseService } from './base.service.js';
@@ -208,7 +209,18 @@ export class PresenceService extends BaseService {
         return sentCount;
     }
 
+    static relay?: ChatRelay;
+
     static broadcastToUsers(userIds: string[], frame: WSFrame, exclude?: string | WebSocket) {
+        const delivered = this.deliverLocal(userIds, frame, exclude);
+        // A socket exclusion only applies on the originating process. Other
+        // installations of that user must still receive the event.
+        this.relay?.publish(typeof exclude === 'string' ? userIds.filter(id => id !== exclude) : userIds, frame);
+        return delivered;
+    }
+
+    static deliverLocal(userIds: string[], frame: WSFrame, exclude?: string | WebSocket) {
+        const delivered = new Set<string>();
         const data = JSON.stringify(frame);
 
         for (const userId of userIds) {
@@ -236,6 +248,7 @@ export class PresenceService extends BaseService {
                 if (client.socket.readyState === WebSocket.OPEN) {
                     try {
                         client.socket.send(data);
+                        delivered.add(userId);
                     } catch (err) {
                         // Socket closed between readyState check and send
                         console.warn(
@@ -250,6 +263,7 @@ export class PresenceService extends BaseService {
                 this.connections.delete(userId);
             }
         }
+        return delivered;
     }
 
     static broadcastToAll(frame: WSFrame, excludeUserId?: string) {

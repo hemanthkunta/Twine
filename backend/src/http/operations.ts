@@ -14,7 +14,8 @@ export function registerOperationsRoutes(router: Router, authMiddleware: Request
 
     router.get('/ready', (_req: Request, res: Response) => {
         const dbOk = checkDbHealth();
-        if (dbOk) {
+        const relay = PresenceService.relay;
+        if (dbOk && (!relay || relay.ready)) {
             res.json({
                 status: 'ready',
                 database: 'connected',
@@ -23,7 +24,8 @@ export function registerOperationsRoutes(router: Router, authMiddleware: Request
         } else {
             res.status(503).json({
                 status: 'not_ready',
-                database: 'disconnected',
+                database: dbOk ? 'connected' : 'disconnected',
+                ...(relay && { chatRelay: relay.ready ? 'connected' : 'disconnected' }),
                 timestamp: new Date().toISOString(),
             });
         }
