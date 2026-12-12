@@ -272,6 +272,7 @@ export class MessageService {
             if (options.scheduleId !== undefined) {
                 conn.prepare('UPDATE scheduled_messages SET sent_message_id = ? WHERE id = ?')
                     .run(msgId, options.scheduleId);
+                conn.prepare('DELETE FROM scheduled_retries WHERE schedule_id = ?').run(options.scheduleId);
             }
         }, true);
 

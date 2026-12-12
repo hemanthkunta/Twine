@@ -134,7 +134,11 @@ export class ScheduledMessageService {
         const due = BaseService.query<ScheduledMessageRow>(
             `SELECT * FROM scheduled_messages
              WHERE sent_message_id IS NULL AND scheduled_at <= datetime('now')
-             ORDER BY scheduled_at ASC
+               AND NOT EXISTS (
+                 SELECT 1 FROM scheduled_retries
+                 WHERE schedule_id = scheduled_messages.id AND retry_at > datetime('now')
+               )
+             ORDER BY scheduled_at ASC, rowid ASC
              LIMIT 50`,
             []
         );
@@ -178,6 +182,19 @@ export class ScheduledMessageService {
             } catch (err) {
                 // Another sweep delivered it, or the sender cancelled it while we waited.
                 if (err instanceof ScheduleNoLongerPending) continue;
+                // Keep the original delivery time. Back off from 30 seconds to
+                // 15 minutes so a batch of failed jobs cannot monopolize the queue.
+                // A post-commit notification failure must never schedule a retry.
+                BaseService.execute(
+                    `INSERT INTO scheduled_retries (schedule_id, delay_seconds, retry_at)
+                     SELECT id, 30, datetime('now', '+30 seconds') FROM scheduled_messages
+                     WHERE id = ? AND sent_message_id IS NULL
+                     ON CONFLICT(schedule_id) DO UPDATE SET
+                       delay_seconds = min(delay_seconds * 2, 900),
+                       retry_at = datetime('now', '+' || min(delay_seconds * 2, 900) || ' seconds')
+                     WHERE retry_at <= datetime('now')`,
+                    [row.id]
+                );
                 console.error(`[Scheduled Dispatch] failed for ${row.id}:`, err);
             }
         }

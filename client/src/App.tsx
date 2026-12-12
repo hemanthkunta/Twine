@@ -1905,20 +1905,16 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
                                         onClearReply={() => setReplyToMessage(null)}
                                         onClearEdit={() => setEditingMessage(null)}
                                         onSendMessage={handleSendMessage}
-                                        onScheduleMessage={(text, scheduledAt, replyToId) => {
-                                            if (!activeChat) return;
-                                            ApiService.scheduleMessage(activeChat.id, {
+                                        onScheduleMessage={async (text, scheduledAt, replyToId) => {
+                                            await ApiService.scheduleMessage(activeChat.id, {
                                                 content: text,
                                                 scheduledAt,
                                                 replyToMessageId: replyToId,
-                                            })
-                                                .then(() => {
-                                                    sounds.playSent();
-                                                    setShowScheduledModal(true);
-                                                })
-                                                .catch((err) =>
-                                                    console.error('Schedule message failed:', err)
-                                                );
+                                            });
+                                            if (activeChatRef.current === activeChat.id) {
+                                                setShowScheduledModal(true);
+                                                sounds.playSent();
+                                            }
                                         }}
                                         onEditSubmit={handleEditSubmit}
                                         onTyping={handleTyping}

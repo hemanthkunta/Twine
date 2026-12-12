@@ -154,7 +154,7 @@ async function main() {
     });
 
     await check('a failed delivery stamp rolls back the message and allows one retry', async () => {
-        makeDue('retry');
+        const id = makeDue('retry');
         db.exec("CREATE TRIGGER fail_stamp BEFORE UPDATE OF sent_message_id ON scheduled_messages BEGIN SELECT RAISE(ABORT, 'test failure'); END");
         try {
             assert.equal(await ScheduledMessageService.dispatchDue(), 0);
@@ -162,8 +162,24 @@ async function main() {
         } finally {
             db.exec('DROP TRIGGER fail_stamp');
         }
+        assert.equal(await ScheduledMessageService.dispatchDue(), 0);
+        db.run("UPDATE scheduled_retries SET retry_at = datetime('now') WHERE schedule_id = ?", [id]);
         assert.equal(await ScheduledMessageService.dispatchDue(), 1);
         assert.equal(await ScheduledMessageService.dispatchDue(), 0);
+    });
+
+    await check('a full batch of failed jobs yields to a later message', async () => {
+        const ids = Array.from({ length: 50 }, () => makeDue('blocked'));
+        db.run("UPDATE scheduled_messages SET media_metadata = 'invalid' WHERE content_text = 'blocked'");
+        makeDue('later');
+        assert.equal(await ScheduledMessageService.dispatchDue(), 0);
+        assert.equal(await ScheduledMessageService.dispatchDue(), 1);
+        assert.equal(db.prepare("SELECT id FROM messages WHERE content_text = 'later'").all().length, 1);
+        db.run("UPDATE scheduled_retries SET retry_at = datetime('now') WHERE schedule_id = ?", [ids[0]]);
+        assert.equal(await ScheduledMessageService.dispatchDue(), 0);
+        assert.ok(db.prepare('SELECT 1 FROM scheduled_retries WHERE schedule_id = ? AND delay_seconds = 60').get(ids[0]));
+        for (const id of ids) ScheduledMessageService.cancel(id, alice.id);
+        assert.equal(db.prepare('SELECT * FROM scheduled_retries').all().length, 0);
     });
 
     console.log(`\nTotal: ${passed} passed, ${failed} failed`);

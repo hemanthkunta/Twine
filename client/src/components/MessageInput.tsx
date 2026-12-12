@@ -17,6 +17,11 @@ import { Message } from '../types/index';
 import { VoiceRecorder } from './VoiceRecorder';
 import { ApiService } from '../services/api';
 
+// datetime-local expects the user's wall clock, while the API expects UTC.
+function localMinute(date: Date): string {
+    return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+}
+
 interface MessageInputProps {
     chatId: string;
     replyToMessage: Message | null;
@@ -32,7 +37,7 @@ interface MessageInputProps {
     ) => boolean | Promise<boolean>;
     onEditSubmit: (messageId: string, newText: string) => void;
     /** Queue the current draft for future server-side delivery. */
-    onScheduleMessage?: (text: string, scheduledAtIso: string, replyToId?: string) => void;
+    onScheduleMessage?: (text: string, scheduledAtIso: string, replyToId?: string) => Promise<void>;
     onTyping: (isTyping: boolean) => void;
 }
 
@@ -72,6 +77,17 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     const [showAttachMenu, setShowAttachMenu] = useState(false);
     const [showSchedulePicker, setShowSchedulePicker] = useState(false);
     const [scheduleAt, setScheduleAt] = useState('');
+    const [scheduling, setScheduling] = useState(false);
+    const [scheduleError, setScheduleError] = useState('');
+    const draft = { chatId, text, replyId: replyToMessage?.id, editing: editingMessage };
+    const currentDraft = useRef(draft);
+    currentDraft.current = draft;
+    useEffect(() => {
+        setShowSchedulePicker(false);
+        setScheduleAt('');
+        setScheduleError('');
+    }, [chatId, editingMessage?.id]);
+
     const [isUploading, setIsUploading] = useState(false);
 
     const typingTimeoutRef = useRef<any>(null);
@@ -120,7 +136,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
 
     const handleSend = async () => {
         const trimmed = text.trim();
-        if (!trimmed) return;
+        if (scheduling || !trimmed) return;
 
         // The user stopped typing: the text is on its way. The stop is
         // announced at once, not after the send has finished — the peer must
@@ -168,16 +184,34 @@ export const MessageInput: React.FC<MessageInputProps> = ({
         }
     };
 
-    const handleSchedule = () => {
+    const handleSchedule = async () => {
         const trimmed = text.trim();
-        if (!trimmed || !scheduleAt || !onScheduleMessage) return;
+        if (scheduling || !trimmed || !scheduleAt || !onScheduleMessage || editingMessage) return;
         const when = new Date(scheduleAt);
-        if (isNaN(when.getTime()) || when.getTime() <= Date.now()) return;
-        onScheduleMessage(trimmed, when.toISOString(), replyToMessage?.id);
-        setText('');
-        onTyping(false);
+        if (!Number.isFinite(when.getTime()) || when.getTime() <= Date.now()) {
+            setScheduleError('Choose a future date and time.');
+            return;
+        }
+        setScheduling(true);
+        setScheduleError('');
+        const draft = currentDraft.current;
+        try {
+            await onScheduleMessage(trimmed, when.toISOString(), replyToMessage?.id);
+        } catch {
+            if (currentDraft.current.chatId === chatId) {
+                setScheduleError('Could not confirm scheduling. Check Scheduled Messages before retrying.');
+            }
+            return;
+        } finally {
+            setScheduling(false);
+        }
+        const latest = currentDraft.current;
+        if (latest.chatId !== chatId) return;
         setShowSchedulePicker(false);
         setScheduleAt('');
+        if (latest.text !== draft.text || latest.replyId !== draft.replyId || latest.editing) return;
+        setText('');
+        onTyping(false);
         onClearReply();
     };
 
@@ -388,17 +422,23 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                         <input
                             type="datetime-local"
                             value={scheduleAt}
-                            min={new Date(Date.now() + 60000).toISOString().slice(0, 16)}
-                            onChange={(e) => setScheduleAt(e.target.value)}
+                            aria-label="Delivery date and time"
+                            disabled={scheduling}
+                            min={localMinute(new Date(Date.now() + 60000))}
+                            onChange={(e) => {
+                                setScheduleAt(e.target.value);
+                                setScheduleError('');
+                            }}
                             className="w-full px-2.5 py-1.5 text-xs rounded-lg bg-[#0e1621] border border-[rgba(255,255,255,0.1)] text-white [color-scheme:dark]"
                         />
                         <button
                             onClick={handleSchedule}
-                            disabled={!text.trim() || !scheduleAt}
+                            disabled={scheduling || !text.trim() || !scheduleAt}
                             className="w-full py-2 bg-[#2f88ff] hover:bg-[#2575dc] disabled:opacity-40 text-white text-xs font-bold rounded-xl transition-colors"
                         >
-                            Schedule Send
+                            {scheduling ? 'Scheduling…' : 'Schedule Send'}
                         </button>
+                        {scheduleError && <p role="alert" className="text-xs text-red-300">{scheduleError}</p>}
                     </div>
                 )}
 
@@ -506,6 +546,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                                         ? 'text-[#3fc5f0] bg-[#242f3d]'
                                         : 'text-[#7f91a4] hover:text-white hover:bg-[#242f3d]'
                                 }`}
+                                disabled={scheduling}
                                 title="Schedule Message"
                             >
                                 <Clock className="w-5 h-5" />
@@ -513,6 +554,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                         )}
                         {text.trim() ? (
                             <button
+                                disabled={scheduling}
                                 onClick={() => void handleSend()}
                                 className="p-2.5 bg-[#2f88ff] hover:bg-[#2575dc] text-white rounded-xl shadow-md shadow-[#2f88ff]/30 transition-transform active:scale-95 flex-shrink-0"
                                 title={editingMessage ? 'Save Edit' : 'Send Message (Enter)'}
