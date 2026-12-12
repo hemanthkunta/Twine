@@ -20,6 +20,8 @@ import {
     MessageSummary,
 } from '../types/protocol.js';
 
+export class ScheduleNoLongerPending extends Error {}
+
 interface RawMessageRow {
     id: string;
     chat_id: string;
@@ -123,8 +125,8 @@ interface CreateMessageParams {
 }
 
 export class MessageService {
-    static async createMessage(params: CreateMessageParams): Promise<Message> {
-        return this.insertMessage(params, { requireMembership: true });
+    static async createMessage(params: CreateMessageParams, scheduleId?: string): Promise<Message> {
+        return this.insertMessage(params, { requireMembership: true, scheduleId });
     }
 
     /**
@@ -176,7 +178,7 @@ export class MessageService {
      */
     private static async insertMessage(
         params: CreateMessageParams,
-        options: { requireMembership: boolean }
+        options: { requireMembership: boolean; scheduleId?: string }
     ): Promise<Message> {
         // Enforce chat membership authorization
         //
@@ -236,41 +238,42 @@ export class MessageService {
                       .slice(0, 19)
                 : null;
 
-        BaseService.execute(
-            `
-      INSERT INTO messages (id, chat_id, sender_id, reply_to_message_id, type, content_text, ciphertext_payload, media_url, media_metadata, forwarded_from_message_id, forwarded_from_sender_id, expires_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `,
-            [
-                msgId,
-                params.chatId,
-                params.senderId,
-                params.replyToMessageId || null,
-                msgType,
-                contentToStore,
-                ciphertextToStore || null,
-                params.mediaUrl || null,
-                metadataStr,
-                params.forwardedFromMessageId || null,
-                params.forwardedFromSenderId || null,
-                expiresAt,
-            ]
-        );
+        // Keep all synchronous writes on one pooled connection. A failed
+        // stamp rolls back the insert, receipts and chat timestamp together.
+        BaseService.transaction((conn) => {
+            if (options.scheduleId !== undefined) {
+                const pending = conn.prepare(`
+                    SELECT 1 FROM scheduled_messages
+                    WHERE id = ? AND chat_id = ? AND sender_id = ?
+                      AND sent_message_id IS NULL AND scheduled_at <= datetime('now')
+                `).get(options.scheduleId, params.chatId, params.senderId);
+                if (!pending) throw new ScheduleNoLongerPending();
+            }
 
-        // Initial receipt: creator has SENT it
-        const rcptId = `rcpt_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
-        BaseService.execute(
-            `
-      INSERT INTO message_receipts (id, message_id, user_id, status)
-      VALUES (?, ?, ?, 'SENT')
-    `,
-            [rcptId, msgId, params.senderId]
-        );
+            conn.prepare(`
+                INSERT INTO messages (id, chat_id, sender_id, reply_to_message_id, type,
+                    content_text, ciphertext_payload, media_url, media_metadata,
+                    forwarded_from_message_id, forwarded_from_sender_id, expires_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            `).run(
+                msgId, params.chatId, params.senderId, params.replyToMessageId || null,
+                msgType, contentToStore ?? null, ciphertextToStore || null,
+                params.mediaUrl || null, metadataStr, params.forwardedFromMessageId || null,
+                params.forwardedFromSenderId || null, expiresAt
+            );
 
-        // Update chat updated_at
-        BaseService.execute(`UPDATE chats SET updated_at = datetime('now') WHERE id = ?`, [
-            params.chatId,
-        ]);
+            const rcptId = `rcpt_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
+            conn.prepare(`
+                INSERT INTO message_receipts (id, message_id, user_id, status)
+                VALUES (?, ?, ?, 'SENT')
+            `).run(rcptId, msgId, params.senderId);
+            conn.prepare("UPDATE chats SET updated_at = datetime('now') WHERE id = ?").run(params.chatId);
+
+            if (options.scheduleId !== undefined) {
+                conn.prepare('UPDATE scheduled_messages SET sent_message_id = ? WHERE id = ?')
+                    .run(msgId, options.scheduleId);
+            }
+        }, true);
 
         // Emit dashboard event for message sent
         DashboardEventService.emitMessageFlowMetricsUpdate({

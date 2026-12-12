@@ -296,6 +296,13 @@ export const SCHEMA_SQL = `
         );
 
         CREATE INDEX IF NOT EXISTS idx_scheduled_due ON scheduled_messages(scheduled_at) WHERE sent_message_id IS NULL;
+        CREATE INDEX IF NOT EXISTS idx_scheduled_sent ON scheduled_messages(sent_message_id);
+        -- Remove completed jobs before ON DELETE SET NULL can make them pending again.
+        CREATE TRIGGER IF NOT EXISTS cleanup_delivered_schedule
+        BEFORE DELETE ON messages
+        BEGIN
+          DELETE FROM scheduled_messages WHERE sent_message_id = OLD.id;
+        END;
 
         CREATE INDEX IF NOT EXISTS idx_messages_expires ON messages(expires_at) WHERE expires_at IS NOT NULL;
 

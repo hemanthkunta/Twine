@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { BaseService } from './base.service.js';
 import { ChatService } from './chat.service.js';
-import { MessageService } from './message.service.js';
+import { MessageService, ScheduleNoLongerPending } from './message.service.js';
 import { PresenceService } from './presence.service.js';
 import { MessageType } from '../types/protocol.js';
 
@@ -118,7 +118,10 @@ export class ScheduledMessageService {
         if (row.sent_message_id) {
             throw new Error('Message has already been sent');
         }
-        BaseService.execute('DELETE FROM scheduled_messages WHERE id = ?', [id]);
+        const result = BaseService.execute(
+            'DELETE FROM scheduled_messages WHERE id = ? AND sent_message_id IS NULL', [id]
+        );
+        if (!result.changes) throw new Error('Scheduled message is no longer pending');
     }
 
     /**
@@ -155,7 +158,8 @@ export class ScheduledMessageService {
                     mediaMetadata: row.media_metadata
                         ? JSON.parse(row.media_metadata)
                         : undefined,
-                });
+                }, row.id);
+                dispatched++;
 
                 // Mirror the live-send fanout: delivery receipts for online
                 // peers first, then chat:new_message to every member.
@@ -171,13 +175,9 @@ export class ScheduledMessageService {
                     payload: { message: msg, chat_id: msg.chat_id },
                     timestamp: Date.now(),
                 });
-
-                BaseService.execute(
-                    'UPDATE scheduled_messages SET sent_message_id = ? WHERE id = ?',
-                    [msg.id, row.id]
-                );
-                dispatched++;
             } catch (err) {
+                // Another sweep delivered it, or the sender cancelled it while we waited.
+                if (err instanceof ScheduleNoLongerPending) continue;
                 console.error(`[Scheduled Dispatch] failed for ${row.id}:`, err);
             }
         }
