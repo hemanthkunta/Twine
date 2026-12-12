@@ -30,6 +30,33 @@ try {
     assert.equal(calls, 1);
     assert.match(MetricsService.getMetricsText(), /aerogram_job_items_total\{task="dispatch"\} 4/);
 
+    const { MessageService } = await import('../services/message.service.js');
+    db.exec(`
+        INSERT INTO chats(id,type) VALUES ('batch','GROUP');
+        INSERT INTO chat_members(id,chat_id,user_id,cleared_at)
+            VALUES ('member','batch','usr_alice_001','2026-01-01');
+        INSERT INTO messages(id,chat_id,sender_id,created_at) VALUES
+            ('old','batch','usr_bob_002','2025-12-31'),
+            ('own','batch','usr_alice_001','2026-01-02'),
+            ('delivered','batch','usr_bob_002','2026-01-03'),
+            ('fresh','batch','usr_bob_002','2026-01-04');
+        INSERT INTO message_receipts(id,message_id,user_id,status)
+            VALUES ('prior','delivered','usr_alice_001','DELIVERED');
+        CREATE TRIGGER fail_read BEFORE INSERT ON message_receipts
+            WHEN NEW.message_id = 'delivered'
+            BEGIN SELECT RAISE(ABORT, 'unexpected insert'); END;
+        CREATE TRIGGER fail_update BEFORE UPDATE ON message_receipts
+            WHEN NEW.id = 'prior' BEGIN SELECT RAISE(ABORT, 'rollback test'); END;
+    `);
+    const read = () => MessageService.markChatMessagesAsRead('batch', 'usr_alice_001');
+    assert.throws(read, /rollback test/);
+    assert.equal(db.prepare("SELECT id FROM message_receipts WHERE message_id='fresh'").get(), undefined);
+    db.exec('DROP TRIGGER fail_update');
+    assert.deepEqual(read().sort(), ['delivered', 'fresh']);
+    assert.deepEqual(read(), []);
+    assert.ok(db.prepare("SELECT id FROM message_receipts WHERE id='prior' AND status='READ'").get());
+    console.log('Batch read rollback, clear boundary, sender exclusion and retry checks passed');
+
     const query = `SELECT * FROM scheduled_messages
         WHERE chat_id = ? AND sender_id = ? AND sent_message_id IS NULL ORDER BY scheduled_at ASC`;
     const plan = db.prepare('EXPLAIN QUERY PLAN ' + query).all('c','u');

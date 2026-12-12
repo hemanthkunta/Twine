@@ -944,24 +944,35 @@ export class MessageService {
     }
 
     static markChatMessagesAsRead(chatId: string, userId: string): string[] {
-        const unreadMessages = BaseService.query<{ id: string }>(
-            `
-      SELECT m.id FROM messages m
-      WHERE m.chat_id = ? AND m.sender_id != ?
-      AND ${ChatService.NOT_CLEARED_PREDICATE}
-      AND NOT EXISTS (
-        SELECT 1 FROM message_receipts mr
-        WHERE mr.message_id = m.id AND mr.user_id = ? AND mr.status = 'READ'
-      )
-    `,
-            [chatId, userId, userId, userId]
-        );
+        // Claim unread rows and write their receipts on one connection. A
+        // concurrent reader sees the committed set and never counts it twice.
+        return BaseService.transaction(conn => {
+            const unread = conn.prepare(`
+                SELECT m.id FROM messages m
+                WHERE m.chat_id = ? AND m.sender_id != ?
+                  AND ${ChatService.NOT_CLEARED_PREDICATE}
+                  AND NOT EXISTS (
+                      SELECT 1 FROM message_receipts mr
+                      WHERE mr.message_id = m.id AND mr.user_id = ? AND mr.status = 'READ'
+                  )
+            `).all(chatId, userId, userId, userId) as { id: string }[];
+            if (!unread.length) return [];
 
-        for (const { id } of unreadMessages) {
-            this.updateReceipt(id, userId, 'READ');
-        }
-
-        return unreadMessages.map((m) => m.id);
+            const update = conn.prepare(`
+                UPDATE message_receipts SET status = 'READ', timestamp = datetime('now')
+                WHERE id = (SELECT id FROM message_receipts WHERE message_id = ? AND user_id = ? LIMIT 1)
+            `);
+            const insert = conn.prepare(`
+                INSERT INTO message_receipts (id, message_id, user_id, status)
+                VALUES (?, ?, ?, 'READ')
+            `);
+            for (const { id } of unread) {
+                if (!update.run(id, userId).changes) {
+                    insert.run('rcpt_' + crypto.randomUUID().replace(/-/g, '').slice(0, 16), id, userId);
+                }
+            }
+            return unread.map(row => row.id);
+        }, true);
     }
 
     // Using Redis-backed storage instead of in-memory maps

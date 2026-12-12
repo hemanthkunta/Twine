@@ -1,0 +1,6 @@
+FROM node:24-alpine
+WORKDIR /worker
+RUN mkdir /backups && chown node:node /backups
+COPY --chown=node:node snapshot.mjs backup-worker.mjs ./
+USER node
+CMD ["node", "backup-worker.mjs"]

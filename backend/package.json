@@ -9,6 +9,8 @@
     "build": "tsc",
     "start": "node dist/server.js",
     "test": "npm run test:schema && npm run test:security && npm run test:comprehensive && npm run test:2fa && npm run test:core && npm run test:forward && npm run test:analytics && npm run test:poll && npm run test:chat-admin && npm run test:chat-removed && npm run test:paging && npm run test:chat-list && npm run test:moderation && npm run test:route-contract && npm run test:ai && npm run test:history-transfer && npm run test:ws-heartbeat && npm run test:media && npm run test:free-providers && npm run test:validation && npm run test:assistant && npm run test:scheduled && npm run test:ops && npm run test:sync",
+    "db:backup-worker": "node scripts/backup-worker.mjs",
+    "test:load-chat": "npm run build && node scripts/load-chat.mjs",
     "db:snapshot": "node scripts/snapshot.mjs",
     "test:shutdown": "npm run build && node scripts/test-shutdown.mjs",
     "test:ops": "tsx scripts/test-snapshot.mjs && tsx src/test/operations.test.ts",

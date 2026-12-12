@@ -85,6 +85,25 @@ services:
       - aether_uploads:/app/uploads
     restart: unless-stopped
 
+  database-backup:
+    profiles: ["backups"]
+    build:
+      context: ./backend/scripts
+      dockerfile: Dockerfile.backup
+    depends_on:
+      aether-app:
+        condition: service_healthy
+    environment:
+      DB_PATH: /app/data/messaging.db
+      BACKUP_DIR: /backups
+      BACKUP_KEEP: ${BACKUP_KEEP:-7}
+      BACKUP_INTERVAL_MINUTES: ${BACKUP_INTERVAL_MINUTES:-1440}
+    volumes:
+      - aether_data:/app/data:ro
+      - twine_backups:/backups
+    restart: unless-stopped
+    stop_grace_period: 2m
+
   redis:
     image: redis:7-alpine
     command: ["redis-server", "--appendonly", "yes"]
@@ -98,6 +117,7 @@ services:
     restart: unless-stopped
 
 volumes:
+  twine_backups:
   aether_data:
   aether_uploads:
   aether_redis:

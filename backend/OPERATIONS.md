@@ -69,3 +69,32 @@ Run the integration test from backend/ using a disposable local Redis server.
 Set REDIS_PORT to its mapped loopback port and run npm run test:relay.
 The test creates a temporary database, starts two local servers, and simulates
 loss and restoration of their Redis connections through a local TCP proxy.
+
+## Automated snapshots
+
+The optional Compose profile runs one backup process separately from the API.
+From the repository root, run `docker compose --profile backups up -d --build database-backup`
+with the deployment environment configured. The worker reads a read-only mount of
+the live data volume. Keep the application running so SQLite WAL sidecars exist.
+It writes to the separate twine_backups volume, which still shares the host's
+failure domain. Replicate verified backups off-host and store uploaded media separately.
+
+The worker starts immediately, then waits BACKUP_INTERVAL_MINUTES after each
+success (default 1440). It retries failures within five minutes. BACKUP_KEEP
+defaults to 7. After a verified snapshot, it removes older automatically named
+copies beyond that count. Reserve the directory and twine-auto- prefix for this
+one database. Manual snapshots should use other names. Budget room for one more
+copy during rotation. Monitor completion timestamps and free space.
+
+For a standalone worker run `npm run db:backup-worker` in backend/ with DB_PATH
+and BACKUP_DIR set to absolute paths. Terminate with SIGTERM to finish a running
+copy. Recovery uses the snapshot command above with a new destination file.
+
+## Local chat load test
+
+Run `npm run test:load-chat` from backend/. The test uses a temporary SQLite
+database and loopback HTTP with Redis fallback and no WebSocket subscribers.
+It seeds eight chats with 500 messages each. Each pair of concurrent read-all
+requests must count 500 messages in one response and zero in the other. Each
+chat also requests ten pages of recent history. The 96 timed requests exclude
+fixture creation and a warmup. Results describe this workload only.
