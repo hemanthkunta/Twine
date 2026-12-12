@@ -66,11 +66,15 @@ WebRTC signaling includes offers, answers, ICE candidates, renegotiation and
 hangup. A remote gateway must confirm forwarding an offer to a socket within
 1.5 seconds or the caller receives an offline response. This confirms a socket
 send, not user acceptance or media connectivity. Redis carries no media.
-Typing indicators remain local. Storage replication and failover are separate
+Typing starts and stops reach chat peers across gateways. The relay excludes
+the sender's installations. Like other live events, typing is ephemeral. Storage replication and failover are separate
 deployment concerns. Upgrade every participating gateway before relying on
 the expanded relay.
 
 With the relay enabled, /api/ready returns 503 during Redis disconnection.
+The metrics endpoint exports aerogram_relay_ready and cumulative publish and
+delivery error counts only when the relay is configured. The alert rules cover
+sustained disconnection and event errors. Monitor process availability separately.
 The subscriber reconnects automatically. Pub/Sub does not replay dropped
 events. Clients must refresh history after an outage. Do not use this mode
 where missed live updates are unacceptable.
@@ -79,6 +83,9 @@ Run the integration test from backend/ using a disposable local Redis server.
 Set REDIS_PORT to its mapped loopback port and run npm run test:relay.
 The test creates a temporary database, starts two local servers, and simulates
 loss and restoration of their Redis connections through a local TCP proxy.
+It also stops one test process abruptly, waits for stale presence to expire,
+starts a replacement and explicitly reconnects the test client. Allow about
+a minute. Production still requires a supervisor and client reconnection.
 
 ## Automated snapshots
 

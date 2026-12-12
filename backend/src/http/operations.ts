@@ -33,6 +33,6 @@ export function registerOperationsRoutes(router: Router, authMiddleware: Request
 
     router.get('/metrics', authMiddleware, (_req: Request, res: Response) => {
         res.setHeader('Content-Type', 'text/plain; version=0.0.4');
-        res.send(MetricsService.getMetricsText());
+        res.send(MetricsService.getMetricsText() + (PresenceService.relay?.metrics() ?? ''));
     });
 }

@@ -66,8 +66,8 @@ async function connect(port, token) {
     const frames = [];
     ws.on('message', data => frames.push(JSON.parse(data.toString())));
     const send = (type, payload) => ws.send(JSON.stringify({ type, payload }));
-    async function receive(type, predicate = () => true) {
-        for (let i = 0; i < 200; i++) {
+    async function receive(type, predicate = () => true, timeout = 4000) {
+        for (let i = 0; i < timeout / 20; i++) {
             const index = frames.findIndex(frame => frame.type === type && predicate(frame.payload));
             if (index >= 0) return frames.splice(index, 1)[0].payload;
             await wait(20);
@@ -96,7 +96,18 @@ try {
     const second = await start();
     const chat = await ChatService.getOrCreateDirectChat('usr_alice_001', 'usr_bob_002');
     db.run('UPDATE chats SET is_e2ee = 0 WHERE id = ?', [chat.id]);
-    const alice = await connect(first, AuthService.login('alice', 'password123').token);
+    const token = AuthService.login('alice', 'password123').token;
+    const alice = await connect(first, token);
+    async function checkMetrics(ready) {
+        const response = await fetch('http://127.0.0.1:' + first + '/api/metrics', {
+            headers: { Authorization: 'Bearer ' + token },
+        });
+        assert.equal(response.status, 200);
+        const metrics = await response.text();
+        assert.ok(metrics.includes('aerogram_relay_ready ' + ready + '\n'));
+        assert.match(metrics, /aerogram_relay_delivery_errors_total 0\n/);
+    }
+    await checkMetrics(1);
     const bob = await connect(second, AuthService.login('bob', 'password123').token);
     const bobStatus = p => p.user_id === 'usr_bob_002';
     assert.equal((await alice.receive('presence:update', bobStatus)).is_online, true);
@@ -104,6 +115,15 @@ try {
     const send = text => alice.send('chat:send_message', {
         chat_id: chat.id, content: text, type: 'TEXT', temp_id: randomUUID(),
     });
+    for (const is_typing of [true, false]) {
+        alice.send('chat:typing', {chat_id: chat.id, is_typing});
+        for (const client of [bob, other]) {
+            const event = await client.receive('chat:user_typing');
+            assert.equal(event.user_id, 'usr_alice_001');
+            assert.equal(event.is_typing, is_typing);
+        }
+    }
+    assert.ok(!alice.frames.some(f => f.type === 'chat:user_typing'));
     send('both');
     const firstMessage = await bob.receive('chat:new_message');
     assert.equal(firstMessage.message.content_text, 'both');
@@ -151,8 +171,10 @@ try {
     await Promise.all([first, second].map(port => checkReady(port, 503)));
     alice.send('webrtc:call_user', {...offer, call_id: 'during-outage'});
     assert.equal((await alice.receive('webrtc:call_ended')).call_id, 'during-outage');
+    await checkMetrics(0);
     outage = false;
     await Promise.all([first, second].map(port => checkReady(port, 200)));
+    await checkMetrics(1);
     send('reconnected');
     assert.equal((await bob.receive('chat:new_message')).message.content_text, 'reconnected');
     sockets[1].close();
@@ -161,6 +183,21 @@ try {
     alice.send('webrtc:call_user', {...offer, call_id: 'offline'});
     assert.equal((await alice.receive('webrtc:call_ended')).call_id, 'offline');
     assert.ok(!alice.frames.some(f => f.type === 'webrtc:call_ended'));
+    await connect(second, AuthService.login('bob', 'password123').token);
+    assert.equal((await alice.receive('presence:update', bobStatus)).is_online, true);
+    const exited = once(children[1], 'exit');
+    children[1].kill('SIGKILL');
+    await exited;
+    assert.equal((await alice.receive('presence:update', bobStatus, 45000)).is_online, false);
+    await checkReady(first, 200);
+    const replacement = await start();
+    const recovered = await connect(replacement, AuthService.login('bob', 'password123').token);
+    assert.equal((await alice.receive('presence:update', bobStatus)).is_online, true);
+    alice.send('chat:typing', {chat_id: chat.id, is_typing: true});
+    assert.equal((await recovered.receive('chat:user_typing')).is_typing, true);
+    send('after restart');
+    assert.equal((await recovered.receive('chat:new_message')).message.content_text, 'after restart');
+    console.log('Typing, relay metrics, abrupt process loss, presence expiry and replacement passed');
     console.log('Cross-process presence, video signaling and offline checks passed');
     console.log('Outage, readiness and resubscription checks passed');
     console.log('Two-server delivery, multi-device fanout, receipts, edit, deletion and echo checks passed');

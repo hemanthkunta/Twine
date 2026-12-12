@@ -5,7 +5,7 @@ import { config } from '../config/index.js';
 import type { WSFrame } from '../types/protocol.js';
 
 const events = new Set([
-    'chat:new_message', 'chat:message_edited', 'chat:message_deleted',
+    'chat:user_typing', 'chat:new_message', 'chat:message_edited', 'chat:message_deleted',
     'chat:messages_deleted', 'chat:reaction_updated', 'chat:receipt_update',
 ]);
 const signals = new Set([
@@ -22,6 +22,20 @@ export class ChatRelay {
     private readonly subscriber: Redis;
     private readonly channel: string;
     private subscribed = false;
+    private publishFailures = 0;
+    private deliveryFailures = 0;
+
+    metrics() {
+        return [
+            '# TYPE aerogram_relay_ready gauge',
+            'aerogram_relay_ready ' + Number(this.ready),
+            '# TYPE aerogram_relay_publish_errors_total counter',
+            'aerogram_relay_publish_errors_total ' + this.publishFailures,
+            '# TYPE aerogram_relay_delivery_errors_total counter',
+            'aerogram_relay_delivery_errors_total ' + this.deliveryFailures,
+            '',
+        ].join('\n');
+    }
 
     readonly peers: PeerPresence;
     private readonly heartbeat: NodeJS.Timeout;
@@ -79,6 +93,7 @@ export class ChatRelay {
                 if (!events.has(frame?.type) && !signals.has(frame?.type)) return;
                 if (deliver(users, frame) && request) this.send({ kind: 'ack', request });
             } catch (error) {
+                this.deliveryFailures++;
                 console.error('[chat relay] delivery failed', error);
             }
         });
@@ -114,9 +129,10 @@ export class ChatRelay {
 
     private send(packet: object) {
         const data = JSON.stringify({ origin: this.origin, ...packet });
-        void this.publisher.publish(this.channel, data).catch(error =>
-            console.error('[chat relay] publish failed', error.message)
-        );
+        void this.publisher.publish(this.channel, data).catch(error => {
+            this.publishFailures++;
+            console.error('[chat relay] publish failed', error.message);
+        });
     }
 
     close() {

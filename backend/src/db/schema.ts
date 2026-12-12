@@ -681,3 +681,14 @@ export const SCHEMA_MIGRATIONS: string[] = [
     `ALTER TABLE group_sender_keys ADD COLUMN sender_device_id INTEGER`,
     `ALTER TABLE group_sender_keys ADD COLUMN signature TEXT`
 ];
+
+// Run after column migrations, since older message tables lack forwarding.
+// Each unindexed child reference forces a scan for every expired message.
+export const MESSAGE_REFERENCE_INDEXES = `
+    CREATE INDEX IF NOT EXISTS idx_message_reply ON messages(reply_to_message_id) WHERE reply_to_message_id IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_message_forward ON messages(forwarded_from_message_id) WHERE forwarded_from_message_id IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_schedule_reply ON scheduled_messages(reply_to_message_id) WHERE reply_to_message_id IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_pin_message ON pinned_messages(message_id);
+    CREATE INDEX IF NOT EXISTS idx_outbox_message ON outbox_queue(message_id) WHERE message_id IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_sync_message ON device_sync_state(last_delivered_message_id) WHERE last_delivered_message_id IS NOT NULL;
+`;

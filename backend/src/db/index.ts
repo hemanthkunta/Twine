@@ -4,7 +4,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import bcrypt from 'bcryptjs';
 import { config } from '../config/index.js';
-import { SCHEMA_SQL, SCHEMA_MIGRATIONS, USERS_TABLE_SQL } from './schema.js';
+import { MESSAGE_REFERENCE_INDEXES, SCHEMA_SQL, SCHEMA_MIGRATIONS, USERS_TABLE_SQL } from './schema.js';
 // Import logger functions
 import { getLogger } from '../services/logger.service.js';
 const logger = getLogger();
@@ -508,6 +508,7 @@ export function initDatabase(): void {
             } catch {}
         }
 
+        initDb.exec(MESSAGE_REFERENCE_INDEXES);
         seedInitialData(initDb);
     } finally {
         initDb.close(); // Close the initialization connection

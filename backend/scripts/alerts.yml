@@ -20,3 +20,16 @@ groups:
           severity: warning
         annotations:
           summary: 'Twine {{ $labels.task }} failed on {{ $labels.instance }}'
+      - alert: TwineRelayDisconnected
+        expr: aerogram_relay_ready == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Twine relay disconnected on {{ $labels.instance }}'
+      - alert: TwineRelayErrors
+        expr: increase(aerogram_relay_publish_errors_total[5m]) + increase(aerogram_relay_delivery_errors_total[5m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Twine relay failed to publish or deliver events on {{ $labels.instance }}'

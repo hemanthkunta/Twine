@@ -77,6 +77,13 @@ try {
     assert.ok(db.prepare("SELECT id FROM message_receipts WHERE id='prior' AND status='READ'").get());
     console.log('Batch read rollback, clear boundary, sender exclusion and retry checks passed');
 
+    const deletion = db.prepare('EXPLAIN QUERY PLAN DELETE FROM messages WHERE id = ?').all('fresh');
+    assert.doesNotMatch(JSON.stringify(deletion), /SCAN /);
+    db.run("UPDATE messages SET reply_to_message_id='fresh', forwarded_from_message_id='fresh' WHERE id='own'");
+    db.run("DELETE FROM messages WHERE id='fresh'");
+    assert.ok(db.prepare("SELECT id FROM messages WHERE id='own' AND reply_to_message_id IS NULL AND forwarded_from_message_id IS NULL").get());
+    console.log('Indexed deletion and reference cleanup passed');
+
     const query = `SELECT * FROM scheduled_messages
         WHERE chat_id = ? AND sender_id = ? AND sent_message_id IS NULL ORDER BY scheduled_at ASC`;
     const plan = db.prepare('EXPLAIN QUERY PLAN ' + query).all('c','u');
