@@ -55,14 +55,14 @@ export class GroupService {
         }
 
         // System greeting message
-        MessageService.createMessage({
+        MessageService.createHistoryMessage({
             chatId,
             senderId: params.creatorId,
             contentText: `${params.type === 'CHANNEL' ? 'Channel' : 'Group'} "${params.title}" created.`,
             type: 'SYSTEM',
         });
 
-        // `MessageService.createMessage` only persists; broadcasting is the
+        // `MessageService.createHistoryMessage` only persists; broadcasting is the
         // caller's job (the WS send handler does it for client sends). A group's
         // system greeting is created here, outside that path, so invited members
         // would otherwise never hear about the chat and it would not appear in

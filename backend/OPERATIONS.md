@@ -75,9 +75,28 @@ With the relay enabled, /api/ready returns 503 during Redis disconnection.
 The metrics endpoint exports aerogram_relay_ready and cumulative publish and
 delivery error counts only when the relay is configured. The alert rules cover
 sustained disconnection and event errors. Monitor process availability separately.
-The subscriber reconnects automatically. Pub/Sub does not replay dropped
-events. Clients must refresh history after an outage. Do not use this mode
-where missed live updates are unacceptable.
+### New message recovery
+
+All gateways must run the same relay version before use. Upgrade them together.
+With the relay enabled, a send writes a journal entry in the same SQLite
+transaction as its message. The entry stores the message ID, namespace,
+origin and membership IDs. Message bodies remain in the messages table.
+Redis wakes other gateways. Each gateway also polls every second while ready,
+so a lost wakeup does not leave a connected recipient waiting indefinitely.
+
+A running gateway catches up in sequence in pages of 64 after Redis reconnects.
+Recovery skips deleted, expired and cleared messages and checks membership again.
+The recovery window is one hour. Cleanup removes up to 5,000 old rows per
+minute per gateway. Monitor disk usage, especially for large groups.
+The metrics aerogram_relay_journal_errors_total and
+aerogram_relay_journal_delivered_total count failures and events delivered
+to at least one local socket.
+
+The cursor lives in the gateway process. A restarted gateway starts at the
+latest sequence because its previous sockets have closed. Reconnecting clients
+still need history sync. Edits, deletes, reactions, receipts, calls and typing
+events are live only. Refresh history after an outage. Socket delivery does
+not guarantee client acknowledgment or exactly-once processing.
 
 Run the integration test from backend/ using a disposable local Redis server.
 Set REDIS_PORT to its mapped loopback port and run npm run test:relay.
@@ -115,3 +134,5 @@ It seeds eight chats with 500 messages each. Each pair of concurrent read-all
 requests must count 500 messages in one response and zero in the other. Each
 chat also requests ten pages of recent history. The 96 timed requests exclude
 fixture creation and a warmup. Results describe this workload only.
+
+Use `npm run test:load-chat -- --large` for 32 chats, 64,000 messages and 384 timed requests.

@@ -5,6 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express from 'express';
 
+const large = process.argv.includes('--large');
+const chats = large ? 32 : 8;
+const size = large ? 2000 : 500;
 const dir = mkdtempSync(join(tmpdir(), 'twine-load-'));
 Object.assign(process.env, {
     DB_PATH: join(dir, 'load.db'), UPLOADS_DIR: join(dir, 'uploads'),
@@ -18,8 +21,6 @@ const server = express().use(express.json()).use('/api', router).listen(0, '127.
 await once(server, 'listening');
 const base = 'http://127.0.0.1:' + server.address().port + '/api/chats/';
 const headers = { Authorization: 'Bearer ' + AuthService.login('alice', 'password123').token };
-const chats = 8;
-const size = 500;
 const samples = [];
 async function request(i, write) {
     const start = performance.now();

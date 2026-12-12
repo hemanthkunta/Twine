@@ -277,6 +277,17 @@ export const SCHEMA_SQL = `
           created_at TEXT DEFAULT (datetime('now'))
         );
 
+        CREATE TABLE IF NOT EXISTS relay_messages (
+          seq INTEGER PRIMARY KEY AUTOINCREMENT,
+          namespace TEXT NOT NULL,
+          origin TEXT NOT NULL,
+          message_id TEXT NOT NULL UNIQUE REFERENCES messages(id) ON DELETE CASCADE,
+          members TEXT NOT NULL,
+          created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+        CREATE INDEX IF NOT EXISTS idx_relay_cursor ON relay_messages(namespace, seq);
+        CREATE INDEX IF NOT EXISTS idx_relay_cleanup ON relay_messages(created_at);
+
         -- Scheduled messages: rows wait here until their scheduled_at
         -- timestamp passes; a server-side sweep (started in server.ts)
         -- dispatches them through the normal send path and stamps

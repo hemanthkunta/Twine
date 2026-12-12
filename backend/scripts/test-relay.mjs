@@ -172,9 +172,25 @@ try {
     alice.send('webrtc:call_user', {...offer, call_id: 'during-outage'});
     assert.equal((await alice.receive('webrtc:call_ended')).call_id, 'during-outage');
     await checkMetrics(0);
+    for (const text of ['missed-one', 'deleted-before-recovery', 'missed-two']) {
+        alice.send('chat:send_message', {
+            chat_id: chat.id, content: text, type: 'TEXT', temp_id: text,
+        });
+        const ack = await alice.receive('chat:message_ack', p => p.temp_id === text);
+        if (text === 'deleted-before-recovery') {
+            alice.send('chat:delete_message', { chat_id: chat.id, message_id: ack.message_id });
+            await alice.receive('chat:message_deleted', p => p.message_id === ack.message_id);
+        }
+    }
     outage = false;
     await Promise.all([first, second].map(port => checkReady(port, 200)));
     await checkMetrics(1);
+    for (const expected of ['missed-one', 'missed-two']) {
+        const recovered = await bob.receive('chat:new_message');
+        assert.equal(recovered.message.content_text, expected);
+        await alice.receive('chat:receipt_update', p => p.message_id === recovered.message.id && p.status === 'DELIVERED');
+    }
+    console.log('Ordered outage recovery, deleted-message suppression and receipts passed');
     send('reconnected');
     assert.equal((await bob.receive('chat:new_message')).message.content_text, 'reconnected');
     sockets[1].close();

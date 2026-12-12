@@ -125,6 +125,11 @@ interface CreateMessageParams {
 }
 
 export class MessageService {
+    // Group greetings and poll records have their own announcement paths.
+    static async createHistoryMessage(params: CreateMessageParams): Promise<Message> {
+        return this.insertMessage(params, { requireMembership: true, historyOnly: true });
+    }
+
     static async createMessage(params: CreateMessageParams, scheduleId?: string): Promise<Message> {
         return this.insertMessage(params, { requireMembership: true, scheduleId });
     }
@@ -178,7 +183,7 @@ export class MessageService {
      */
     private static async insertMessage(
         params: CreateMessageParams,
-        options: { requireMembership: boolean; scheduleId?: string }
+        options: { requireMembership: boolean; scheduleId?: string; historyOnly?: boolean }
     ): Promise<Message> {
         // Enforce chat membership authorization
         //
@@ -262,6 +267,7 @@ export class MessageService {
                 params.forwardedFromSenderId || null, expiresAt
             );
 
+            if (!options.historyOnly) PresenceService.relay?.journal.record(conn, msgId, params.chatId);
             const rcptId = `rcpt_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
             conn.prepare(`
                 INSERT INTO message_receipts (id, message_id, user_id, status)
@@ -1053,7 +1059,7 @@ export class MessageService {
             timestamp: new Date().toISOString()
         });
 
-        const msg = await this.createMessage({
+        const msg = await this.createHistoryMessage({
             chatId: params.chatId,
             senderId: params.senderId,
             contentText: `📊 Poll: ${params.question}`,

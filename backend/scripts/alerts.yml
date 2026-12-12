@@ -33,3 +33,9 @@ groups:
           severity: warning
         annotations:
           summary: 'Twine relay failed to publish or deliver events on {{ $labels.instance }}'
+      - alert: TwineJournalErrors
+        expr: increase(aerogram_relay_journal_errors_total[5m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Twine message recovery or cleanup failed on {{ $labels.instance }}'

@@ -84,6 +84,43 @@ try {
     assert.ok(db.prepare("SELECT id FROM messages WHERE id='own' AND reply_to_message_id IS NULL AND forwarded_from_message_id IS NULL").get());
     console.log('Indexed deletion and reference cleanup passed');
 
+    const { RelayJournal } = await import('../services/relayJournal.js');
+    const arrivals: string[] = [];
+    const recipients = new Set<string>();
+    let ready = false;
+    const reader = new RelayJournal('test', 'receiver', () => ready, (users, frame) => {
+        for (const user of users) recipients.add(user);
+        arrivals.push(frame.payload.message.id);
+        return true;
+    });
+    const writer = new RelayJournal('test', 'sender', () => false, () => false);
+    db.transaction(conn => {
+        conn.exec(`
+            UPDATE chat_members SET cleared_at=NULL WHERE id='member';
+            INSERT INTO chat_members(id,chat_id,user_id) VALUES ('removed','batch','usr_charlie_003');
+        `);
+        for (let i = 0; i < 72; i++) {
+            const id = 'replay_' + i;
+            conn.prepare("INSERT INTO messages(id,chat_id,sender_id,content_text) VALUES (?,'batch','usr_bob_002','test')").run(id);
+            writer.record(conn, id, 'batch');
+        }
+        conn.exec(`
+            DELETE FROM chat_members WHERE id='removed';
+            INSERT INTO chat_members(id,chat_id,user_id) VALUES ('late','batch','usr_diana_004');
+            UPDATE messages SET expires_at=datetime('now','-1 minute') WHERE id='replay_70';
+            DELETE FROM messages WHERE id='replay_71';
+        `);
+    }, true);
+    await reader.wake();
+    assert.equal(arrivals.length, 0);
+    ready = true;
+    await Promise.all([reader.wake(), reader.wake()]);
+    await reader.wake();
+    await Promise.all([reader.close(), writer.close()]);
+    assert.deepEqual(arrivals, Array.from({length: 70}, (_, i) => 'replay_' + i));
+    assert.deepEqual([...recipients], ['usr_alice_001']);
+    console.log('Multi-page recovery, deduplication, expiry and roster changes passed');
+
     const query = `SELECT * FROM scheduled_messages
         WHERE chat_id = ? AND sender_id = ? AND sent_message_id IS NULL ORDER BY scheduled_at ASC`;
     const plan = db.prepare('EXPLAIN QUERY PLAN ' + query).all('c','u');

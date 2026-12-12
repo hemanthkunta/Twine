@@ -107,7 +107,7 @@ async function shutdown() {
     }, 5000);
     await Promise.all([jobs, httpClosed, socketsClosed]);
     clearTimeout(forceClose);
-    PresenceService.relay?.close();
+    await PresenceService.relay?.close();
     db.close();
     clearTimeout(deadline);
     process.exit(0);

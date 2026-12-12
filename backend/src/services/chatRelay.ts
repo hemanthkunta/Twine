@@ -1,3 +1,4 @@
+import { RelayJournal } from './relayJournal.js';
 import { PeerPresence } from './peerPresence.js';
 import { randomUUID } from 'node:crypto';
 import { Redis } from 'ioredis';
@@ -22,6 +23,7 @@ export class ChatRelay {
     private readonly subscriber: Redis;
     private readonly channel: string;
     private subscribed = false;
+    readonly journal: RelayJournal;
     private publishFailures = 0;
     private deliveryFailures = 0;
 
@@ -34,7 +36,7 @@ export class ChatRelay {
             '# TYPE aerogram_relay_delivery_errors_total counter',
             'aerogram_relay_delivery_errors_total ' + this.deliveryFailures,
             '',
-        ].join('\n');
+        ].join('\n') + this.journal.metrics();
     }
 
     readonly peers: PeerPresence;
@@ -44,6 +46,7 @@ export class ChatRelay {
     constructor(namespace: string, deliver: Delivery, localUsers: () => string[],
                 notify: (id: string, online: boolean) => void) {
         this.peers = new PeerPresence(notify);
+        this.journal = new RelayJournal(namespace, this.origin, () => this.ready, deliver);
         this.channel = 'twine:' + namespace + ':chat:v1';
         const options = {
             host: config.redisHost, port: config.redisPort, password: config.redisPassword,
@@ -75,6 +78,7 @@ export class ChatRelay {
             try {
                 const { origin, users, frame, kind, id, online, join, request } = JSON.parse(data);
                 if (channel !== this.channel || typeof origin !== 'string' || origin === this.origin) return;
+                if (kind === 'messages') return this.journal.wake();
                 if (kind === 'presence') {
                     if (typeof id === 'string' && typeof online === 'boolean') this.peers.update(origin, id, online);
                     return;
@@ -105,6 +109,10 @@ export class ChatRelay {
 
     publish(users: string[], frame: WSFrame) {
         if (!events.has(frame.type) || !users.length) return;
+        if (frame.type === 'chat:new_message') {
+            if (this.ready) this.send({ kind: 'messages' });
+            return;
+        }
         this.send({ users, frame });
     }
 
@@ -141,5 +149,6 @@ export class ChatRelay {
         this.pending.clear();
         this.subscriber.disconnect();
         this.publisher.disconnect();
+        return this.journal.close();
     }
 }
