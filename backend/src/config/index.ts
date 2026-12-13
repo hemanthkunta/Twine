@@ -42,12 +42,37 @@ if (isProduction) {
 // 3. TURN Server URLs Validation
 let turnUrls: string[];
 if (process.env.TURN_URLS) {
-    turnUrls = process.env.TURN_URLS.split(',').map((s) => s.trim());
+    turnUrls = process.env.TURN_URLS.split(',').map((s) => s.trim()).filter(Boolean);
 } else if (isProduction) {
     throw new Error('FATAL: TURN_URLS must be configured in production (e.g. "turn:turn.yourdomain.com:3478,turns:turn.yourdomain.com:5349")');
 } else {
     // Development default: empty array (STUN-only) unless explicitly configured
     turnUrls = [];
+}
+
+/**
+ * Does the configured TURN_URLS contain a RELAY (`turn:` / `turns:`)?
+ *
+ * STUN alone discovers the public address of a candidate but cannot carry
+ * media through a symmetric NAT or a firewall that blocks the direct path.
+ * A deployment with no relay is a deployment where some calls cannot be
+ * made at all, so the gap is said out loud instead of being discovered by
+ * a user whose call never connects.
+ */
+const hasRelay = (urls: string[]): boolean =>
+    urls.some((u) => /^turns?:/i.test(u.trim()));
+
+const turnRelayConfigured = hasRelay(turnUrls);
+const meteredConfigured = Boolean(process.env.METERED_API_KEY && process.env.METERED_APP_NAME);
+
+if (isProduction && !turnRelayConfigured && !meteredConfigured) {
+    console.warn(
+        '⚠️ [PRODUCTION WARNING] No TURN relay is configured. TURN_URLS holds ' +
+            `${turnUrls.length} URL(s), none of them a relay. Calls will work on ` +
+            'simple networks and FAIL on symmetric NATs and firewalls that block ' +
+            'the direct path. Set TURN_URLS to a turn:/turns: URL, or configure ' +
+            'METERED_API_KEY + METERED_APP_NAME.'
+    );
 }
 
 // Resolve database path
@@ -74,6 +99,11 @@ export const config = {
     turnSharedSecret,
     turnUrls,
     turnTtl: parseInt(process.env.TURN_TTL || '3600', 10),
+    /**
+     * True when the deployment can actually relay media (a `turn:`/`turns:`
+     * URL, or a managed provider that hands one out).
+     */
+    turnRelayConfigured: turnRelayConfigured || meteredConfigured,
 
     // Managed Provider Config (Optional alternative to Coturn).
     // Coturn (docker-compose.coturn.yml) is the FREE path and the default;
