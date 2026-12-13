@@ -46,6 +46,7 @@ import { NewChatModal } from './components/NewChatModal';
 import { CreateGroupModal } from './components/CreateGroupModal';
 import { SettingsModal } from './components/SettingsModal';
 import { GlobalSearchModal } from './components/GlobalSearchModal';
+import { GroupRoom } from './components/GroupRoom';
 import { WebRTCManager } from './components/WebRTCManager';
 import { AIAssistantBar } from './components/AIAssistantBar';
 import { MeshRadarModal } from './components/MeshRadarModal';
@@ -154,6 +155,37 @@ export function App() {
         setUnreadTotal((prev) => Math.max(0, prev + delta));
     }, []);
     const [activeChatId, setActiveChatId] = useState<string | null>(null);
+    useEffect(() => {
+        if (!currentUser) return;
+        const approve = () => {
+            const id = /^#device=([a-f0-9]{48})$/.exec(location.hash)?.[1];
+            if (!id) return;
+            history.replaceState(null, '', location.pathname + location.search);
+            const number = window.prompt('Sign another browser into your Twine account? Only enter the six digits displayed on a device you control. Cancel if you did not request this sign-in.');
+            if (!number || !/^\d{6}$/.test(number)) return;
+            ApiService.approveLink(id, number)
+                .then(() => window.alert('Browser approved. Complete sign-in on that device.'))
+                .catch(error => window.alert(error.message));
+        };
+        approve();
+        window.addEventListener('hashchange', approve);
+        return () => window.removeEventListener('hashchange', approve);
+    }, [currentUser]);
+    useEffect(() => {
+        if (!currentUser) return;
+        const join = () => {
+            const code = /^#join=([\w-]{43})$/.exec(window.location.hash)?.[1];
+            if (!code) return;
+            history.replaceState(null, '', location.pathname + location.search);
+            if (!window.confirm('Request to join this chat? Its administrators will see your profile.')) return;
+            ApiService.requestMembership(code)
+                .then(() => window.alert('Join request sent for administrator approval.'))
+                .catch(error => window.alert(error.message));
+        };
+        join();
+        window.addEventListener('hashchange', join);
+        return () => window.removeEventListener('hashchange', join);
+    }, [currentUser]);
     const [messages, setMessages] = useState<Message[]>([]);
     // Paging back through a chat's history.
     //
@@ -207,6 +239,8 @@ export function App() {
     const [showCreateGroupModal, setShowCreateGroupModal] = useState(false);
     const [showSettingsModal, setShowSettingsModal] = useState(false);
     const [showGlobalSearchModal, setShowGlobalSearchModal] = useState(false);
+    const [roomId, setRoomId] = useState<string | null>(null);
+    useEffect(() => { setRoomId(null); }, [activeChatId, currentUser?.id]);
     // ChatId the search modal is scoped to (null = global search everywhere).
     const [searchScopeChatId, setSearchScopeChatId] = useState<string | null>(null);
     const [showMeshRadarModal, setShowMeshRadarModal] = useState(false);
@@ -419,7 +453,7 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
             setCurrentUser(meRes.user);
             wsClient.connect(meRes.user.id, deviceId);
         } catch (err: any) {
-            if (!err || typeof err.status !== 'number') {
+            if (!err || typeof err.status !== 'number' || err.status === 429 || err.status >= 500) {
                 console.warn(
                     '[Auth] Could not reach the server — the stored session is kept.',
                     err
@@ -1506,14 +1540,13 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
         wsClient.connect(res.user.id, deviceId);
     };
 
-    const handleLogout = async () => {
+    const clearSignedInView = useCallback(async () => {
         wsClient.disconnect();
         // Drop in-memory key material and cached peer keys so nothing survives
         // into the next session. The identity keypair itself is deliberately
         // kept in IndexedDB — see OfflineStorageService.clearUserData().
         E2EEService.reset();
         CryptoService.reset();
-        ApiService.setToken(null);
         setCurrentUser(null);
         setActiveChatId(null);
         setMessages([]);
@@ -1532,7 +1565,28 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
             console.error('Failed to clear offline storage on logout', e);
         }
         setShowAuthModal(true);
+    }, []);
+
+    const handleLogout = async () => {
+        await ApiService.logout();
+        await clearSignedInView();
     };
+
+    useEffect(() => {
+        const unauthorized = () => { void clearSignedInView(); };
+        const syncLogout = (event: StorageEvent) => {
+            if (event.key === 'auth_token' && !event.newValue && !localStorage.getItem('auth_token')) {
+                ApiService.setToken(null, null);
+                unauthorized();
+            }
+        };
+        window.addEventListener('auth:unauthorized', unauthorized);
+        window.addEventListener('storage', syncLogout);
+        return () => {
+            window.removeEventListener('auth:unauthorized', unauthorized);
+            window.removeEventListener('storage', syncLogout);
+        };
+    }, [clearSignedInView]);
 
     const handleToggleBlock = async (targetUserId: string) => {
         const isCurrentlyBlocked = blockedUserIds.has(targetUserId);
@@ -1831,6 +1885,10 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
                                     onToggleMute={() => handleToggleMute(activeChat.id)}
                                     onClearChat={() => handleClearChat(activeChat.id)}
                                     onStartCall={(type) => {
+                                        if (activeChat.type === 'GROUP' || activeChat.type === 'SUPERGROUP') {
+                                            setRoomId(activeChat.id);
+                                            return;
+                                        }
                                         if (activeChat.peer_user) {
                                             if (blockedUserIds.has(activeChat.peer_user.id)) {
                                                 alert(
@@ -2061,9 +2119,11 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
                 />
             )}
 
+            {roomId && currentUser && roomId === activeChatId && <GroupRoom chat={roomId} close={() => setRoomId(null)} />}
             {showGlobalSearchModal && (
                 <GlobalSearchModal
                     scopeChatId={searchScopeChatId}
+                    loadedMessages={searchScopeChatId === activeChatId ? messages : undefined}
                     onClose={() => setShowGlobalSearchModal(false)}
                     onSelectResult={(chatId) => {
                         setActiveChatId(chatId);

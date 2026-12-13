@@ -18,6 +18,7 @@ import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 
 vi.mock('../src/services/api', () => ({
     ApiService: {
+        groupSlowMode: vi.fn(async () => ({ seconds: 0 })),
         getChatMembers: vi.fn(),
         addChatMembers: vi.fn(),
         removeChatMember: vi.fn(),

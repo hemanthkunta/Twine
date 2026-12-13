@@ -806,7 +806,7 @@ describe('mobile AI in the conversation', () => {
     // The question went to the assistant's own conversation, and the
     // reader was taken there to read the answer.
     expect(onOpenAssistantChat).toHaveBeenCalledWith(ASSISTANT_CHAT);
-    expect(onOpenAssistantChat.mock.calls[0][0].id).toBe(ASSISTANT_CHAT.id);
+    expect(onOpenAssistantChat.mock.calls[0][0]).toMatchObject({ id: ASSISTANT_CHAT.id });
 
     // Nothing went into the sealed conversation: no trigger in the
     // composer, and no message sent to it.

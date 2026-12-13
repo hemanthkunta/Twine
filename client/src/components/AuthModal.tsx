@@ -5,6 +5,7 @@ import { ApiService } from '../services/api';
 import { AppInstallerService } from '../services/appInstaller.service';
 import { TwineGlowingLogo } from './TwineGlowingLogo';
 import { TwoFactorModal } from './TwoFactorModal';
+import QRCode from 'qrcode';
 
 interface AuthModalProps {
   onSuccess: (user: User) => void;
@@ -15,6 +16,40 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess, onClose }) => {
   const [tab, setTab] = useState<'login' | 'register' | 'phone'>('login');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [linking, setLinking] = useState(false);
+  const [qr, setQr] = useState<{ image: string; number: string } | null>(null);
+  useEffect(() => {
+    if (!linking || tab !== 'login') return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    async function link() {
+      try {
+        const { id, secret, number } = await ApiService.startLink();
+        const image = await QRCode.toDataURL(location.origin + '/#device=' + id, { width: 200 });
+        if (!active) return;
+        setQr({ image, number });
+        while (active) {
+          await new Promise<void>(resolve => { timer = setTimeout(resolve, 2500); });
+          if (!active) return;
+          const result = await ApiService.pollLink(id, secret);
+          if (!active) return;
+          if ('pending' in result) continue;
+          setLinking(false);
+          if ('requiresTwoFactor' in result) {
+            setTwoFactorChallenge({ challengeId: result.challengeId, method: result.method });
+          } else {
+            ApiService.setToken(result.token, result.refreshToken);
+            onSuccess(result.user);
+          }
+          return;
+        }
+      } catch (err: any) {
+        if (active) { setLinking(false); setError(err.message); }
+      }
+    }
+    void link();
+    return () => { active = false; clearTimeout(timer); setQr(null); };
+  }, [linking, tab]);
 
   // Login Form fields
   const [identifier, setIdentifier] = useState('');
@@ -272,6 +307,15 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess, onClose }) => {
                 {loading ? <span className="animate-spin text-sm">⏳</span> : <UserCheck className="w-4 h-4" />}
                 <span>Sign In</span>
               </button>
+              <button type="button" className="w-full text-sm text-[#3fc5f0]"
+                onClick={() => { setError(null); setLinking(!linking); }}>
+                {linking ? 'Cancel QR sign-in' : 'Sign in with a QR code'}
+              </button>
+              {linking && qr && <div className="text-center text-sm text-white">
+                <img src={qr.image} alt="Scan with your signed-in browser" className="mx-auto rounded-xl" />
+                <p>Scan with a device signed in to Twine in its browser. Enter this number there within 90 seconds.</p>
+                <strong className="text-xl tracking-widest">{qr.number}</strong>
+              </div>}
             </form>
           )}
 

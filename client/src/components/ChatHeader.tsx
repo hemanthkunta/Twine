@@ -353,6 +353,10 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
         </button>
 
         {/* Voice & Video Call Buttons (Disabled if contact is blocked) */}
+        {isGroup &&
+          <button title="Join group video room" className="p-2 text-[#3fc5f0]" onClick={() => onStartCall('video')}>
+            <Video className="w-4 h-4" />
+          </button>}
         {isDirect && !isBot && (
           <>
             <button

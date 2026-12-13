@@ -48,17 +48,8 @@ export interface PushCapability {
  * and the routes are `GET /push/config`, `POST /push/subscribe` and
  * `DELETE /push/subscribe`.
  *
- * What is **not** real is the delivery on this build, and the service says so
- * instead of pretending:
- *
- *  - `expo-notifications` is not a dependency of this app, so there is no
- *    push SDK to register with the operating system at all, and
- *  - **Expo Go does not deliver remote push notifications on Android**
- *    (SDK 53 and newer), which is the runtime this app is verified on.
- *
- * So `capability()` reports `available: false` by default. The app keeps
- * working while it is open — messages arrive over the WebSocket — but it
- * cannot promise a notification for a message that arrives later.
+ * Native sessions register separately with PUT /push/mobile. The settings
+ * screen offers registration when an Expo project ID is configured.
  */
 export class PushService {
   /**
@@ -188,7 +179,7 @@ export class PushService {
       available: false,
       reason: 'Push notifications cannot be delivered in this build.',
       detail:
-        'This build has no push notification support (expo-notifications is not part of the app), and Expo Go does not deliver remote push notifications on Android. Messages still arrive while the app is open, because they come over the WebSocket. A custom development build with expo-notifications is needed for background push.',
+          'Background alerts require a configured native build with expo-notifications. Expo Go does not deliver remote push notifications on Android. While the app is open, messages arrive over the WebSocket.',
     };
   }
 }

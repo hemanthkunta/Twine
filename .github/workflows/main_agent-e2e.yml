@@ -6,9 +6,8 @@
 #     green run against `npm run dev` says nothing about the artifact Azure
 #     serves, so this job builds `client/dist` and serves it through
 #     `scripts/serve-production-build.mjs`.
-#   * The gate is long (about ten minutes) and it is a *gate*, not a deploy
-#     prerequisite. A red agent run should not leave the live site on an older
-#     commit; it should be a red check on the pull request / the branch.
+#   * Pull requests run this directly. The deployment workflow calls the
+#     same job for its exact commit and requires success before publishing.
 #
 # `scripts/run-agent-gate-prod.mjs` does the whole dance: it boots the compiled
 # backend in production mode against a fresh database, boots the static host
@@ -19,9 +18,7 @@
 name: Playwright agent gate (production bundle)
 
 on:
-  push:
-    branches:
-      - 'main'
+  workflow_call:
   pull_request:
     branches:
       - 'main'

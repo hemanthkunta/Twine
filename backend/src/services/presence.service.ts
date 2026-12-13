@@ -1,4 +1,5 @@
 import { WebSocket } from 'ws';
+import { clusterBroker } from './cluster.service.js';
 import { AuthService } from './auth.service.js';
 import { BaseService } from './base.service.js';
 import { KeyDirectoryService } from './keyDirectory.service.js';
@@ -165,6 +166,7 @@ export class PresenceService extends BaseService {
     }
 
     static sendToUser(userId: string, frame: WSFrame) {
+        clusterBroker.publish('delivery', 'frame', { userIds: [userId], frame });
         const clients = this.connections.get(userId);
         if (!clients || clients.size === 0) {
             console.warn(
@@ -208,6 +210,20 @@ export class PresenceService extends BaseService {
     }
 
     static broadcastToUsers(userIds: string[], frame: WSFrame, exclude?: string | WebSocket) {
+        const targets = typeof exclude === 'string' ? userIds.filter(id => id !== exclude) : userIds;
+        clusterBroker.publish('delivery', 'frame', { userIds: targets, frame });
+        this.deliverLocal(userIds, frame, exclude);
+    }
+
+    static listenForRemoteFrames() {
+        return clusterBroker.subscribe<{ userIds: string[], frame: WSFrame }>('delivery', event => {
+            if (event.senderNodeId === clusterBroker.getNodeId() || event.type !== 'frame') return;
+            const { userIds, frame } = event.payload;
+            if (Array.isArray(userIds) && typeof frame?.type === 'string') this.deliverLocal(userIds, frame);
+        });
+    }
+
+    private static deliverLocal(userIds: string[], frame: WSFrame, exclude?: string | WebSocket) {
         const data = JSON.stringify(frame);
 
         for (const userId of userIds) {
@@ -278,6 +294,7 @@ export class PresenceService extends BaseService {
     }
 
     static broadcastPresence(userId: string, isOnline: boolean) {
+        if (BaseService.queryOne('SELECT 1 FROM user_privacy WHERE user_id=? AND show_last_seen=0', [userId])) return;
         const payload: WSPresenceUpdatePayload = {
             user_id: userId,
             is_online: isOnline,

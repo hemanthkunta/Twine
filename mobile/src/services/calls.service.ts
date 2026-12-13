@@ -50,19 +50,8 @@ export interface CallCapability {
  * The call capability — the phone's honest answer to "can this app make a
  * call?".
  *
- * The answer is **no**, and the reason is a platform fact rather than a
- * missing feature:
- *
- *  - WebRTC on the phone needs `react-native-webrtc`, a **native module**,
- *    and it is not a dependency of this app.
- *  - **Expo Go cannot load a native module** that is not part of its own
- *    bundle, so even an installed copy would not run there. The phone this
- *    app is verified on runs Expo Go SDK 57.
- *
- * A custom development build (`npx expo run:android`, or `npx expo prebuild`
- * followed by a native build) with `react-native-webrtc` added is what makes
- * calls possible. Until then the app says so — it does not show a call
- * screen that could never connect.
+ * NativeCalls supplies the dial action when the native module and signalling
+ * socket are available. Expo Go displays the capability notice.
  */
 export class CallsService {
   /**

@@ -323,24 +323,48 @@ export class ApiService {
             return this.refreshPromise;
         }
 
-        this.refreshPromise = (async () => {
+        const original = this.getToken();
+        // Compare session IDs only for coordinating local tabs. The server
+        // authenticates every request. Never replay work under another login.
+        const adoptRotation = (): RefreshOutcome | undefined => {
+            const current = localStorage.getItem('refresh_token');
+            const access = localStorage.getItem('auth_token');
+            if (current === rToken && access === original) return;
+            if (!current || !access || !original) return 'unreachable';
+            const session = (jwt: string) =>
+                JSON.parse(atob(jwt.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).session_id;
             try {
-                const controller = new AbortController();
-                const timeoutId = setTimeout(() => controller.abort(), 10000);
-
+                const id = session(original);
+                if (!id || id !== session(access)) return 'unreachable';
+                this.token = access;
+                this.refreshToken = current;
+                return 'refreshed';
+            } catch {
+                return 'unreachable';
+            }
+        };
+        const renew = async (): Promise<RefreshOutcome> => {
+            const previous = adoptRotation();
+            if (previous) return previous;
+            const controller = new AbortController();
+            const timeoutId = setTimeout(() => controller.abort(), 10000);
+            try {
                 const res = await fetch(`${API_BASE}${AUTH_REFRESH_ENDPOINT}`, {
                     ...buildAuthRefreshRequest(rToken),
                     signal: controller.signal,
                 });
 
-                clearTimeout(timeoutId);
-
                 if (!res.ok) {
+                    const rotated = adoptRotation();
+                    if (rotated) return rotated;
+                    if (res.status === 429 || res.status >= 500) return 'unreachable';
                     // The server answered and refused the refresh token.
                     return 'rejected';
                 }
 
                 const data = parseAuthRefreshResponse(await res.json());
+                const rotated = adoptRotation();
+                if (rotated) return rotated;
                 if (data) {
                     this.setToken(data.accessToken, data.refreshToken || rToken);
                     return 'refreshed';
@@ -351,9 +375,16 @@ export class ApiService {
                 // The server could not be reached at all.
                 return 'unreachable';
             } finally {
-                this.refreshPromise = null;
+                clearTimeout(timeoutId);
             }
-        })();
+        };
+        const serialized = async (): Promise<RefreshOutcome> => {
+            if (!navigator.locks) return renew();
+            return await navigator.locks.request('twine:session-refresh', renew);
+        };
+        this.refreshPromise = serialized().catch((): RefreshOutcome => 'unreachable').finally(() => {
+            this.refreshPromise = null;
+        });
 
         return this.refreshPromise;
     }
@@ -406,6 +437,20 @@ export class ApiService {
         }
         this.setToken(data.token, data.refreshToken);
         return data;
+    }
+
+    static startLink() {
+        return this.request<{ id: string; secret: string; number: string }>('/auth/device-link/start', { method: 'POST' });
+    }
+
+    static approveLink(id: string, number: string) {
+        return this.request('/auth/device-link/approve', { method: 'POST', body: JSON.stringify({ id, number }) });
+    }
+
+    static pollLink(id: string, secret: string) {
+        return this.request<AuthSignInResponse | { pending: true }>('/auth/device-link/poll', {
+            method: 'POST', body: JSON.stringify({ id, secret }),
+        });
     }
 
     static async login(
@@ -769,7 +814,37 @@ export class ApiService {
     // may ban, nobody may ban themselves, the owner cannot be banned, and an
     // admin may not ban another admin.
 
-    /** The people who are banned from this chat. */
+    static privacy(settings?: { calls: boolean; additions: boolean; phone: boolean; photo: boolean; lastSeen: boolean }) {
+        return this.request<{ calls: boolean; additions: boolean; phone: boolean; photo: boolean; lastSeen: boolean }>(
+            '/users/privacy', settings ? { method: 'PUT', body: JSON.stringify(settings) } : {}
+        );
+    }
+
+    static createInvite(chatId: string) {
+        return this.request<{ code: string }>(`/chats/${encodeURIComponent(chatId)}/invites`, { method: 'POST' });
+    }
+
+    static requestMembership(code: string) {
+        return this.request('/group-invites/request', { method: 'POST', body: JSON.stringify({ code }) });
+    }
+
+    static listJoinRequests(chatId: string) {
+        return this.request<{ requests: { digest: string; username: string; display_name: string }[] }>(
+            `/chats/${encodeURIComponent(chatId)}/invites`
+        );
+    }
+
+    static decideMembership(chatId: string, digest: string, approve: boolean) {
+        return this.request(`/chats/${encodeURIComponent(chatId)}/invites`, {
+            method: 'PUT', body: JSON.stringify({ digest, approve }),
+        });
+    }
+
+    static async groupSlowMode(chatId: string, seconds?: number): Promise<{ seconds: number }> {
+        return this.request(`/chats/${encodeURIComponent(chatId)}/slow-mode`,
+            seconds === undefined ? {} : { method: 'PUT', body: JSON.stringify({ seconds }) });
+    }
+
     static async getChatBans(chatId: string): Promise<{ bans: ChatBan[] }> {
         return this.request(`/chats/${chatId}/bans`);
     }
@@ -1139,6 +1214,26 @@ export class ApiService {
             waveform?: number[];
         };
     }> {
+        const data = params.base64Data.slice(params.base64Data.indexOf(',') + 1);
+        const partSize = 2 * 1024 * 1024;
+        if (!params.waveform && data.length > partSize && globalThis.crypto?.subtle) {
+            if (data.length > Math.ceil(50 * 1024 * 1024 / 3) * 4) throw Error('File exceeds the 50 MB upload limit');
+            const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(data));
+            const digest = Array.from(new Uint8Array(bytes), n => n.toString(16).padStart(2, '0')).join('');
+            const metadata = { digest, length: data.length, fileName: params.fileName, mimeType: params.mimeType };
+            const send = (part: object) => this.request<{
+                offset: number;
+                media?: { url: string; fileName: string; fileSize: number; mimeType: string };
+            }>('/media/part', { method: 'POST', body: JSON.stringify({ ...metadata, ...part }) });
+            let { offset } = await send({});
+            while (offset < data.length) {
+                const result = await send({ offset, data: data.slice(offset, offset + partSize) });
+                if (result.media) return { media: result.media };
+                if (result.offset <= offset) throw Error('Upload did not advance');
+                offset = result.offset;
+            }
+            throw Error('Upload did not complete');
+        }
         return this.request('/media/upload', {
             method: 'POST',
             body: JSON.stringify(params),

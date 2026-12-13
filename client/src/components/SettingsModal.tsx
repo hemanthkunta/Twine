@@ -60,6 +60,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [allUsers, setAllUsers] = useState<UserSummary[]>([]);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [privacy, setPrivacy] = useState<Awaited<ReturnType<typeof ApiService.privacy>> | null>(null);
+  const [savingPrivacy, setSavingPrivacy] = useState(false);
+  useEffect(() => {
+    if (tab !== 'security') return;
+    let active = true;
+    ApiService.privacy().then(value => { if (active) setPrivacy(value); })
+      .catch(() => { if (active) setErrorMsg('Could not load privacy settings'); });
+    return () => { active = false; };
+  }, [tab]);
   const [wpEnabled, setWpEnabled] = useState<boolean>(WallpaperService.isEnabled());
   const [wpId, setWpId] = useState<string>(WallpaperService.getSelectedId());
   const [pushPermission, setPushPermission] = useState<NotificationPermission>(
@@ -616,6 +625,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
           {tab === 'security' && (
             <div className="space-y-4">
+              {privacy && <fieldset disabled={savingPrivacy} className="space-y-3 text-sm text-white">
+                <legend className="font-semibold">Allow other people to</legend>
+                {([['calls', 'Call me'], ['additions', 'Add me directly to groups and channels'],
+                   ['phone', 'Find me by phone number'], ['photo', 'See my profile photo'],
+                   ['lastSeen', 'See my last seen time']] as const).map(([key, label]) =>
+                  <label key={key} className="flex items-center gap-2">
+                    <input type="checkbox" checked={privacy[key]} onChange={async e => {
+                      setSavingPrivacy(true);
+                      try { setPrivacy(await ApiService.privacy({ ...privacy, [key]: e.target.checked })); }
+                      catch { setErrorMsg('Could not update privacy settings'); }
+                      finally { setSavingPrivacy(false); }
+                    }} />
+                    {label}
+                  </label>)}
+              </fieldset>}
               <div className="p-3.5 rounded-2xl bg-[#0f1822] border border-[rgba(255,255,255,0.06)] text-xs text-[#7f91a4] leading-relaxed">
                 Two-factor authentication adds a second step to sign-in: a 6-digit code from your
                 authenticator app, or one of your single-use backup codes.

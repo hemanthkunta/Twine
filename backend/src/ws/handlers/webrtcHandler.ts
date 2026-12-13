@@ -1,4 +1,5 @@
 import { WebSocket } from 'ws';
+import { db } from '../../db/index.js';
 import { AuthService } from '../../services/auth.service.js';
 import { PresenceService } from '../../services/presence.service.js';
 import { ConnectedClient } from '../../services/presence.service.js';
@@ -38,7 +39,8 @@ export function handleWebRtcCallUser(
     const caller = AuthService.getUserById(clientSession.userId);
     if (!caller) return { clientSession, registeredClient };
 
-    if (BlockService.isBlocked(clientSession.userId, payload.target_user_id)) {
+    if (BlockService.isBlocked(clientSession.userId, payload.target_user_id) ||
+        db.prepare('SELECT 1 FROM user_privacy WHERE user_id=? AND allow_calls=0').get(payload.target_user_id)) {
         sendFrame('webrtc:call_ended', {
             call_id: payload.call_id,
             user_id: payload.target_user_id,
@@ -68,7 +70,8 @@ export function handleWebRtcCallUser(
                 id: caller.id,
                 username: caller.username,
                 display_name: caller.display_name,
-                avatar_url: caller.avatar_url,
+                avatar_url: db.prepare('SELECT 1 FROM user_privacy WHERE user_id=? AND show_photo=0')
+                    .get(caller.id) ? undefined : caller.avatar_url,
             },
             offer: payload.offer,
         },

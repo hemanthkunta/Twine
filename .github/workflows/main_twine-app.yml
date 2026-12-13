@@ -28,6 +28,11 @@ env:
   DEPLOY_DIR: deploy
 
 jobs:
+  browser-tests:
+    uses: ./.github/workflows/main_agent-e2e.yml
+    permissions:
+      contents: read
+
   build:
     runs-on: ubuntu-latest
     permissions:
@@ -69,6 +74,9 @@ jobs:
       - name: Backend test suite
         run: npm --prefix backend run test
 
+      - name: SQLite snapshot and recovery rehearsal
+        run: node scripts/sqlite-snapshot.mjs test
+
       # Browser client: typecheck (app + tests) and the vitest suite.
       - name: Browser client typecheck and tests
         run: npm --prefix client run test:ci
@@ -81,6 +89,8 @@ jobs:
 
           # The compiled API + WebSocket server.
           cp -R backend/dist "$DEPLOY_DIR/dist"
+          mkdir -p "$DEPLOY_DIR/scripts"
+          cp scripts/sqlite-snapshot.mjs "$DEPLOY_DIR/scripts/"
           # The built browser client. The server serves it from process.cwd()/public.
           cp -R client/dist "$DEPLOY_DIR/public"
 
@@ -119,7 +129,7 @@ jobs:
 
   deploy:
     runs-on: ubuntu-latest
-    needs: build
+    needs: [build, browser-tests]
     permissions:
       id-token: write #This is required for requesting the JWT
       contents: read #This is required for actions/checkout

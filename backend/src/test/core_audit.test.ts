@@ -99,6 +99,26 @@ try {
     check('expired subscription removed', Push.getSubscriptions(charlie).length === 0);
     webPush.sendNotification = realSend;
     const realFetch = globalThis.fetch;
+    const registration = { token: 'ExpoPushToken[local_test_only]' };
+    const link = (await call('/auth/device-link/start', undefined, {})).body;
+    const poll = () => call('/auth/device-link/poll', undefined, { id: link.id, secret: link.secret });
+    check('new browser waits for approval', (await poll()).body.pending === true);
+    check('existing session approves matching number', (await call('/auth/device-link/approve', tokens[alice],
+        { id: link.id, number: link.number })).body.approved === true);
+    const linked = await poll();
+    check('approved device gets its own session', linked.body.user?.id === alice && Boolean(linked.body.sessionId));
+    check('approval consumed once', (await poll()).status === 410);
+    check('mobile registration saved', (await call('/push/mobile', tokens[charlie], registration, 'PUT')).status === 200);
+    const mobileAlerts: any[] = [];
+    globalThis.fetch = async (_input, options) => {
+        mobileAlerts.push(...JSON.parse(String(options?.body)));
+        return Response.json({ data: [{ status: 'ok' }] });
+    };
+    try { await Push.notifyMobile(charlie); }
+    finally { globalThis.fetch = realFetch; }
+    check('only a generic mobile alert is sent', mobileAlerts.length === 1 &&
+        mobileAlerts[0].body === 'You have a new message' && !mobileAlerts[0].data);
+    check('mobile registration removed', (await call('/push/mobile', tokens[charlie], { token: null }, 'PUT')).status === 200);
     globalThis.fetch = (async () => new Response('', { status: 503 })) as typeof fetch;
     OTPService.storeOTP('+15550000001', '123456');
     await assert.rejects(OTPService.sendOTP('+15550000001', '123456'));

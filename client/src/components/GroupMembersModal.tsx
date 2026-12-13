@@ -165,6 +165,25 @@ export const GroupMembersModal: React.FC<GroupMembersModalProps> = ({
   const ownRole = members.find((m) => m.user_id === currentUserId)?.role;
   const canAdminister = ownRole === 'OWNER' || ownRole === 'ADMIN';
   const isOwner = ownRole === 'OWNER';
+  const [slowMode, setSlowMode] = useState<number | null>(null);
+  const [savingMode, setSavingMode] = useState(false);
+  const [invite, setInvite] = useState('');
+  const [pending, setPending] = useState<Awaited<ReturnType<typeof ApiService.listJoinRequests>>['requests'] | null>(null);
+  useEffect(() => { setInvite(''); setPending(null); }, [chatId]);
+  const showRequests = async () => {
+    try { setPending((await ApiService.listJoinRequests(chatId)).requests); }
+    catch (err: any) { setError(err.message); }
+  };
+  useEffect(() => {
+    let active = true;
+    setSlowMode(null);
+    if (canAdminister && !isChannel) {
+      ApiService.groupSlowMode(chatId).then(({ seconds }) => {
+        if (active) setSlowMode(seconds);
+      }).catch(() => { if (active) setError('Could not load slow mode'); });
+    }
+    return () => { active = false; };
+  }, [chatId, canAdminister, isChannel]);
 
   /**
    * Whether the caller may change this member's role.
@@ -416,6 +435,54 @@ export const GroupMembersModal: React.FC<GroupMembersModalProps> = ({
             </p>
           )}
 
+          {canAdminister && mode === 'members' && (
+            <section className="space-y-2 text-xs text-white">
+              <div className="flex flex-wrap gap-3 text-[#3fc5f0]">
+                <button onClick={async () => {
+                  try {
+                    const { code } = await ApiService.createInvite(chatId);
+                    setInvite(window.location.origin + '/#join=' + code);
+                  } catch (err: any) { setError(err.message); }
+                }}>Create single-use invite</button>
+                <button onClick={showRequests}>Review join requests</button>
+              </div>
+              {invite && <label>Expires in 24 hours · Requires approval
+                <input aria-label="Invite link" readOnly value={invite} onFocus={e => e.target.select()}
+                  className="w-full rounded bg-[#242f3d] p-2" />
+              </label>}
+              {pending?.length === 0 && <p>No pending requests</p>}
+              {pending?.map(person => (
+                <div className="flex items-center gap-2" key={person.digest}>
+                  <span className="flex-1 truncate">{person.display_name} (@{person.username})</span>
+                  {[true, false].map(approve => <button key={String(approve)} onClick={async () => {
+                    try {
+                      await ApiService.decideMembership(chatId, person.digest, approve);
+                      await showRequests();
+                      if (approve) await loadMembers();
+                    } catch (err: any) { setError(err.message); }
+                  }}>{approve ? 'Approve' : 'Decline'}</button>)}
+                </div>
+              ))}
+            </section>
+          )}
+          {canAdminister && !isChannel && mode === 'members' && slowMode !== null && (
+            <label className="flex items-center justify-between gap-2 text-sm text-white">
+              Slow mode for members
+              <select className="rounded-lg p-2 bg-[#242f3d]" value={slowMode} disabled={savingMode}
+                onChange={async event => {
+                  setSavingMode(true);
+                  try {
+                    const result = await ApiService.groupSlowMode(chatId, Number(event.target.value));
+                    setSlowMode(result.seconds);
+                  } catch { setError('Could not update slow mode'); }
+                  finally { setSavingMode(false); }
+                }}>
+                <option value={0}>Off</option><option value={10}>10 seconds</option>
+                <option value={30}>30 seconds</option><option value={60}>1 minute</option>
+                <option value={300}>5 minutes</option><option value={3600}>1 hour</option>
+              </select>
+            </label>
+          )}
           {error && (
             <div className="p-3 rounded-xl bg-red-500/15 border border-red-500/30 text-red-300 text-xs">
               {error}

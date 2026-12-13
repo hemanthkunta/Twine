@@ -3,6 +3,8 @@
 Based on analysis against `telegram-like-app-blueprint.md` and QA_REPORT verification.  
 Use this checklist to track implementation progress.
 
+See [rollout and verification limits](docs/RELIABILITY_ROLLOUT.md) for the current implementation.
+
 ## Every request body is described once — 2026-12-09 — **DONE (all 41 body reads; 782 checks across twenty suites)**
 
 - **Every body was checked with its own ad-hoc `if (!field)`.** One per route, each with its own wording, and **none** of them checking a type. A number where a string was expected reached the service, and a service that called `.trim()` on it answered with an internal error message ("params.phoneNumber.trim is not a function") instead of a refusal.
@@ -335,7 +337,7 @@ Detailed evidence and live reproductions: [QA_REPORT.md — Phase 1–2 audit](Q
 - [x] Connection registry & multi-device pooling (per README)
 - [x] Phone-number signup with OTP: backend and Phone OTP login UI implemented; Twilio/Vonage/webhook SMS adapters exist. OTP tests pass (24/24). Real delivery requires provider credentials (CORE-09 verified). **VERIFIED (2026-11-10)** *(Re-framed 2026-12-07: one **`identifier`** field — an address goes **by email over SMTP** (the free default), a number by SMS.)*
 - [x] Two-factor authentication (TOTP authenticator app + 10 single-use backup codes): `/auth/2fa/*` routes, `TwoFactorModal.tsx`, 31-check `test:2fa` suite. **IMPLEMENTED (2026-11-18)**
-- [ ] QR code login for device authorization
+- [x] Browser QR sign-in with separate number confirmation.
 - [x] Session management (verified 2026-10-03: GET /users/sessions lists active sessions, POST /users/sessions/:id/revoke revokes + notifies via auth:session_revoked, WS closes revoked sessions with 4001; auth.service.ts:561-599, authHandler.ts:40-47). /auth/logout RESTORED (2026-10-04): POST /auth/logout re-added to live routes.ts (revokes caller's session via embedded session_id + emits auth:session_revoked); curl-verified — logout returns {success:true} and the token then gets 419
 
 ### 1.2 Protocol Layer
@@ -363,14 +365,14 @@ Detailed evidence and live reproductions: [QA_REPORT.md — Phase 1–2 audit](Q
 - [x] Phone-number signup with OTP: backend/UI and SMS provider adapters implemented; OTP tests pass (24/24). Real delivery requires provider credentials (CORE-09 verified). **VERIFIED (2026-11-10)** *(Re-framed 2026-12-07: the **email channel over SMTP** is the free default.)*
 - [x] Two-factor authentication (TOTP authenticator app + 10 single-use backup codes): `/auth/2fa/*` routes, `TwoFactorModal.tsx`, 31-check `test:2fa` suite. **IMPLEMENTED (2026-11-18)**
 - [x] Session management: view/remotely log out active sessions per device (GET /users/sessions + POST /users/sessions/:id/revoke; verified 2026-10-03)
-- [ ] QR code login: scan to log in new device without retyping credentials
+- [ ] Native QR approval inside the mobile app.
 
 ### 2.2 Users & Contacts
 - [x] Profile management: name/username/bio editing exists. Profile-photo upload/save/fetch **VERIFIED** — mobile absolute URL bug **FIXED** (2026-11-10); web client worked, mobile now stores relative URLs. Core audit: owner/shared-chat fetch passes, outsider/anonymous forbidden.
-- [ ] Phone number with privacy controls (who can see it)
+- [x] Optional phone-number discovery. Search results omit the number.
 - [~] In-app search by username/name/phone (implemented: GET /users/search?q= routes.ts, NewChatModal.tsx — verified 2026-10-03); contact sync (optional, with consent) not implemented
 - [x] Blocking/reporting users (lock.service.ts)
-- [ ] Privacy settings granularity: who can see last seen, profile photo, phone number, add to groups, call you
+- [x] Browser controls for profile photo, last seen, phone search, calls and direct group additions.
 
 ### 2.3 Chat Types
 - [x] Private (1:1) chats
@@ -397,9 +399,10 @@ Detailed evidence and live reproductions: [QA_REPORT.md — Phase 1–2 audit](Q
 
 ### 2.5 Media Handling
 - [x] Client-side compression before upload (configurable quality)
-- [ ] Chunked/resumable uploads for large files (Telegram: up to 2–4GB per file for Premium)
+- [x] Browser uploads resume on one worker within 30 minutes, up to 50 MB.
+- [ ] Multi-gigabyte transfers and cross-worker resume.
 - [ ] Server-side transcoding for video streaming (adaptive bitrate for playback before full download)
-- [ ] CDN-backed media delivery for global speed
+- [ ] Configure and verify a private CDN distribution. S3 signing support is tested locally.
 - [ ] Sticker & GIF search/marketplace
 
 ### 2.6 Presence & Notifications
@@ -411,26 +414,27 @@ Detailed evidence and live reproductions: [QA_REPORT.md — Phase 1–2 audit](Q
 ### 2.7 Voice & Video Calls
 - [x] 1:1 calls using WebRTC (CallModal.tsx, WebRTCManager)
 - [ ] Peer-to-peer when possible (relayed via TURN/STUN servers otherwise)
-- [ ] Group calls / "live" video conferencing (requires SFU: mediasoup, Janus, LiveKit)
+- [x] Four-person browser video rooms on one gateway.
 - [x] Screen sharing (WebRTCManager.tsx toggleScreenShare with track replacement + SDP renegotiation, remote screen main-stage view — verified 2026-10-03; note: active call UI is WebRTCManager.tsx, CallModal.tsx is unused)
 
 ### 2.8 Groups/Channels Administration
 - [ ] Role-based permissions: owner, admins, moderators, members with granular rights
-- [ ] Slow mode: rate-limit messages per user
-- [ ] Invite links: with expiry, usage limits, join requests requiring admin approval
+- [x] Group slow mode with administrator exemption.
+- [x] Single-use invitations with 24-hour expiry and administrator approval.
 - [x] Content moderation tools: report message, auto-flagging for banned content, spam detection
 
 ### 2.9 Security
 - [x] Encryption in transit: TLS and at rest for cloud chats
-- [ ] True end-to-end encryption: for secret/private-mode chats (Signal Protocol or similar)
+- [x] Direct Signal sessions and signed group sender-key distribution.
 - [ ] End-to-end encryption by DEFAULT for all chats (not opt-in "secret chat" mode)
 - [ ] Screenshot detection/notification in secret chats
 - [ ] Self-destruct timers on secret chat content
-- [ ] Local app passcode/biometric lock
+- [ ] Verify the new mobile device lock on physical hardware.
 
 ### 2.10 Sync & Backup
 - [x] Multi-device real-time sync: message state, read status, settings (for cloud chats)
-- [ ] Chat export/backup tools
+- [x] Local export of loaded text without disappearing messages or attachments.
+- [ ] Full account backup and encrypted media recovery.
 
 ### 2.11 Extensibility
 - [ ] Bot API: HTTP webhook or long-polling based for third-party automations
@@ -486,13 +490,13 @@ Detailed evidence and live reproductions: [QA_REPORT.md — Phase 1–2 audit](Q
 - [x] Message actions: basic edit/delete and plaintext forwarding exist; encrypted forwarding **IMPLEMENTED** (CORE-03), channel permissions **FIXED** (CORE-02), attachment access **VERIFIED** (CORE-06).
 
 ### Phase 3 — Trust & Calls
-- [ ] E2E encrypted chats: protocol-ready but not default/implemented
+- [x] Direct and group encryption covered by browser delivery tests.
 - [x] 1:1 voice/video calls: WebRTC calling UI implemented (TURN server configuration incomplete)
 - [x] Session management: view/revoke active sessions per device implemented (GET /users/sessions, POST /users/sessions/:id/revoke — verified 2026-10-03)
 - [x] Two-factor authentication (TOTP + backup codes): implemented and verified (31/31 checks). **VERIFIED (2026-11-18)**
 
 ### Phase 4 — Scale & Differentiate
-- [ ] Group calls: not implemented (requires SFU)
+- [ ] Larger conferences with an SFU and native group calling.
 - [~] Admin/moderation tooling: group/channel **moderation is done** (2026-12-03) — bans (a removal with a consequence, kept in the new `chat_bans` table) and the moderator's message removal over the existing `chat:delete_message` frame, driven from **both** clients; a full admin hierarchy (roles below admin, per-permission grants) is still missing
 - [ ] Bot/API platform: federation.service.ts placeholder; webhook API not implemented
 - [ ] AI features: ai.service.ts exists; features not implemented
@@ -552,7 +556,7 @@ Historical snapshot: the 2026-11-02 audit above supersedes these completion stat
 - [ ] #33/#31/#36: Decide implement vs. relabel (AI copilot, safety-number verification, mesh/BLE/LoRa transport)
 - [x] #22 harness (the one real test bug) — **FIXED**: the self-direct-chat check now **awaits** `ChatService.getOrCreateDirectChat(...)`, so the assertion can actually fail instead of recording a spurious failure when the service rejects self-chats correctly (`backend/src/test/comprehensive_suite.ts`, "Self-direct chat rejection"). The suite's 30 checks are green in the default chain.
 - [ ] #23b — transient socket reset under the legacy two-session smoke script (~1 in 8 runs): **the spec that reported it is an untracked, gitignored scratch file** — `test-twine.spec.js` is listed in `.gitignore` and is not in the repository — and it stopped running when the root package became ESM (`require is not defined in ES module scope`). It was never root-caused, and the maintained gate — the Playwright agent suite in `tests/agents/` (73 checks, green three runs in a row, plus `npm run test:agents:prod` against the deployed bundle) — has never reproduced it. Left open as an un-diagnosed low-priority item rather than closed on the strength of a spec that cannot run.
-- [ ] #20e cluster fan-out: Implement clusterBroker usage for multi-replica deployments
+- [ ] #20e Redis targeted delivery tested locally. Distributed presence, shared rooms and multi-worker database migration remain open.
 - [x] #20d CORS configuration: honors config.corsOrigin via cors() in server.ts
 - [ ] Supergroups implementation (basic channels exist, but CORE-02 blocks channel completion)
 - [ ] Role-based permissions for groups/channels administration

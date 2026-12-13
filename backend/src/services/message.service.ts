@@ -290,7 +290,7 @@ export class MessageService {
             `
       SELECT m.*, u.username as sender_username, u.display_name as sender_name, u.avatar_url as sender_avatar, u.is_bot as sender_is_bot
       FROM messages m
-      JOIN users u ON m.sender_id = u.id
+      JOIN visible_profiles u ON m.sender_id = u.id
       WHERE m.id = ?
     `,
             [id]
@@ -317,7 +317,7 @@ export class MessageService {
         let query = `
       SELECT m.*, u.username as sender_username, u.display_name as sender_name, u.avatar_url as sender_avatar, u.is_bot as sender_is_bot
       FROM messages m
-      JOIN users u ON m.sender_id = u.id
+      JOIN visible_profiles u ON m.sender_id = u.id
       WHERE m.chat_id = ? AND m.is_deleted = 0
       -- Belt-and-braces: the sweep hard-deletes expired messages, but a
       -- request can race it, so expired rows must never be served.
@@ -418,7 +418,7 @@ export class MessageService {
         let query = `
       SELECT m.rowid AS rowid, m.*, u.username as sender_username, u.display_name as sender_name, u.avatar_url as sender_avatar, u.is_bot as sender_is_bot
       FROM messages m
-      JOIN users u ON m.sender_id = u.id
+      JOIN visible_profiles u ON m.sender_id = u.id
       WHERE m.chat_id = ? AND m.is_deleted = 0
       -- Belt-and-braces: the sweep hard-deletes expired messages, but a
       -- request can race it, so expired rows must never be served.
@@ -828,7 +828,7 @@ export class MessageService {
         let sql = `
               SELECT m.*, u.username as sender_username, u.display_name as sender_name, u.avatar_url as sender_avatar, u.is_bot as sender_is_bot
               FROM messages m
-              JOIN users u ON m.sender_id = u.id
+              JOIN visible_profiles u ON m.sender_id = u.id
               JOIN chat_members cm ON m.chat_id = cm.chat_id AND cm.user_id = ?
               WHERE m.is_deleted = 0
                 AND (m.ciphertext_payload IS NULL OR m.ciphertext_payload = '')
@@ -1234,7 +1234,7 @@ export class MessageService {
             `
       SELECT m.*, u.username as sender_username, u.display_name as sender_name, u.avatar_url as sender_avatar, u.is_bot as sender_is_bot
       FROM messages m
-      JOIN users u ON m.sender_id = u.id
+      JOIN visible_profiles u ON m.sender_id = u.id
       WHERE m.reply_to_message_id = ? AND m.is_deleted = 0
       ORDER BY m.created_at ASC
     `,
@@ -1337,7 +1337,7 @@ export class MessageService {
             for (const parent of BaseService.queryIn<MessageSummary>(
                 `SELECT m.id, m.sender_id, m.content_text, m.type, u.display_name as sender_name
                  FROM messages m
-                 JOIN users u ON m.sender_id = u.id
+                 JOIN visible_profiles u ON m.sender_id = u.id
                  WHERE m.id IN ({{IN}})`,
                 replyIds
             )) {
@@ -1402,7 +1402,7 @@ export class MessageService {
         const rows = BaseService.queryIn<MessageRowWithSender>(
             `SELECT m.*, u.username as sender_username, u.display_name as sender_name, u.avatar_url as sender_avatar, u.is_bot as sender_is_bot
              FROM messages m
-             JOIN users u ON m.sender_id = u.id
+             JOIN visible_profiles u ON m.sender_id = u.id
              WHERE m.id IN ({{IN}})`,
             unique
         );
@@ -1506,7 +1506,7 @@ export class MessageService {
                       `
             SELECT m.id, m.sender_id, m.content_text, m.type, u.display_name as sender_name
             FROM messages m
-            JOIN users u ON m.sender_id = u.id
+            JOIN visible_profiles u ON m.sender_id = u.id
             WHERE m.id = ?
           `,
                       [row.reply_to_message_id]

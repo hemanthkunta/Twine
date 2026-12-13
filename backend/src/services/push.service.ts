@@ -30,10 +30,36 @@ export class PushNotificationService {
             const members = db.prepare('SELECT user_id FROM chat_members WHERE chat_id = ? AND user_id != ? AND is_muted = 0')
                 .all(chatId, senderId) as { user_id: string }[];
             await Promise.all(members.filter(m => !PresenceService.isUserOnline(m.user_id)).map(m =>
-                this.sendPush(m.user_id, 'Twine', 'You have a new message', { chatId, messageId })
+                Promise.all([
+                    this.sendPush(m.user_id, 'Twine', 'You have a new message', { chatId, messageId }),
+                    this.notifyMobile(m.user_id),
+                ])
             ));
         } catch (error) {
             logger.error({ error }, 'Offline push dispatch failed');
+        }
+    }
+
+    static async notifyMobile(userId: string) {
+        const rows = db.prepare(`SELECT DISTINCT push_token FROM user_sessions
+            WHERE user_id=? AND is_revoked=0 AND push_token IS NOT NULL`).all(userId) as { push_token: string }[];
+        const tokens = rows.map(row => row.push_token).filter(t => /^(Expo|Exponent)PushToken\[[\w-]{8,200}\]$/.test(t));
+        for (let i = 0; i < tokens.length; i += 100) {
+            const batch = tokens.slice(i, i + 100);
+            // Never include message text, account names or conversation IDs.
+            const result = await fetch('https://exp.host/--/api/v2/push/send', {
+                method: 'POST', signal: AbortSignal.timeout(10000),
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(batch.map(to => ({ to, title: 'Twine', body: 'You have a new message', sound: 'default' }))),
+            });
+            if (!result.ok) throw Error('Mobile notification provider returned ' + result.status);
+            const tickets = await result.json() as { data?: { details?: { error?: string } }[] };
+            tickets.data?.forEach((ticket, index) => {
+                if (ticket.details?.error === 'DeviceNotRegistered' && batch[index]) {
+                    db.prepare('UPDATE user_sessions SET push_token=NULL WHERE user_id=? AND push_token=?')
+                        .run(userId, batch[index]);
+                }
+            });
         }
     }
 

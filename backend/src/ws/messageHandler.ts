@@ -52,6 +52,7 @@ import {
     WSPreKeyBundlePayload,
 } from '../types/protocol.js';
 
+import { signalRoom } from './groupRoom.js';
 export async function handleMessage(
     socket: WebSocket,
     raw: string,
@@ -90,6 +91,9 @@ export async function handleMessage(
 
         // Route to appropriate handler based on message type
         switch (type) {
+            case 'room:signal':
+                if (clientSession) signalRoom(socket, clientSession.userId, payload);
+                return { clientSession, registeredClient };
             case 'auth:handshake':
                 return handleAuthHandshake(
                     socket,

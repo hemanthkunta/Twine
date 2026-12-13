@@ -7,9 +7,11 @@
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "ios": {
+      "bundleIdentifier": "app.twine.messaging",
       "supportsTablet": true
     },
     "android": {
+      "package": "app.twine.messaging",
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -22,6 +24,9 @@
       "favicon": "./assets/favicon.png"
     },
     "plugins": [
+      "@config-plugins/react-native-webrtc",
+      "expo-notifications",
+      ["expo-local-authentication", {"faceIDPermission": "Unlock your Twine messages with Face ID."}],
       "expo-audio",
       "expo-asset"
     ]

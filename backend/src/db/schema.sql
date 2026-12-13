@@ -264,6 +264,48 @@ CREATE TABLE IF NOT EXISTS users (
         -- timestamp passes; a server-side sweep (started in server.ts)
         -- dispatches them through the normal send path and stamps
         -- sent_message_id so they can be listed/cancelled before send.
+        CREATE TABLE IF NOT EXISTS user_privacy (
+          user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+          allow_calls INTEGER NOT NULL DEFAULT 1,
+          allow_additions INTEGER NOT NULL DEFAULT 1,
+          phone_search INTEGER NOT NULL DEFAULT 1,
+          show_photo INTEGER NOT NULL DEFAULT 1,
+          show_last_seen INTEGER NOT NULL DEFAULT 1
+        );
+        CREATE VIEW IF NOT EXISTS visible_profiles AS
+          SELECT u.id, u.username, u.display_name, u.is_bot,
+            CASE WHEN p.show_photo=0 THEN NULL ELSE u.avatar_url END AS avatar_url,
+            CASE WHEN p.show_last_seen=0 THEN NULL ELSE u.last_seen_at END AS last_seen_at
+          FROM users u LEFT JOIN user_privacy p ON p.user_id=u.id;
+
+        CREATE TABLE IF NOT EXISTS group_invites (
+          digest TEXT PRIMARY KEY,
+          chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+          expires INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS join_requests (
+          digest TEXT PRIMARY KEY REFERENCES group_invites(digest) ON DELETE CASCADE,
+          applicant TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE
+        );
+
+        CREATE TABLE IF NOT EXISTS group_slow_mode (
+          chat_id TEXT PRIMARY KEY REFERENCES chats(id) ON DELETE CASCADE,
+          seconds INTEGER NOT NULL CHECK(seconds BETWEEN 1 AND 3600)
+        );
+        CREATE INDEX IF NOT EXISTS idx_messages_rate ON messages(chat_id, sender_id, created_at DESC);
+        CREATE TRIGGER IF NOT EXISTS enforce_group_slow_mode
+        BEFORE INSERT ON messages
+        WHEN EXISTS (
+          SELECT 1 FROM group_slow_mode s
+          JOIN chat_members cm ON cm.chat_id=s.chat_id AND cm.user_id=NEW.sender_id
+          WHERE s.chat_id=NEW.chat_id AND cm.role='MEMBER'
+            AND EXISTS (SELECT 1 FROM messages m WHERE m.chat_id=NEW.chat_id AND m.sender_id=NEW.sender_id
+              AND m.created_at > datetime('now', '-' || s.seconds || ' seconds'))
+        )
+        BEGIN
+          SELECT RAISE(ABORT, 'Slow mode is active. Wait before sending another message.');
+        END;
+
         CREATE TABLE IF NOT EXISTS scheduled_messages (
           id TEXT PRIMARY KEY,
           chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
