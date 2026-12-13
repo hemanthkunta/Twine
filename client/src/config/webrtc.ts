@@ -55,3 +55,25 @@ export const webRTCConfig: WebRTCConfig = {
 export function getIceServers(): RTCConfiguration {
   return { iceServers: webRTCConfig.iceServers };
 }
+
+/**
+ * True when at least one ICE server is a RELAY (`turn:` / `turns:`).
+ *
+ * STUN alone discovers the public address of a candidate; it cannot carry
+ * media through a symmetric NAT or a firewall that blocks the direct path.
+ * A call that has no relay is therefore a gamble on the network, and the UI
+ * says so instead of pretending the call is properly configured.
+ */
+export function hasTurnRelay(
+  iceServers: Array<{ urls?: string | string[] }> | RTCIceServer[] | null | undefined
+): boolean {
+  if (!iceServers || !Array.isArray(iceServers)) return false;
+  for (const server of iceServers) {
+    const urls = server?.urls;
+    const list = typeof urls === 'string' ? [urls] : Array.isArray(urls) ? urls : [];
+    for (const url of list) {
+      if (typeof url === 'string' && /^turns?:/i.test(url.trim())) return true;
+    }
+  }
+  return false;
+}

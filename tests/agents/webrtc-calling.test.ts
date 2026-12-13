@@ -1,6 +1,12 @@
 import { test, expect } from '@playwright/test';
 import { TestAgent, DEMO_USERS, SELECTORS, createTestAgents } from './base';
 
+// Enabling video mid-call needs a working camera even on a headless CI worker.
+test.use({
+  channel: 'chromium',
+  launchOptions: { args: ['--use-fake-device-for-media-stream'] },
+});
+
 test.describe('WebRTC Calling Tests', () => {
   test('alice initiates voice call to bob', async ({ browser }) => {
     const agents = await createTestAgents(browser, 2, ['alice', 'bob']);
@@ -143,7 +149,9 @@ test.describe('WebRTC Calling Tests', () => {
   });
 
   test('call toggle video during call', async ({ browser }) => {
-    const agents = await createTestAgents(browser, 2, ['alice', 'bob']);
+    const agents = await createTestAgents(browser, 2, ['alice', 'bob'], {
+      permissions: ['camera', 'microphone'],
+    });
     const [alice, bob] = agents;
     
     try {
@@ -166,12 +174,11 @@ test.describe('WebRTC Calling Tests', () => {
       const aliceCallModal = alice['page'].locator('[data-testid="call-modal"]');
       const toggleVideo = aliceCallModal.locator('button[title*="camera"]');
       
-      if (await toggleVideo.isVisible({ timeout: 3000 })) {
-        await toggleVideo.click();
-        await expect(toggleVideo).toHaveAttribute('title', 'Turn off camera', { timeout: 3000 });
-        await toggleVideo.click();
-        await expect(toggleVideo).toHaveAttribute('title', 'Turn on camera', { timeout: 3000 });
-      }
+      await expect(toggleVideo).toHaveAttribute('title', 'Turn on camera');
+      await toggleVideo.click();
+      await expect(toggleVideo).toHaveAttribute('title', 'Turn off camera', { timeout: 3000 });
+      await toggleVideo.click();
+      await expect(toggleVideo).toHaveAttribute('title', 'Turn on camera', { timeout: 3000 });
       
       await aliceCallModal.locator('button:has-text("End Call")').click();
     } finally {

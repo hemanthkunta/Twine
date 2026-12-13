@@ -167,8 +167,9 @@ export class GroupE2EEService {
         return `${chatId}::self`;
     }
 
-    private static peerId(chatId: string, senderId: string, senderDeviceId: number | null = null): string {
-        return senderDeviceId != null ? `${chatId}:${senderId}:${senderDeviceId}` : `${chatId}:${senderId}`;
+    private static peerId(chatId: string, senderId: string): string {
+        // The device authenticates the wrap. Group envelopes identify the chain by account.
+        return `${chatId}:${senderId}`;
     }
 
     /** Group chats are the only conversations this service handles. */
@@ -184,9 +185,7 @@ export class GroupE2EEService {
         return offlineStorage.getSenderKeyState<SelfState>(GroupE2EEService.selfId(chatId));
     }
 
-    static async getPeerState(chatId: string, senderId: string, senderDeviceId: number | null = null): Promise<PeerState | null> {
-        // Chain state is still per sender account (per the current design).
-        // senderDeviceId is accepted for call-site clarity but not used in the key.
+    static async getPeerState(chatId: string, senderId: string): Promise<PeerState | null> {
         return offlineStorage.getSenderKeyState<PeerState>(
             GroupE2EEService.peerId(chatId, senderId)
         );
@@ -416,7 +415,7 @@ export class GroupE2EEService {
             }
             // Legacy unsigned wraps (sender_device_id === null) are still accepted for backward compatibility.
 
-            const existing = await GroupE2EEService.getPeerState(chatId, entry.sender_id, entry.sender_device_id);
+            const existing = await GroupE2EEService.getPeerState(chatId, entry.sender_id);
             const senderKey = await GroupE2EEService.identityKeyOf(entry.sender_id);
             if (!senderKey) continue;
 
@@ -435,7 +434,7 @@ export class GroupE2EEService {
             if (existing && !isRotation) continue;
 
             await offlineStorage.saveSenderKeyState({
-                id: GroupE2EEService.peerId(chatId, entry.sender_id, entry.sender_device_id),
+                id: GroupE2EEService.peerId(chatId, entry.sender_id),
                 chat_id: chatId,
                 kind: 'peer',
                 sender_id: entry.sender_id,

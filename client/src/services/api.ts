@@ -1345,12 +1345,18 @@ export class ApiService {
     /**
      * Fetch dynamic, time-limited TURN credentials (HMAC-SHA1) from the backend
      * Never cached beyond the lifetime of a single call.
+     *
+     * `relay_available` says whether the answer carries a real relay
+     * (`turn:`/`turns:`). A STUN-only answer works on a simple network but
+     * cannot carry a call through a restrictive one, so the call UI tells
+     * the user rather than failing silently.
      */
     static async getTurnCredentials(): Promise<{
         urls: string[];
         username: string;
         credential: string;
         ttl: number;
+        relay_available?: boolean;
     }> {
         return this.request('/turn-credentials');
     }

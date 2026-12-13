@@ -711,11 +711,14 @@ export class MultiAgentTestRunner {
 export async function createTestAgents(
   browser: any,
   count: number,
-  names: string[]
+  names: string[],
+  options?: { permissions?: string[] }
 ): Promise<TestAgent[]> {
   const agents: TestAgent[] = [];
   for (let i = 0; i < count; i++) {
-    const context = await browser.newContext();
+    const context = await browser.newContext(
+      options?.permissions ? { permissions: options.permissions } : undefined
+    );
     const page = await context.newPage();
     agents.push(new TestAgent(page, context, names[i] || `agent-${i}`));
   }

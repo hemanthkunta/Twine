@@ -23,7 +23,11 @@ import { wsClient } from '../services/ws';
 import { sounds } from '../services/sound';
 import { ApiService } from '../services/api';
 import { UserAvatar } from './UserAvatar';
-import { getIceServers } from '../config/webrtc';
+import { getIceServers, hasTurnRelay } from '../config/webrtc';
+import {
+    acquireCallMedia,
+    CALL_VIDEO_CONSTRAINTS,
+} from '../services/callMedia';
 
 interface WebRTCManagerProps {
     peer: UserSummary;
@@ -50,6 +54,11 @@ interface CallQualityStats {
  *
  * Fetches short-lived, per-call time-limited HMAC-SHA1 TURN credentials from the backend
  * immediately before peer connection creation. Never embeds static secrets in the client bundle.
+ *
+ * The server may answer with a MIXED list (a managed provider returns its STUN and its
+ * TURN entries in one array), so the URLs are split: the relay URLs carry the
+ * credentials, the STUN URLs do not. A single entry holding both is what some
+ * browsers reject.
  */
 export const fetchIceConfiguration = async (): Promise<RTCConfiguration> => {
     const publicStuns: RTCIceServer[] = [
@@ -70,12 +79,22 @@ export const fetchIceConfiguration = async (): Promise<RTCConfiguration> => {
         const iceServers: RTCIceServer[] = [...publicStuns];
 
         if (creds?.urls && creds.username && creds.credential) {
-            const turnUrls = (Array.isArray(creds.urls) ? creds.urls : [creds.urls]).filter(
-                (u: string) => !u.includes('127.0.0.1') && !u.includes('localhost')
-            );
-            if (turnUrls.length > 0) {
+            const allUrls = (Array.isArray(creds.urls) ? creds.urls : [creds.urls])
+                .filter(
+                    (u: string) =>
+                        typeof u === 'string' &&
+                        !u.includes('127.0.0.1') &&
+                        !u.includes('localhost')
+                );
+            const relayUrls = allUrls.filter((u: string) => /^turns?:/i.test(u.trim()));
+            const stunUrls = allUrls.filter((u: string) => !/^turns?:/i.test(u.trim()));
+
+            if (stunUrls.length > 0) {
+                iceServers.push({ urls: stunUrls });
+            }
+            if (relayUrls.length > 0) {
                 iceServers.push({
-                    urls: turnUrls,
+                    urls: relayUrls,
                     username: creds.username,
                     credential: creds.credential,
                 });
@@ -94,6 +113,17 @@ export const fetchIceConfiguration = async (): Promise<RTCConfiguration> => {
         };
     }
 };
+
+/**
+ * Shown when the server handed out no relay at all.
+ *
+ * A STUN-only configuration is not broken — it works on a home network — but
+ * it cannot carry a call through a symmetric NAT or a firewall that blocks
+ * the direct path, so the user is told instead of watching a call die with
+ * no explanation.
+ */
+export const NO_RELAY_NOTICE =
+    'No TURN relay is configured — this call may fail on networks that block direct connections.';
 
 export const WebRTCManager: React.FC<WebRTCManagerProps> = ({
     peer,
@@ -122,6 +152,7 @@ export const WebRTCManager: React.FC<WebRTCManagerProps> = ({
     const [duration, setDuration] = useState(0);
     const [errorMessage, setErrorMessage] = useState<string | null>(null);
     const [fallbackNotice, setFallbackNotice] = useState<string | null>(null);
+    const [relayNotice, setRelayNotice] = useState<string | null>(null);
     const [stats, setStats] = useState<CallQualityStats | null>(null);
     const [showStatsModal, setShowStatsModal] = useState(false);
 
@@ -183,6 +214,13 @@ export const WebRTCManager: React.FC<WebRTCManagerProps> = ({
     const hasEndedRef = useRef<boolean>(false);
     const outgoingCallStartedRef = useRef(false);
     const callGenerationRef = useRef(0);
+
+    // The watchdog and the connection-state helpers must read the CURRENT
+    // status. A closure captured at arm-time read a stale value, so a call
+    // that had already connected could still be judged "not connected" by a
+    // timer that was armed before the connection happened.
+    const callStatusRef = useRef(callStatus);
+    callStatusRef.current = callStatus;
 
     /**
      * Helper: Locate Video Transceiver / Sender
@@ -348,6 +386,31 @@ export const WebRTCManager: React.FC<WebRTCManagerProps> = ({
     };
 
     /**
+     * The call is connected when the PEER CONNECTION says so.
+     *
+     * The old code declared "Connected" the moment a track arrived (and the
+     * callee declared it before ICE had even started), so the UI showed a
+     * live call while no media was flowing — the "the video is not working"
+     * report with a call timer running. The transition now happens only when
+     * the browser reports a connected peer connection.
+     */
+    const markConnectedIfReady = useCallback(() => {
+        const pc = pcRef.current;
+        if (!pc) return;
+        const ice = pc.iceConnectionState;
+        const conn = pc.connectionState;
+        if (ice === 'connected' || ice === 'completed' || conn === 'connected') {
+            disarmConnectionWatchdog();
+            sounds.stopDialTone();
+            sounds.stopRingtone();
+            setCallStatus('connected');
+            setErrorMessage(null);
+            iceRestartAttemptsRef.current = 0;
+            isIceRestartingRef.current = false;
+        }
+    }, []);
+
+    /**
      * 2. WATCHDOG / ICE-RESTART RE-ENTRANCY PREVENTION:
      * Guard watchdog and restart from re-entering while an ICE restart is already in flight.
      */
@@ -356,7 +419,7 @@ export const WebRTCManager: React.FC<WebRTCManagerProps> = ({
             clearTimeout(connectionWatchdogTimerRef.current);
         }
         connectionWatchdogTimerRef.current = setTimeout(async () => {
-            if (pcRef.current && callStatus !== 'connected' && !hasEndedRef.current) {
+            if (pcRef.current && callStatusRef.current !== 'connected' && !hasEndedRef.current) {
                 if (isIceRestartingRef.current) {
                     console.log(
                         '[WebRTC Watchdog] ICE restart already in flight. Skipping overlapping cycle.'
@@ -505,13 +568,7 @@ export const WebRTCManager: React.FC<WebRTCManagerProps> = ({
                 `[WebRTC Timeline] [${new Date().toISOString()}] ICE Connection State: ${pc.iceConnectionState} (+${elapsed}ms)`
             );
             if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') {
-                disarmConnectionWatchdog();
-                sounds.stopDialTone();
-                sounds.stopRingtone();
-                setCallStatus('connected');
-                setErrorMessage(null);
-                iceRestartAttemptsRef.current = 0;
-                isIceRestartingRef.current = false;
+                markConnectedIfReady();
             } else if (pc.iceConnectionState === 'disconnected') {
                 console.warn('[WebRTC] ICE disconnected. Waiting for recovery or re-routing...');
                 setCallStatus('reconnecting');
@@ -530,13 +587,7 @@ export const WebRTCManager: React.FC<WebRTCManagerProps> = ({
                 `[WebRTC] PeerConnection State: ${pc.connectionState}, ICE Connection State: ${pc.iceConnectionState}`
             );
             if (pc.connectionState === 'connected') {
-                disarmConnectionWatchdog();
-                sounds.stopDialTone();
-                sounds.stopRingtone();
-                setCallStatus('connected');
-                setErrorMessage(null);
-                iceRestartAttemptsRef.current = 0;
-                isIceRestartingRef.current = false;
+                markConnectedIfReady();
             } else if (pc.connectionState === 'closed') {
                 console.warn('[WebRTC] PeerConnection closed. Ending call session.');
                 cleanup();
@@ -595,96 +646,50 @@ export const WebRTCManager: React.FC<WebRTCManagerProps> = ({
             }
 
             attachRemoteMedia();
-            setCallStatus('connected');
-            disarmConnectionWatchdog();
+            // A track can arrive before the peer connection reports itself
+            // connected, so this does NOT declare the call connected — it
+            // only asks the connection state whether it is.
+            markConnectedIfReady();
         };
 
         return pc;
     };
 
     /**
-     * Acquire local user media with fallback & Opus/AEC audio configuration
+     * Acquire the local media.
+     *
+     * The camera and the microphone are separate devices that fail
+     * separately, so they are requested separately. The old code asked for
+     * both in ONE getUserMedia() call: a busy camera (or a machine with no
+     * camera at all) made the whole request fail, and the catch block then
+     * replaced BOTH halves with a synthetic test tone and a blank canvas —
+     * so the peer saw a black rectangle and heard a beep instead of the
+     * person's voice. That is exactly the reported symptom.
+     *
+     * `acquireCallMedia` degrades PER DEVICE and says which half is
+     * synthetic, so the UI can be honest about it.
      */
     const getLocalMediaStream = async (): Promise<MediaStream> => {
-        try {
-            const constraints: MediaStreamConstraints = {
-                audio: {
-                    echoCancellation: false,
-                    noiseSuppression: false,
-                    autoGainControl: true,
-                },
-                video:
-                    callType === 'video'
-                        ? {
-                              width: { ideal: 1280, max: 1920, min: 640 },
-                              height: { ideal: 720, max: 1080, min: 480 },
-                              frameRate: { ideal: 30, max: 30, min: 15 },
-                              facingMode: 'user',
-                          }
-                        : false,
-            };
-            const stream = await navigator.mediaDevices.getUserMedia(constraints);
-            registerMediaStream(stream);
-            stream.getAudioTracks().forEach((t) => (t.enabled = true));
-            setFallbackNotice(null);
-            return stream;
-        } catch (err: any) {
-            console.error(
-                '[CRITICAL] getUserMedia failed, using SYNTHETIC fallback audio/video instead of real mic/camera:',
-                err?.name,
-                err?.message,
-                err
+        const media = await acquireCallMedia({
+            callType: callType === 'video' ? 'video' : 'audio',
+        });
+
+        const tracks = [...media.audioTracks, ...media.videoTracks];
+        const stream = new MediaStream(tracks);
+        registerMediaStream(stream);
+        media.audioTracks.forEach((t) => (t.enabled = true));
+        media.videoTracks.forEach((t) => (t.enabled = true));
+
+        setFallbackNotice(media.notice);
+        if (media.degraded) {
+            console.warn(
+                '[WebRTC] Degraded media — synthetic tracks in use:',
+                media.synthetic,
+                'failures:',
+                media.failures
             );
-            setFallbackNotice(
-                `Microphone/Camera hardware access failed (${err?.name || 'Permission Denied'})`
-            );
-            const tracks: MediaStreamTrack[] = [];
-
-            // Generate silent audio track so WebRTC offer/answer SDP contains audio m-line
-            try {
-                const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-                if (AudioCtx) {
-                    const audioCtx = new AudioCtx();
-                    const osc = audioCtx.createOscillator();
-                    const dst = audioCtx.createMediaStreamDestination();
-                    const gain = audioCtx.createGain();
-                    gain.gain.value = 0.05; // Audible synthesized tone ensures non-zero audioLevel & RTP flow
-                    osc.connect(gain);
-                    gain.connect(dst);
-                    osc.start();
-                    const audioTrack = dst.stream.getAudioTracks()[0];
-                    if (audioTrack) {
-                        audioTrack.enabled = true;
-                        tracks.push(audioTrack);
-                    }
-                }
-            } catch (audioErr) {
-                console.warn('Audio fallback error:', audioErr);
-            }
-
-            // Generate blank canvas video track
-            try {
-                const canvas = document.createElement('canvas');
-                canvas.width = 320;
-                canvas.height = 240;
-                const ctx = canvas.getContext('2d');
-                if (ctx) {
-                    ctx.fillStyle = '#17212b';
-                    ctx.fillRect(0, 0, 320, 240);
-                }
-                const canvasStream = canvas.captureStream
-                    ? canvas.captureStream(15)
-                    : (canvas as any).mozCaptureStream?.(15);
-                if (canvasStream) {
-                    const videoTrack = canvasStream.getVideoTracks()[0];
-                    if (videoTrack) tracks.push(videoTrack);
-                }
-            } catch (canvasErr) {
-                console.warn('Canvas video fallback error:', canvasErr);
-            }
-
-            return new MediaStream(tracks);
         }
+        return stream;
     };
 
     /**
@@ -699,6 +704,7 @@ export const WebRTCManager: React.FC<WebRTCManagerProps> = ({
                 getLocalMediaStream(),
                 fetchIceConfiguration(),
             ]);
+            setRelayNotice(hasTurnRelay(iceConfig.iceServers) ? null : NO_RELAY_NOTICE);
 
             if (generation !== callGenerationRef.current || hasEndedRef.current) {
                 console.log('[WebRTC] Outgoing call initialization was cancelled.');
@@ -755,6 +761,7 @@ export const WebRTCManager: React.FC<WebRTCManagerProps> = ({
                 getLocalMediaStream(),
                 fetchIceConfiguration(),
             ]);
+            setRelayNotice(hasTurnRelay(iceConfig.iceServers) ? null : NO_RELAY_NOTICE);
 
             localStreamRef.current = stream;
             attachRemoteMedia();
@@ -774,7 +781,9 @@ export const WebRTCManager: React.FC<WebRTCManagerProps> = ({
                     answer,
                 });
 
-                setCallStatus('connected');
+                // The call is NOT connected yet — the peer connection still has
+                // to negotiate ICE. The connection state decides that.
+                markConnectedIfReady();
                 attachRemoteMedia();
             }
         } catch (err: any) {
@@ -947,12 +956,7 @@ export const WebRTCManager: React.FC<WebRTCManagerProps> = ({
             if (!videoTrack) {
                 try {
                     const camStream = await navigator.mediaDevices.getUserMedia({
-                        video: {
-                            width: { ideal: 1280, max: 1920, min: 640 },
-                            height: { ideal: 720, max: 1080, min: 480 },
-                            frameRate: { ideal: 30, max: 30, min: 15 },
-                            facingMode: 'user',
-                        },
+                        video: CALL_VIDEO_CONSTRAINTS.video,
                         audio: false,
                     });
 
@@ -1319,7 +1323,6 @@ export const WebRTCManager: React.FC<WebRTCManagerProps> = ({
         const unsubAnswer = wsClient.on('webrtc:call_accepted', async (payload) => {
             sounds.stopDialTone();
             sounds.playCallAccept();
-            disarmConnectionWatchdog();
             if (pcRef.current && payload.answer) {
                 try {
                     if (pcRef.current.signalingState === 'have-local-offer') {
@@ -1328,7 +1331,10 @@ export const WebRTCManager: React.FC<WebRTCManagerProps> = ({
                         );
                         await drainPendingIceCandidates(pcRef.current);
                     }
-                    setCallStatus('connected');
+                    // The answer only completes the SIGNALING. The call is
+                    // connected when the peer connection says so, so the
+                    // watchdog stays armed until then.
+                    markConnectedIfReady();
                     isIceRestartingRef.current = false;
                     attachRemoteMedia();
                 } catch (err) {
@@ -1544,7 +1550,7 @@ export const WebRTCManager: React.FC<WebRTCManagerProps> = ({
             className="fixed inset-0 z-50 flex items-center justify-center p-0 sm:p-6 bg-slate-950/75 backdrop-blur-xl animate-in fade-in duration-200"
         >
             {/* Hidden dedicated audio element for continuous high-fidelity remote audio streaming */}
-            <audio ref={remoteAudioRef} autoPlay playsInline />
+            <audio ref={remoteAudioRef} autoPlay playsInline data-testid="call-remote-audio" />
 
             {/* --- 1. INCOMING CALL RINGING DIALOG --- */}
             {callStatus === 'incoming_ringing' ? (
@@ -1742,11 +1748,25 @@ export const WebRTCManager: React.FC<WebRTCManagerProps> = ({
                         )}
 
                         {fallbackNotice && (
-                            <div className="absolute top-16 left-4 right-4 z-30 p-3 bg-amber-500/20 border border-amber-500/40 rounded-xl text-amber-200 text-xs flex items-center space-x-2 backdrop-blur-md animate-pulse">
+                            <div
+                                data-testid="call-media-notice"
+                                className="absolute top-16 left-4 right-4 z-30 p-3 bg-amber-500/20 border border-amber-500/40 rounded-xl text-amber-200 text-xs flex items-center space-x-2 backdrop-blur-md"
+                            >
                                 <AlertTriangle className="w-4 h-4 flex-shrink-0 text-amber-400" />
                                 <span>
-                                    <strong>Hardware Warning:</strong> {fallbackNotice}. Placeholder
-                                    audio/video is active.
+                                    <strong>Media notice:</strong> {fallbackNotice}
+                                </span>
+                            </div>
+                        )}
+
+                        {relayNotice && (
+                            <div
+                                data-testid="call-relay-notice"
+                                className="absolute top-32 left-4 right-4 z-30 p-3 bg-amber-500/20 border border-amber-500/40 rounded-xl text-amber-200 text-xs flex items-center space-x-2 backdrop-blur-md"
+                            >
+                                <WifiOff className="w-4 h-4 flex-shrink-0 text-amber-400" />
+                                <span>
+                                    <strong>Network notice:</strong> {relayNotice}
                                 </span>
                             </div>
                         )}
@@ -1760,6 +1780,7 @@ export const WebRTCManager: React.FC<WebRTCManagerProps> = ({
                                         autoPlay
                                         muted
                                         playsInline
+                                        data-testid="call-remote-video"
                                         className="w-full h-full object-cover bg-black"
                                     />
 
@@ -1801,6 +1822,7 @@ export const WebRTCManager: React.FC<WebRTCManagerProps> = ({
                                         autoPlay
                                         muted
                                         playsInline
+                                        data-testid="call-local-video"
                                         className="w-full h-full object-cover transform scale-x-[-1]"
                                     />
                                     <div className="absolute bottom-1.5 left-2 px-2 py-0.5 rounded-md bg-black/60 backdrop-blur-md text-[10px] font-semibold text-white/90">
