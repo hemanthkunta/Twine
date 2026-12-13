@@ -271,7 +271,41 @@ try {
     const alice = await login('usr_alice_001');
     const bob = await login('usr_bob_002');
     const charlie = await login('usr_charlie_003');
+    insertChat('chat_slow', 'usr_alice_001');
+    addMember('chat_slow', 'usr_charlie_003', 'MEMBER');
+    const slow = '/chats/chat_slow/slow-mode';
+    check('members cannot change slow mode', (await call(slow, charlie, { seconds: 30 }, 'PUT')).status === 403);
+    check('invalid interval refused', (await call(slow, alice, { seconds: -1 }, 'PUT')).status === 400);
+    check('owner sets slow mode', (await call(slow, alice, { seconds: 30 }, 'PUT')).status === 200);
+    check('interval persists', (await call(slow, alice)).body.seconds === 30);
+    insertMessage('chat_slow', 'usr_charlie_003', 'one');
+    assert.throws(() => insertMessage('chat_slow', 'usr_charlie_003', 'two'), /Slow mode/);
+    insertMessage('chat_slow', 'usr_alice_001', 'admin one');
+    insertMessage('chat_slow', 'usr_alice_001', 'admin two');
+    check('owner disables slow mode', (await call(slow, alice, { seconds: 0 }, 'PUT')).status === 200);
+    insertMessage('chat_slow', 'usr_charlie_003', 'three');
     const diana = await login('usr_diana_004');
+    insertChat('chat_invites', 'usr_alice_001');
+    const invites = '/chats/chat_invites/invites';
+    const privacy = { phone: false, calls: false, additions: false, photo: false, lastSeen: false };
+    check('privacy can be saved', (await call('/users/privacy', charlie, privacy, 'PUT')).status === 200);
+    check('privacy persists', (await call('/users/privacy', charlie)).body.calls === false);
+    check('direct addition refused', (await call('/chats/chat_invites/members', alice, { userIds: ['usr_charlie_003'] })).status === 403);
+    check('outsider cannot issue invites', (await call(invites, charlie, {})).status === 403);
+    const invite = (await call(invites, alice, {})).body;
+    const requestJoin = '/group-invites/request';
+    check('invite accepts one request', (await call(requestJoin, charlie, invite)).status === 201);
+    check('second applicant refused', (await call(requestJoin, diana, invite)).status === 409);
+    const pending = (await call(invites, alice)).body.requests[0];
+    check('applicant cannot approve', (await call(invites, charlie, { ...pending, approve: true }, 'PUT')).status === 403);
+    check('admin can approve', (await call(invites, alice, { ...pending, approve: true }, 'PUT')).status === 200);
+    check('approved member can read members', (await call('/chats/chat_invites/members', charlie)).status === 200);
+    check('used link stays invalid', (await call(requestJoin, diana, invite)).status === 409);
+    const expired = (await call(invites, alice, {})).body;
+    db.prepare("UPDATE group_invites SET expires=0 WHERE chat_id='chat_invites'").run();
+    check('expired link refused', (await call(requestJoin, diana, expired)).status === 409);
+    check('private profile fields are hidden', !!db.prepare('SELECT 1 FROM visible_profiles WHERE id=? AND avatar_url IS NULL AND last_seen_at IS NULL').get('usr_charlie_003'));
+    await call('/users/privacy', charlie, { calls: true, additions: true, phone: true, photo: true, lastSeen: true }, 'PUT');
 
     // ── A. Bans ────────────────────────────────────────────────────────
     //

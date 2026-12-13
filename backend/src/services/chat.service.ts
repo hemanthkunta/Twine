@@ -1,4 +1,4 @@
-﻿import crypto from 'node:crypto';
+import crypto from 'node:crypto';
 import { db } from '../db/index.js';
 import { BaseService } from './base.service.js';
 import { Chat, ChatMember, UserSummary, ChatType, UserRole } from '../types/protocol.js';
@@ -380,7 +380,7 @@ export class ChatService {
                 `
         SELECT u.id, u.username, u.display_name, u.avatar_url, u.last_seen_at, u.is_bot
         FROM chat_members cm
-        JOIN users u ON cm.user_id = u.id
+        JOIN visible_profiles u ON cm.user_id = u.id
         WHERE cm.chat_id = ? AND cm.user_id != ?
       `,
                 [chatId, userId]
@@ -559,7 +559,7 @@ export class ChatService {
                         u.last_seen_at AS last_seen_at, u.is_bot AS is_bot
                  FROM chat_members cm
                  JOIN chat_members vm ON vm.chat_id = cm.chat_id AND vm.user_id = ?
-                 JOIN users u ON u.id = cm.user_id
+                 JOIN visible_profiles u ON u.id = cm.user_id
                  WHERE cm.chat_id IN ({{IN}}) AND cm.user_id != vm.user_id`,
                 directIds,
                 [userId]
@@ -991,7 +991,7 @@ export class ChatService {
                  OR EXISTS (
                      SELECT 1
                      FROM chat_members cm2
-                     JOIN users u ON u.id = cm2.user_id
+                     JOIN visible_profiles u ON u.id = cm2.user_id
                      WHERE cm2.chat_id = c.id
                        AND cm2.user_id != cm.user_id
                        AND (LOWER(COALESCE(u.display_name, '')) LIKE ?
@@ -1198,7 +1198,7 @@ export class ChatService {
             `
       SELECT cm.*, u.username, u.display_name, u.avatar_url, u.is_bot
       FROM chat_members cm
-      JOIN users u ON cm.user_id = u.id
+      JOIN visible_profiles u ON cm.user_id = u.id
       WHERE cm.chat_id = ?
     `,
             [chatId]

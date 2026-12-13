@@ -11,15 +11,39 @@ import { fileURLToPath } from 'node:url';
 import { DashboardEventService } from './services/dashboardEventService.js';
 import { ScheduledMessageService } from './services/scheduledMessage.service.js';
 import { PresenceService } from './services/presence.service.js';
+import { clusterBroker } from './services/cluster.service.js';
 import { ChatService } from './services/chat.service.js';
 import { getLogger } from './services/logger.service.js';
 import { existsSync } from 'node:fs';
+import { execFile } from 'node:child_process';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
 // Initialize database
 initDatabase();
+
+// Only the designated database host should set this. Run the snapshot in
+// a child process so VACUUM and integrity checks do not stall socket handlers.
+if (process.env.DB_BACKUP_DIR) {
+    const destination = resolve(process.env.DB_BACKUP_DIR);
+    const script = resolve(__dirname, '../../scripts/sqlite-snapshot.mjs');
+    const installed = existsSync(script) ? script : resolve(__dirname, '../scripts/sqlite-snapshot.mjs');
+    if (!existsSync(installed)) throw Error('Missing SQLite snapshot utility');
+    let running = false;
+    const backup = () => {
+        if (running) return;
+        running = true;
+        execFile(process.execPath, [installed, 'backup', config.dbPath, destination], { windowsHide: true },
+            error => {
+                running = false;
+                if (error) console.error('Scheduled database snapshot failed', error.message);
+                else console.info('Scheduled database snapshot verified');
+            });
+    };
+    backup();
+    setInterval(backup, 24 * 60 * 60 * 1000).unref();
+}
 
 // Repair databases that contain more than one direct chat for the same pair
 // of users. Those duplicates make the two participants open different rows of
@@ -69,6 +93,13 @@ if (existsSync(publicDir)) {
 }
 
 // Start server
+if (process.env.GATEWAY_CLUSTER_NAMESPACE) {
+    PresenceService.listenForRemoteFrames();
+    await clusterBroker.connect({
+        host: config.redisHost, port: config.redisPort, db: config.redisDb,
+        password: config.redisPassword || undefined,
+    }, process.env.GATEWAY_CLUSTER_NAMESPACE);
+}
 const server = app.listen(config.port, () => {
     console.log(`🚀 Server running on http://localhost:${config.port}`);
 
@@ -127,6 +158,7 @@ runWsCleanup(); // Start the first WS cleanup
 
 // Handle graceful shutdown
 process.on('SIGTERM', () => {
+    clusterBroker.disconnect();
     console.log('SIGTERM received, shutting down gracefully');
     if (sweepTimeout) clearTimeout(sweepTimeout);
     if (wsCleanupTimeout) clearTimeout(wsCleanupTimeout);
@@ -137,6 +169,7 @@ process.on('SIGTERM', () => {
 });
 
 process.on('SIGINT', () => {
+    clusterBroker.disconnect();
     console.log('SIGINT received, shutting down gracefully');
     if (sweepTimeout) clearTimeout(sweepTimeout);
     if (wsCleanupTimeout) clearTimeout(wsCleanupTimeout);

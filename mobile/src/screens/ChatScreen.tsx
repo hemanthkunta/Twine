@@ -34,6 +34,7 @@ import FederationSheet from '../components/FederationSheet';
 import LoadFailureNotice from '../components/LoadFailureNotice';
 import CallUnavailableNotice from '../components/CallUnavailableNotice';
 import { CallsService } from '../services/calls.service';
+import { CallContext } from '../components/NativeCalls';
 import { decideScroll, isFollowing } from '../services/conversationScroll';
 import { E2EEService } from '../services/e2ee';
 import OfflineStorageService from '../services/offlineStorage';
@@ -136,14 +137,7 @@ export default function ChatScreen({ chat, onBack, onOpenAssistantChat }: Props)
   const [showAnalytics, setShowAnalytics] = useState(false);
   /** The federation bridge status sheet. */
   const [showFederation, setShowFederation] = useState(false);
-  /**
-   * The call notice.
-   *
-   * The phone cannot place a call in this build — `react-native-webrtc` is a
-   * native module and Expo Go cannot load one. The button that opens this
-   * notice exists so the user learns *why* there is no call, instead of
-   * assuming the feature is missing.
-   */
+  /** Explain the missing native capability in Expo Go. */
   const [showCallNotice, setShowCallNotice] = useState(false);
   /**
    * Text the parent pushes into the composer.
@@ -206,14 +200,8 @@ export default function ChatScreen({ chat, onBack, onOpenAssistantChat }: Props)
   const canModerate =
     chat.viewer_role === 'OWNER' || chat.viewer_role === 'ADMIN';
 
-  /**
-   * What this build can do about calls.
-   *
-   * The answer is **no**, and it is a platform fact rather than a missing
-   * feature: WebRTC on the phone needs `react-native-webrtc`, a native
-   * module, and Expo Go cannot load one.
-   */
-  const callCapability = CallsService.capability();
+  const dial = React.useContext(CallContext);
+  const callCapability = CallsService.capability({ nativeModuleAvailable: Boolean(dial) });
 
   const title =
     chat.type === 'DIRECT'
@@ -607,22 +595,11 @@ export default function ChatScreen({ chat, onBack, onOpenAssistantChat }: Props)
           testID="open-ai-moderation">
           <Text style={styles.headerIcon}>🧪</Text>
         </TouchableOpacity>
-        {/*
-          The call button.
-          *
-          * The browser offers voice and video calls in a direct chat. The
-          * phone cannot place one in this build — `react-native-webrtc` is a
-          * native module and Expo Go cannot load one — so the button does not
-          * open a call screen that could never connect. It opens the honest
-          * answer instead: what is missing and what would fix it.
-          *
-          * A build that ships the native module replaces this with the real
-          * call UI; until then the button exists so the absence of calls is
-          * explained rather than merely noticed.
-        */}
         {chat.type === 'DIRECT' && !chat.peer_user?.is_bot ? (
           <TouchableOpacity
-            onPress={() => setShowCallNotice(true)}
+            onPress={() => dial && chat.peer_user?.id
+              ? dial(chat.peer_user.id, chat.peer_user.display_name || chat.peer_user.username)
+              : setShowCallNotice(true)}
             style={styles.headerBtn}
             accessibilityRole="button"
             accessibilityLabel="Call"

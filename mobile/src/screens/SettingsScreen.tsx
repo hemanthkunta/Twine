@@ -6,6 +6,8 @@ import {
   StyleSheet,
   ScrollView,
   ActivityIndicator,
+  Alert,
+  Platform,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { File } from 'expo-file-system';
@@ -19,6 +21,7 @@ import HistoryTransferSheet from '../components/HistoryTransferSheet';
 import PushUnavailableNotice from '../components/PushUnavailableNotice';
 import { PushService } from '../services/push.service';
 import api from '../services/api';
+import { LockContext } from '../components/DeviceLock';
 
 interface Props {
   /**
@@ -52,7 +55,28 @@ export default function SettingsScreen({ onBack }: Props = {}) {
    */
   const [showPushNotice, setShowPushNotice] = useState(false);
   /** What this build can deliver. */
-  const pushCapability = PushService.capability();
+  const projectId = process.env.EXPO_PUBLIC_EAS_PROJECT_ID;
+  const pushCapability = PushService.capability({ nativeModuleAvailable: Boolean(projectId && Platform.OS !== 'web') });
+  const registerPush = async (enable: boolean) => {
+    try {
+      let token: string | null = null;
+      if (enable) {
+        const notifications = require('expo-notifications') as typeof import('expo-notifications');
+        if (Platform.OS === 'android') {
+          await notifications.setNotificationChannelAsync('default', {
+            name: 'Messages', importance: notifications.AndroidImportance.HIGH,
+          });
+        }
+        if (!(await notifications.requestPermissionsAsync()).granted) {
+          Alert.alert('Allow notifications in device settings to enable alerts.');
+          return;
+        }
+        token = (await notifications.getExpoPushTokenAsync({ projectId })).data;
+      }
+      await api.call('PUT', '/push/mobile', { token });
+      Alert.alert(enable ? 'Registered for message alerts' : 'Message alerts disabled for this session');
+    } catch { Alert.alert('Could not change notifications', 'Check your network and native build configuration.'); }
+  };
 
   /**
    * A history transfer recovered bodies for some conversations.
@@ -248,16 +272,28 @@ export default function SettingsScreen({ onBack }: Props = {}) {
         </View>
 
         {/* Notifications */}
+        <LockContext.Consumer>{lock => lock && (
+          <TouchableOpacity style={styles.securityRow} onPress={lock.toggle}>
+            <Text style={styles.securityLabel}>App lock · {lock.enabled ? 'On' : 'Off'}</Text>
+            <Text style={styles.securityHint}>Require device authentication after leaving Twine</Text>
+          </TouchableOpacity>
+        )}</LockContext.Consumer>
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>Notifications</Text>
           <TouchableOpacity
             style={styles.securityRow}
-            onPress={() => setShowPushNotice(true)}
+            onPress={() => pushCapability.available
+              ? Alert.alert('Message alerts', 'Expo delivers a generic alert without message text. Choose a setting for this session.', [
+                  { text: 'Enable', onPress: () => registerPush(true) },
+                  { text: 'Disable', onPress: () => registerPush(false) },
+                  { text: 'Cancel', style: 'cancel' },
+                ])
+              : setShowPushNotice(true)}
             testID="open-push-notice">
             <Text style={styles.securityLabel}>Push notifications</Text>
             <Text style={styles.securityHint}>
               {pushCapability.available
-                ? 'A notification is sent for a message that arrives while the app is closed'
+                ? 'Manage alerts for this device'
                 : 'Not available in this build — tap to see what this build can deliver'}
             </Text>
           </TouchableOpacity>

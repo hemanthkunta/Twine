@@ -1,5 +1,9 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import fs from 'node:fs';
+import { createHash, randomBytes, randomInt } from 'node:crypto';
+import { acceptPart } from '../services/uploadParts.js';
+import { privateMediaUrl } from '../services/mediaCdn.js';
+import { refreshRoom } from '../ws/groupRoom.js';
 import path from 'node:path';
 import { AuthService } from '../services/auth.service.js';
 import { ChatService, InvalidChatCursorError } from '../services/chat.service.js';
@@ -161,6 +165,54 @@ export function authMiddleware(req: Request, res: Response, next: NextFunction) 
 }
 
 // 1. Auth Endpoints (Protected with Auth Rate Limiter)
+// The QR contains only the public request ID. The requesting browser keeps
+// the polling secret in memory. Approval also requires the separate number
+// shown on that browser. A restart cancels pending requests.
+const deviceLinks = new Map<string, {
+    hash: string; number: string; expires: number; session?: string; user?: string;
+}>();
+router.post('/auth/device-link/start', authRateLimiter, (_req, res) => {
+    for (const [id, row] of deviceLinks) if (row.expires <= Date.now()) deviceLinks.delete(id);
+    if (deviceLinks.size >= 500) return res.status(429).json({ error: 'Try again later' });
+    const id = randomBytes(24).toString('hex');
+    const secret = randomBytes(32).toString('hex');
+    const number = String(randomInt(100000, 1000000));
+    deviceLinks.set(id, { hash: createHash('sha256').update(secret).digest('hex'), number, expires: Date.now() + 90000 });
+    res.set('Cache-Control', 'no-store').json({ id, secret, number });
+});
+router.post('/auth/device-link/approve', authMiddleware, authRateLimiter, (req, res) => {
+    const { id, number } = req.body ?? {};
+    const row = deviceLinks.get(id);
+    if (!row || row.user || row.expires <= Date.now()) return res.status(410).json({ error: 'Request unavailable' });
+    if (row.number !== number) {
+        deviceLinks.delete(id);
+        return res.status(400).json({ error: 'Number did not match. Start over.' });
+    }
+    row.user = (req as any).user.id;
+    row.session = (req as any).user.session_id;
+    res.json({ approved: true });
+});
+router.post('/auth/device-link/poll', authRateLimiter, (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    const { id, secret } = req.body ?? {};
+    const row = deviceLinks.get(id);
+    if (!row || row.expires <= Date.now() || typeof secret !== 'string' || secret.length !== 64 ||
+        createHash('sha256').update(secret).digest('hex') !== row.hash) {
+        return res.status(410).json({ error: 'Request expired. Generate another code.' });
+    }
+    if (!row.user || !row.session) return res.json({ pending: true });
+    deviceLinks.delete(id);
+    const user = AuthService.getUserById(row.user);
+    if (!user || !db.prepare('SELECT 1 FROM user_sessions WHERE id=? AND user_id=? AND is_revoked=0')
+        .get(row.session, row.user)) return res.status(410).json({ error: 'Approval expired' });
+    const deviceName = 'QR linked browser';
+    if (AuthService.is2FAEnabled(user.id)) {
+        return res.json(AuthService.createTwoFactorChallenge(user.id, 'otp', { deviceName, deviceType: 'web', ipAddress: req.ip }));
+    }
+    const session = AuthService.createSession(user.id, deviceName, 'web', req.ip);
+    res.json({ user, ...session, token: AuthService.generateToken(user, session.sessionId) });
+});
+
 router.post('/auth/register', authRateLimiter, (req: Request, res: Response) => {
     const body = readBody(res, REGISTER_BODY, req.body);
     if (!body) return;
@@ -414,6 +466,23 @@ router.get('/auth/me', authMiddleware, (req: Request, res: Response) => {
 });
 
 // 2. Profile & Sessions
+router.get('/users/privacy', authMiddleware, (req, res) => {
+    const row = db.prepare('SELECT allow_calls, allow_additions, phone_search, show_photo, show_last_seen FROM user_privacy WHERE user_id=?')
+        .get((req as any).user.id) as Record<string, number> | undefined;
+    res.json({ calls: row?.allow_calls !== 0, additions: row?.allow_additions !== 0, phone: row?.phone_search !== 0,
+        photo: row?.show_photo !== 0, lastSeen: row?.show_last_seen !== 0 });
+});
+
+router.put('/users/privacy', authMiddleware, (req, res) => {
+    const { calls, additions, phone, photo, lastSeen } = req.body ?? {};
+    if (![calls, additions, phone, photo, lastSeen].every(value => typeof value === 'boolean')) {
+        return res.status(400).json({ error: 'Choose a value for each privacy option' });
+    }
+    db.prepare('INSERT OR REPLACE INTO user_privacy(user_id,allow_calls,allow_additions,phone_search,show_photo,show_last_seen) VALUES (?,?,?,?,?,?)')
+        .run((req as any).user.id, Number(calls), Number(additions), Number(phone), Number(photo), Number(lastSeen));
+    res.json({ calls, additions, phone, photo, lastSeen });
+});
+
 router.put('/users/profile', authMiddleware, (req: Request, res: Response) => {
     const userId = (req as any).user.id;
     const body = readBody(res, PROFILE_BODY, req.body);
@@ -602,11 +671,19 @@ router.post('/chats/direct', authMiddleware, async (req: Request, res: Response)
     }
 });
 
+function requiresInvitation(ids: string[], actor: string) {
+    const restricted = db.prepare('SELECT 1 FROM user_privacy WHERE user_id=? AND allow_additions=0');
+    return ids.some(id => id !== actor && restricted.get(id));
+}
+
 router.post('/groups/create', authMiddleware, async (req: Request, res: Response) => {
     const userId = (req as any).user.id;
     const body = readBody(res, GROUP_CREATE_BODY, req.body);
     if (!body) return;
     try {
+        if (requiresInvitation(body.memberIds ?? [], userId)) {
+            return res.status(403).json({ error: 'A selected user requires an invite link' });
+        }
         const group = await GroupService.createGroup({
             creatorId: userId,
             title: body.title,
@@ -660,6 +737,7 @@ const answerChatAdminError = (res: Response, err: unknown): void => {
 
 /** Tell every member that the member list changed. */
 const broadcastMembersUpdated = (chatId: string): void => {
+    refreshRoom(chatId);
     const members = ChatService.getChatMembers(chatId);
     PresenceService.broadcastToUsers(ChatService.getChatMemberIds(chatId), {
         type: 'chat:updated',
@@ -690,6 +768,57 @@ const broadcastChatRemoved = (
     });
 };
 
+// A link is single-use and expires after 24 hours. Only an administrator can
+// turn a pending request into membership, using the ordinary ban checks.
+router.post('/group-invites/request', authMiddleware, (req, res) => {
+    const code = req.body?.code;
+    if (typeof code !== 'string' || !/^[\w-]{43}$/.test(code)) return res.status(400).json({ error: 'Invalid invite' });
+    const digest = createHash('sha256').update(code).digest('hex');
+    const user = (req as any).user.id;
+    const result = db.prepare(`INSERT OR IGNORE INTO join_requests(digest, applicant)
+        SELECT digest, ? FROM group_invites i WHERE digest=? AND expires>unixepoch()
+        AND NOT EXISTS (SELECT 1 FROM chat_members WHERE chat_id=i.chat_id AND user_id=?)
+        AND NOT EXISTS (SELECT 1 FROM chat_bans WHERE chat_id=i.chat_id AND user_id=?)`)
+        .run(user, digest, user, user);
+    if (!Number(result.changes)) return res.status(409).json({ error: 'Invite expired, used or unavailable' });
+    res.status(201).json({ requested: true });
+});
+
+const inviteAdmin = (req: Request, res: Response, next: NextFunction) => {
+        try { ChatAdminService.requireAdmin(req.params.id, (req as any).user.id); }
+        catch (error) { return answerChatAdminError(res, error); }
+        next();
+};
+router.post('/chats/:id/invites', authMiddleware, inviteAdmin, (req, res) => {
+        db.prepare('DELETE FROM group_invites WHERE expires<=unixepoch()').run();
+        const code = randomBytes(32).toString('base64url');
+        const digest = createHash('sha256').update(code).digest('hex');
+        db.prepare('INSERT INTO group_invites VALUES (?, ?, unixepoch()+86400)').run(digest, req.params.id);
+        res.status(201).json({ code });
+});
+router.get('/chats/:id/invites', authMiddleware, inviteAdmin, (req, res) => {
+        const requests = db.prepare(`SELECT r.digest, u.username, u.display_name FROM join_requests r
+            JOIN group_invites i ON i.digest=r.digest JOIN users u ON u.id=r.applicant
+            WHERE i.chat_id=? AND i.expires>unixepoch()`).all(req.params.id);
+        res.json({ requests });
+});
+router.put('/chats/:id/invites', authMiddleware, inviteAdmin, async (req, res) => {
+        const { digest, approve } = req.body ?? {};
+        if (typeof digest !== 'string' || typeof approve !== 'boolean') return res.status(400).json({ error: 'Invalid decision' });
+        const row = db.prepare(`DELETE FROM join_requests WHERE digest=? AND digest IN
+            (SELECT digest FROM group_invites WHERE chat_id=? AND expires>unixepoch()) RETURNING applicant`)
+            .get(digest, req.params.id) as { applicant: string } | undefined;
+        if (!row) return res.status(404).json({ error: 'Request expired or already handled' });
+        db.prepare('DELETE FROM group_invites WHERE digest=?').run(digest);
+        if (approve) {
+            try {
+                await ChatAdminService.addMembers(req.params.id, [row.applicant], (req as any).user.id);
+                broadcastMembersUpdated(req.params.id);
+            } catch (error) { return answerChatAdminError(res, error); }
+        }
+        res.json({ approved: approve });
+    });
+
 router.post('/chats/:id/members', authMiddleware, async (req: Request, res: Response) => {
     const actorId = (req as any).user.id;
     const chatId = req.params.id;
@@ -715,6 +844,9 @@ router.post('/chats/:id/members', authMiddleware, async (req: Request, res: Resp
             : [];
 
     try {
+        if (requiresInvitation(userIds, actorId)) {
+            return res.status(403).json({ error: 'A selected user requires an invite link' });
+        }
         const members = await ChatAdminService.addMembers(chatId, userIds, actorId);
         broadcastMembersUpdated(chatId);
         res.status(201).json({ members });
@@ -1038,6 +1170,26 @@ router.delete('/scheduled-messages/:id', authMiddleware, (req: Request, res: Res
 // Any member sets the chat default; new messages inherit it into expires_at
 // and the sweep in server.ts hard-deletes them, broadcasting
 // chat:message_deleted to all members/devices.
+const slowModeAdmin = (req: Request, res: Response, next: NextFunction) => {
+        const admin = db.prepare(`SELECT 1 FROM chat_members cm JOIN chats c ON c.id=cm.chat_id
+            WHERE cm.chat_id=? AND cm.user_id=? AND cm.role IN ('OWNER','ADMIN')
+            AND c.type IN ('GROUP','SUPERGROUP')`).get(req.params.id, (req as any).user.id);
+        if (!admin) return res.status(403).json({ error: 'Group administrator required' });
+        next();
+};
+router.get('/chats/:id/slow-mode', authMiddleware, slowModeAdmin, (req, res) => {
+        res.json(db.prepare('SELECT seconds FROM group_slow_mode WHERE chat_id=?').get(req.params.id) ?? { seconds: 0 });
+});
+router.put('/chats/:id/slow-mode', authMiddleware, slowModeAdmin, (req, res) => {
+        const seconds = req.body?.seconds;
+        if (![0, 10, 30, 60, 300, 3600].includes(seconds)) {
+            return res.status(400).json({ error: 'Unsupported slow mode interval' });
+        }
+        if (seconds === 0) db.prepare('DELETE FROM group_slow_mode WHERE chat_id=?').run(req.params.id);
+        else db.prepare('INSERT OR REPLACE INTO group_slow_mode(chat_id, seconds) VALUES (?, ?)').run(req.params.id, seconds);
+        res.json({ seconds });
+    });
+
 router.put('/chats/:id/disappearing', authMiddleware, (req: Request, res: Response) => {
     const userId = (req as any).user.id;
     const chatId = req.params.id;
@@ -1111,8 +1263,9 @@ const serveMediaFile = async (req: Request, res: Response) => {
     const avatar = db.prepare(`SELECT u.id FROM users u
         JOIN media_upload_owners mo ON mo.media_url = u.avatar_url AND mo.user_id = u.id
         WHERE u.avatar_url = ? AND
-        (u.id = ? OR EXISTS (SELECT 1 FROM chat_members owner JOIN chat_members viewer
-          ON owner.chat_id = viewer.chat_id WHERE owner.user_id = u.id AND viewer.user_id = ?))
+        (u.id = ? OR (NOT EXISTS (SELECT 1 FROM user_privacy p WHERE p.user_id=u.id AND p.show_photo=0)
+          AND EXISTS (SELECT 1 FROM chat_members owner JOIN chat_members viewer
+          ON owner.chat_id = viewer.chat_id WHERE owner.user_id = u.id AND viewer.user_id = ?)))
         UNION SELECT c.id FROM chats c JOIN chat_members cm ON cm.chat_id = c.id
           JOIN media_upload_owners mo ON mo.media_url = c.avatar_url AND mo.user_id = c.creator_id
           WHERE c.avatar_url = ? AND cm.user_id = ? LIMIT 1`)
@@ -1141,6 +1294,15 @@ const serveMediaFile = async (req: Request, res: Response) => {
         return;
     }
 
+    if (storage.backend === 's3') {
+        const url = privateMediaUrl(safeFilename);
+        if (url) {
+            res.set('Cache-Control', 'private, no-store');
+            res.set('Referrer-Policy', 'no-referrer');
+            res.redirect(302, url);
+            return;
+        }
+    }
     const object = await storage.read(safeFilename);
     if (!object) {
         res.status(404).json({
@@ -1214,6 +1376,23 @@ router.post('/chats/:id/unmute', authMiddleware, (req: Request, res: Response) =
 });
 
 // 6. Media Uploads
+router.post('/media/part', authMiddleware, uploadRateLimiter, async (req, res) => {
+    const user = (req as any).user.id;
+    try {
+        const part = await acceptPart(user, req.body);
+        if (!part.body) return res.json({ offset: part.offset });
+        const body = readBody(res, MEDIA_UPLOAD_BODY, {
+            base64Data: part.body, fileName: req.body.fileName, mimeType: req.body.mimeType,
+        });
+        if (!body) return;
+        const media = await MediaService.saveBase64Media(body as Parameters<typeof MediaService.saveBase64Media>[0]);
+        db.prepare('INSERT INTO media_upload_owners (media_url, user_id) VALUES (?, ?)').run(media.url, user);
+        res.json({ media, offset: part.offset });
+    } catch (error) {
+        res.status(400).json({ error: 'Upload interrupted or invalid. Select the same file to resume.' });
+    }
+});
+
 router.post('/media/upload', authMiddleware, uploadRateLimiter, async (req: Request, res: Response) => {
     const body = readBody(res, MEDIA_UPLOAD_BODY, req.body);
     if (!body) return;
@@ -1516,6 +1695,17 @@ router.get('/federation/status', authMiddleware, (_req: Request, res: Response) 
 });
 
 // 11. Push Notifications
+router.put('/push/mobile', authMiddleware, (req, res) => {
+    const token = req.body?.token;
+    if (token !== null && (typeof token !== 'string' || !/^(Expo|Exponent)PushToken\[[\w-]{8,200}\]$/.test(token))) {
+        return res.status(400).json({ error: 'Invalid mobile push registration' });
+    }
+    const user = (req as any).user;
+    db.prepare('UPDATE user_sessions SET push_token=? WHERE user_id=? AND id=? AND is_revoked=0')
+        .run(token, user.id, user.session_id);
+    res.json({ enabled: Boolean(token) });
+});
+
 router.get('/push/config', authMiddleware, (_req, res) => {
     res.json({ publicKey: PushNotificationService.getPublicKey() });
 });

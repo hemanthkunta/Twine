@@ -94,6 +94,33 @@ async function trackState(page: any, testId: string): Promise<string> {
 test.describe('WebRTC call media', () => {
   test.setTimeout(180000);
 
+  test('three group members receive each other and see a participant leave', async ({ browser }) => {
+    const agents = await createTestAgents(browser, 3, ['alice', 'bob', 'charlie'], {
+      permissions: ['camera', 'microphone'],
+    });
+    try {
+      const [alice, bob, charlie] = agents;
+      await signIn(alice, bob);
+      await charlie.navigateToApp();
+      await charlie.login('charlie');
+      await charlie.waitForWebSocketConnection();
+      const title = 'Video room ' + Date.now();
+      await alice.createGroup(title, ['Bob Vance', 'Charlie Smith']);
+      await bob.selectGroup(title);
+      await charlie.selectGroup(title);
+      for (const agent of agents) await agent['page'].getByTitle('Join group video room').click();
+      for (const agent of agents) {
+        const videos = agent['page'].getByRole('dialog', { name: 'Group video room' }).locator('video');
+        await expect.poll(() => videos.evaluateAll(els => els.filter(e =>
+          (e as HTMLVideoElement).videoWidth > 0).length), { timeout: 30000 }).toBe(3);
+      }
+      await charlie['page'].getByRole('button', { name: 'Leave room' }).click();
+      await expect(alice['page'].getByText('Group video · 2/4')).toBeVisible();
+    } finally {
+      await Promise.all(agents.map(agent => agent.close()));
+    }
+  });
+
   test('a connected video call carries decoded frames and live audio on both sides', async ({
     browser,
   }) => {

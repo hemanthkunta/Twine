@@ -2,49 +2,71 @@ import React, { useState, useEffect } from 'react';
 import { Search, X, MessageSquare, Sparkles, Zap, BrainCircuit, Check } from 'lucide-react';
 import { Message } from '../types/index';
 import { ApiService } from '../services/api';
+import { localHistory, downloadHistory } from '../services/localHistory';
 
 interface GlobalSearchModalProps {
     onClose: () => void;
     onSelectResult: (chatId: string) => void;
     /** When set, search is scoped to this chat (opened from a chat header). */
     scopeChatId?: string | null;
+    loadedMessages?: Message[];
 }
 
 export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
     onClose,
     onSelectResult,
     scopeChatId,
+    loadedMessages,
 }) => {
     const [query, setQuery] = useState('');
-    const [mode, setMode] = useState<'keyword' | 'semantic'>('keyword');
+    const [mode, setMode] = useState<'keyword' | 'semantic' | 'device'>(
+        scopeChatId && loadedMessages ? 'device' : 'keyword'
+    );
     const [results, setResults] = useState<
         { message: Message; score?: number; matchReason?: string }[]
     >([]);
     const [loading, setLoading] = useState(false);
 
     useEffect(() => {
+        if (mode === 'device') {
+            setLoading(false);
+            setResults(query.trim() && scopeChatId
+                ? localHistory(loadedMessages ?? [], scopeChatId, query).map(message => ({ message }))
+                : []);
+            return;
+        }
         if (!query.trim()) {
             setResults([]);
+            setLoading(false);
             return;
         }
 
         setLoading(true);
+        let active = true;
         const timer = setTimeout(() => {
             if (mode === 'semantic') {
                 ApiService.semanticSearch(query, scopeChatId ?? undefined)
-                    .then((res) => setResults(res.results))
+                    .then((res) => { if (active) setResults(res.results); })
                     .catch((err) => console.error(err))
-                    .finally(() => setLoading(false));
+                    .finally(() => { if (active) setLoading(false); });
             } else {
                 ApiService.searchMessages({ query, chatId: scopeChatId ?? undefined })
-                    .then((res) => setResults(res.messages.map((m) => ({ message: m }))))
+                    .then((res) => { if (active) setResults(res.messages.map((m) => ({ message: m }))); })
                     .catch((err) => console.error(err))
-                    .finally(() => setLoading(false));
+                    .finally(() => { if (active) setLoading(false); });
             }
         }, 250);
 
-        return () => clearTimeout(timer);
-    }, [query, mode, scopeChatId]);
+        return () => { active = false; clearTimeout(timer); };
+    }, [query, mode, scopeChatId, loadedMessages]);
+
+    function changeMode(next: typeof mode) {
+        if (mode === next) return;
+        // Never send a device-only query to the server when switching modes.
+        setQuery('');
+        setResults([]);
+        setMode(next);
+    }
 
     return (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
@@ -91,9 +113,15 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
 
                 {/* Mode Selector Pill Bar */}
                 <div className="flex bg-[#121c27] px-4 py-2 border-b border-[rgba(255,255,255,0.04)] items-center justify-between text-xs">
-                    <div className="flex space-x-2">
+                    <div className="flex flex-wrap gap-1">
+                        {scopeChatId && loadedMessages && (
+                            <button onClick={() => changeMode('device')} aria-pressed={mode === 'device'}
+                                className={`px-3 py-1 rounded-xl font-semibold ${mode === 'device' ? 'bg-[#2b5278] text-white' : 'text-[#7f91a4]'}`}>
+                                On device
+                            </button>
+                        )}
                         <button
-                            onClick={() => setMode('semantic')}
+                            onClick={() => changeMode('semantic')}
                             className={`px-3 py-1 rounded-xl font-semibold flex items-center space-x-1.5 transition-all ${
                                 mode === 'semantic'
                                     ? 'bg-gradient-to-r from-[#2f88ff] to-[#3fc5f0] text-white shadow-md'
@@ -105,7 +133,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
                         </button>
 
                         <button
-                            onClick={() => setMode('keyword')}
+                            onClick={() => changeMode('keyword')}
                             className={`px-3 py-1 rounded-xl font-semibold flex items-center space-x-1.5 transition-all ${
                                 mode === 'keyword'
                                     ? 'bg-[#2b5278] text-white shadow-md'
@@ -127,7 +155,14 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
                 </div>
 
                 <p className="px-4 py-2 text-xs text-[#7f91a4]" role="note">
-                    Search covers unencrypted messages only. Encrypted message contents stay on your devices and are not searched here.
+                    {mode === 'device' && scopeChatId ? <>
+                        Search loaded messages, including decrypted text, on this device.
+                        <button className="ml-2 underline text-[#3fc5f0]" onClick={() => {
+                            if (window.confirm('Save loaded chat text as an unencrypted JSON file? Anyone with the file can read it. Attachments and disappearing messages are excluded.')) {
+                                downloadHistory(loadedMessages ?? [], scopeChatId);
+                            }
+                        }}>Export loaded text</button>
+                    </> : 'Server search covers unencrypted messages only.'}
                 </p>
                 {/* Results Stream */}
                 <div className="max-h-96 overflow-y-auto p-3 space-y-2 divide-y divide-[rgba(255,255,255,0.03)]">

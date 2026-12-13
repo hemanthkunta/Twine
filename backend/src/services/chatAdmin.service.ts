@@ -399,7 +399,7 @@ export class ChatAdminService {
             avatar_url: string | null;
             is_bot: number;
         }>(
-            `SELECT id, username, display_name, avatar_url, is_bot FROM users WHERE id = ?`,
+            `SELECT id, username, display_name, avatar_url, is_bot FROM visible_profiles WHERE id = ?`,
             [userId]
         );
         if (!row) return undefined;

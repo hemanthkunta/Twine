@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import { Redis, type RedisOptions } from 'ioredis';
 
 export interface ClusterEvent<P = unknown> {
   channel: string;
@@ -24,9 +25,46 @@ export class PubSubClusterBroker {
   private nodeId: string;
   private emitter: EventEmitter;
   private subscriptions: Map<string, Set<EventListener>>;
-  private isRedisConnected = false;
+  private publisher?: Redis;
+  private subscriber?: Redis;
+  private topic = '';
 
-  private constructor() {
+  async connect(options: RedisOptions, namespace: string): Promise<void> {
+    if (this.publisher) throw Error('Cluster broker already connected');
+    if (!/^[a-zA-Z0-9_-]{1,80}$/.test(namespace)) throw Error('Invalid cluster namespace');
+    this.topic = 'twine:gateway:' + namespace;
+    const publisher = new Redis({ ...options, lazyConnect: true, enableOfflineQueue: false });
+    const subscriber = publisher.duplicate();
+    this.publisher = publisher;
+    this.subscriber = subscriber;
+    for (const peer of [publisher, subscriber]) {
+      peer.on('error', () => console.warn('Gateway Redis connection unavailable'));
+    }
+    subscriber.on('message', (topic, body) => {
+      if (topic !== this.topic) return;
+      try {
+        const event: ClusterEvent = JSON.parse(body);
+        if (event.senderNodeId !== this.nodeId && event.channel === 'delivery') {
+          this.emitter.emit('delivery', event);
+        }
+      } catch { console.warn('Unable to deliver cluster frame'); }
+    });
+    try {
+      await Promise.all([publisher.connect(), subscriber.connect()]);
+      await subscriber.subscribe(this.topic);
+    } catch (error) {
+      this.disconnect();
+      throw error;
+    }
+  }
+
+  disconnect(): void {
+    this.subscriber?.disconnect();
+    this.publisher?.disconnect();
+    this.subscriber = this.publisher = undefined;
+  }
+
+  constructor() {
     this.nodeId = `node_${process.pid}_${Math.random().toString(36).slice(2, 8)}`;
     this.emitter = new EventEmitter();
     this.emitter.setMaxListeners(1000);
@@ -59,9 +97,9 @@ export class PubSubClusterBroker {
     // 1. In-process dispatch
     this.emitter.emit(channel, event);
 
-    // 2. If Redis/Kafka cluster broker is connected, publish over distributed bus
-    if (this.isRedisConnected) {
-      // redisPublisher.publish(channel, JSON.stringify(event));
+    if (this.publisher && channel === 'delivery') {
+      this.publisher.publish(this.topic, JSON.stringify(event))
+        .catch(() => console.warn('Gateway publish failed. Local delivery continues.'));
     }
   }
 

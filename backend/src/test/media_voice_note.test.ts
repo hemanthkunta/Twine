@@ -32,6 +32,7 @@ process.env.NODE_ENV = 'test';
 const { initDatabase } = await import('../db/index.js');
 const { router } = await import('../http/routes.js');
 const { MediaService } = await import('../services/media.service.js');
+const { privateMediaUrl } = await import('../services/mediaCdn.js');
 
 initDatabase();
 
@@ -87,6 +88,31 @@ try {
     const login = await call('/auth/demo-login', undefined, { userId: 'usr_alice_001' });
     const token = login.body.accessToken ?? login.body.token;
     assert.ok(token, 'demo login returns a token');
+    check('no CDN by default', privateMediaUrl('example.png', {}) === null);
+    const { generateKeyPairSync } = await import('node:crypto');
+    const pair = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const cdn = {
+        MEDIA_CLOUDFRONT_DOMAIN: 'example.cloudfront.net',
+        MEDIA_CLOUDFRONT_KEY_ID: 'TEST',
+        MEDIA_CLOUDFRONT_PRIVATE_KEY: pair.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
+    };
+    const now = Date.now();
+    const signed = new URL(privateMediaUrl('example.png', cdn, now)!);
+    check('CDN uses the configured object path', signed.origin === 'https://example.cloudfront.net' && signed.pathname === '/example.png');
+    check('CDN issues a short-lived URL', !!signed.searchParams.get('Signature') &&
+        Math.abs(Number(signed.searchParams.get('Expires')) * 1000 - now - 60000) <= 1000);
+
+    const body64 = m4aBytes('x'.repeat(1600000)).toString('base64');
+    const digest = (await import('node:crypto')).createHash('sha256').update(body64).digest('hex');
+    const info = { digest, length: body64.length, fileName: 'large.m4a', mimeType: 'audio/mp4' };
+    const split = 2 * 1024 * 1024;
+    const first = { ...info, offset: 0, data: body64.slice(0, split) };
+    check('part saved', (await call('/media/part', token, first)).body.offset === split);
+    check('duplicate cannot append twice', (await call('/media/part', token, first)).status === 400);
+    check('resume starts after first part', (await call('/media/part', token, info)).body.offset === split);
+    const completed = await call('/media/part', token, { ...info, offset: split, data: body64.slice(split) });
+    check('reassembled upload validated', completed.body.media?.fileSize === Buffer.from(body64, 'base64').length);
+    check('completed upload cleared', (await call('/media/part', token, info)).body.offset === 0);
 
     // ── the phone's own recording ────────────────────────────────────
     const voice = await call('/media/upload', token, {

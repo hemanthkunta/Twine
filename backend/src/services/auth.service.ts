@@ -493,12 +493,13 @@ export class AuthService {
                     avatar_url,
                     last_seen_at,
                     is_bot
-                FROM users
+                FROM visible_profiles
                 WHERE id != ?
                   AND (
                       LOWER(username) LIKE ?
                       OR LOWER(display_name) LIKE ?
-                      OR phone_number LIKE ?
+                      OR id IN (SELECT u.id FROM users u LEFT JOIN user_privacy p ON p.user_id=u.id
+                          WHERE u.phone_number LIKE ? AND COALESCE(p.phone_search,1)=1)
                   )
                 LIMIT 20
             `,
@@ -611,11 +612,11 @@ export class AuthService {
             throw new Error('User not found');
         }
 
-        // Rotate the refresh token.
+        // Only one worker can replace the hash presented by this request.
         const newRefreshToken = this.generateRefreshToken();
         const newRefreshTokenHash = this.hashRefreshToken(newRefreshToken);
 
-        db.prepare(
+        const rotation = db.prepare(
             `
         UPDATE user_sessions
         SET
@@ -624,8 +625,12 @@ export class AuthService {
         WHERE id = ?
           AND user_id = ?
           AND is_revoked = 0
+          AND refresh_token_hash = ?
         `
-        ).run(newRefreshTokenHash, session.id, session.user_id);
+        ).run(newRefreshTokenHash, session.id, session.user_id, refreshTokenHash);
+        if (Number(rotation.changes) !== 1) {
+            throw new Error('Invalid or revoked refresh token');
+        }
 
         const token = this.generateToken(user, session.id);
 
