@@ -158,7 +158,9 @@ export async function replayPending(user: string) {
             const row = gatewayStore ? await gatewayStore.next(user) : db.prepare(`SELECT id,message_id FROM outbox_queue
                 WHERE recipient_user_id=? AND status='PENDING' AND id GLOB 'replay_*'
                 ORDER BY rowid LIMIT 1`).get(user) as {id:string;message_id:string|null} | undefined;
-            if (!row) break;
+            // The PostgreSQL lookup yields. Another gateway may now be the
+            // only one with a local recipient. Do not lease its row for 30s.
+            if (!row || !PresenceService.isUserOnline(user)) break;
             if (clustered() && !await claim(row.id)) break;
             const message = row.message_id && await MessageService.getMessageById(row.message_id);
             // Recheck after the asynchronous formatter and before handing anything to a socket.

@@ -167,7 +167,21 @@ The retry build is `mobile/dist/Twine-Local-QA-Retry.apk` (SHA-256 `FE6048978679
 The local artifact `mobile/dist/Twine-Local-QA.apk` is debug-signed and uses loopback port 14601 for both HTTP and WebSocket. Its SHA-256 is `19231D530D6D9815A45D8C6D40F00A221E3D46F24EB21528B4FA26B3AA20878D`. The isolated build used SDK 36, Build Tools 36.0.0, NDK 27.1.12297006, CMake 3.22.1, Gradle 9.3.1 and JDK 21. Production package settings are unchanged.
 - [x] The mobile inbox now negotiates acknowledgements. It checks the account's stored delivery marker before confirming a replay, and confirms a delivered receipt after processing its status. Failed storage and replaced connections leave delivery unconfirmed. Repeated deliveries can be confirmed without adding another bubble or unread count. Tests cover late arrivals older than the 300-message cache.
 - [x] Run `test:mobile-acks` and `test:pg-mobile-acks` in tools/postgres-rehearsal. Two mobile transports connected to separate local gateways with Redis, using the mobile test storage adapters. The queue stayed pending until storage, advanced to a receipt, then cleared only after sender acceptance. Both SQLite and PostgreSQL passed.
-- [ ] Keep cluster replay disabled outside tests pending physical-device cluster verification and browser support. The claiming gateway requires acknowledgement only when all its local sockets for that account opt in. Ordinary live sends and single-gateway replay retain their prior behavior.
+- [ ] Keep cluster replay disabled outside tests pending physical-device cluster verification and end-to-end browser testing against the cluster. The claiming gateway requires acknowledgement only when all its local sockets for that account opt in. Ordinary live sends and single-gateway replay retain their prior behavior.
+
+### Local recovery checks on 16 December 2026
+
+Windows, Node 26.13.1 and PostgreSQL 17.12 with disposable data. Both encrypted restore tests used the existing restic executable via TWINE_RESTIC. No production credentials or data were needed.
+
+| Test | Local result |
+| --- | --- |
+| Root test:recovery | SQLite WAL and media restored, damaged archive, stale snapshot and wrong key rejected |
+| tools/postgres-rehearsal test:encrypted | PostgreSQL and binary uploads restored together, overwrite refused |
+| tools/postgres-rehearsal test:failover | Pool reconciled in 1,732 ms after scripted promotion, one receipt, no duplicate |
+| tools/postgres-rehearsal test:pg-acks | Initial split-version run missed a replay ID. Rechecked local presence after asynchronous queue lookup. Rerun passed both claim orders across three gateways and all 65 history-transfer checks. Repeat under load before enabling. |
+| client/tests/replayAck.test.ts | Browser acknowledgement tests cover acceptance, unsupported negotiation, malformed references and delayed callbacks across accounts |
+
+Test durations are observations from synthetic data. Keep the SQLite production path and leave WS_CLUSTER_REPLAY off for rollback.
 - [x] Exercise two authenticated loopback WebSocket clients through the backend gateway using `npm --prefix backend run test:ws-replay`. Check ordered replay, sender receipts, live broadcast, repeated reconnect and blocking before replay. This suite runs in the default backend test chain.
 - [x] Reconcile a lost PostgreSQL commit response on a fresh connection. A transaction reserves the message ID and records a fingerprint of persisted fields and ordered delivery frames. Concurrent identical submissions commit once. Changed payloads or deliveries conflict. If the lookup cannot confirm success, propagate the failure without an automatic resend.
 - [x] Connect the PostgreSQL writer, reconnect queue and delivery receipts to the compiled WebSocket gateway in a test-only process. The native suite builds the backend first and requires its npm dependencies. Two authenticated clients exercise offline and live sends, ordered replay, a second reconnect and a block. Verify the five expected delivery receipts in PostgreSQL. SQLite still supplies authentication, chat metadata, block checks and parts of message formatting.

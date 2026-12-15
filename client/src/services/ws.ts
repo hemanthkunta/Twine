@@ -224,6 +224,7 @@ class RealtimeSocketClient {
 
   private async handleFrame(frame: WSFrame) {
     const connection = this.socket;
+    const frameOwner = this.sendOwner;
     if (frame.type === 'auth:ack') {
       if (this.owner !== frame.payload?.user?.id) this.pendingSends.clear();
       this.owner = frame.payload?.user?.id;
@@ -281,8 +282,8 @@ class RealtimeSocketClient {
       const phase = frame.type === 'chat:new_message' ? 'message' :
         frame.type === 'chat:receipt_update' ? 'receipt' : undefined;
       const replay_id = frame.payload?.replay_id;
-      if (phase && this.replayAcks && connection === this.socket && this.sendOwner &&
-          typeof replay_id === 'string' && replay_id.startsWith('replay_') && results.includes(true)) {
+      if (phase && this.replayAcks && connection === this.socket && frameOwner && frameOwner === this.sendOwner &&
+          typeof replay_id === 'string' && /^replay_[a-f0-9-]{36}$/.test(replay_id) && results.includes(true)) {
         this.send('chat:replay_ack',{replay_id,phase});
       }
     }
