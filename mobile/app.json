@@ -24,6 +24,14 @@
       "favicon": "./assets/favicon.png"
     },
     "plugins": [
+      ["expo-location", {
+        "locationWhenInUsePermission": "Add your current coordinates to a draft when you choose Location.",
+        "locationAlwaysAndWhenInUsePermission": false,
+        "locationAlwaysPermission": false,
+        "isIosBackgroundLocationEnabled": false,
+        "isAndroidBackgroundLocationEnabled": false,
+        "isAndroidForegroundServiceEnabled": false
+      }],
       "@config-plugins/react-native-webrtc",
       "expo-notifications",
       ["expo-local-authentication", {"faceIDPermission": "Unlock your Twine messages with Face ID."}],

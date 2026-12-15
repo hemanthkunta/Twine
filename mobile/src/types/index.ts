@@ -14,7 +14,7 @@ export type MessageType =
   | 'LOCATION'
   | 'POLL';
 export type ReceiptStatus = 'SENT' | 'DELIVERED' | 'READ' | 'QUEUED' | 'FAILED';
-export type MediaKind = 'image' | 'video' | 'file';
+export type MediaKind = 'image' | 'video' | 'file' | 'video-note';
 
 /**
  * Why the smart-reply list is what it is.
@@ -292,6 +292,7 @@ export interface HistoryTransferRecord {
 }
 
 export interface MediaMetadata {
+  video_note?: boolean;
   width?: number;
   height?: number;
   duration?: number;

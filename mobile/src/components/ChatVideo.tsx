@@ -17,7 +17,7 @@ function Player({source, failed}: {source: Source; failed: () => void}) {
   return <VideoView player={player} nativeControls contentFit="contain" style={{flex:1}} />;
 }
 
-export default function ChatVideo({url, duration}: {url:string; duration?:string | null}) {
+export default function ChatVideo({url, duration, note}: {url:string; duration?:string | null; note?:boolean}) {
   const [visible, show] = useState(false);
   const [source, setSource] = useState<Source>();
   const [error, setError] = useState(false);
@@ -31,10 +31,10 @@ export default function ChatVideo({url, duration}: {url:string; duration?:string
   }, [visible, url, failed]);
   const close = () => { show(false); setSource(undefined); setError(false); };
   return <>
-    <TouchableOpacity accessibilityLabel="Play video" accessibilityRole="button"
-      onPress={() => show(true)} style={{width:200,height:116,backgroundColor:'#132739',borderRadius:12,alignItems:'center',justifyContent:'center'}}>
+    <TouchableOpacity accessibilityLabel={note ? 'Play video note' : 'Play video'} accessibilityRole="button"
+      onPress={() => show(true)} style={{width:200,height:note ? 200 : 116,backgroundColor:'#132739',borderRadius:note ? 100 : 12,alignItems:'center',justifyContent:'center'}}>
       <Text style={{fontSize:26,color:'#7ad4ff'}}>▶</Text>
-      <Text style={{color:'white',marginTop:8}}>Play video{duration ? ' · ' + duration : ''}</Text>
+      <Text style={{color:'white',marginTop:8}}>{note ? 'Video note' : 'Play video'}{duration ? ' · ' + duration : ''}</Text>
     </TouchableOpacity>
     {visible && <Modal visible onRequestClose={close} animationType="fade">
       <View style={{flex:1,backgroundColor:'black',paddingVertical:48}}>

@@ -147,7 +147,7 @@ export default function MessageBubble({
 
       case 'VIDEO': {
         if (!message.media_url) return renderText();
-        return <ChatVideo key={message.media_url} url={message.media_url} duration={duration} />;
+        return <ChatVideo key={message.media_url} url={message.media_url} duration={duration} note={meta?.video_note} />;
       }
 
       case 'VOICE':

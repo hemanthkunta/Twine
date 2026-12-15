@@ -146,6 +146,7 @@ export interface Message {
     ciphertext_payload?: string;
     media_url?: string;
     media_metadata?: {
+        video_note?: boolean;
         width?: number;
         height?: number;
         duration?: number;

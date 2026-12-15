@@ -18,6 +18,7 @@ const ALLOWED_MIME_TYPES = new Set([
 
     // Video
     'video/mp4',
+    'video/quicktime',
     'video/webm',
 
     // Audio
@@ -155,6 +156,8 @@ export class MediaService {
             case 'application/pdf':
                 return buffer.length >= 5 && buffer.subarray(0, 5).toString('ascii') === '%PDF-';
 
+            case 'video/quicktime':
+                return buffer.length >= 12 && buffer.subarray(4,12).toString('ascii') === 'ftypqt  ';
             case 'video/mp4':
                 // MP4 normally contains "ftyp" at byte offset 4.
                 return buffer.length >= 8 && buffer.subarray(4, 8).toString('ascii') === 'ftyp';
@@ -274,6 +277,7 @@ export class MediaService {
             'audio/x-m4a': '.m4a',
 
             'video/mp4': '.mp4',
+            'video/quicktime': '.mov',
             'video/webm': '.webm',
 
             'application/pdf': '.pdf',

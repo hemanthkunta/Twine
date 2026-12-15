@@ -17,6 +17,8 @@ import { Message } from '../types/index';
 import { VoiceRecorder } from './VoiceRecorder';
 import { ApiService } from '../services/api';
 import { useDraft } from '../services/useDraft';
+import { VideoNoteRecorder } from './VideoNoteRecorder';
+import { locationPin } from '../services/locationPin';
 
 interface MessageInputProps {
     draftUser?: string;
@@ -74,6 +76,35 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     const currentEditor = useRef(editingMessage);
     currentEditor.current = editingMessage;
     const [isVoiceRecording, setIsVoiceRecording] = useState(false);
+    const [videoNote, setVideoNote] = useState(false);
+    const [locating, setLocating] = useState(false);
+    const locationRequest = useRef(0);
+    useEffect(() => {
+        locationRequest.current++;
+        setLocating(false);
+        return () => { locationRequest.current++; };
+    }, [chatId, editingMessage]);
+    function addLocation() {
+        setShowAttachMenu(false);
+        if (!navigator.geolocation) {
+            setUploadNotice('Location is unavailable in this browser.');
+            return;
+        }
+        const id = ++locationRequest.current;
+        setLocating(true);
+        setUploadNotice('');
+        navigator.geolocation.getCurrentPosition(({coords}) => {
+            if (id !== locationRequest.current) return;
+            setLocating(false);
+            const pin = locationPin(coords.latitude,coords.longitude);
+            setText(previous => previous ? previous + '\n' + pin : pin);
+            inputRef.current?.focus();
+        }, () => {
+            if (id !== locationRequest.current) return;
+            setLocating(false);
+            setUploadNotice('Could not get your location. Check browser permissions or type a meeting place.');
+        }, {maximumAge:0, timeout:15000, enableHighAccuracy:false});
+    }
     const [showEmojiPicker, setShowEmojiPicker] = useState(false);
     const [showAttachMenu, setShowAttachMenu] = useState(false);
     const [showSchedulePicker, setShowSchedulePicker] = useState(false);
@@ -253,6 +284,10 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     const handleFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
         e.target.value = '';
+        if (file) await uploadAttachment(file);
+    };
+
+    const uploadAttachment = async (file: File, note = false) => {
         if (!file || upload.current) return;
         if (file.size > 50 * 1024 * 1024) {
             setUploadNotice('Choose a file of 50 MB or less.');
@@ -315,6 +350,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                         mediaType,
                         {
                             file_name: file.name,
+                            ...(note ? {video_note:true} : {}),
                             size: file.size,
                             mime_type: file.type,
                         }
@@ -460,6 +496,13 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                 )}
 
                 {/* Attachment Popover */}
+                {locating && <button type="button" className="p-2 text-sm text-sky-200" onClick={() => {
+                    locationRequest.current++; setLocating(false);
+                }}>Finding location… Cancel</button>}
+                {videoNote && <VideoNoteRecorder close={() => setVideoNote(false)} send={file => {
+                    setVideoNote(false);
+                    void uploadAttachment(file,true);
+                }} />}
                 {showAttachMenu && (
                     <div className="absolute bottom-16 left-10 z-20 p-2 bg-[#1e2a38] border border-[rgba(255,255,255,0.1)] rounded-2xl shadow-2xl space-y-1 w-48">
                         <button
@@ -469,6 +512,16 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                             <Image className="w-4 h-4 text-[#3fc5f0]" />
                             <span>Photo or Video</span>
                         </button>
+                        {!editingMessage && <button type="button" disabled={locating} onClick={addLocation}
+                            className="w-full px-3 py-2 text-left text-xs text-white hover:bg-[#2b5278] rounded-xl">
+                            Add current location to draft
+                        </button>}
+                        {typeof MediaRecorder !== 'undefined' && !editingMessage && <button
+                            disabled={isUploading || isVoiceRecording}
+                            onClick={() => {setShowAttachMenu(false); setVideoNote(true);}}
+                            className="w-full px-3 py-2 text-left text-xs text-white hover:bg-[#2b5278] rounded-xl">
+                            Record video note
+                        </button>}
                         <button
                             onClick={() => fileInputRef.current?.click()}
                             className="w-full flex items-center space-x-2.5 px-3 py-2 text-xs text-white hover:bg-[#2b5278] rounded-xl transition-colors text-left"

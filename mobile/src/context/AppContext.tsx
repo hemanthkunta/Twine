@@ -1746,13 +1746,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
       try {
         const account = stateRef.current.user?.id;
         if (!account) return;
-        const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+        const note = kind === 'video-note';
+        const permission = note ? await ImagePicker.requestCameraPermissionsAsync()
+          : await ImagePicker.requestMediaLibraryPermissionsAsync();
         if (!permission.granted) {
-          dispatch({type:'SET_SEND_ERROR',error:'Allow photo access in device settings to attach photos or videos.'});
+          dispatch({type:'SET_SEND_ERROR',error:note ? 'Allow camera access to record video notes.' :
+            'Allow photo access in device settings to attach photos or videos.'});
           return;
         }
 
-        const result = await ImagePicker.launchImageLibraryAsync({
+        if (stateRef.current.user?.id !== account) return;
+        const result = note ? await ImagePicker.launchCameraAsync({
+          mediaTypes:['videos'],cameraType:ImagePicker.CameraType.front,videoMaxDuration:60,
+        }) : await ImagePicker.launchImageLibraryAsync({
           mediaTypes: kind === 'video' ? ['videos'] : ['images'],
           quality: kind === 'video' ? 0.8 : qualities[await readQuality(account)],
         });
@@ -1765,7 +1771,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
           dispatch({type:'SET_SEND_ERROR',error:'Choose a file of 50 MB or less.'});
           return;
         }
-        const mimeType = asset.mimeType || (kind === 'video' ? 'video/mp4' : 'image/jpeg');
+        if (note) {
+          if (asset.duration != null && asset.duration > 60000) {
+            dispatch({type:'SET_SEND_ERROR',error:'Video notes must be 60 seconds or shorter.'});
+            return;
+          }
+          const approved = await new Promise<boolean>(resolve => Alert.alert('Send this video note?',
+            'The full recording is uploaded. A round preview can hide parts of the frame. Media is not end-to-end encrypted.',
+            [{text:'Discard',style:'cancel',onPress:()=>resolve(false)},{text:'Send',onPress:()=>resolve(true)}],
+            {cancelable:true,onDismiss:()=>resolve(false)}));
+          if (!approved || stateRef.current.user?.id !== account || stateRef.current.activeChatId !== chatId) return;
+        }
+        const mimeType = asset.mimeType || (kind === 'image' ? 'image/jpeg' : /\.mov$/i.test(fileUri) ? 'video/quicktime' : 'video/mp4');
         const fileName = asset.fileName || fileUri.split('/').pop() || 'media';
         const messageType = deriveMessageType(mimeType);
 
@@ -1782,6 +1799,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           : api.getApiOrigin() + mediaUrl;
 
         const mediaMetadata = {
+          ...(note ? {video_note:true} : {}),
           width: asset.width,
           height: asset.height,
           size: asset.fileSize,

@@ -211,6 +211,10 @@ The local artifact `mobile/dist/Twine-Local-QA.apk` is debug-signed and uses loo
 
 ## 3. Media and calls
 
+- [x] Record short video notes on web and mobile with a 60-second capture limit and explicit send confirmation. The round preview crops the display only. The server receives the full frame as a regular attachment without end-to-end encryption. Test camera permissions, playback and cancellation on physical devices before release.
+- [x] Insert one foreground position into an editable draft on request. Switching chats discards pending results. Live tracking remains out of scope for this control. Mobile needs a new native build with expo-location.
+- Local verification uses browser recorder mocks, mobile camera and location mocks, and backend media format tests. To roll back, revert the video note and pin commit and rebuild both clients. Previously sent coordinates remain text and videos remain regular attachments.
+
 - [x] Stream authorized S3-compatible media through the gateway when CDN redirection is disabled. Sign single byte ranges, preserve partial content and unsatisfiable-range responses, and ignore unsupported multipart ranges. Tested against a local HTTP fixture. External provider interoperability and adaptive playback remain unverified.
 
 - [x] Resume ordinary attachments up to 50 MiB on one gateway. Reselecting the same bytes on web or mobile resumes at the last complete 2 MiB base64 chunk. The client checks the returned offset and the gateway verifies SHA-256 before publication. Web cancellation stops message submission and requests cleanup between chunks. A completed upload can outlive a cancelled send.

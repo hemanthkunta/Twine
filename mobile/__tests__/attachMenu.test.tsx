@@ -45,6 +45,15 @@ describe('mobile attach menu', () => {
     };
   }
 
+  it('passes a recording request separately from a gallery video', async () => {
+    jest.replaceProperty(Platform, 'OS', 'android');
+    const options = props();
+    const screen = await render(<MessageInput {...options} />);
+    await fireEvent.press(screen.getByTestId('open-attach-menu'));
+    await fireEvent.press(screen.getByTestId('attach-menu-option-video-note'));
+    expect(options.onSendMedia).toHaveBeenCalledWith('video-note');
+  });
+
   it('shows every entry on Android, not only the first three', async () => {
     jest.replaceProperty(Platform, 'OS', 'android');
     const screen = await render(<MessageInput {...props()} />);

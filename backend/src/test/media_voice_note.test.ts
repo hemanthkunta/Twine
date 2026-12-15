@@ -116,6 +116,12 @@ try {
         Math.abs(Number(signed.searchParams.get('Expires')) * 1000 - now - 60000) <= 1000);
 
     const body64 = m4aBytes('x'.repeat(1600000)).toString('base64');
+    const mov = Buffer.from('0000001466747970717420200000000071742020000000086d646174','hex');
+    const videoNote = (bytes:Buffer) => call('/media/upload',token,{
+        base64Data:bytes.toString('base64'),fileName:'note.mov',mimeType:'video/quicktime',
+    });
+    check('QuickTime video notes keep their extension', (await videoNote(mov)).body.media?.url.endsWith('.mov'));
+    check('QuickTime rejects a disguised document', !(await videoNote(Buffer.from('unrelated text'))).body.media);
     const digest = (await import('node:crypto')).createHash('sha256').update(body64).digest('hex');
     const info = { digest, length: body64.length, fileName: 'large.m4a', mimeType: 'audio/mp4' };
     const split = 2 * 1024 * 1024;

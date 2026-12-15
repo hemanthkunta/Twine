@@ -1020,7 +1020,8 @@ export const MessageArea: React.FC<MessageAreaProps> = ({
                                                                 src={mediaUrls[msg.id]}
                                                                 controls
                                                                 preload="metadata"
-                                                                className="w-full max-h-[420px] rounded-xl"
+                                                                aria-label={msg.media_metadata?.video_note ? 'Video note' : 'Video'}
+                                                                className={msg.media_metadata?.video_note ? 'w-56 max-w-full aspect-square rounded-full object-cover' : 'w-full max-h-[420px] rounded-xl'}
                                                             />
 
                                                             <button

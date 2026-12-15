@@ -13,6 +13,7 @@ import {
 } from 'react-native';
 import { MediaKind } from '../types';
 import { useDraft } from '../services/useDraft';
+import { locationPin } from '../services/locationPin';
 import VoiceRecorder from './VoiceRecorder';
 import AttachMenuSheet, { type AttachMenuOption } from './AttachMenuSheet';
 import type { VoiceRecording } from '../services/voiceNote.service';
@@ -105,6 +106,33 @@ export default function MessageInput({
   placeholder = 'Message...',
 }: Props) {
   const [text, setText] = useState('');
+  const [locating, setLocating] = useState(false);
+  const locationRequest = useRef(0);
+  useEffect(() => {
+    setLocating(false);
+    return () => { locationRequest.current++; };
+  }, [draftScope?.user, draftScope?.chat]);
+  const addLocation = async () => {
+    const id = ++locationRequest.current;
+    setLocating(true);
+    try {
+      const location = require('expo-location') as typeof import('expo-location');
+      const permission = await location.requestForegroundPermissionsAsync();
+      if (id !== locationRequest.current) return;
+      if (!permission.granted) {
+        Alert.alert('Location access denied', 'You can still type a meeting place in your message.');
+        return;
+      }
+      const {coords} = await location.getCurrentPositionAsync({accuracy:location.Accuracy.Balanced});
+      if (id !== locationRequest.current) return;
+      const pin = locationPin(coords.latitude,coords.longitude);
+      setText(previous => previous ? previous + '\n' + pin : pin);
+    } catch {
+      if (id === locationRequest.current) Alert.alert('Location unavailable','Check your device location settings.');
+    } finally {
+      if (id === locationRequest.current) setLocating(false);
+    }
+  };
   const draft = useDraft(draftScope?.user ?? '', draftScope?.chat ?? '', text, setText);
   const [uploading, setUploading] = useState(false);
   const [recording, setRecording] = useState(false);
@@ -200,9 +228,13 @@ export default function MessageInput({
    * "File" entry needs `onSendFile`, and without one it could only fail.
    */
   const attachOptions: AttachMenuOption[] = [];
+  if (draftScope?.user) attachOptions.push({key:'location',label:'Add current location to draft',icon:'📍'});
   if (onSendMedia || onSendImage) {
     attachOptions.push({ key: 'image', label: 'Photo', icon: '🖼' });
-    attachOptions.push({ key: 'video', label: 'Video', icon: '🎬' });
+    if (onSendMedia) {
+      attachOptions.push({ key: 'video', label: 'Video', icon: '🎬' });
+      attachOptions.push({ key: 'video-note', label: 'Record video note', icon: '📹' });
+    }
   }
   if (onSendFile) {
     attachOptions.push({ key: 'file', label: 'File', icon: '📎' });
@@ -219,6 +251,7 @@ export default function MessageInput({
   /** Carries out one entry of the menu. */
   const runAttachOption = (key: string) => {
     setAttachMenuOpen(false);
+    if (key === 'location') { void addLocation(); return; }
     if (key === 'poll') {
       onCreatePoll?.();
       return;
@@ -286,6 +319,9 @@ export default function MessageInput({
 
   return (
     <SafeAreaView edges={['bottom']} style={styles.wrapper} testID="composer-safe-area">
+      {locating && <TouchableOpacity accessibilityRole="button" onPress={() => {
+        locationRequest.current++; setLocating(false);
+      }}><Text style={{color:'#88dafa',padding:10}}>Finding location… Cancel</Text></TouchableOpacity>}
       {!!draftScope?.user && <View style={{ paddingHorizontal: 12 }}>
         <TouchableOpacity accessibilityRole="button" onPress={() => draft.toggle(!draft.open)}>
           <Text style={{ color: '#88dafa', paddingVertical: 7 }}>Transfer draft</Text>

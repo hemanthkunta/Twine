@@ -86,6 +86,7 @@ export const ALLOWED_ATTACHMENT_MIME_TYPES: readonly string[] = [
   'image/gif',
   // Video
   'video/mp4',
+  'video/quicktime',
   'video/webm',
   // Audio
   'audio/webm',
@@ -118,6 +119,7 @@ const EXTENSION_MIME_TYPES: Record<string, string> = {
   webp: 'image/webp',
   gif: 'image/gif',
   mp4: 'video/mp4',
+  mov: 'video/quicktime',
   webm: 'video/webm',
   ogg: 'audio/ogg',
   oga: 'audio/ogg',
