@@ -5,14 +5,14 @@ import { join, resolve, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 
-function check(db) {
+export function check(db) {
     const rows = db.prepare('PRAGMA integrity_check').all();
     if (rows.length !== 1 || rows[0].integrity_check !== 'ok') throw Error('Integrity check failed');
     if (db.prepare('PRAGMA foreign_key_check').get()) throw Error('Inconsistent foreign keys');
     for (const table of ['users', 'chats', 'messages']) db.prepare('SELECT 1 FROM ' + table + ' LIMIT 1').get();
 }
 
-function snapshot(source, destination) {
+export function snapshot(source, destination) {
     const stage = mkdtempSync(join(dirname(destination), '.snapshot-'));
     const file = join(stage, 'data.db');
     try {
@@ -26,6 +26,7 @@ function snapshot(source, destination) {
     } finally { rmSync(stage, { recursive: true, force: true }); }
 }
 
+if (import.meta.main) {
 const [, , command, input, output] = process.argv;
 if (command === 'test') {
     const root = mkdtempSync(join(tmpdir(), 'twine-restore-'));
@@ -57,4 +58,5 @@ if (command === 'test') {
     console.log('Restored and verified', resolve(output));
 } else {
     throw Error('Use test, backup <source.db> <directory>, or restore <snapshot.db> <new.db>');
+}
 }

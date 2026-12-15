@@ -1,4 +1,7 @@
 import { Router, Request, Response, NextFunction } from 'express';
+import { postgresAdmin } from '../services/postgresAdmin.js';
+import { PostgresDevices } from '../services/postgresDevices.js';
+import { gatewayStore } from '../db/gatewayStore.js';
 import fs from 'node:fs';
 import { createHash, randomBytes, randomInt } from 'node:crypto';
 import { acceptPart } from '../services/uploadParts.js';
@@ -105,7 +108,7 @@ router.use((req: Request, res: Response, next: NextFunction) => {
 // Attach general API rate limiter globally to all API routes
 router.use(apiRateLimiter);
 
-export function authMiddleware(req: Request, res: Response, next: NextFunction) {
+export async function authMiddleware(req: Request, res: Response, next: NextFunction) {
     const header = req.headers.authorization;
 
     if (!header || !header.startsWith('Bearer ')) {
@@ -146,7 +149,15 @@ export function authMiddleware(req: Request, res: Response, next: NextFunction) 
     }
 
     // Check that the session still exists and has not been revoked.
-    const sessionValid = AuthService.isSessionValid(decoded.session_id, decoded.id);
+    let sessionValid: boolean;
+    try {
+        sessionValid = gatewayStore
+            ? await gatewayStore.validateSession(decoded.session_id, decoded.id)
+            : AuthService.isSessionValid(decoded.session_id, decoded.id);
+    } catch (error) {
+        next(error);
+        return;
+    }
 
     if (!sessionValid) {
         res.status(419).json({
@@ -157,7 +168,7 @@ export function authMiddleware(req: Request, res: Response, next: NextFunction) 
     }
 
     // Keep the session's activity timestamp current.
-    AuthService.touchSession(decoded.session_id, decoded.id);
+    if (!gatewayStore) AuthService.touchSession(decoded.session_id, decoded.id);
 
     (req as any).user = decoded;
 
@@ -192,7 +203,7 @@ router.post('/auth/device-link/approve', authMiddleware, authRateLimiter, (req, 
     row.session = (req as any).user.session_id;
     res.json({ approved: true });
 });
-router.post('/auth/device-link/poll', authRateLimiter, (req, res) => {
+router.post('/auth/device-link/poll', authRateLimiter, async (req, res) => {
     res.set('Cache-Control', 'no-store');
     const { id, secret } = req.body ?? {};
     const row = deviceLinks.get(id);
@@ -202,23 +213,24 @@ router.post('/auth/device-link/poll', authRateLimiter, (req, res) => {
     }
     if (!row.user || !row.session) return res.json({ pending: true });
     deviceLinks.delete(id);
-    const user = AuthService.getUserById(row.user);
-    if (!user || !db.prepare('SELECT 1 FROM user_sessions WHERE id=? AND user_id=? AND is_revoked=0')
-        .get(row.session, row.user)) return res.status(410).json({ error: 'Approval expired' });
+    const user = await AuthService.profile(row.user);
+    const valid = gatewayStore ? await gatewayStore.validateSession(row.session,row.user)
+        : AuthService.isSessionValid(row.session,row.user);
+    if (!user || !valid) return res.status(410).json({ error: 'Approval expired' });
     const deviceName = 'QR linked browser';
-    if (AuthService.is2FAEnabled(user.id)) {
+    if (user.is_2fa_enabled) {
         return res.json(AuthService.createTwoFactorChallenge(user.id, 'otp', { deviceName, deviceType: 'web', ipAddress: req.ip }));
     }
-    const session = AuthService.createSession(user.id, deviceName, 'web', req.ip);
+    const session = await AuthService.issueSession(user, deviceName, 'web', req.ip);
     res.json({ user, ...session, token: AuthService.generateToken(user, session.sessionId) });
 });
 
-router.post('/auth/register', authRateLimiter, (req: Request, res: Response) => {
+router.post('/auth/register', authRateLimiter, async (req: Request, res: Response) => {
     const body = readBody(res, REGISTER_BODY, req.body);
     if (!body) return;
 
     try {
-        const result = AuthService.register({
+        const result = await AuthService.registerHttp({
             phoneNumber: body.phoneNumber,
             username: body.username,
             displayName: body.displayName,
@@ -238,16 +250,12 @@ router.post('/auth/register', authRateLimiter, (req: Request, res: Response) => 
     }
 });
 
-router.post('/auth/login', authRateLimiter, (req: Request, res: Response) => {
+router.post('/auth/login', authRateLimiter, async (req: Request, res: Response) => {
     const body = readBody(res, LOGIN_BODY, req.body);
     if (!body) return;
 
     try {
-        const result = AuthService.loginWithTwoFactor(body.identifier, body.password, {
-            deviceName: 'Web Browser',
-            deviceType: 'web',
-            ipAddress: req.ip,
-        });
+        const result = await AuthService.loginHttp(body.identifier,body.password,req.ip);
 
         // Accounts with 2FA enabled get a challenge instead of a session.
         if (result.kind === 'challenge') {
@@ -263,11 +271,20 @@ router.post('/auth/login', authRateLimiter, (req: Request, res: Response) => {
     }
 });
 
-router.post('/auth/refresh', authRateLimiter, (req: Request, res: Response) => {
+router.post('/auth/refresh', authRateLimiter, async (req: Request, res: Response) => {
     const body = readBody(res, REFRESH_BODY, req.body);
     if (!body) return;
 
     try {
+        if (gatewayStore) {
+            const refreshToken = AuthService.generateRefreshToken();
+            const session = await gatewayStore.rotateSession(
+                AuthService.hashRefreshToken(body.refreshToken), AuthService.hashRefreshToken(refreshToken));
+            const user = await AuthService.profile(session.user_id);
+            if (!user) throw Error('User not found');
+            res.json({token:AuthService.generateToken(user,session.id), refreshToken, sessionId:session.id});
+            return;
+        }
         const result = AuthService.refreshAccessToken(body.refreshToken);
 
         res.json(result);
@@ -278,7 +295,7 @@ router.post('/auth/refresh', authRateLimiter, (req: Request, res: Response) => {
     }
 });
 
-router.post('/auth/demo-login', authRateLimiter, (req: Request, res: Response) => {
+router.post('/auth/demo-login', authRateLimiter, async (req: Request, res: Response) => {
     if (config.isProduction) {
         res.status(403).json({
             error: 'Demo login is disabled in production environments',
@@ -291,6 +308,13 @@ router.post('/auth/demo-login', authRateLimiter, (req: Request, res: Response) =
     if (!body) return;
 
     try {
+        if (gatewayStore) {
+            const user = await AuthService.profile(body.userId);
+            if (!user) throw Error('Demo user not found');
+            const {sessionId,refreshToken} = await AuthService.issueSession(user,'Desktop Client','desktop');
+            res.json({user,token:AuthService.generateToken(user,sessionId),sessionId,refreshToken});
+            return;
+        }
         const result = AuthService.demoLogin(body.userId);
         res.json(result);
     } catch (err: any) {
@@ -360,13 +384,13 @@ router.post('/auth/2fa/enable', twofaEnableLimiter, authMiddleware, async (req: 
 // Verify 2FA token. With a pending setup a correct code activates 2FA;
 // otherwise the token is checked against the active secret.
 // A wrong token is a normal response ({ valid: false }), not an error.
-router.post('/auth/2fa/verify', twofaVerifyLimiter, authMiddleware, (req: Request, res: Response) => {
+router.post('/auth/2fa/verify', twofaVerifyLimiter, authMiddleware, async (req: Request, res: Response) => {
     const body = readBody(res, TWO_FACTOR_VERIFY_BODY, req.body);
     if (!body) return;
 
     try {
         const userId = (req as any).user.id;
-        const result = AuthService.verifyTwoFactorToken(userId, body.token);
+        const result = await AuthService.verifyTwoFactorToken(userId, body.token);
         res.json(result);
     } catch (err: any) {
         res.status(400).json({ error: err.message || 'Verify 2FA failed' });
@@ -427,10 +451,10 @@ router.post('/auth/2fa/backup-codes', twofaBackupCodesLimiter, authMiddleware, a
 });
 
 // Get 2FA status
-router.get('/auth/2fa/status', authMiddleware, (req: Request, res: Response) => {
+router.get('/auth/2fa/status', authMiddleware, async (req: Request, res: Response) => {
     try {
         const userId = (req as any).user.id;
-        const status = AuthService.get2FAStatus(userId);
+        const status = await AuthService.get2FAStatus(userId);
         res.json(status);
     } catch (err: any) {
         res.status(400).json({ error: err.message || 'Get 2FA status failed' });
@@ -455,9 +479,9 @@ router.get('/auth/demo-users', authRateLimiter, (_req: Request, res: Response) =
     res.json({ users: enhanced });
 });
 
-router.get('/auth/me', authMiddleware, (req: Request, res: Response) => {
+router.get('/auth/me', authMiddleware, async (req: Request, res: Response) => {
     const userId = (req as any).user.id;
-    const user = AuthService.getUserById(userId);
+    const user = await AuthService.profile(userId);
     if (!user) {
         res.status(404).json({ error: 'User not found' });
         return;
@@ -466,34 +490,45 @@ router.get('/auth/me', authMiddleware, (req: Request, res: Response) => {
 });
 
 // 2. Profile & Sessions
-router.get('/users/privacy', authMiddleware, (req, res) => {
-    const row = db.prepare('SELECT allow_calls, allow_additions, phone_search, show_photo, show_last_seen FROM user_privacy WHERE user_id=?')
-        .get((req as any).user.id) as Record<string, number> | undefined;
+router.get('/users/privacy', authMiddleware, async (req, res) => {
+    const id = (req as any).user.id;
+    const sql = 'SELECT allow_calls, allow_additions, phone_search, show_photo, show_last_seen FROM user_privacy WHERE user_id=';
+    const row = gatewayStore ? (await gatewayStore.query(sql+'$1',[id])).rows[0] :
+        db.prepare(sql+'?').get(id) as Record<string, number> | undefined;
     res.json({ calls: row?.allow_calls !== 0, additions: row?.allow_additions !== 0, phone: row?.phone_search !== 0,
         photo: row?.show_photo !== 0, lastSeen: row?.show_last_seen !== 0 });
 });
 
-router.put('/users/privacy', authMiddleware, (req, res) => {
+router.put('/users/privacy', authMiddleware, async (req, res) => {
     const { calls, additions, phone, photo, lastSeen } = req.body ?? {};
     if (![calls, additions, phone, photo, lastSeen].every(value => typeof value === 'boolean')) {
         return res.status(400).json({ error: 'Choose a value for each privacy option' });
     }
-    db.prepare('INSERT OR REPLACE INTO user_privacy(user_id,allow_calls,allow_additions,phone_search,show_photo,show_last_seen) VALUES (?,?,?,?,?,?)')
-        .run((req as any).user.id, Number(calls), Number(additions), Number(phone), Number(photo), Number(lastSeen));
+    const values = [(req as any).user.id, Number(calls), Number(additions), Number(phone), Number(photo), Number(lastSeen)];
+    if (gatewayStore) {
+        await gatewayStore.query(`INSERT INTO user_privacy(user_id,allow_calls,allow_additions,phone_search,show_photo,show_last_seen)
+            VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT(user_id) DO UPDATE SET allow_calls=$2,
+            allow_additions=$3,phone_search=$4,show_photo=$5,show_last_seen=$6`,values);
+    } else {
+        db.prepare('INSERT OR REPLACE INTO user_privacy(user_id,allow_calls,allow_additions,phone_search,show_photo,show_last_seen) VALUES (?,?,?,?,?,?)')
+            .run(...values);
+    }
     res.json({ calls, additions, phone, photo, lastSeen });
 });
 
-router.put('/users/profile', authMiddleware, (req: Request, res: Response) => {
+router.put('/users/profile', authMiddleware, async (req: Request, res: Response) => {
     const userId = (req as any).user.id;
     const body = readBody(res, PROFILE_BODY, req.body);
     if (!body) return;
     try {
-        const updated = AuthService.updateProfile(userId, {
+        const patch = {
             displayName: body.displayName,
             bio: body.bio,
             avatarUrl: body.avatarUrl,
             username: body.username,
-        });
+        };
+        const updated = gatewayStore ? await gatewayStore.updateProfile(userId,patch) :
+            AuthService.updateProfile(userId,patch);
         PresenceService.sendToUser(userId, {
             type: 'user:profile_updated',
             payload: { user: updated },
@@ -505,51 +540,54 @@ router.put('/users/profile', authMiddleware, (req: Request, res: Response) => {
     }
 });
 
-router.get('/users/sessions', authMiddleware, (req: Request, res: Response) => {
+router.get('/users/sessions', authMiddleware, async (req: Request, res: Response) => {
     const userId = (req as any).user.id;
-    const sessions = AuthService.getUserSessions(userId);
+    const sessions = gatewayStore ? await gatewayStore.sessions(userId) : AuthService.getUserSessions(userId);
     res.json({ sessions });
 });
 
-router.post('/users/sessions/:id/revoke', authMiddleware, (req: Request, res: Response) => {
+router.post('/users/sessions/:id/revoke', authMiddleware, async (req: Request, res: Response) => {
     const userId = (req as any).user.id;
-    AuthService.revokeSession(userId, req.params.id);
+    if (gatewayStore) await gatewayStore.revokeSession(userId,req.params.id);
+    else AuthService.revokeSession(userId, req.params.id);
     PresenceService.sendToUser(userId, {
         type: 'auth:session_revoked',
         payload: { session_id: req.params.id },
         timestamp: Date.now(),
     });
+    PresenceService.closeSession(userId,req.params.id);
     res.json({ success: true });
 });
 
 // Server-side logout: revokes the caller's current session (the session_id is
 // embedded in the auth token by the auth middleware).
-router.post('/auth/logout', authMiddleware, (req: Request, res: Response) => {
+router.post('/auth/logout', authMiddleware, async (req: Request, res: Response) => {
     const userId = (req as any).user.id;
     const sessionId = (req as any).user.session_id;
 
     if (sessionId) {
-        AuthService.revokeSession(userId, sessionId);
+        if (gatewayStore) await gatewayStore.revokeSession(userId,sessionId);
+        else AuthService.revokeSession(userId, sessionId);
 
         PresenceService.sendToUser(userId, {
             type: 'auth:session_revoked',
             payload: { session_id: sessionId },
             timestamp: Date.now(),
         });
+        PresenceService.closeSession(userId,sessionId);
     }
 
     res.json({ success: true });
 });
 
 // 3. User Directory & Search
-router.get('/users/search', authMiddleware, (req: Request, res: Response) => {
+router.get('/users/search', authMiddleware, async (req: Request, res: Response, next) => {
     const userId = (req as any).user.id;
-    const q = (req.query.q as string) || '';
-    const results = AuthService.searchUsers(q, userId).map((u) => ({
-        ...u,
-        is_online: u.is_bot ? true : PresenceService.isUserOnline(u.id),
-    }));
-    res.json({ users: results });
+    try {
+        const users = await AuthService.searchUsers(String(req.query.q ?? ''),userId);
+        await PresenceService.applyPeerPresence(userId,users);
+        res.json({users});
+    } catch (error) { next(error); }
 });
 
 // 4. Chats, Groups & Channels
@@ -579,14 +617,8 @@ router.get('/chats', authMiddleware, async (req: Request, res: Response) => {
         throw err;
     }
 
-    const chats = page.chats.map((c) => {
-        if (c.peer_user) {
-            c.peer_user.is_online = c.peer_user.is_bot
-                ? true
-                : PresenceService.isUserOnline(c.peer_user.id);
-        }
-        return c;
-    });
+    const chats = page.chats;
+    await PresenceService.applyPeerPresence(userId,chats.map(c=>c.peer_user));
     res.json({
         chats,
         total: page.total,
@@ -615,16 +647,8 @@ router.get('/chats/search', authMiddleware, async (req: Request, res: Response) 
         return;
     }
     const chats = await ChatService.searchUserChats(userId, query);
-    res.json({
-        chats: chats.map((c) => {
-            if (c.peer_user) {
-                c.peer_user.is_online = c.peer_user.is_bot
-                    ? true
-                    : PresenceService.isUserOnline(c.peer_user.id);
-            }
-            return c;
-        }),
-    });
+    await PresenceService.applyPeerPresence(userId,chats.map(c=>c.peer_user));
+    res.json({chats});
 });
 
 /**
@@ -646,11 +670,7 @@ router.get('/chats/:id', authMiddleware, async (req: Request, res: Response) => 
         res.status(404).json({ error: 'Chat not found' });
         return;
     }
-    if (chat.peer_user) {
-        chat.peer_user.is_online = chat.peer_user.is_bot
-            ? true
-            : PresenceService.isUserOnline(chat.peer_user.id);
-    }
+    await PresenceService.applyPeerPresence(userId,[chat.peer_user]);
     res.json({ chat });
 });
 
@@ -660,18 +680,19 @@ router.post('/chats/direct', authMiddleware, async (req: Request, res: Response)
     if (!body) return;
     try {
         const chat = await ChatService.getOrCreateDirectChat(userId, body.targetUserId);
-        if (chat.peer_user) {
-            chat.peer_user.is_online = chat.peer_user.is_bot
-                ? true
-                : PresenceService.isUserOnline(chat.peer_user.id);
-        }
+        await PresenceService.applyPeerPresence(userId,[chat.peer_user]);
         res.json({ chat });
     } catch (err: any) {
         res.status(400).json({ error: err.message });
     }
 });
 
-function requiresInvitation(ids: string[], actor: string) {
+async function requiresInvitation(ids: string[], actor: string) {
+    if (gatewayStore) {
+        const restricted = await gatewayStore.queryIn('SELECT user_id FROM user_privacy WHERE allow_additions=0 AND user_id IN ({{IN}})',
+            ids.filter(id=>id!==actor));
+        return restricted.length > 0;
+    }
     const restricted = db.prepare('SELECT 1 FROM user_privacy WHERE user_id=? AND allow_additions=0');
     return ids.some(id => id !== actor && restricted.get(id));
 }
@@ -681,7 +702,7 @@ router.post('/groups/create', authMiddleware, async (req: Request, res: Response
     const body = readBody(res, GROUP_CREATE_BODY, req.body);
     if (!body) return;
     try {
-        if (requiresInvitation(body.memberIds ?? [], userId)) {
+        if (await requiresInvitation(body.memberIds ?? [], userId)) {
             return res.status(403).json({ error: 'A selected user requires an invite link' });
         }
         const group = await GroupService.createGroup({
@@ -698,18 +719,18 @@ router.post('/groups/create', authMiddleware, async (req: Request, res: Response
     }
 });
 
-router.get('/chats/:id/members', authMiddleware, (req: Request, res: Response) => {
+router.get('/chats/:id/members', authMiddleware, async (req: Request, res: Response) => {
     const userId = (req as any).user.id;
     const chatId = req.params.id;
 
-    if (!ChatService.isChatMember(chatId, userId)) {
+    if (gatewayStore ? !await gatewayStore.isMember(chatId,userId) : !ChatService.isChatMember(chatId,userId)) {
         res.status(403).json({
             error: 'You are not a member of this chat',
         });
         return;
     }
 
-    const members = ChatService.getChatMembers(chatId);
+    const members = await ChatService.listMembers(chatId);
     res.json({ members });
 });
 
@@ -736,10 +757,21 @@ const answerChatAdminError = (res: Response, err: unknown): void => {
 };
 
 /** Tell every member that the member list changed. */
-const broadcastMembersUpdated = (chatId: string): void => {
-    refreshRoom(chatId);
-    const members = ChatService.getChatMembers(chatId);
-    PresenceService.broadcastToUsers(ChatService.getChatMemberIds(chatId), {
+async function requireGroupAdmin(chat: string, actor: string) {
+    if (gatewayStore) await postgresAdmin(chat,actor,{kind:'check'});
+    else ChatAdminService.requireAdmin(chat,actor);
+}
+
+async function addGroupMembers(chat: string, users: string[], actor: string) {
+    if (!gatewayStore) return ChatAdminService.addMembers(chat,users,actor);
+    await postgresAdmin(chat,actor,{kind:'add',users});
+    return ChatService.listMembers(chat);
+}
+
+const broadcastMembersUpdated = async (chatId: string) => {
+    void refreshRoom(chatId).catch(console.error);
+    const members = await ChatService.listMembers(chatId);
+    PresenceService.broadcastToUsers(members.map(member=>member.user_id), {
         type: 'chat:updated',
         payload: { chat_id: chatId, members },
         timestamp: Date.now(),
@@ -770,11 +802,23 @@ const broadcastChatRemoved = (
 
 // A link is single-use and expires after 24 hours. Only an administrator can
 // turn a pending request into membership, using the ordinary ban checks.
-router.post('/group-invites/request', authMiddleware, (req, res) => {
+router.post('/group-invites/request', authMiddleware, async (req, res, next) => {
     const code = req.body?.code;
     if (typeof code !== 'string' || !/^[\w-]{43}$/.test(code)) return res.status(400).json({ error: 'Invalid invite' });
     const digest = createHash('sha256').update(code).digest('hex');
     const user = (req as any).user.id;
+    if (gatewayStore) {
+        try {
+            const result = await gatewayStore.query(
+                'INSERT INTO join_requests(digest,applicant) SELECT digest,$1 FROM group_invites i ' +
+                'WHERE digest=$2 AND expires>extract(epoch FROM clock_timestamp()) ' +
+                'AND NOT EXISTS (SELECT 1 FROM chat_members WHERE chat_id=i.chat_id AND user_id=$1) ' +
+                'AND NOT EXISTS (SELECT 1 FROM chat_bans WHERE chat_id=i.chat_id AND user_id=$1) ' +
+                'ON CONFLICT(digest) DO NOTHING',[user,digest]);
+            if (!result.rowCount) return res.status(409).json({error:'Invite expired, used or unavailable'});
+            return res.status(201).json({requested:true});
+        } catch (error) { return next(error); }
+    }
     const result = db.prepare(`INSERT OR IGNORE INTO join_requests(digest, applicant)
         SELECT digest, ? FROM group_invites i WHERE digest=? AND expires>unixepoch()
         AND NOT EXISTS (SELECT 1 FROM chat_members WHERE chat_id=i.chat_id AND user_id=?)
@@ -784,19 +828,31 @@ router.post('/group-invites/request', authMiddleware, (req, res) => {
     res.status(201).json({ requested: true });
 });
 
-const inviteAdmin = (req: Request, res: Response, next: NextFunction) => {
-        try { ChatAdminService.requireAdmin(req.params.id, (req as any).user.id); }
+const inviteAdmin = async (req: Request, res: Response, next: NextFunction) => {
+        try { await requireGroupAdmin(req.params.id, (req as any).user.id); }
         catch (error) { return answerChatAdminError(res, error); }
         next();
 };
-router.post('/chats/:id/invites', authMiddleware, inviteAdmin, (req, res) => {
-        db.prepare('DELETE FROM group_invites WHERE expires<=unixepoch()').run();
+router.post('/chats/:id/invites', authMiddleware, inviteAdmin, async (req, res) => {
         const code = randomBytes(32).toString('base64url');
         const digest = createHash('sha256').update(code).digest('hex');
+        if (gatewayStore) {
+            try {
+                await postgresAdmin(req.params.id,(req as any).user.id,{kind:'issue',digest});
+                return res.status(201).json({code});
+            } catch (error) { return answerChatAdminError(res,error); }
+        }
+        db.prepare('DELETE FROM group_invites WHERE expires<=unixepoch()').run();
         db.prepare('INSERT INTO group_invites VALUES (?, ?, unixepoch()+86400)').run(digest, req.params.id);
         res.status(201).json({ code });
 });
-router.get('/chats/:id/invites', authMiddleware, inviteAdmin, (req, res) => {
+router.get('/chats/:id/invites', authMiddleware, inviteAdmin, async (req, res) => {
+        if (gatewayStore) {
+            try {
+                const requests = await postgresAdmin(req.params.id,(req as any).user.id,{kind:'requests'});
+                return res.json({requests});
+            } catch (error) { return answerChatAdminError(res,error); }
+        }
         const requests = db.prepare(`SELECT r.digest, u.username, u.display_name FROM join_requests r
             JOIN group_invites i ON i.digest=r.digest JOIN users u ON u.id=r.applicant
             WHERE i.chat_id=? AND i.expires>unixepoch()`).all(req.params.id);
@@ -805,6 +861,13 @@ router.get('/chats/:id/invites', authMiddleware, inviteAdmin, (req, res) => {
 router.put('/chats/:id/invites', authMiddleware, inviteAdmin, async (req, res) => {
         const { digest, approve } = req.body ?? {};
         if (typeof digest !== 'string' || typeof approve !== 'boolean') return res.status(400).json({ error: 'Invalid decision' });
+        if (gatewayStore) {
+            try {
+                await postgresAdmin(req.params.id,(req as any).user.id,{kind:'decide',digest,approve});
+                if (approve) await broadcastMembersUpdated(req.params.id);
+                return res.json({approved:approve});
+            } catch (error) { return answerChatAdminError(res,error); }
+        }
         const row = db.prepare(`DELETE FROM join_requests WHERE digest=? AND digest IN
             (SELECT digest FROM group_invites WHERE chat_id=? AND expires>unixepoch()) RETURNING applicant`)
             .get(digest, req.params.id) as { applicant: string } | undefined;
@@ -812,8 +875,8 @@ router.put('/chats/:id/invites', authMiddleware, inviteAdmin, async (req, res) =
         db.prepare('DELETE FROM group_invites WHERE digest=?').run(digest);
         if (approve) {
             try {
-                await ChatAdminService.addMembers(req.params.id, [row.applicant], (req as any).user.id);
-                broadcastMembersUpdated(req.params.id);
+                await addGroupMembers(req.params.id, [row.applicant], (req as any).user.id);
+                await broadcastMembersUpdated(req.params.id);
             } catch (error) { return answerChatAdminError(res, error); }
         }
         res.json({ approved: approve });
@@ -826,7 +889,7 @@ router.post('/chats/:id/members', authMiddleware, async (req: Request, res: Resp
     // The administration rules come first: somebody who may not administer
     // this chat is told that, and not told about their body.
     try {
-        ChatAdminService.requireAdmin(chatId, actorId);
+        await requireGroupAdmin(chatId, actorId);
     } catch (err: any) {
         answerChatAdminError(res, err);
         return;
@@ -844,25 +907,29 @@ router.post('/chats/:id/members', authMiddleware, async (req: Request, res: Resp
             : [];
 
     try {
-        if (requiresInvitation(userIds, actorId)) {
+        if (await requiresInvitation(userIds, actorId)) {
             return res.status(403).json({ error: 'A selected user requires an invite link' });
         }
-        const members = await ChatAdminService.addMembers(chatId, userIds, actorId);
-        broadcastMembersUpdated(chatId);
+        const members = await addGroupMembers(chatId, userIds, actorId);
+        await broadcastMembersUpdated(chatId);
         res.status(201).json({ members });
     } catch (err: any) {
         answerChatAdminError(res, err);
     }
 });
 
-router.delete('/chats/:id/members/:userId', authMiddleware, (req: Request, res: Response) => {
+router.delete('/chats/:id/members/:userId', authMiddleware, async (req: Request, res: Response) => {
     const actorId = (req as any).user.id;
     const chatId = req.params.id;
     const removedUserId = req.params.userId;
 
     try {
-        ChatAdminService.removeMember(chatId, removedUserId, actorId);
-        broadcastMembersUpdated(chatId);
+        if (gatewayStore) {
+            await postgresAdmin(chatId,actorId,{kind:'remove',target:removedUserId});
+        } else {
+            ChatAdminService.removeMember(chatId, removedUserId, actorId);
+        }
+        await broadcastMembersUpdated(chatId);
         // The member-list broadcast only reaches the members who are still in
         // the chat. The person who was removed needs to be told as well, or
         // their chat list keeps an entry they can no longer open.
@@ -873,7 +940,7 @@ router.delete('/chats/:id/members/:userId', authMiddleware, (req: Request, res: 
     }
 });
 
-router.put('/chats/:id/members/:userId', authMiddleware, (req: Request, res: Response) => {
+router.put('/chats/:id/members/:userId', authMiddleware, async (req: Request, res: Response) => {
     const actorId = (req as any).user.id;
     const chatId = req.params.id;
 
@@ -881,7 +948,7 @@ router.put('/chats/:id/members/:userId', authMiddleware, (req: Request, res: Res
     // inside the service: somebody who may not administer this chat is told
     // that, and not told about their body.
     try {
-        ChatAdminService.requireAdmin(chatId, actorId);
+        await requireGroupAdmin(chatId, actorId);
     } catch (err: any) {
         answerChatAdminError(res, err);
         return;
@@ -891,20 +958,23 @@ router.put('/chats/:id/members/:userId', authMiddleware, (req: Request, res: Res
     if (!body) return;
 
     try {
-        ChatAdminService.setRole(chatId, req.params.userId, body.role, actorId);
-        broadcastMembersUpdated(chatId);
-        res.json({ members: ChatService.getChatMembers(chatId) });
+        if (gatewayStore) await postgresAdmin(chatId,actorId,{kind:'role',target:req.params.userId,role:body.role});
+        else ChatAdminService.setRole(chatId, req.params.userId, body.role, actorId);
+        await broadcastMembersUpdated(chatId);
+        res.json({ members: await ChatService.listMembers(chatId) });
     } catch (err: any) {
         answerChatAdminError(res, err);
     }
 });
 
-router.post('/chats/:id/leave', authMiddleware, (req: Request, res: Response) => {
+router.post('/chats/:id/leave', authMiddleware, async (req: Request, res: Response) => {
     const userId = (req as any).user.id;
     const chatId = req.params.id;
 
     try {
-        ChatAdminService.leave(chatId, userId);
+        if (gatewayStore) await postgresAdmin(chatId,userId,{kind:'leave'});
+        else ChatAdminService.leave(chatId, userId);
+        void refreshRoom(chatId).catch(console.error);
         // The member's own other devices hold the conversation too: they have
         // to drop it as well, or a second device keeps a chat that the
         // account is no longer in.
@@ -925,48 +995,49 @@ router.post('/chats/:id/leave', authMiddleware, (req: Request, res: Response) =>
 // live in `ChatAdminService` together with the rest of the administration
 // rules — the route only turns them into answers.
 
-router.get('/chats/:id/bans', authMiddleware, (req: Request, res: Response) => {
+router.get('/chats/:id/bans', authMiddleware, async (req: Request, res: Response) => {
     const actorId = (req as any).user.id;
     const chatId = req.params.id;
 
     try {
         // Only an administrator may read the list — it names who was kept
         // out and why.
-        ChatAdminService.requireAdmin(chatId, actorId);
+        if (gatewayStore) return res.json({bans:await postgresAdmin(chatId,actorId,{kind:'list'})});
+        ChatAdminService.requireAdmin(chatId,actorId);
         res.json({ bans: ChatAdminService.listBans(chatId) });
     } catch (err: any) {
         answerChatAdminError(res, err);
     }
 });
 
-router.post('/chats/:id/bans', authMiddleware, (req: Request, res: Response) => {
+router.post('/chats/:id/bans', authMiddleware, async (req: Request, res: Response) => {
     const actorId = (req as any).user.id;
     const chatId = req.params.id;
     const body = readBody(res, BAN_BODY, req.body);
     if (!body) return;
 
     try {
-        const ban = ChatAdminService.banMember(
-            chatId,
-            body.userId,
-            actorId,
-            body.reason
-        );
-        broadcastMembersUpdated(chatId);
+        const bans = gatewayStore ? await postgresAdmin(chatId,actorId,
+            {kind:'ban',target:body.userId,reason:body.reason}) : null;
+        const ban = bans ? bans.find(row=>row.user_id===body.userId)
+            : ChatAdminService.banMember(chatId,body.userId,actorId,body.reason);
+        await broadcastMembersUpdated(chatId);
         // The banned person is out of the chat now, so the member-list
         // broadcast does not reach them — they have to be told separately.
         broadcastChatRemoved([body.userId], chatId, 'banned');
-        res.status(201).json({ ban, bans: ChatAdminService.listBans(chatId) });
+        res.status(201).json({ ban, bans: bans ?? ChatAdminService.listBans(chatId) });
     } catch (err: any) {
         answerChatAdminError(res, err);
     }
 });
 
-router.delete('/chats/:id/bans/:userId', authMiddleware, (req: Request, res: Response) => {
+router.delete('/chats/:id/bans/:userId', authMiddleware, async (req: Request, res: Response) => {
     const actorId = (req as any).user.id;
     const chatId = req.params.id;
 
     try {
+        if (gatewayStore) return res.json({bans:await postgresAdmin(chatId,actorId,
+            {kind:'lift',target:req.params.userId})});
         ChatAdminService.unbanMember(chatId, req.params.userId, actorId);
         // The person stays out; only the ban is lifted. The member list did
         // not change, so there is nothing to broadcast — but the ban list
@@ -981,7 +1052,7 @@ router.get('/chats/:id/messages', authMiddleware, async (req: Request, res: Resp
     const userId = (req as any).user.id;
     const chatId = req.params.id;
 
-    if (!ChatService.isChatMember(chatId, userId)) {
+    if (gatewayStore ? !await gatewayStore.isMember(chatId,userId) : !ChatService.isChatMember(chatId,userId)) {
         res.status(403).json({
             error: 'You are not a member of this chat',
         });
@@ -1022,14 +1093,15 @@ router.post('/chats/:id/read-all', authMiddleware, async (req: Request, res: Res
     const userId = (req as any).user.id;
     const chatId = req.params.id;
 
-    if (!ChatService.isChatMember(chatId, userId)) {
+    if (gatewayStore ? !await gatewayStore.isMember(chatId,userId) : !ChatService.isChatMember(chatId, userId)) {
         res.status(403).json({
             error: 'You are not a member of this chat',
         });
         return;
     }
 
-    const readMessageIds = MessageService.markChatMessagesAsRead(chatId, userId);
+    const readMessageIds = gatewayStore ? await gatewayStore.markRead(chatId,userId)
+        : MessageService.markChatMessagesAsRead(chatId, userId);
 
     // A read is a view. The message ids are the ones this member had not
     // read before, so a post is counted once per reader.
@@ -1040,7 +1112,7 @@ router.post('/chats/:id/read-all', authMiddleware, async (req: Request, res: Res
     // Immediately notify every connected member that these messages
     // have been read by this user.
     if (readMessageIds.length > 0) {
-        const memberIds = ChatService.getChatMemberIds(chatId);
+        const memberIds = gatewayStore ? await gatewayStore.memberIds(chatId) : ChatService.getChatMemberIds(chatId);
 
         for (const messageId of readMessageIds) {
             const updateFrame = {
@@ -1114,7 +1186,7 @@ router.post('/messages/forward', authMiddleware, async (req: Request, res: Respo
 // 5c. Scheduled Messages
 // POST /chats/:id/schedule queues a message for future delivery; the sweep in
 // server.ts dispatches it through the normal send path (receipts + fanout).
-router.post('/chats/:id/schedule', authMiddleware, (req: Request, res: Response) => {
+router.post('/chats/:id/schedule', authMiddleware, async (req: Request, res: Response) => {
     const userId = (req as any).user.id;
     const chatId = req.params.id;
     const body = readBody(res, SCHEDULE_BODY, req.body);
@@ -1122,7 +1194,7 @@ router.post('/chats/:id/schedule', authMiddleware, (req: Request, res: Response)
     const when = new Date(body.scheduledAt);
 
     try {
-        const scheduled = ScheduledMessageService.create({
+        const scheduled = await ScheduledMessageService.create({
             chatId,
             senderId: userId,
             contentText: body.content,
@@ -1142,20 +1214,20 @@ router.post('/chats/:id/schedule', authMiddleware, (req: Request, res: Response)
     }
 });
 
-router.get('/chats/:id/scheduled', authMiddleware, (req: Request, res: Response) => {
+router.get('/chats/:id/scheduled', authMiddleware, async (req: Request, res: Response) => {
     const userId = (req as any).user.id;
     try {
-        const scheduled = ScheduledMessageService.listPending(req.params.id, userId);
+        const scheduled = await ScheduledMessageService.listPending(req.params.id, userId);
         res.json({ scheduled });
     } catch (err: any) {
         res.status(403).json({ error: err?.message ?? 'Forbidden' });
     }
 });
 
-router.delete('/scheduled-messages/:id', authMiddleware, (req: Request, res: Response) => {
+router.delete('/scheduled-messages/:id', authMiddleware, async (req: Request, res: Response) => {
     const userId = (req as any).user.id;
     try {
-        ScheduledMessageService.cancel(req.params.id, userId);
+        await ScheduledMessageService.cancel(req.params.id, userId);
         res.json({ success: true });
     } catch (err: any) {
         const msg: string = err?.message ?? 'Cancel failed';
@@ -1171,6 +1243,18 @@ router.delete('/scheduled-messages/:id', authMiddleware, (req: Request, res: Res
 // and the sweep in server.ts hard-deletes them, broadcasting
 // chat:message_deleted to all members/devices.
 const slowModeAdmin = (req: Request, res: Response, next: NextFunction) => {
+        if (gatewayStore) {
+            const seconds = req.method === 'PUT' ? req.body?.seconds : undefined;
+            if (req.method === 'PUT' && ![0, 10, 30, 60, 300, 3600].includes(seconds)) {
+                res.status(400).json({error:'Unsupported slow mode interval'});
+                return;
+            }
+            gatewayStore.slowMode(req.params.id,(req as any).user.id,seconds).then(value => {
+                if (value === null) res.status(403).json({error:'Group administrator required'});
+                else res.json({seconds:value});
+            }).catch(next);
+            return;
+        }
         const admin = db.prepare(`SELECT 1 FROM chat_members cm JOIN chats c ON c.id=cm.chat_id
             WHERE cm.chat_id=? AND cm.user_id=? AND cm.role IN ('OWNER','ADMIN')
             AND c.type IN ('GROUP','SUPERGROUP')`).get(req.params.id, (req as any).user.id);
@@ -1190,24 +1274,29 @@ router.put('/chats/:id/slow-mode', authMiddleware, slowModeAdmin, (req, res) => 
         res.json({ seconds });
     });
 
-router.put('/chats/:id/disappearing', authMiddleware, (req: Request, res: Response) => {
+router.put('/chats/:id/disappearing', authMiddleware, async (req: Request, res: Response, next: NextFunction) => {
     const userId = (req as any).user.id;
     const chatId = req.params.id;
-    if (!ChatService.isChatMember(chatId, userId)) {
-        return res.status(403).json({ error: 'Not a member of this chat' });
-    }
-    const body = readBody(res, DISAPPEARING_BODY, req.body);
-    if (!body) return;
-    const ttlSeconds = body.ttlSeconds;
-    ChatService.setDisappearingTtl(chatId, ttlSeconds);
-
-    // Let every member's client update the chat (header badge, composer hint).
-    PresenceService.broadcastToUsers(ChatService.getChatMemberIds(chatId), {
-        type: 'chat:updated',
-        payload: { chat_id: chatId, disappearing_ttl_seconds: ttlSeconds },
-        timestamp: Date.now(),
-    });
-    res.json({ success: true, ttlSeconds });
+    try {
+        const allowed = gatewayStore ? await gatewayStore.isMember(chatId,userId)
+            : ChatService.isChatMember(chatId,userId);
+        if (!allowed) return res.status(403).json({error:'Not a member of this chat'});
+        const body = readBody(res, DISAPPEARING_BODY, req.body);
+        if (!body) return;
+        const ttlSeconds = body.ttlSeconds;
+        if (gatewayStore) {
+            if (!await gatewayStore.setTimer(chatId,userId,ttlSeconds)) {
+                return res.status(403).json({error:'Not a member of this chat'});
+            }
+        } else ChatService.setDisappearingTtl(chatId,ttlSeconds);
+        const members = gatewayStore ? await gatewayStore.memberIds(chatId) : ChatService.getChatMemberIds(chatId);
+        PresenceService.broadcastToUsers(members, {
+            type: 'chat:updated',
+            payload: { chat_id: chatId, disappearing_ttl_seconds: ttlSeconds },
+            timestamp: Date.now(),
+        });
+        res.json({success:true,ttlSeconds});
+    } catch (error) { next(error); }
 });
 //
 // One authenticated, membership-checked handler serves two paths:
@@ -1247,20 +1336,16 @@ const serveMediaFile = async (req: Request, res: Response) => {
     // A file may be referenced by several chats or used as a profile photo.
     const mediaUrl = `/uploads/${safeFilename}`;
 
-    const row = db
-        .prepare(
-            `
+    const messageReference = `
             SELECT m.chat_id FROM messages m
             JOIN chat_members cm ON cm.chat_id = m.chat_id AND cm.user_id = ?
             WHERE m.media_url = ? AND m.is_deleted = 0
-              AND (m.expires_at IS NULL OR m.expires_at > datetime('now'))
+              AND (m.expires_at IS NULL OR m.expires_at > ${gatewayStore
+                ? "to_char(statement_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS')" : "datetime('now')"})
               AND m.created_at > COALESCE(cm.cleared_at, '')
-            LIMIT 1
-            `
-        )
-        .get(userId, mediaUrl) as { chat_id: string } | undefined;
+            LIMIT 1`;
 
-    const avatar = db.prepare(`SELECT u.id FROM users u
+    const avatarReference = `SELECT u.id FROM users u
         JOIN media_upload_owners mo ON mo.media_url = u.avatar_url AND mo.user_id = u.id
         WHERE u.avatar_url = ? AND
         (u.id = ? OR (NOT EXISTS (SELECT 1 FROM user_privacy p WHERE p.user_id=u.id AND p.show_photo=0)
@@ -1268,8 +1353,14 @@ const serveMediaFile = async (req: Request, res: Response) => {
           ON owner.chat_id = viewer.chat_id WHERE owner.user_id = u.id AND viewer.user_id = ?)))
         UNION SELECT c.id FROM chats c JOIN chat_members cm ON cm.chat_id = c.id
           JOIN media_upload_owners mo ON mo.media_url = c.avatar_url AND mo.user_id = c.creator_id
-          WHERE c.avatar_url = ? AND cm.user_id = ? LIMIT 1`)
-        .get(mediaUrl, userId, userId, mediaUrl, userId);
+          WHERE c.avatar_url = ? AND cm.user_id = ? LIMIT 1`;
+    const reference = async (sql:string, values:string[]) => {
+        if (!gatewayStore) return db.prepare(sql).get(...values);
+        let index = 0;
+        return (await gatewayStore.query(sql.replaceAll('?',()=>'$'+(++index)),values)).rows[0];
+    };
+    const row = await reference(messageReference,[userId,mediaUrl]);
+    const avatar = !row && await reference(avatarReference,[mediaUrl,userId,userId,mediaUrl,userId]);
 
     if (!row && !avatar) {
         res.status(403).json({
@@ -1279,7 +1370,7 @@ const serveMediaFile = async (req: Request, res: Response) => {
     }
 
     // User must belong to the chat containing the file.
-    if (row && !ChatService.isChatMember(row.chat_id, userId)) {
+    if (row && (gatewayStore ? !await gatewayStore.isMember(row.chat_id,userId) : !ChatService.isChatMember(row.chat_id, userId))) {
         res.status(403).json({
             error: 'You are not authorized to access this media',
         });
@@ -1324,58 +1415,45 @@ const serveMediaFile = async (req: Request, res: Response) => {
 router.get('/media/:filename', authMiddleware, serveMediaFile);
 router.get('/uploads/:filename', authMiddleware, serveMediaFile);
 
-router.post('/chats/:id/clear', authMiddleware, (req: Request, res: Response) => {
-    const userId = (req as any).user.id;
-    const chatId = req.params.id;
-
-    if (!ChatService.isChatMember(chatId, userId)) {
-        res.status(403).json({
-            error: 'You are not a member of this chat',
-        });
-        return;
-    }
-
-    db.prepare('UPDATE messages SET is_deleted = 1 WHERE chat_id = ?').run(chatId);
-    res.json({ success: true, message: 'Chat history cleared' });
+router.post('/chats/:id/clear', authMiddleware, async (req, res, next) => {
+    try {
+        const user = (req as any).user.id;
+        const chat = req.params.id;
+        // Use the latest committed message, so clearing an empty chat cannot
+        // hide its first arrival. Never delete another participant's copy.
+        const sql = `UPDATE chat_members SET cleared_at=COALESCE(
+            (SELECT MAX(m.created_at) FROM messages m WHERE m.chat_id=chat_members.chat_id
+              AND m.created_at>COALESCE(chat_members.cleared_at,'')),cleared_at)
+            WHERE chat_id=${gatewayStore ? '$1' : '?'} AND user_id=${gatewayStore ? '$2' : '?'}`;
+        const count = gatewayStore ? (await gatewayStore.query(sql,[chat,user])).rowCount
+            : db.prepare(sql).run(chat,user).changes;
+        if (!count) res.status(403).json({error:'You are not a member of this chat'});
+        else res.json({success:true,message:'Chat history cleared'});
+    } catch (error) { next(error); }
 });
 
-router.post('/chats/:id/mute', authMiddleware, (req: Request, res: Response) => {
-    const userId = (req as any).user.id;
-    const chatId = req.params.id;
-
-    if (!ChatService.isChatMember(chatId, userId)) {
-        res.status(403).json({
-            error: 'You are not a member of this chat',
-        });
-        return;
-    }
-
-    db.prepare('UPDATE chat_members SET is_muted = 1 WHERE chat_id = ? AND user_id = ?').run(
-        chatId,
-        userId
-    );
-    res.json({ success: true, is_muted: true });
-});
-
-router.post('/chats/:id/unmute', authMiddleware, (req: Request, res: Response) => {
-    const userId = (req as any).user.id;
-    const chatId = req.params.id;
-
-    if (!ChatService.isChatMember(chatId, userId)) {
-        res.status(403).json({
-            error: 'You are not a member of this chat',
-        });
-        return;
-    }
-
-    db.prepare('UPDATE chat_members SET is_muted = 0 WHERE chat_id = ? AND user_id = ?').run(
-        chatId,
-        userId
-    );
-    res.json({ success: true, is_muted: false });
-});
+const setChatMuted = (muted: boolean) => async (req: Request, res: Response, next: NextFunction) => {
+    try {
+        const user = (req as any).user.id;
+        const chat = req.params.id;
+        const updated = gatewayStore ? await gatewayStore.setMuted(chat,user,muted)
+            : db.prepare('UPDATE chat_members SET is_muted=? WHERE chat_id=? AND user_id=?')
+                .run(muted ? 1 : 0,chat,user).changes === 1;
+        if (!updated) res.status(403).json({error:'You are not a member of this chat'});
+        else res.json({success:true,is_muted:muted});
+    } catch (error) { next(error); }
+};
+router.post('/chats/:id/mute', authMiddleware, setChatMuted(true));
+router.post('/chats/:id/unmute', authMiddleware, setChatMuted(false));
 
 // 6. Media Uploads
+async function recordUploadOwner(url:string, user:string) {
+    if (gatewayStore) {
+        await gatewayStore.query('INSERT INTO media_upload_owners (media_url,user_id) VALUES ($1,$2)',[url,user]);
+    } else {
+        db.prepare('INSERT INTO media_upload_owners (media_url, user_id) VALUES (?, ?)').run(url,user);
+    }
+}
 router.post('/media/part', authMiddleware, uploadRateLimiter, async (req, res) => {
     const user = (req as any).user.id;
     try {
@@ -1386,7 +1464,7 @@ router.post('/media/part', authMiddleware, uploadRateLimiter, async (req, res) =
         });
         if (!body) return;
         const media = await MediaService.saveBase64Media(body as Parameters<typeof MediaService.saveBase64Media>[0]);
-        db.prepare('INSERT INTO media_upload_owners (media_url, user_id) VALUES (?, ?)').run(media.url, user);
+        await recordUploadOwner(media.url,user);
         res.json({ media, offset: part.offset });
     } catch (error) {
         res.status(400).json({ error: 'Upload interrupted or invalid. Select the same file to resume.' });
@@ -1404,21 +1482,26 @@ router.post('/media/upload', authMiddleware, uploadRateLimiter, async (req: Requ
             mimeType: body.mimeType,
             waveform: body.waveform,
         });
-        db.prepare('INSERT INTO media_upload_owners (media_url, user_id) VALUES (?, ?)').run(uploaded.url, (req as any).user.id);
+        await recordUploadOwner(uploaded.url,(req as any).user.id);
         res.json({ media: uploaded });
     } catch (err: any) {
         res.status(500).json({ error: err.message || 'Media upload failed' });
     }
 });
 
+const asyncRoute = (handler:(req:Request,res:Response)=>Promise<unknown>) =>
+    (req:Request,res:Response,next:NextFunction) => { void handler(req,res).catch(next); };
+const activeMember = (chatId:string,userId:string) =>
+    gatewayStore ? gatewayStore.isMember(chatId,userId) : ChatService.isChatMember(chatId,userId);
+
 // 7. AI Assistant Endpoints
-router.post('/ai/summarize', authMiddleware, async (req: Request, res: Response) => {
+router.post('/ai/summarize', authMiddleware, asyncRoute(async (req: Request, res: Response) => {
     const userId = (req as any).user.id;
     const body = readBody(res, AI_SUMMARIZE_BODY, req.body);
     if (!body) return;
     const chatId = body.chatId;
 
-    if (!ChatService.isChatMember(chatId, userId)) {
+    if (!await activeMember(chatId, userId)) {
         res.status(403).json({
             error: 'You are not a member of this chat',
         });
@@ -1426,7 +1509,7 @@ router.post('/ai/summarize', authMiddleware, async (req: Request, res: Response)
     }
 
     try {
-        const messages = await MessageService.getChatMessages(chatId, 50);
+        const messages = (await MessageService.getChatMessagesPage(chatId, 50, {viewerId:userId})).messages;
         const summary = AIService.summarizeChat(messages);
         res.json(summary);
     } catch (err: any) {
@@ -1434,13 +1517,13 @@ router.post('/ai/summarize', authMiddleware, async (req: Request, res: Response)
             error: err.message || 'Failed to summarize chat',
         });
     }
-});
+}));
 
 router.get('/ai/smart-replies/:chatId', authMiddleware, async (req: Request, res: Response) => {
     const userId = (req as any).user.id;
     const chatId = req.params.chatId;
 
-    if (!ChatService.isChatMember(chatId, userId)) {
+    if (!await activeMember(chatId, userId)) {
         res.status(403).json({
             error: 'You are not a member of this chat',
         });
@@ -1448,7 +1531,7 @@ router.get('/ai/smart-replies/:chatId', authMiddleware, async (req: Request, res
     }
 
     try {
-        const messages = await MessageService.getChatMessages(chatId, 10);
+        const messages = (await MessageService.getChatMessagesPage(chatId, 10, {viewerId:userId})).messages;
         // The answer carries the **reason** as well as the list: an empty
         // list has more than one cause, and only the server knows which
         // messages it can read. A client that guessed from the chat's own
@@ -1470,13 +1553,13 @@ router.post('/ai/translate', authMiddleware, (req: Request, res: Response) => {
     res.json({ original: body.text, translated, targetLang: body.targetLang });
 });
 
-router.post('/ai/semantic-search', authMiddleware, async (req: Request, res: Response) => {
+router.post('/ai/semantic-search', authMiddleware, asyncRoute(async (req: Request, res: Response) => {
     const userId = (req as any).user.id;
     const body = readBody(res, AI_SEMANTIC_SEARCH_BODY, req.body);
     if (!body) return;
     const { query, chatId } = body;
 
-    if (chatId && !ChatService.isChatMember(chatId, userId)) {
+    if (chatId && !await activeMember(chatId, userId)) {
         res.status(403).json({
             error: 'You are not a member of this chat',
         });
@@ -1484,12 +1567,12 @@ router.post('/ai/semantic-search', authMiddleware, async (req: Request, res: Res
     }
 
     const allMessages = chatId
-        ? await MessageService.getChatMessages(chatId, 100, undefined, userId)
+        ? (await MessageService.getChatMessagesPage(chatId, 100, {viewerId:userId})).messages
         : await MessageService.searchMessages(userId, { query });
 
     const results = AIService.semanticSearch(query, allMessages.filter(m => !m.ciphertext_payload));
     res.json({ results });
-});
+}));
 
 router.post('/ai/transcribe-voice', authMiddleware, (req: Request, res: Response) => {
     const body = readBody(res, AI_TRANSCRIBE_VOICE_BODY, req.body);
@@ -1513,26 +1596,26 @@ router.post('/ai/call-summary', authMiddleware, (req: Request, res: Response) =>
     res.json(summary);
 });
 
-router.post('/ai/suggest-topics', authMiddleware, async (req: Request, res: Response) => {
+router.post('/ai/suggest-topics', authMiddleware, asyncRoute(async (req: Request, res: Response) => {
     const userId = (req as any).user.id;
     const body = readBody(res, AI_SUGGEST_TOPICS_BODY, req.body);
     if (!body) return;
     const chatId = body.chatId;
 
-    if (!ChatService.isChatMember(chatId, userId)) {
+    if (!await activeMember(chatId, userId)) {
         res.status(403).json({
             error: 'You are not a member of this chat',
         });
         return;
     }
 
-    const messages = await MessageService.getChatMessages(chatId, 30);
+    const messages = (await MessageService.getChatMessagesPage(chatId, 30, {viewerId:userId})).messages;
     const suggestions = AIService.suggestGroupTopics(body.chatTitle || 'Group', messages);
     res.json(suggestions);
-});
+}));
 
 // 8. Polls & Quizzes
-router.post('/polls/create', authMiddleware, async (req: Request, res: Response) => {
+router.post('/polls/create', authMiddleware, asyncRoute(async (req: Request, res: Response) => {
     const userId = (req as any).user.id;
     const body = readBody(res, POLL_CREATE_BODY, req.body);
     if (!body) return;
@@ -1547,7 +1630,7 @@ router.post('/polls/create', authMiddleware, async (req: Request, res: Response)
         explanation,
     } = body;
 
-    if (!ChatService.isChatMember(chatId, userId)) {
+    if (!await activeMember(chatId, userId)) {
         res.status(403).json({
             error: 'You are not a member of this chat',
         });
@@ -1604,9 +1687,9 @@ router.post('/polls/create', authMiddleware, async (req: Request, res: Response)
             error: err.message || 'Failed to create poll',
         });
     }
-});
+}));
 
-router.post('/polls/vote', authMiddleware, async (req: Request, res: Response) => {
+router.post('/polls/vote', authMiddleware, asyncRoute(async (req: Request, res: Response) => {
     const userId = (req as any).user.id;
     const body = readBody(res, POLL_VOTE_BODY, req.body);
     if (!body) return;
@@ -1634,7 +1717,7 @@ router.post('/polls/vote', authMiddleware, async (req: Request, res: Response) =
             error: err.message || 'Failed to vote on poll',
         });
     }
-});
+}));
 
 // 9. Threaded Replies
 router.get('/threads/:parentMessageId', authMiddleware, async (req: Request, res: Response) => {
@@ -1650,44 +1733,37 @@ router.get('/threads/:parentMessageId', authMiddleware, async (req: Request, res
         return;
     }
 
-    if (!ChatService.isChatMember(parent.chat_id, userId)) {
+    if (gatewayStore ? !await gatewayStore.isMember(parent.chat_id,userId) : !ChatService.isChatMember(parent.chat_id, userId)) {
         res.status(403).json({
             error: 'You are not a member of this chat',
         });
         return;
     }
 
-    const messages = await MessageService.getThreadMessages(parentMessageId);
+    const visible = gatewayStore ? (await gatewayStore.query(`SELECT 1 FROM chat_members cm
+        JOIN messages m ON m.chat_id=cm.chat_id WHERE m.id=$1 AND cm.user_id=$2
+        AND m.created_at>COALESCE(cm.cleared_at,'')`,[parentMessageId,userId])).rowCount
+        : db.prepare(`SELECT 1 FROM chat_members cm JOIN messages m ON m.chat_id=cm.chat_id
+          WHERE m.id=? AND cm.user_id=? AND m.created_at>COALESCE(cm.cleared_at,'')`).get(parentMessageId,userId);
+    if (!visible) return res.status(404).json({error:'Message not found'});
+    const messages = await MessageService.getThreadMessages(parentMessageId,userId);
 
     res.json({ parent, messages });
 });
 
 // 10. Channel Analytics & Federation
-router.get('/channels/:chatId/analytics', authMiddleware, async (req: Request, res: Response) => {
+router.get('/channels/:chatId/analytics', authMiddleware, asyncRoute(async (req: Request, res: Response) => {
     const userId = (req as any).user.id;
     const chatId = req.params.chatId;
-
-    if (!ChatService.isChatMember(chatId, userId)) {
-        res.status(403).json({
-            error: 'You are not a member of this chat',
-        });
+    if (!await activeMember(chatId,userId)) {
+        res.status(403).json({error:'You are not a member of this chat'});
         return;
     }
-
-    // The dashboard shows the channel's own title, not a placeholder.
-    const chat = await ChatService.getChatById(chatId, userId);
-    const channelTitle = chat?.title ?? 'Channel';
-
-    // The analytics are computed from the channel's own data — its members,
-    // its posts, its reactions and the real view counters. Nothing is
-    // invented and nothing is guessed.
-    const analytics = await ChannelAnalyticsService.getChannelAnalytics(
-        chatId,
-        channelTitle
-    );
-
-    res.json(analytics);
-});
+    const chat = gatewayStore
+        ? (await gatewayStore.query('SELECT title FROM chats WHERE id=$1',[chatId])).rows[0]
+        : await ChatService.getChatById(chatId,userId);
+    res.json(await ChannelAnalyticsService.getChannelAnalytics(chatId,chat?.title ?? 'Channel',userId));
+}));
 
 router.get('/federation/status', authMiddleware, (_req: Request, res: Response) => {
     const status = FederationBridgeService.getBridgeStatus();
@@ -1695,32 +1771,99 @@ router.get('/federation/status', authMiddleware, (_req: Request, res: Response) 
 });
 
 // 11. Push Notifications
-router.put('/push/mobile', authMiddleware, (req, res) => {
+// Android background jobs can consume one unread count, never read a chat.
+// Store a digest and a per-session high-water mark in the mobile registration.
+const checkPrefix = (key: string) => 'poll:' + createHash('sha256').update(key).digest('hex') + ':';
+router.put('/push/periodic', authMiddleware, asyncRoute(async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    const user = (req as any).user;
+    if (typeof req.body?.enabled !== 'boolean') return res.sendStatus(400);
+    if (!req.body.enabled) {
+        if (gatewayStore) await gatewayStore.query(
+            "UPDATE user_sessions SET push_token=NULL WHERE user_id=$1 AND id=$2 AND push_token LIKE 'poll:%'",
+            [user.id,user.session_id]);
+        else db.prepare("UPDATE user_sessions SET push_token=NULL WHERE user_id=? AND id=? AND push_token GLOB 'poll:*'")
+            .run(user.id, user.session_id);
+        return res.json({ enabled: false });
+    }
+    const key = randomBytes(32).toString('hex');
+    const changed = gatewayStore ? (await gatewayStore.query(`UPDATE user_sessions SET push_token=$1::text ||
+        (SELECT COALESCE(MAX(rowid),0)::text FROM messages)
+        WHERE user_id=$2 AND id=$3 AND is_revoked=0 AND (push_token IS NULL OR push_token LIKE 'poll:%')`,
+        [checkPrefix(key),user.id,user.session_id])).rowCount :
+        db.prepare(`UPDATE user_sessions SET push_token=? || (SELECT COALESCE(MAX(rowid),0) FROM messages)
+        WHERE user_id=? AND id=? AND is_revoked=0 AND (push_token IS NULL OR push_token GLOB 'poll:*')`)
+        .run(checkPrefix(key), user.id, user.session_id).changes;
+    if (!changed) return res.sendStatus(409);
+    res.json({ key });
+}));
+
+router.post('/push/periodic/check', asyncRoute(async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    const key = req.body?.key;
+    if (typeof key !== 'string' || !/^[a-f0-9]{64}$/.test(key)) return res.sendStatus(401);
+    const prefix = checkPrefix(key);
+    const session = gatewayStore ? (await gatewayStore.query(
+        'SELECT id,user_id,push_token FROM user_sessions WHERE is_revoked=0 AND push_token LIKE $1',[prefix+'%'])).rows[0]
+        : db.prepare('SELECT id,user_id,push_token FROM user_sessions WHERE is_revoked=0 AND push_token GLOB ?')
+        .get(prefix + '*') as { id: string; user_id: string; push_token: string } | undefined;
+    if (!session) return res.sendStatus(401);
+    // Older clients send no ack. New clients send an empty string initially,
+    // then echo an opaque receipt only after Android posts the notification.
+    const [confirmed, pending, receipt] = session.push_token.slice(prefix.length).split(':');
+    const ack = req.body.ack;
+    // Keep the decimal cursor intact even past the JavaScript safe integer range.
+    const cursor = receipt && receipt === ack ? pending : confirmed;
+    const sql = `SELECT COUNT(*) AS count,
+        (SELECT CAST(COALESCE(MAX(rowid),0) AS TEXT) FROM messages) AS "highWater" FROM messages m
+        JOIN chat_members cm ON cm.chat_id=m.chat_id AND cm.user_id=${gatewayStore?'$1':'?'}
+        WHERE m.rowid>CAST(${gatewayStore?'$2':'?'} AS BIGINT) AND m.sender_id!=cm.user_id AND m.is_deleted=0 AND COALESCE(cm.is_muted,0)=0
+        AND m.created_at>COALESCE(cm.cleared_at,'') AND (m.expires_at IS NULL OR m.expires_at>${gatewayStore
+            ? "to_char(statement_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS')" : "datetime('now')"})
+        AND NOT EXISTS (SELECT 1 FROM message_receipts r WHERE r.message_id=m.id AND r.user_id=cm.user_id AND r.status='READ')
+        AND NOT EXISTS (SELECT 1 FROM blocked_users b WHERE b.user_id=cm.user_id AND b.blocked_user_id=m.sender_id)`;
+    const row = gatewayStore ? (await gatewayStore.query(sql,[session.user_id,cursor])).rows[0]
+        : db.prepare(sql).get(session.user_id,cursor) as {count:number;highWater:string};
+    const nextReceipt = typeof ack === 'string' && row.count > 0
+        ? randomBytes(16).toString('hex') : undefined;
+    const next = nextReceipt ? [cursor, row.highWater, nextReceipt].join(':') : String(row.highWater);
+    const updated = gatewayStore ? (await gatewayStore.query(`UPDATE user_sessions SET push_token=$1
+        WHERE id=$2 AND push_token=$3 AND is_revoked=0`,[prefix+next,session.id,session.push_token])).rowCount
+        : db.prepare(`UPDATE user_sessions SET push_token=?
+        WHERE id=? AND push_token=? AND is_revoked=0`).run(prefix + next, session.id, session.push_token).changes;
+    if (!updated) return res.json({ count: 0 });
+    res.json({ count: Number(row.count), receipt: nextReceipt });
+}));
+
+router.put('/push/mobile', authMiddleware, asyncRoute(async (req, res) => {
     const token = req.body?.token;
     if (token !== null && (typeof token !== 'string' || !/^(Expo|Exponent)PushToken\[[\w-]{8,200}\]$/.test(token))) {
         return res.status(400).json({ error: 'Invalid mobile push registration' });
     }
     const user = (req as any).user;
-    db.prepare('UPDATE user_sessions SET push_token=? WHERE user_id=? AND id=? AND is_revoked=0')
+    if (gatewayStore) await gatewayStore.query(
+        'UPDATE user_sessions SET push_token=$1 WHERE user_id=$2 AND id=$3 AND is_revoked=0',
+        [token,user.id,user.session_id]);
+    else db.prepare('UPDATE user_sessions SET push_token=? WHERE user_id=? AND id=? AND is_revoked=0')
         .run(token, user.id, user.session_id);
     res.json({ enabled: Boolean(token) });
-});
+}));
 
 router.get('/push/config', authMiddleware, (_req, res) => {
     res.json({ publicKey: PushNotificationService.getPublicKey() });
 });
-router.delete('/push/subscribe', authMiddleware, (req: Request, res: Response) => {
+router.delete('/push/subscribe', authMiddleware, asyncRoute(async (req: Request, res: Response) => {
     const body = readBody(res, PUSH_UNSUBSCRIBE_BODY, req.body);
     if (!body) return;
-    PushNotificationService.removeSubscription((req as any).user.id, body.endpoint);
+    await PushNotificationService.removeSubscription((req as any).user.id, body.endpoint);
     res.json({ success: true });
-});
-router.post('/push/subscribe', authMiddleware, (req: Request, res: Response) => {
+}));
+router.post('/push/subscribe', authMiddleware, async (req: Request, res: Response) => {
     const userId = (req as any).user.id;
     const body = readBody(res, PUSH_SUBSCRIBE_BODY, req.body);
     if (!body) return;
     try {
-        PushNotificationService.saveSubscription({ ...body.subscription, userId });
+        await PushNotificationService.saveSubscription({ ...body.subscription, userId });
         res.json({ success: true });
     } catch (error: any) {
         res.status(400).json({ error: error.message });
@@ -1728,24 +1871,33 @@ router.post('/push/subscribe', authMiddleware, (req: Request, res: Response) => 
 });
 
 // 12. User Blocking & Unblocking
-router.post('/users/:id/block', authMiddleware, (req: Request, res: Response) => {
+router.post('/users/:id/block', authMiddleware, async (req: Request, res: Response, next) => {
     const userId = (req as any).user.id;
     const targetUserId = req.params.id;
-    const success = BlockService.blockUser(userId, targetUserId);
-    res.json({ success, blocked_user_id: targetUserId });
+    try {
+        const success = gatewayStore ? await gatewayStore.setBlock(userId,targetUserId,true)
+            : BlockService.blockUser(userId, targetUserId);
+        res.json({ success, blocked_user_id: targetUserId });
+    } catch (error) { next(error); }
 });
 
-router.post('/users/:id/unblock', authMiddleware, (req: Request, res: Response) => {
+router.post('/users/:id/unblock', authMiddleware, async (req: Request, res: Response, next) => {
     const userId = (req as any).user.id;
     const targetUserId = req.params.id;
-    const success = BlockService.unblockUser(userId, targetUserId);
-    res.json({ success, unblocked_user_id: targetUserId });
+    try {
+        const success = gatewayStore ? await gatewayStore.setBlock(userId,targetUserId,false)
+            : BlockService.unblockUser(userId, targetUserId);
+        res.json({ success, unblocked_user_id: targetUserId });
+    } catch (error) { next(error); }
 });
 
-router.get('/users/blocked', authMiddleware, (req: Request, res: Response) => {
+router.get('/users/blocked', authMiddleware, async (req: Request, res: Response, next) => {
     const userId = (req as any).user.id;
-    const blockedUserIds = BlockService.getBlockedUserIds(userId);
-    res.json({ blockedUserIds });
+    try {
+        const blockedUserIds = gatewayStore ? await gatewayStore.blockedIds(userId)
+            : BlockService.getBlockedUserIds(userId);
+        res.json({ blockedUserIds });
+    } catch (error) { next(error); }
 });
 
 // E2EE Public-Key Directory (identity keys + wrapped group sender keys).
@@ -1795,7 +1947,11 @@ router.get('/keys/:userId', authMiddleware, (req: Request, res: Response) => {
 });
 
 // E2EE Key Exchange - Pre-key Bundle Exchange (X3DH)
-router.post('/keys/bundle', authMiddleware, async (req: Request, res: Response) => {
+// Express 4 needs rejected directory queries forwarded to the error handler.
+const deviceRoute = (handler:(req:Request,res:Response,next:NextFunction)=>Promise<unknown>) =>
+    (req:Request,res:Response,next:NextFunction) => { void handler(req,res,next).catch(next); };
+
+router.post('/keys/bundle', authMiddleware, deviceRoute(async (req: Request, res: Response) => {
     const userId = (req as any).user.id;
     const body = readBody(res, KEY_BUNDLE_BODY, req.body);
     if (!body) return;
@@ -1812,7 +1968,7 @@ router.post('/keys/bundle', authMiddleware, async (req: Request, res: Response) 
     } = body;
 
     // Verify the device is registered to this user and not revoked
-    const device = KeyDirectoryService.getDevice(userId, deviceId);
+    const device = gatewayStore ? await PostgresDevices.get(userId, deviceId) : KeyDirectoryService.getDevice(userId, deviceId);
     if (!device) {
         res.status(404).json({ error: 'Device not found or not registered to this user', code: 'DEVICE_404' });
         return;
@@ -1829,7 +1985,7 @@ router.post('/keys/bundle', authMiddleware, async (req: Request, res: Response) 
     }
 
     try {
-        KeyDirectoryService.storePreKeyBundle(userId, {
+        const publication = {
             registrationId,
             deviceId,
             preKeyId,
@@ -1839,11 +1995,12 @@ router.post('/keys/bundle', authMiddleware, async (req: Request, res: Response) 
             signedPreKeySignature,
             identityKey,
             oneTimePreKeys: oneTimePreKeys || []
-        });
-        // Keep the device row in step with the identity the device actually
-        // publishes. The device may have registered before it had key
-        // material, so this is where its public key becomes known.
-        KeyDirectoryService.updateDevicePublicKey(userId, deviceId, identityKey);
+        };
+        if (gatewayStore) await PostgresDevices.publish(userId,publication);
+        else {
+            KeyDirectoryService.storePreKeyBundle(userId,publication);
+            KeyDirectoryService.updateDevicePublicKey(userId, deviceId, identityKey);
+        }
         res.json({ success: true });
     } catch (err: any) {
         if (err instanceof DeviceNotFoundError) {
@@ -1857,9 +2014,9 @@ router.post('/keys/bundle', authMiddleware, async (req: Request, res: Response) 
         console.error('[PreKey Bundle Store Error]', err);
         res.status(500).json({ error: 'Failed to store pre-key bundle', code: 'KEYS_500' });
     }
-});
+}));
 
-router.get('/keys/bundle/:userId', authMiddleware, async (req: Request, res: Response) => {
+router.get('/keys/bundle/:userId', authMiddleware, deviceRoute(async (req: Request, res: Response) => {
     const targetUserId = req.params.userId;
     const requesterId = (req as any).user.id;
 
@@ -1869,7 +2026,7 @@ router.get('/keys/bundle/:userId', authMiddleware, async (req: Request, res: Res
         return;
     }
 
-    const bundle = KeyDirectoryService.getPreKeyBundle(targetUserId);
+    const bundle = gatewayStore ? await PostgresDevices.bundle(targetUserId) : KeyDirectoryService.getPreKeyBundle(targetUserId);
     if (!bundle) {
         res.status(404).json({ error: 'No pre-key bundle available for this user', code: 'KEYS_404' });
         return;
@@ -1878,11 +2035,13 @@ router.get('/keys/bundle/:userId', authMiddleware, async (req: Request, res: Res
     // Consume a one-time pre-key. The pool may legitimately be empty, in which
     // case the client must omit the OPK entirely rather than reuse the base
     // prekey (see SignalClientService.ensureSession).
-    const oneTimePreKey = KeyDirectoryService.consumeOneTimePreKey(targetUserId, bundle.deviceId);
-    bundle.oneTimePreKeys = oneTimePreKey ? [oneTimePreKey] : [];
+    if (!gatewayStore) {
+        const oneTimePreKey = KeyDirectoryService.consumeOneTimePreKey(targetUserId, bundle.deviceId);
+        bundle.oneTimePreKeys = oneTimePreKey ? [oneTimePreKey] : [];
+    }
 
     res.json({ bundle });
-});
+}));
 
 /**
  * The published identity of one device.
@@ -1894,7 +2053,7 @@ router.get('/keys/bundle/:userId', authMiddleware, async (req: Request, res: Res
  * identity of whichever device published most recently rather than the
  * device it was actually talking to.
  */
-router.get('/keys/identity/:userId/:deviceId', authMiddleware, (req: Request, res: Response) => {
+router.get('/keys/identity/:userId/:deviceId', authMiddleware, deviceRoute(async (req: Request, res: Response) => {
     const targetUserId = req.params.userId;
     const targetDeviceId = parseDeviceId(req.params.deviceId);
 
@@ -1903,7 +2062,7 @@ router.get('/keys/identity/:userId/:deviceId', authMiddleware, (req: Request, re
         return;
     }
 
-    const device = KeyDirectoryService.getDevice(targetUserId, targetDeviceId);
+    const device = gatewayStore ? await PostgresDevices.get(targetUserId, targetDeviceId) : KeyDirectoryService.getDevice(targetUserId, targetDeviceId);
     if (!device) {
         res.status(404).json({ error: 'Device not found', code: 'DEVICE_404' });
         return;
@@ -1913,28 +2072,34 @@ router.get('/keys/identity/:userId/:deviceId', authMiddleware, (req: Request, re
         return;
     }
 
-    const identity = KeyDirectoryService.getDeviceIdentity(targetUserId, targetDeviceId);
+    const identity = 'identityKey' in device && 'registrationId' in device
+        ? device.identityKey && {userId:targetUserId,deviceId:targetDeviceId,identityKey:device.identityKey,registrationId:device.registrationId}
+        : KeyDirectoryService.getDeviceIdentity(targetUserId, targetDeviceId);
     if (!identity) {
         res.status(404).json({ error: 'No identity published for this device', code: 'KEYS_404' });
         return;
     }
 
     res.json({ identity });
-});
+}));
 
 // Device Management API
 // List all registered devices for the authenticated user
-router.get('/keys/devices/:userId', authMiddleware, (req, res) => {
-    const connected = PresenceService.getConnectedE2eeDeviceIds(req.params.userId);
-    const devices = KeyDirectoryService.listDevices(req.params.userId)
+router.get('/keys/devices/:userId', authMiddleware, deviceRoute(async (req, res, next) => {
+    let connected: Set<number>;
+    try { connected = await PresenceService.connectedDevicesAcrossGateways(req.params.userId); }
+    catch (error) { return next(error); }
+    const directory = gatewayStore ? await PostgresDevices.list(req.params.userId) : KeyDirectoryService.listDevices(req.params.userId);
+    const devices = directory
         .filter(device => !device.isRevoked)
-        .map(({ deviceId, publicKey, isRevoked, deviceName, lastSeenAt }) => {
+        .map(device => {
+            const { deviceId, publicKey, isRevoked, deviceName, lastSeenAt } = device;
             // The Signal identity key of *this* device. It travels with the
             // device list so a sender can pin the key it seals to without a
             // second round trip per device — and, more importantly, without
             // asking the bundle endpoint, which spends one of the device's
             // one-time prekeys on every call.
-            const identity = KeyDirectoryService.getDeviceIdentity(req.params.userId, deviceId);
+            const identity = 'identityKey' in device && 'registrationId' in device ? device : KeyDirectoryService.getDeviceIdentity(req.params.userId, deviceId);
             return {
                 deviceId,
                 publicKey,
@@ -1950,12 +2115,12 @@ router.get('/keys/devices/:userId', authMiddleware, (req, res) => {
             };
         });
     res.json({ devices });
-});
-router.get('/devices', authMiddleware, (req: Request, res: Response) => {
+}));
+router.get('/devices', authMiddleware, deviceRoute(async (req: Request, res: Response) => {
     const userId = (req as any).user.id;
-    const devices = KeyDirectoryService.listDevices(userId);
+    const devices = gatewayStore ? await PostgresDevices.list(userId) : KeyDirectoryService.listDevices(userId);
     res.json({ devices });
-});
+}));
 
 /**
  * How many devices one account may link at the same time.
@@ -1985,11 +2150,15 @@ const MAX_DEVICES_PER_USER = (() => {
  * revoked until the user re-links it, which would leave an installation that
  * is merely out of date unable to come back at all.
  */
-function evictExcessDevices(userId: string, keepDeviceId: number): void {
+async function evictExcessDevices(userId: string, keepDeviceId: number) {
+    if (KeyDirectoryService.listActiveDevices(userId).length <= MAX_DEVICES_PER_USER) return;
+    let connected: Set<number>;
+    try { connected = await PresenceService.connectedDevicesAcrossGateways(userId); }
+    catch {
+        console.warn('Deferring device eviction while cluster presence is unavailable');
+        return;
+    }
     const active = KeyDirectoryService.listActiveDevices(userId);
-    if (active.length <= MAX_DEVICES_PER_USER) return;
-
-    const connected = PresenceService.getConnectedE2eeDeviceIds(userId);
     let excess = active.length - MAX_DEVICES_PER_USER;
 
     for (const device of active) {
@@ -2018,7 +2187,7 @@ function evictExcessDevices(userId: string, keepDeviceId: number): void {
  * `publicKey` may be omitted for that same first registration; the bundle
  * publish fills it in.
  */
-router.post('/devices', authMiddleware, (req: Request, res: Response) => {
+router.post('/devices', authMiddleware, deviceRoute(async (req: Request, res: Response) => {
     const userId = (req as any).user.id;
     const body = readBody(res, DEVICE_REGISTER_BODY, req.body);
     if (!body) return;
@@ -2033,6 +2202,12 @@ router.post('/devices', authMiddleware, (req: Request, res: Response) => {
         // Allocation and insertion are one transaction inside the service. A
         // separate MAX(device_id) query would let two simultaneous installs
         // receive the same id.
+        if (gatewayStore) {
+            const connected = await PresenceService.connectedDevicesAcrossGateways(userId);
+            const device = await PostgresDevices.register(userId,deviceId,deviceName ?? null,publicKey || '',
+                installId || null,connected,MAX_DEVICES_PER_USER);
+            return res.json({device});
+        }
         const device = KeyDirectoryService.registerDevice(
             userId,
             deviceId,
@@ -2040,7 +2215,7 @@ router.post('/devices', authMiddleware, (req: Request, res: Response) => {
             typeof publicKey === 'string' && publicKey.length > 0 ? publicKey : '',
             typeof installId === 'string' && installId.length > 0 ? installId : null
         );
-        evictExcessDevices(userId, device.deviceId);
+        await evictExcessDevices(userId, device.deviceId);
         res.json({ device });
     } catch (err: any) {
         if (err instanceof DeviceConflictError) {
@@ -2061,10 +2236,10 @@ router.post('/devices', authMiddleware, (req: Request, res: Response) => {
         console.error('[Device Register Error]', err);
         res.status(500).json({ error: 'Failed to register device', code: 'DEVICE_500' });
     }
-});
+}));
 
 // Get a specific device
-router.get('/devices/:deviceId', authMiddleware, (req: Request, res: Response) => {
+router.get('/devices/:deviceId', authMiddleware, deviceRoute(async (req: Request, res: Response) => {
     const userId = (req as any).user.id;
     const deviceId = parseDeviceId(req.params.deviceId);
 
@@ -2073,17 +2248,17 @@ router.get('/devices/:deviceId', authMiddleware, (req: Request, res: Response) =
         return;
     }
 
-    const device = KeyDirectoryService.getDevice(userId, deviceId);
+    const device = gatewayStore ? await PostgresDevices.get(userId, deviceId) : KeyDirectoryService.getDevice(userId, deviceId);
     if (!device) {
         res.status(404).json({ error: 'Device not found', code: 'DEVICE_404' });
         return;
     }
 
     res.json({ device });
-});
+}));
 
 // Revoke a device
-router.delete('/devices/:deviceId', authMiddleware, (req: Request, res: Response) => {
+router.delete('/devices/:deviceId', authMiddleware, deviceRoute(async (req: Request, res: Response) => {
     const userId = (req as any).user.id;
     const deviceId = parseDeviceId(req.params.deviceId);
 
@@ -2092,17 +2267,18 @@ router.delete('/devices/:deviceId', authMiddleware, (req: Request, res: Response
         return;
     }
 
-    const success = KeyDirectoryService.revokeDevice(userId, deviceId);
+    const success = gatewayStore ? await PostgresDevices.revoke(userId,deviceId) : KeyDirectoryService.revokeDevice(userId, deviceId);
     if (!success) {
         res.status(404).json({ error: 'Device not found or already revoked', code: 'DEVICE_404' });
         return;
     }
 
+    PresenceService.notifyDeviceRevoked(userId,deviceId);
     res.json({ success: true });
-});
+}));
 
 // Get pre-key bundle for a specific device
-router.get('/keys/bundle/:userId/:deviceId', authMiddleware, async (req: Request, res: Response) => {
+router.get('/keys/bundle/:userId/:deviceId', authMiddleware, deviceRoute(async (req: Request, res: Response) => {
     const targetUserId = req.params.userId;
     const targetDeviceId = parseDeviceId(req.params.deviceId);
     const requesterId = (req as any).user.id;
@@ -2119,7 +2295,7 @@ router.get('/keys/bundle/:userId/:deviceId', authMiddleware, async (req: Request
     }
 
     // Verify the target device exists and is not revoked
-    const device = KeyDirectoryService.getDevice(targetUserId, targetDeviceId);
+    const device = gatewayStore ? await PostgresDevices.get(targetUserId, targetDeviceId) : KeyDirectoryService.getDevice(targetUserId, targetDeviceId);
     if (!device) {
         res.status(404).json({ error: 'Device not found', code: 'DEVICE_404' });
         return;
@@ -2129,7 +2305,7 @@ router.get('/keys/bundle/:userId/:deviceId', authMiddleware, async (req: Request
         return;
     }
 
-    const bundle = KeyDirectoryService.getPreKeyBundle(targetUserId, targetDeviceId);
+    const bundle = gatewayStore ? await PostgresDevices.bundle(targetUserId, targetDeviceId) : KeyDirectoryService.getPreKeyBundle(targetUserId, targetDeviceId);
     if (!bundle) {
         res.status(404).json({ error: 'No pre-key bundle available for this device', code: 'KEYS_404' });
         return;
@@ -2137,21 +2313,27 @@ router.get('/keys/bundle/:userId/:deviceId', authMiddleware, async (req: Request
 
     // Consume a one-time pre-key. An empty pool is a valid X3DH state; the
     // client omits the OPK rather than reusing the base prekey.
-    const oneTimePreKey = KeyDirectoryService.consumeOneTimePreKey(targetUserId, targetDeviceId);
-    bundle.oneTimePreKeys = oneTimePreKey ? [oneTimePreKey] : [];
+    if (!gatewayStore) {
+        const oneTimePreKey = KeyDirectoryService.consumeOneTimePreKey(targetUserId, targetDeviceId);
+        bundle.oneTimePreKeys = oneTimePreKey ? [oneTimePreKey] : [];
+    }
 
     res.json({ bundle });
-});
+}));
 // sealed to the recipient's identity key in the browser before upload, so the
 // server stores and routes the blob but cannot read any group message.
-router.post('/chats/:id/sender-keys', authMiddleware, (req: Request, res: Response) => {
+router.post('/chats/:id/sender-keys', authMiddleware, async (req: Request, res: Response, next) => {
     const userId = (req as any).user.id;
     const chatId = req.params.id;
 
     // The membership rule comes first, exactly as it does inside the
     // service: somebody who is not in this chat is told that, and not told
     // about their body.
-    if (!ChatService.isChatMember(chatId, userId)) {
+    let member: boolean;
+    try {
+        member = gatewayStore ? await gatewayStore.isMember(chatId,userId) : ChatService.isChatMember(chatId,userId);
+    } catch (error) { return next(error); }
+    if (!member) {
         res.status(403).json({ error: 'You are not a member of this chat', code: 'KEYS_403' });
         return;
     }
@@ -2163,7 +2345,7 @@ router.post('/chats/:id/sender-keys', authMiddleware, (req: Request, res: Respon
         // SenderKeyService validates membership (sender + every recipient),
         // the sealed {n,c} shape of each wrap, and per-request caps before
         // writing anything.
-        const { stored } = SenderKeyService.publish(chatId, userId, keys);
+        const { stored } = await SenderKeyService.publishBatch(chatId, userId, keys);
         res.json({ success: true, stored });
     } catch (err: any) {
         if (err instanceof ForbiddenError) {
@@ -2179,16 +2361,14 @@ router.post('/chats/:id/sender-keys', authMiddleware, (req: Request, res: Respon
     }
 });
 
-router.get('/chats/:id/sender-keys', authMiddleware, (req: Request, res: Response) => {
+router.get('/chats/:id/sender-keys', authMiddleware, async (req: Request, res: Response) => {
     const userId = (req as any).user.id;
     const chatId = req.params.id;
     try {
         // Sender keys this chat's members have addressed TO the caller, plus
         // the distinct recipients the CALLER has already distributed to, so
         // one round trip answers "is anything missing?".
-        const keys = SenderKeyService.getForRecipient(chatId, userId);
-        const myRecipients = SenderKeyService.getMyRecipients(chatId, userId);
-        res.json({ keys, my_recipients: myRecipients });
+        res.json(await SenderKeyService.directory(chatId,userId));
     } catch (err: any) {
         if (err instanceof ForbiddenError) {
             res.status(403).json({ error: err.message, code: 'KEYS_403' });
@@ -2251,8 +2431,10 @@ router.get('/health', (_req: Request, res: Response) => {
     });
 });
 
-router.get('/ready', (_req: Request, res: Response) => {
-    const dbOk = checkDbHealth();
+router.get('/ready', async (_req: Request, res: Response) => {
+    const dbOk = gatewayStore
+        ? await gatewayStore.query('SELECT 1 FROM chat_members LIMIT 1',[]).then(()=>true,()=>false)
+        : checkDbHealth();
     if (dbOk) {
         res.json({
             status: 'ready',
@@ -2356,54 +2538,54 @@ router.post('/history-transfer/sign', authMiddleware, async (req: Request, res: 
 });
 
 // Check transfer status
-router.get('/history-transfer/status/:transferId', authMiddleware, (req: Request, res: Response) => {
+router.get('/history-transfer/status/:transferId', authMiddleware, asyncRoute(async (req: Request, res: Response) => {
     const userId = (req as any).user.id;
     const { transferId } = req.params;
 
-    const status = HistoryTransferService.getTransferStatus(userId, transferId);
+    const status = await HistoryTransferService.getTransferStatus(userId, transferId);
     if (!status) {
         res.status(404).json({ error: 'Transfer not found', code: 'TRANSFER_404' });
         return;
     }
 
     res.json(status);
-});
+}));
 
 // Cancel a transfer
-router.post('/history-transfer/cancel/:transferId', authMiddleware, (req: Request, res: Response) => {
+router.post('/history-transfer/cancel/:transferId', authMiddleware, asyncRoute(async (req: Request, res: Response) => {
     const userId = (req as any).user.id;
     const { transferId } = req.params;
 
     try {
-        HistoryTransferService.cancelTransfer(userId, transferId);
+        await HistoryTransferService.cancelTransfer(userId, transferId);
         res.json({ success: true });
     } catch (err: any) {
         res.status(404).json({ error: err.message || 'Transfer not found', code: 'TRANSFER_404' });
     }
-});
+}));
 
 // Complete a transfer
-router.post('/history-transfer/complete/:transferId', authMiddleware, (req: Request, res: Response) => {
+router.post('/history-transfer/complete/:transferId', authMiddleware, asyncRoute(async (req: Request, res: Response) => {
     const userId = (req as any).user.id;
     const { transferId } = req.params;
 
-    if (!HistoryTransferService.isTransferValid(transferId)) {
+    if (!await HistoryTransferService.isTransferValid(transferId)) {
         res.status(400).json({ error: 'Transfer is not active or has expired', code: 'TRANSFER_006' });
         return;
     }
 
-    const status = HistoryTransferService.getTransferStatus(userId, transferId);
+    const status = await HistoryTransferService.getTransferStatus(userId, transferId);
     if (!status) {
         res.status(404).json({ error: 'Transfer not found', code: 'TRANSFER_404' });
         return;
     }
 
-    HistoryTransferService.completeTransfer(transferId);
+    await HistoryTransferService.completeTransfer(transferId);
     res.json({ success: true });
-});
+}));
 
 // Relay an encrypted history batch from source to destination
-router.post('/history-transfer/batch/:transferId', authMiddleware, (req: Request, res: Response) => {
+router.post('/history-transfer/batch/:transferId', authMiddleware, asyncRoute(async (req: Request, res: Response) => {
     const userId = (req as any).user.id;
     const { transferId } = req.params;
     const body = readBody(res, HISTORY_TRANSFER_BATCH_BODY, req.body);
@@ -2414,7 +2596,7 @@ router.post('/history-transfer/batch/:transferId', authMiddleware, (req: Request
     // number, an envelope that is not a string, and a count that is not a
     // whole number — with the wording and the code the route used.
 
-    const status = HistoryTransferService.getTransferStatus(userId, transferId);
+    const status = await HistoryTransferService.getTransferStatus(userId, transferId);
     if (!status) {
         res.status(404).json({ error: 'Transfer not found', code: 'TRANSFER_404' });
         return;
@@ -2423,7 +2605,7 @@ router.post('/history-transfer/batch/:transferId', authMiddleware, (req: Request
         res.status(403).json({ error: 'Only the source device can send batches', code: 'TRANSFER_009' });
         return;
     }
-    if (!HistoryTransferService.isTransferValid(transferId)) {
+    if (!await HistoryTransferService.isTransferValid(transferId)) {
         res.status(400).json({ error: 'Transfer is not active or has expired', code: 'TRANSFER_006' });
         return;
     }
@@ -2433,13 +2615,13 @@ router.post('/history-transfer/batch/:transferId', authMiddleware, (req: Request
     // destination has already imported what it was given, and a late batch
     // would reset its status to `pending` and leave the source waiting for an
     // acknowledgement that will never come.
-    if (!HistoryTransferService.isSessionOpen(transferId)) {
+    if (!await HistoryTransferService.isSessionOpen(transferId)) {
         res.status(400).json({ error: 'Transfer is not active or has expired', code: 'TRANSFER_006' });
         return;
     }
 
     const envelopeBytes = Buffer.from(envelope, 'base64');
-    HistoryTransferService.recordBatchSent(
+    await HistoryTransferService.recordBatchSent(
         transferId,
         batchSeq,
         typeof messageCount === 'number' ? messageCount : 0,
@@ -2449,28 +2631,28 @@ router.post('/history-transfer/batch/:transferId', authMiddleware, (req: Request
     );
 
     res.json({ success: true });
-});
+}));
 
 // The batches of a transfer, without their envelopes. Both participants may
 // read it: the destination learns what is waiting for it, the source sees
 // which batches have been acknowledged.
-router.get('/history-transfer/batches/:transferId', authMiddleware, (req: Request, res: Response) => {
+router.get('/history-transfer/batches/:transferId', authMiddleware, asyncRoute(async (req: Request, res: Response) => {
     const userId = (req as any).user.id;
     const { transferId } = req.params;
 
-    const status = HistoryTransferService.getTransferStatus(userId, transferId);
+    const status = await HistoryTransferService.getTransferStatus(userId, transferId);
     if (!status) {
         res.status(404).json({ error: 'Transfer not found', code: 'TRANSFER_404' });
         return;
     }
 
     res.json({ batches: status.batches, totalBatches: status.session?.totalBatches ?? 0 });
-});
+}));
 
 // Read one batch envelope. Destination only: the envelope is the encrypted
 // payload the source sealed for the destination, and the source already holds
 // the plaintext.
-router.get('/history-transfer/batch/:transferId/:batchSeq', authMiddleware, (req: Request, res: Response) => {
+router.get('/history-transfer/batch/:transferId/:batchSeq', authMiddleware, asyncRoute(async (req: Request, res: Response) => {
     const userId = (req as any).user.id;
     const { transferId } = req.params;
     const batchSeq = Number(req.params.batchSeq);
@@ -2480,7 +2662,7 @@ router.get('/history-transfer/batch/:transferId/:batchSeq', authMiddleware, (req
         return;
     }
 
-    const status = HistoryTransferService.getTransferStatus(userId, transferId);
+    const status = await HistoryTransferService.getTransferStatus(userId, transferId);
     if (!status) {
         res.status(404).json({ error: 'Transfer not found', code: 'TRANSFER_404' });
         return;
@@ -2490,7 +2672,7 @@ router.get('/history-transfer/batch/:transferId/:batchSeq', authMiddleware, (req
         return;
     }
 
-    const batch = HistoryTransferService.getBatchEnvelope(transferId, batchSeq);
+    const batch = await HistoryTransferService.getBatchEnvelope(transferId, batchSeq);
     if (!batch) {
         res.status(404).json({ error: 'Batch not found', code: 'TRANSFER_404' });
         return;
@@ -2503,10 +2685,10 @@ router.get('/history-transfer/batch/:transferId/:batchSeq', authMiddleware, (req
         byteSize: batch.byteSize,
         status: batch.status,
     });
-});
+}));
 
 // Acknowledge receipt of a history batch
-router.post('/history-transfer/ack/:transferId', authMiddleware, (req: Request, res: Response) => {
+router.post('/history-transfer/ack/:transferId', authMiddleware, asyncRoute(async (req: Request, res: Response) => {
     const userId = (req as any).user.id;
     const { transferId } = req.params;
     const body = readBody(res, HISTORY_TRANSFER_ACK_BODY, req.body);
@@ -2516,7 +2698,7 @@ router.post('/history-transfer/ack/:transferId', authMiddleware, (req: Request, 
     // The schema has already refused a batch sequence that is not a whole
     // number, with the wording and the code the route used.
 
-    const status = HistoryTransferService.getTransferStatus(userId, transferId);
+    const status = await HistoryTransferService.getTransferStatus(userId, transferId);
     if (!status) {
         res.status(404).json({ error: 'Transfer not found', code: 'TRANSFER_404' });
         return;
@@ -2526,15 +2708,15 @@ router.post('/history-transfer/ack/:transferId', authMiddleware, (req: Request, 
         return;
     }
 
-    HistoryTransferService.recordBatchAck(transferId, batchSeq, success !== false);
+    await HistoryTransferService.recordBatchAck(transferId, batchSeq, success !== false);
     res.json({ success: true });
-});
+}));
 
 // List active transfers for the current user
-router.get('/history-transfer/list', authMiddleware, (req: Request, res: Response) => {
+router.get('/history-transfer/list', authMiddleware, asyncRoute(async (req: Request, res: Response) => {
     const userId = (req as any).user.id;
-    res.json({ transfers: HistoryTransferService.listActiveTransfers(userId) });
-});
+    res.json({ transfers: await HistoryTransferService.listActiveTransfers(userId) });
+}));
 
 router.get('/metrics', authMiddleware, (_req: Request, res: Response) => {
     res.setHeader('Content-Type', 'text/plain; version=0.0.4');

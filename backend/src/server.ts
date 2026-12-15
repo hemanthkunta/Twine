@@ -1,10 +1,12 @@
 ﻿// Bounded payload limits for base64 media uploads
 import express from 'express';
+import { pruneReplay, startClusterReplay } from './ws/replay.js';
 import cors from 'cors';
 import { router } from './http/routes.js';
 import { config } from './config/index.js';
 import { db } from './db/index.js';
-import { initDatabase } from './db/index.js';
+import { initDatabase, postgresOnlyTest, postgresConfigured } from './db/index.js';
+import { connectConfiguredStore, gatewayStore } from './db/gatewayStore.js';
 import { setupWebSocketGateway } from './ws/gateway.js';
 import { dirname, resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,12 +18,51 @@ import { ChatService } from './services/chat.service.js';
 import { getLogger } from './services/logger.service.js';
 import { existsSync } from 'node:fs';
 import { execFile } from 'node:child_process';
+import { UPLOADS_DIR } from './services/media-storage.service.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
 // Initialize database
-initDatabase();
+if (postgresConfigured) {
+    if (postgresOnlyTest || process.env.DB_BACKUP_DIR) throw Error('Conflicting PostgreSQL and SQLite options');
+    await connectConfiguredStore();
+} else if (postgresOnlyTest) {
+    if (!gatewayStore) throw Error('PostgreSQL rehearsal requires an installed store');
+    if (process.env.TWINE_ENCRYPTED_BACKUPS === '1' || process.env.DB_BACKUP_DIR)
+        throw Error('Cannot run SQLite backups during PostgreSQL rehearsal');
+    await gatewayStore.query('SELECT 1 FROM chat_members LIMIT 1',[]);
+} else initDatabase();
+
+export let firstBackup: Promise<boolean> | undefined;
+// One designated host. Run Restic and the temporary restore outside
+// the socket process and never include paths or child output in diagnostics.
+if (process.env.TWINE_ENCRYPTED_BACKUPS === '1') {
+    const installed = resolve(__dirname, '../scripts/recovery.mjs');
+    const worker = existsSync(installed) ? installed : resolve(__dirname, '../../scripts/recovery.mjs');
+    if (!existsSync(worker) || config.mediaBackend !== 'local' ||
+        !process.env.RESTIC_REPOSITORY || !process.env.RESTIC_PASSWORD_FILE) {
+        throw Error('Encrypted backups require the recovery worker, local uploads and a configured Restic repository');
+    }
+    let inProgress = false;
+    const checkBackup = (): Promise<boolean> => {
+        if (inProgress) return Promise.resolve(false);
+        inProgress = true;
+        const args = postgresConfigured ? [worker,'scheduled-managed',UPLOADS_DIR]
+            : [worker,'scheduled',resolve(config.dbPath),UPLOADS_DIR];
+        return new Promise(resolveBackup => execFile(process.execPath, args,
+            {windowsHide:true,timeout:45*60*1000}, (error,stdout) => {
+                inProgress = false;
+                let result: {ok?: boolean; created?: boolean} | undefined;
+                try { result = JSON.parse(stdout); } catch { /* missing worker result */ }
+                if (error || result?.ok !== true) console.error('Encrypted backup check failed');
+                else if (result.created) console.info('Encrypted backup restored and verified');
+                resolveBackup(!error && result?.ok === true);
+            }));
+    };
+    firstBackup=checkBackup();
+    setInterval(checkBackup,60*60*1000).unref();
+}
 
 // Only the designated database host should set this. Run the snapshot in
 // a child process so VACUUM and integrity checks do not stall socket handlers.
@@ -50,7 +91,7 @@ if (process.env.DB_BACKUP_DIR) {
 // what is supposed to be one conversation, so a message sent to one is never
 // seen in the other. See ChatService.consolidateDuplicateDirectChats.
 try {
-    const merged = ChatService.consolidateDuplicateDirectChats();
+    const merged = gatewayStore ? 0 : ChatService.consolidateDuplicateDirectChats();
     if (merged > 0) {
         getLogger().warn(
             `[startup] Merged ${merged} duplicate direct chat(s) into the conversation they belonged to.`
@@ -99,8 +140,10 @@ if (process.env.GATEWAY_CLUSTER_NAMESPACE) {
         host: config.redisHost, port: config.redisPort, db: config.redisDb,
         password: config.redisPassword || undefined,
     }, process.env.GATEWAY_CLUSTER_NAMESPACE);
+    PresenceService.startClusterPresence();
+    startClusterReplay();
 }
-const server = app.listen(config.port, () => {
+export const server = app.listen({port:config.port,host:postgresOnlyTest || process.env.TWINE_LOOPBACK_ONLY==='1' ? '127.0.0.1' : undefined}, () => {
     console.log(`🚀 Server running on http://localhost:${config.port}`);
 
     // Emit dashboard event for server started
@@ -111,7 +154,7 @@ const server = app.listen(config.port, () => {
     });
 });
 
-setupWebSocketGateway(server);
+export const gateway = setupWebSocketGateway(server);
 
 // Background sweeps (self-rescheduling to avoid starvation under load):
 //  * dispatchDue: delivers scheduled_messages whose time has come through the
@@ -134,13 +177,14 @@ function runWsCleanup(): void {
     wsCleanupTimeout.unref();
 }
 
-function runSweep(): void {
+async function runSweep(): Promise<void> {
     const start = Date.now();
     ScheduledMessageService.dispatchDue().catch((err) =>
         console.error('[Scheduled Sweep]', err)
     );
     try {
-        const removed = ScheduledMessageService.deleteExpiredMessages();
+        const removed = await ScheduledMessageService.deleteExpiredMessages();
+        await pruneReplay();
         if (removed > 0) {
             console.log(`[TTL Sweep] removed ${removed} expired message(s)`);
         }

@@ -23,7 +23,7 @@ async function main() {
     const now = Date.now();
 
     await check('create scheduled message in the future', async () => {
-        const s = ScheduledMessageService.create({
+        const s = await ScheduledMessageService.create({
             chatId: chat.id, senderId: alice.id,
             contentText: 'future hello', scheduledAt: new Date(now + 60000),
         });
@@ -32,38 +32,38 @@ async function main() {
     });
 
     await check('listPending shows it', async () => {
-        const list = ScheduledMessageService.listPending(chat.id, alice.id);
+        const list = await ScheduledMessageService.listPending(chat.id, alice.id);
         if (!list.find((r) => r.id === schedId)) throw new Error('not listed');
     });
 
     await check('non-member cannot list', async () => {
         const strangerId = 'usr_nobody_000';
-        try { ScheduledMessageService.listPending(chat.id, strangerId); throw new Error('allowed'); }
+        try { await ScheduledMessageService.listPending(chat.id, strangerId); throw new Error('allowed'); }
         catch (e) { if (e instanceof Error && e.message === 'allowed') throw e; }
     });
 
     await check('rejects past date', async () => {
         try {
-            ScheduledMessageService.create({ chatId: chat.id, senderId: alice.id, contentText: 'x', scheduledAt: new Date(now - 1000) });
+            await ScheduledMessageService.create({ chatId: chat.id, senderId: alice.id, contentText: 'x', scheduledAt: new Date(now - 1000) });
             throw new Error('allowed');
         } catch (e) { if (e instanceof Error && e.message === 'allowed') throw e; }
     });
 
     await check('rejects > 1 year horizon', async () => {
         try {
-            ScheduledMessageService.create({ chatId: chat.id, senderId: alice.id, contentText: 'x', scheduledAt: new Date(now + 400 * 86400000) });
+            await ScheduledMessageService.create({ chatId: chat.id, senderId: alice.id, contentText: 'x', scheduledAt: new Date(now + 400 * 86400000) });
             throw new Error('allowed');
         } catch (e) { if (e instanceof Error && e.message === 'allowed') throw e; }
     });
 
     await check('cancel works, then gone from pending', async () => {
-        ScheduledMessageService.cancel(schedId, alice.id);
-        const list = ScheduledMessageService.listPending(chat.id, alice.id);
+        await ScheduledMessageService.cancel(schedId, alice.id);
+        const list = await ScheduledMessageService.listPending(chat.id, alice.id);
         if (list.find((r) => r.id === schedId)) throw new Error('still pending');
     });
 
     await check('due message dispatched through normal send path', async () => {
-        const past = ScheduledMessageService.create({
+        const past = await ScheduledMessageService.create({
             chatId: chat.id, senderId: alice.id,
             contentText: 'due now', scheduledAt: new Date(now + 1000),
         });
@@ -85,25 +85,25 @@ async function main() {
     });
 
     await check('cancel after dispatch is rejected', async () => {
-        const s = ScheduledMessageService.create({
+        const s = await ScheduledMessageService.create({
             chatId: chat.id, senderId: alice.id,
             contentText: 'send me', scheduledAt: new Date(now + 1000),
         });
         const { BaseService } = await import('../services/base.service.js');
         BaseService.execute("UPDATE scheduled_messages SET scheduled_at = datetime('now', '-1 minute') WHERE id = ?", [s.id]);
         await ScheduledMessageService.dispatchDue();
-        try { ScheduledMessageService.cancel(s.id, alice.id); throw new Error('allowed'); }
+        try { await ScheduledMessageService.cancel(s.id, alice.id); throw new Error('allowed'); }
         catch (e) { if (e instanceof Error && e.message === 'allowed') throw e; }
     });
 
     await check('other user cannot cancel', async () => {
-        const s = ScheduledMessageService.create({
+        const s = await ScheduledMessageService.create({
             chatId: chat.id, senderId: alice.id,
             contentText: 'mine', scheduledAt: new Date(now + 60000),
         });
-        try { ScheduledMessageService.cancel(s.id, bob.id); throw new Error('allowed'); }
+        try { await ScheduledMessageService.cancel(s.id, bob.id); throw new Error('allowed'); }
         catch (e) { if (e instanceof Error && e.message === 'allowed') throw e; }
-        ScheduledMessageService.cancel(s.id, alice.id);
+        await ScheduledMessageService.cancel(s.id, alice.id);
     });
 
     console.log(`\nTotal: ${passed} passed, ${failed} failed`);

@@ -3,9 +3,57 @@ import { ApiService } from './api';
 import { DeviceService } from './device';
 import { E2EEService } from './e2ee';
 
-type EventHandler<T = any> = (payload: T, frame: WSFrame<T>) => void;
+type EventHandler<T = any> = (payload: T, frame: WSFrame<T>) => unknown;
+type SendReference = {temp_id:string;chat_id:string;request_id:string;expires:number};
 
 class RealtimeSocketClient {
+  private owner?: string;
+  private replayAcks = false;
+  private sendStatus = false;
+  private pendingSends = new Map<string, SendReference>();
+
+  get sendOwner() {
+    return this.isAuthenticated && this.socket?.readyState === WebSocket.OPEN ? this.owner : undefined;
+  }
+
+  private checkpoint() {
+    try {
+      sessionStorage.setItem('twine.pending.v1', JSON.stringify({
+        owner:this.owner, refs:[...this.pendingSends.values()],
+      }));
+    } catch { /* Same-page recovery remains available. */ }
+  }
+
+  private checkLater(ref: SendReference, delay: number) {
+    const connection = this.socket;
+    setTimeout(() => {
+      if (this.pendingSends.get(ref.temp_id) !== ref) return;
+      if (ref.expires <= Date.now()) {
+        this.pendingSends.delete(ref.temp_id);
+        this.checkpoint();
+      } else if (connection === this.socket && this.sendOwner && this.sendStatus) {
+        const {temp_id,chat_id,request_id} = ref;
+        this.send('chat:send_status',{temp_id,chat_id,request_id});
+      }
+    }, delay);
+  }
+
+  private recoverSends() {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem('twine.pending.v1') || 'null');
+      if (saved?.owner === this.owner && Array.isArray(saved.refs)) {
+        for (const ref of saved.refs.slice(-32)) {
+          if (ref?.expires > Date.now() && ref.expires <= Date.now()+300000 &&
+              [ref.temp_id,ref.chat_id,ref.request_id].every(value=>typeof value==='string')) {
+            this.pendingSends.set(ref.temp_id,ref);
+          }
+        }
+      }
+    } catch { /* Ignore invalid browser storage. */ }
+    let delay = 0;
+    for (const ref of this.pendingSends.values()) this.checkLater(ref,delay+=100);
+    this.checkpoint();
+  }
   private socket: WebSocket | null = null;
   private isConnected = false;
   private isAuthenticated = false;
@@ -105,9 +153,10 @@ class RealtimeSocketClient {
     const wsUrl = `${protocol}//${wsHost}/ws`;
 
     try {
-      this.socket = new WebSocket(wsUrl);
+      const current = this.socket = new WebSocket(wsUrl);
 
       this.socket.onopen = () => {
+        if (current !== this.socket) return;
         this.isConnected = true;
         console.log('⚡ WebSocket Connected. Sending auth:handshake...');
         this.sendHandshake(token);
@@ -115,15 +164,17 @@ class RealtimeSocketClient {
       };
 
       this.socket.onmessage = (event) => {
+        if (current !== this.socket) return;
         try {
           const frame: WSFrame = JSON.parse(event.data);
-          this.handleFrame(frame);
+          void this.handleFrame(frame).catch(() => console.warn('Socket event could not be processed'));
         } catch (err) {
           console.error('Failed to parse WS frame:', err);
         }
       };
 
       this.socket.onclose = async (event) => {
+        if (current !== this.socket) return;
         this.isConnected = false;
         this.isAuthenticated = false;
         this.setReady(false);
@@ -162,6 +213,8 @@ class RealtimeSocketClient {
       token,
       device_id: `web_client_${navigator.userAgent.slice(0, 20)}`,
       device_type: 'web',
+      encrypted_edits: true,
+      replay_acks: true,
       // The Signal device id of this installation. The server uses it to
       // mark the device as live, so a peer can tell which of the recipient's
       // installations is actually reachable.
@@ -170,8 +223,14 @@ class RealtimeSocketClient {
   }
 
   private async handleFrame(frame: WSFrame) {
+    const connection = this.socket;
     if (frame.type === 'auth:ack') {
+      if (this.owner !== frame.payload?.user?.id) this.pendingSends.clear();
+      this.owner = frame.payload?.user?.id;
+      this.replayAcks = frame.payload?.replay_acks === true;
+      this.sendStatus = frame.payload?.send_status === true;
       this.isAuthenticated = true;
+      if (this.owner && this.sendStatus) this.recoverSends();
       this.reconnectAttempts = 0;
       console.log('✅ WebSocket Authenticated successfully:', frame.payload?.user?.display_name);
       
@@ -186,6 +245,7 @@ class RealtimeSocketClient {
       } catch (err) {
         console.warn('E2EE: could not publish identity key', err);
       } finally {
+        if (connection !== this.socket || !this.isAuthenticated) return;
         this.setReady(true);
       }
       
@@ -208,12 +268,58 @@ class RealtimeSocketClient {
       return;
     }
 
-    const handlers = this.listeners.get(frame.type);
-    if (handlers) {
-      for (const handler of handlers) {
-        handler(frame.payload, frame);
+    if (frame.type === 'chat:message_ack') {
+      const ref = this.pendingSends.get(frame.payload?.temp_id);
+      if (ref && ref.chat_id === frame.payload.chat_id) {
+        this.pendingSends.delete(ref.temp_id);
+        this.checkpoint();
       }
     }
+    const handlers = this.listeners.get(frame.type);
+    if (handlers) {
+      const results = await Promise.all([...handlers].map(handler => handler(frame.payload, frame)));
+      const phase = frame.type === 'chat:new_message' ? 'message' :
+        frame.type === 'chat:receipt_update' ? 'receipt' : undefined;
+      const replay_id = frame.payload?.replay_id;
+      if (phase && this.replayAcks && connection === this.socket && this.sendOwner &&
+          typeof replay_id === 'string' && replay_id.startsWith('replay_') && results.includes(true)) {
+        this.send('chat:replay_ack',{replay_id,phase});
+      }
+    }
+  }
+
+  confirmEdit(edit: {message_id:string; chat_id:string; ciphertext_payload?:string; content_text?:string}): Promise<boolean> {
+    const transport = this.socket;
+    if (!this.sendOwner || !this.getIsConnected() || transport?.readyState !== WebSocket.OPEN) {
+      return Promise.resolve(false);
+    }
+    const request = crypto.randomUUID();
+    return new Promise(resolve => {
+      const finish = (accepted: boolean) => {
+        clearTimeout(timeout);
+        transport.removeEventListener('close', disconnected);
+        stopEdit();
+        stopError();
+        resolve(accepted);
+      };
+      const stopEdit = this.on('chat:message_edited', payload => {
+        const message = payload?.message;
+        if (message?.id !== edit.message_id || message.chat_id !== edit.chat_id) return;
+        if (edit.ciphertext_payload
+            ? message.ciphertext_payload === edit.ciphertext_payload
+            : !message.ciphertext_payload && message.content_text === edit.content_text) finish(true);
+      });
+      const stopError = this.on('error', (_payload, frame) => {
+        if (frame.correlation_id === request) finish(false);
+      });
+      const timeout = setTimeout(() => finish(false), 10000);
+      // A replacement connection cannot confirm the outcome of this save.
+      const disconnected = () => finish(false);
+      transport.addEventListener('close', disconnected, {once:true});
+      try {
+        this.send('chat:edit_message',edit,request);
+      } catch { finish(false); }
+    });
   }
 
   send(type: string, payload: any, correlationId?: string) {
@@ -238,6 +344,17 @@ class RealtimeSocketClient {
 
   private rawSend(frame: WSFrame) {
     if (this.socket && this.socket.readyState === WebSocket.OPEN) {
+      if (frame.type === 'chat:send_message' && this.sendStatus && this.sendOwner && frame.payload?.temp_id) {
+        const {temp_id, chat_id} = frame.payload;
+        const request_id = frame.payload.request_id || crypto.randomUUID();
+        const ref = {temp_id,chat_id,request_id,expires:Date.now()+300000};
+        this.pendingSends.set(temp_id,ref);
+        while (this.pendingSends.size > 32) this.pendingSends.delete(this.pendingSends.keys().next().value!);
+        this.checkpoint();
+        this.checkLater(ref,5000);
+        this.checkLater(ref,300000);
+        frame = {...frame,payload:{...frame.payload,request_id}};
+      }
       this.socket.send(JSON.stringify(frame));
     }
   }
@@ -308,6 +425,10 @@ class RealtimeSocketClient {
   }
 
   disconnect() {
+    this.pendingSends.clear();
+    this.owner = undefined;
+    this.replayAcks = this.sendStatus = false;
+    this.checkpoint();
     this.stopHeartbeat();
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);

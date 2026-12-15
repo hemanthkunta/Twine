@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import React from 'react';
+import { AppState } from 'react-native';
 import api from '../src/services/api';
 import ChatScreen from '../src/screens/ChatScreen';
 import { useApp } from '../src/context/AppContext';
@@ -93,7 +94,39 @@ describe('mobile history paging', () => {
 
   afterEach(() => {
     uninstallFakeServer();
+    jest.restoreAllMocks();
     jest.clearAllMocks();
+  });
+
+  it('holds read receipts while backgrounded and resumes on returning to the chat', async () => {
+    const original = AppState.currentState;
+    const events = jest.spyOn(AppState, 'addEventListener');
+    const show = (id: string, activeChatId: string | null = CHAT.id) => {
+      const state = { ...context.state, activeChatId, lastIncomingMessageId: { [CHAT.id]: id } };
+      mockedUseApp.mockReturnValue({ ...context, state } as unknown as ReturnType<typeof useApp>);
+      return <ChatScreen chat={CHAT} onBack={() => {}} />;
+    };
+    try {
+      AppState.currentState = 'active';
+      const screen = await render(show('one'));
+      await waitFor(() => expect(context.markRead).toHaveBeenCalledWith(CHAT.id));
+      const change = events.mock.calls.find(([type]) => type === 'change')![1] as (status: string) => void;
+      AppState.currentState = 'background';
+      change('background');
+      expect(context.dispatch).toHaveBeenCalledWith({ type: 'SET_ACTIVE_CHAT', chatId: null });
+      // Even before the context receives the blur action, a delivery is unread.
+      await screen.rerender(show('two'));
+      await screen.rerender(show('two', null));
+      expect(context.markRead).toHaveBeenCalledTimes(1);
+      AppState.currentState = 'active';
+      change('active');
+      expect(context.dispatch).toHaveBeenLastCalledWith({ type: 'SET_ACTIVE_CHAT', chatId: CHAT.id });
+      await screen.rerender(show('two'));
+      await screen.rerender(show('three'));
+      await waitFor(() => expect(context.markRead).toHaveBeenCalledTimes(2));
+    } finally {
+      AppState.currentState = original;
+    }
   });
 
   it('asks the server for the page before the one on screen, cursor and all', async () => {

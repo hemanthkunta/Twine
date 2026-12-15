@@ -160,6 +160,26 @@ check('the Dockerfile copies the client build into the runner', dockerfile.inclu
 check('the Dockerfile runs as the unprivileged node user', /USER\s+node/.test(dockerfile));
 check('the Dockerfile has a health check', dockerfile.includes('/api/health'));
 
+// The deployment job must wait for recovery to succeed before publishing.
+const workflow = parse(read('.github/workflows/main_twine-app.yml'));
+const browserWorkflow = parse(read('.github/workflows/main_agent-e2e.yml'));
+check('Azure requires the browser replay and delayed history checks',
+    workflow.jobs.deploy.needs.includes('browser-tests') &&
+    workflow.jobs['browser-tests'].uses === './.github/workflows/main_agent-e2e.yml' &&
+    Object.values(browserWorkflow.jobs).some(job => job.steps?.some(step =>
+        step.run === 'node backend/scripts/browser-replay.mjs' && !step['continue-on-error'] && !step.if)));
+const build = workflow.jobs.build;
+const recoveryIndex = build.steps.findIndex(step => /(?:^|\n)\s*npm run test:recovery\s*$/m.test(step.run ?? ''));
+const uploadIndex = build.steps.findIndex(step => step.uses?.startsWith('actions/upload-artifact@'));
+check('Azure deployment requires a successful build', workflow.jobs.deploy.needs.includes('build') &&
+    !build['continue-on-error'] && !workflow.jobs.deploy.if);
+check('encrypted recovery runs before artifact upload', recoveryIndex >= 0 && recoveryIndex < uploadIndex &&
+    !build.steps[recoveryIndex].if && !build.steps[recoveryIndex]['continue-on-error']);
+const assembly = build.steps.find(step => step.run?.includes('cp -R backend/dist'))?.run ?? '';
+check('Azure package includes the recovery CLI and its imports',
+    ['scripts/sqlite-snapshot.mjs','scripts/recovery.mjs','tools/postgres-rehearsal/integrity.mjs']
+        .every(file => assembly.includes(file) && fs.existsSync(path.join(root,file))));
+
 // ── report ─────────────────────────────────────────────────────────────────
 for (const c of checks) {
     console.log(`${c.ok ? 'PASS' : 'FAIL'} ${c.name}${c.ok || !c.detail ? '' : ` — ${c.detail}`}`);

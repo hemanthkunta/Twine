@@ -13,16 +13,18 @@ import {
 } from '../../types/protocol.js';
 import { safeSend, createFrame } from './frameUtils.js';
 
-export function handleWebRtcCallUser(
+import { gatewayStore } from '../../db/gatewayStore.js';
+
+export async function handleWebRtcCallUser(
     socket: WebSocket,
     payload: WSWebRtcCallUserPayload,
     clientSession: { userId: string; deviceId?: string } | null,
     registeredClient: ConnectedClient | null,
     correlationId: string
-): {
+): Promise<{
     clientSession: { userId: string; deviceId?: string } | null;
     registeredClient: ConnectedClient | null;
-} {
+}> {
     const sendFrame = (type: string, payload: unknown) => {
         safeSend(socket, createFrame(type, payload, correlationId));
     };
@@ -36,11 +38,18 @@ export function handleWebRtcCallUser(
         return { clientSession, registeredClient };
     }
 
-    const caller = AuthService.getUserById(clientSession.userId);
+    const caller = gatewayStore ? (await gatewayStore.query(
+        'SELECT id,username,display_name,avatar_url FROM visible_profiles WHERE id=$1',
+        [clientSession.userId])).rows[0] : AuthService.getUserById(clientSession.userId);
     if (!caller) return { clientSession, registeredClient };
 
-    if (BlockService.isBlocked(clientSession.userId, payload.target_user_id) ||
-        db.prepare('SELECT 1 FROM user_privacy WHERE user_id=? AND allow_calls=0').get(payload.target_user_id)) {
+    const blocked = gatewayStore
+        ? (await gatewayStore.blockedIds(clientSession.userId,true)).includes(payload.target_user_id) ||
+          (await gatewayStore.query('SELECT 1 FROM user_privacy WHERE user_id=$1 AND allow_calls=0',
+              [payload.target_user_id])).rowCount
+        : BlockService.isBlocked(clientSession.userId, payload.target_user_id) ||
+          db.prepare('SELECT 1 FROM user_privacy WHERE user_id=? AND allow_calls=0').get(payload.target_user_id);
+    if (blocked) {
         sendFrame('webrtc:call_ended', {
             call_id: payload.call_id,
             user_id: payload.target_user_id,
@@ -70,7 +79,7 @@ export function handleWebRtcCallUser(
                 id: caller.id,
                 username: caller.username,
                 display_name: caller.display_name,
-                avatar_url: db.prepare('SELECT 1 FROM user_privacy WHERE user_id=? AND show_photo=0')
+                avatar_url: !gatewayStore && db.prepare('SELECT 1 FROM user_privacy WHERE user_id=? AND show_photo=0')
                     .get(caller.id) ? undefined : caller.avatar_url,
             },
             offer: payload.offer,

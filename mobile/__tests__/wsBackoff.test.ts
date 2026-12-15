@@ -24,6 +24,8 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { ApiError } from '../src/services/api';
 import WebSocketService from '../src/services/ws';
+import * as SecureStore from 'expo-secure-store';
+import { SessionService, pendingSendKey } from '../src/services/session';
 
 /** The parts of a socket event the client looks at. */
 interface SocketEvent {
@@ -100,6 +102,7 @@ function logged(): string {
 
 describe('the reconnect backoff', () => {
   beforeEach(() => {
+    SecureStore.setItem(pendingSendKey, '');
     FakeWebSocket.instances = [];
     warnings.length = 0;
     (globalThis as any).WebSocket = FakeWebSocket;
@@ -116,6 +119,196 @@ describe('the reconnect backoff', () => {
     jest.useRealTimers();
     jest.restoreAllMocks();
     (globalThis as any).WebSocket = realWebSocket;
+  });
+
+  const handshake = {type:'auth:ack',payload:{user:{id:'alice'},send_status:true}};
+  const replayHandshake = {...handshake,payload:{...handshake.payload,replay_acks:true}};
+  const replay_id = 'replay_21234567-89ab-4cde-8000-123456789abc';
+
+  it('confirms negotiated messages after acceptance and receipts independently', async () => {
+    const service = new WebSocketService('ws://test/ws');
+    let accept!: (value:boolean)=>void;
+    service.on('chat:new_message',()=>new Promise<boolean>(resolve=>{ accept=resolve; }));
+    service.on('chat:receipt_update',()=>true);
+    service.connect('token','device',1,true);
+    const socket=FakeWebSocket.instances[0];
+    socket.serverOpen();
+    expect(JSON.parse(socket.sent[0]).payload.replay_acks).toBe(true);
+    socket.serverMessage(replayHandshake);
+    socket.serverMessage({type:'chat:new_message',payload:{replay_id}});
+    await jest.advanceTimersByTimeAsync(5);
+    expect(socket.sent).toHaveLength(1);
+    accept(true);
+    await jest.advanceTimersByTimeAsync(5);
+    socket.serverMessage({type:'chat:receipt_update',payload:{replay_id}});
+    await jest.advanceTimersByTimeAsync(5);
+    expect(socket.sent.slice(1).map(s=>JSON.parse(s))).toMatchObject([
+      {type:'chat:replay_ack',payload:{replay_id,phase:'message'}},
+      {type:'chat:replay_ack',payload:{replay_id,phase:'receipt'}},
+    ]);
+    service.disconnect();
+  });
+
+  it('confirms only the requested revision and leaves rejected or unanswered edits unsent again', async () => {
+    const service = new WebSocketService('ws://test/ws');
+    const edit = {message_id:'m',chat_id:'c',ciphertext_payload:'revised',previous_ciphertext_payload:'old'};
+    expect(await service.confirmEdit(edit)).toBe(false);
+    service.connect('token','device',1,true);
+    const socket = FakeWebSocket.instances[0];
+    socket.serverOpen();
+    socket.serverMessage(handshake);
+    const rejected = service.confirmEdit(edit);
+    const request = JSON.parse(socket.sent[socket.sent.length-1]).correlation_id;
+    expect(request).toBeTruthy();
+    const echo = (value:string) => socket.serverMessage({type:'chat:message_edited',
+      payload:{message:{id:'m',chat_id:'c',ciphertext_payload:value}}});
+    echo('another revision');
+    socket.serverMessage({type:'error',correlation_id:request,payload:{code:'EDIT_FAILED'}});
+    expect(await rejected).toBe(false);
+    const accepted = service.confirmEdit(edit);
+    socket.serverMessage({type:'error',correlation_id:'unrelated',payload:{code:'EDIT_FAILED'}});
+    echo('revised');
+    expect(await accepted).toBe(true);
+    const unanswered = service.confirmEdit(edit);
+    await jest.advanceTimersByTimeAsync(10001);
+    expect(await unanswered).toBe(false);
+    expect(socket.sent.filter(s=>JSON.parse(s).type==='chat:edit_message')).toHaveLength(3);
+    service.disconnect();
+  });
+
+  it('withholds replay confirmation on legacy gateways, storage failure and socket replacement', async () => {
+    const service = new WebSocketService('ws://test/ws');
+    const event={type:'chat:new_message',payload:{replay_id}};
+    let accept!: (value:boolean)=>void;
+    const handler=jest.fn<()=>Promise<boolean>>()
+      .mockResolvedValueOnce(true).mockRejectedValueOnce(Error('storage unavailable'))
+      .mockImplementationOnce(()=>new Promise(resolve=>{accept=resolve;}));
+    service.on(event.type,handler);
+    service.connect('token','device',1,true);
+    const first=FakeWebSocket.instances[0];
+    first.serverOpen();
+    first.serverMessage(handshake);
+    first.serverMessage(event);
+    await jest.advanceTimersByTimeAsync(5);
+    first.serverMessage(replayHandshake);
+    first.serverMessage(event);
+    first.serverMessage(event);
+    first.serverClose();
+    await jest.advanceTimersByTimeAsync(1500);
+    const second=FakeWebSocket.instances[1];
+    second.serverOpen();
+    second.serverMessage(replayHandshake);
+    accept(true);
+    await jest.advanceTimersByTimeAsync(5);
+    expect(first.sent).toHaveLength(1);
+    expect(second.sent).toHaveLength(1);
+    service.disconnect();
+  });
+  const draft = {temp_id:'temp-1',chat_id:'room',content:'private',ciphertext_payload:'sealed'};
+  function openForSend() {
+    const service = new WebSocketService('ws://test/ws');
+    service.connect('token','device',1);
+    const socket = FakeWebSocket.instances[0];
+    socket.serverOpen();
+    socket.serverMessage(handshake);
+    service.send('chat:send_message',draft);
+    return {service,socket};
+  }
+
+  function restart(url = 'ws://test/ws', device = 'device') {
+    jest.clearAllTimers();
+    const service = new WebSocketService(url);
+    service.connect('renewed', device, 1);
+    const socket = FakeWebSocket.instances[FakeWebSocket.instances.length - 1];
+    socket.serverOpen();
+    return {service, socket};
+  }
+
+  it('recovers only identifiers on cold start and retires the reference after confirmation', async () => {
+    const original = JSON.parse(openForSend().socket.sent[1]).payload;
+    const saved = SecureStore.getItem(pendingSendKey)!;
+    expect(saved).toContain(original.request_id);
+    expect(saved).not.toMatch(/private|sealed|token/);
+    const {socket} = restart();
+    await jest.advanceTimersByTimeAsync(6000);
+    expect(socket.sent).toHaveLength(1);
+    socket.serverMessage(handshake);
+    await jest.advanceTimersByTimeAsync(200);
+    expect(socket.sent.slice(1).map(s => JSON.parse(s).payload)).toEqual([
+      {chat_id:'room',temp_id:'temp-1',request_id:original.request_id},
+    ]);
+    expect(JSON.parse(socket.sent[1]).type).toBe('chat:send_status');
+    socket.serverMessage({type:'chat:message_ack',payload:{chat_id:'room',temp_id:'temp-1',message_id:'m'}});
+    expect(SecureStore.getItem(pendingSendKey)).toBe('');
+  });
+
+  it.each(['expired','logout','account','device','server','corrupt'])('drops %s references at restart', async reason => {
+    openForSend();
+    if (reason === 'logout') await SessionService.clear();
+    if (reason === 'corrupt') SecureStore.setItem(pendingSendKey, '{');
+    const {socket} = restart(reason === 'server' ? 'ws://other/ws' : undefined,
+      reason === 'device' ? 'other' : undefined);
+    if (reason === 'expired') jest.setSystemTime(Date.now()+300001);
+    socket.serverMessage(reason === 'account' ?
+      {type:'auth:ack',payload:{user:{id:'bob'},send_status:true}} : handshake);
+    await jest.advanceTimersByTimeAsync(6000);
+    expect(socket.sent).toHaveLength(1);
+    expect(SecureStore.getItem(pendingSendKey)).toBe('');
+  });
+
+  it('reconciles a lost ack after authentication without repeating the message body', async () => {
+    const {service,socket} = openForSend();
+    const original = JSON.parse(socket.sent[1]);
+    expect(original.payload.request_id).toMatch(/^[0-9a-f-]{36}$/);
+    socket.serverClose();
+    await jest.advanceTimersByTimeAsync(1500);
+    const next = FakeWebSocket.instances[1];
+    next.serverOpen();
+    await jest.advanceTimersByTimeAsync(5000);
+    expect(next.sent).toHaveLength(1);
+    next.serverMessage(handshake);
+    await jest.advanceTimersByTimeAsync(150);
+    expect(JSON.parse(next.sent[1])).toMatchObject({type:'chat:send_status'});
+    expect(JSON.parse(next.sent[1]).payload).toEqual({
+      chat_id:'room',temp_id:'temp-1',request_id:original.payload.request_id,
+    });
+    next.serverMessage({type:'chat:message_ack',payload:{chat_id:'room',temp_id:'temp-1',message_id:'m'}});
+    next.serverClose();
+    await jest.advanceTimersByTimeAsync(1500);
+    const third = FakeWebSocket.instances[2];
+    third.serverOpen();
+    third.serverMessage(handshake);
+    await jest.advanceTimersByTimeAsync(6000);
+    expect(third.sent).toHaveLength(1);
+    service.disconnect();
+  });
+
+  it('checks once before the failure deadline and expires outstanding references', async () => {
+    const {service,socket} = openForSend();
+    await jest.advanceTimersByTimeAsync(5000);
+    expect(JSON.parse(socket.sent[2]).type).toBe('chat:send_status');
+    await jest.advanceTimersByTimeAsync(300000);
+    socket.serverMessage(handshake);
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(socket.sent).toHaveLength(3);
+    service.disconnect();
+  });
+
+  it('does not carry references to another account or an older gateway', async () => {
+    const {service,socket} = openForSend();
+    socket.serverMessage({...handshake,payload:{user:{id:'bob'},send_status:true}});
+    await jest.advanceTimersByTimeAsync(6000);
+    expect(socket.sent).toHaveLength(2);
+    service.disconnect();
+    service.connect('other','device',1);
+    const next = FakeWebSocket.instances[1];
+    next.serverOpen();
+    next.serverMessage({type:'auth:ack',payload:{user:{id:'bob'}}});
+    service.send('chat:send_message',draft);
+    expect(JSON.parse(next.sent[1]).payload).toEqual(draft);
+    await jest.advanceTimersByTimeAsync(6000);
+    expect(next.sent).toHaveLength(2);
+    service.disconnect();
   });
 
   it('grows the delay while the server refuses the handshake (4001)', async () => {

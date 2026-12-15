@@ -1,9 +1,32 @@
 import crypto from 'node:crypto';
+import { gatewayStore } from '../db/gatewayStore.js';
 import { db } from '../db/index.js';
 import { BaseService } from './base.service.js';
 import { Chat, ChatMember, UserSummary, ChatType, UserRole } from '../types/protocol.js';
 import { MessageService } from './message.service.js';
 import { SignalProtocolService } from './signalProtocol.service.js';
+
+function unexpiredMessage() {
+    const now = gatewayStore ? "to_char(statement_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS')" : "datetime('now')";
+    return `(m.expires_at IS NULL OR m.expires_at > ${now})`;
+}
+
+// Only fixed chat-list SQL uses this adapter. All user values stay bound.
+async function listRows<T>(sql: string, values: (string | number)[]): Promise<T[]> {
+    if (!gatewayStore) return BaseService.query<T>(sql, values);
+    let index = 0;
+    return (await gatewayStore.query(sql.replaceAll('?', () => '$' + ++index), values)).rows;
+}
+
+async function listBatch<T>(sql: string, ids: string[], prefix: string[]): Promise<T[]> {
+    if (!gatewayStore) return BaseService.queryIn<T>(sql, ids, prefix);
+    if (!ids.length) return [];
+    return listRows<T>(sql.replace('{{IN}}', ids.map(() => '?').join(',')), [...prefix,...ids]);
+}
+
+async function listCount(sql: string, values: string[]) {
+    return Number((await listRows<{count:number|string}>(sql, values))[0]?.count ?? 0);
+}
 
 /**
  * The chat list is paged so that a long-lived account cannot force an
@@ -353,6 +376,7 @@ export class ChatService {
     }
 
     static async getChatById(chatId: string, userId: string): Promise<Chat | null> {
+        if (gatewayStore) return (await this.buildChatsByIds([chatId],userId))[0] ?? null;
         const row = BaseService.queryOne<{
             id: string;
             type: string;
@@ -413,6 +437,7 @@ export class ChatService {
             `
       SELECT m.id FROM messages m
       WHERE m.chat_id = ? AND m.is_deleted = 0
+        AND ${unexpiredMessage()}
         AND ${ChatService.NOT_CLEARED_PREDICATE}
       ORDER BY m.created_at DESC, m.rowid DESC LIMIT 1
     `,
@@ -428,6 +453,7 @@ export class ChatService {
             `
       SELECT COUNT(*) as count FROM messages m
       WHERE m.chat_id = ? AND m.sender_id != ? AND m.is_deleted = 0
+      AND ${unexpiredMessage()}
       AND ${ChatService.NOT_CLEARED_PREDICATE}
       AND NOT EXISTS (
         SELECT 1 FROM message_receipts mr
@@ -545,7 +571,7 @@ export class ChatService {
         const directIds = rows.filter((r) => r.type === 'DIRECT').map((r) => r.id);
         const peers = new Map<string, UserSummary>();
         if (directIds.length > 0) {
-            const peerRows = BaseService.queryIn<{
+            const peerRows = await listBatch<{
                 chat_id: string;
                 id: string;
                 username: string;
@@ -578,7 +604,7 @@ export class ChatService {
 
         // The newest message of every chat (the chat-list preview).
         const lastMessageIds = new Map<string, string>();
-        const lastRows = BaseService.queryIn<{ chat_id: string; id: string }>(
+        const lastRows = await listBatch<{ chat_id: string; id: string }>(
             `SELECT chat_id, id FROM (
                  SELECT m.chat_id AS chat_id, m.id AS id,
                         ROW_NUMBER() OVER (
@@ -589,8 +615,9 @@ export class ChatService {
                  JOIN chat_members cm ON cm.chat_id = m.chat_id AND cm.user_id = ?
                  WHERE m.chat_id IN ({{IN}})
                    AND m.is_deleted = 0
+                   AND ${unexpiredMessage()}
                    AND m.created_at > COALESCE(cm.cleared_at, '')
-             ) WHERE rn = 1`,
+             ) AS ranked WHERE rn = 1`,
             chatIds,
             [userId]
         );
@@ -601,13 +628,14 @@ export class ChatService {
         // Unread counters: messages from other members that the viewer has not
         // acknowledged with a READ receipt.
         const unreadCounts = new Map<string, number>();
-        const unreadRows = BaseService.queryIn<{ chat_id: string; count: number }>(
+        const unreadRows = await listBatch<{ chat_id: string; count: number }>(
             `SELECT m.chat_id AS chat_id, COUNT(*) AS count
              FROM messages m
              JOIN chat_members cm ON cm.chat_id = m.chat_id AND cm.user_id = ?
              WHERE m.chat_id IN ({{IN}})
                AND m.sender_id != cm.user_id
                AND m.is_deleted = 0
+               AND ${unexpiredMessage()}
                AND m.created_at > COALESCE(cm.cleared_at, '')
                AND NOT EXISTS (
                    SELECT 1 FROM message_receipts mr
@@ -620,7 +648,7 @@ export class ChatService {
             [userId]
         );
         for (const unread of unreadRows) {
-            unreadCounts.set(unread.chat_id, unread.count);
+            unreadCounts.set(unread.chat_id, Number(unread.count));
         }
 
         // The last and pinned messages of every chat, formatted in one batch.
@@ -673,7 +701,7 @@ export class ChatService {
                 creator_id: row.creator_id ?? undefined,
                 is_e2ee: Boolean(row.is_e2ee),
                 disappearing_ttl_seconds: row.disappearing_ttl_seconds ?? 0,
-                member_count: row.member_count ?? 1,
+                member_count: Number(row.member_count ?? 1),
                 created_at: row.created_at,
                 updated_at: row.updated_at,
                 peer_user: peerUser,
@@ -712,7 +740,7 @@ export class ChatService {
     ): Promise<Chat[]> {
         if (chatIds.length === 0) return [];
 
-        const rows = BaseService.queryIn<ChatListRow>(
+        const rows = await listBatch<ChatListRow>(
             `SELECT c.id AS id, c.type AS type, c.title AS title,
                     c.description AS description, c.avatar_url AS avatar_url,
                     c.creator_id AS creator_id, c.is_e2ee AS is_e2ee,
@@ -746,7 +774,7 @@ export class ChatService {
     private static filterClause(
         filter: ChatListFilter,
         userId: string
-    ): { clause: string; params: unknown[] } {
+    ): { clause: string; params: string[] } {
         switch (filter) {
             case 'direct':
                 return { clause: `AND c.type = 'DIRECT'`, params: [] };
@@ -763,6 +791,7 @@ export class ChatService {
                         WHERE m.chat_id = c.id
                           AND m.sender_id != cm2.user_id
                           AND m.is_deleted = 0
+                          AND ${unexpiredMessage()}
                           AND m.created_at > COALESCE(cm2.cleared_at, '')
                           AND NOT EXISTS (
                               SELECT 1 FROM message_receipts mr
@@ -824,7 +853,8 @@ export class ChatService {
         } = {}
     ): Promise<ChatListPage> {
         // Ensure Saved Messages chat exists
-        await this.getOrCreateSavedMessagesChat(userId);
+        if (gatewayStore) await gatewayStore.ensureSaved(userId);
+        else await this.getOrCreateSavedMessagesChat(userId);
 
         const limit = Math.min(
             Math.max(Math.trunc(options.limit ?? DEFAULT_CHAT_PAGE_SIZE), 1),
@@ -835,21 +865,22 @@ export class ChatService {
         const { clause, params: filterParams } = this.filterClause(filter, userId);
 
         const total =
-            BaseService.queryOne<{ count: number }>(
+            await listCount(
                 `SELECT COUNT(*) as count
                  FROM chats c
                  JOIN chat_members cm ON c.id = cm.chat_id
                  WHERE cm.user_id = ? ${clause}`,
                 [userId, ...filterParams]
-            )?.count ?? 0;
+            );
 
         const unreadTotal =
-            BaseService.queryOne<{ count: number }>(
+            await listCount(
                 `SELECT COUNT(*) as count
                  FROM messages m
                  JOIN chat_members cm ON cm.chat_id = m.chat_id AND cm.user_id = ?
                  WHERE m.sender_id != cm.user_id
                    AND m.is_deleted = 0
+                   AND ${unexpiredMessage()}
                    AND m.created_at > COALESCE(cm.cleared_at, '')
                    AND NOT EXISTS (
                        SELECT 1 FROM message_receipts mr
@@ -858,7 +889,7 @@ export class ChatService {
                          AND mr.status = 'READ'
                    )`,
                 [userId]
-            )?.count ?? 0;
+            );
 
         const decoded = options.cursor ? this.decodeChatCursor(options.cursor) : null;
 
@@ -873,7 +904,7 @@ export class ChatService {
             // the ordering key itself, so a conversation that received a
             // message while the client was reading cannot shift the page
             // boundary and make a row disappear. An offset would.
-            rows = BaseService.query<ChatOrderRow>(
+            rows = await listRows<ChatOrderRow>(
                 `SELECT c.id AS id, c.updated_at AS updated_at, c.type AS type
                  FROM chats c
                  JOIN chat_members cm ON c.id = cm.chat_id AND cm.user_id = ?
@@ -902,7 +933,7 @@ export class ChatService {
         } else if (offset > 0) {
             // The legacy offset page — what the phone walks through the list.
             // It answers exactly as it did before the cursor existed.
-            rows = BaseService.query<ChatOrderRow>(
+            rows = await listRows<ChatOrderRow>(
                 `SELECT c.id AS id, c.updated_at AS updated_at, c.type AS type
                  FROM chats c
                  JOIN chat_members cm ON c.id = cm.chat_id AND cm.user_id = ?
@@ -919,7 +950,7 @@ export class ChatService {
             // Two rows more than asked for: one to tell whether there is
             // another page, and one because the Saved chat does not count
             // against the page — a page holds `limit` conversations either way.
-            rows = BaseService.query<ChatOrderRow>(
+            rows = await listRows<ChatOrderRow>(
                 `SELECT c.id AS id, c.updated_at AS updated_at, c.type AS type
                  FROM chats c
                  JOIN chat_members cm ON c.id = cm.chat_id AND cm.user_id = ?
@@ -982,7 +1013,7 @@ export class ChatService {
         );
         const pattern = `%${needle}%`;
 
-        const idRows = BaseService.query<{ id: string }>(
+        const idRows = await listRows<{ id: string }>(
             `SELECT c.id
              FROM chats c
              JOIN chat_members cm ON c.id = cm.chat_id AND cm.user_id = ?
@@ -1100,6 +1131,8 @@ export class ChatService {
      * Check if a chat is configured for end-to-end encryption
      */
     static async isChatE2EE(chatId: string): Promise<boolean> {
+        if (gatewayStore) return Boolean((await gatewayStore.query(
+            'SELECT is_e2ee FROM chats WHERE id=$1',[chatId])).rows[0]?.is_e2ee);
         const row = BaseService.queryOne<{ is_e2ee: number }>(
             'SELECT is_e2ee FROM chats WHERE id = ?',
             [chatId]
@@ -1204,6 +1237,14 @@ export class ChatService {
             [chatId]
         ) as any[];
 
+        return this.formatMembers(rows);
+    }
+
+    static async listMembers(chatId: string): Promise<ChatMember[]> {
+        return gatewayStore ? this.formatMembers(await gatewayStore.members(chatId)) : this.getChatMembers(chatId);
+    }
+
+    private static formatMembers(rows: any[]): ChatMember[] {
         return rows.map((r) => ({
             id: r.id,
             chat_id: r.chat_id,
@@ -1224,6 +1265,7 @@ export class ChatService {
     }
 
     static async isAllowedToSend(chatId: string, userId: string): Promise<boolean> {
+        if (gatewayStore) return gatewayStore.canSend(chatId,userId);
         const chatRow = BaseService.queryOne<{ type: string }>(
             `SELECT type FROM chats WHERE id = ?`,
             [chatId]

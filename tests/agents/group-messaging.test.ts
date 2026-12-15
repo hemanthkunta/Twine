@@ -64,6 +64,22 @@ test.describe('Group Messaging Tests', () => {
       await expect(alice['page'].locator(`text=${message}`).first()).toBeVisible();
       await expect(bob['page'].locator(`text=${message}`).first()).toBeVisible();
       await expect(charlie['page'].locator(`text=${message}`).first()).toBeVisible();
+      const revised = `Group revision ${Date.now()}`;
+      const item = alice['page'].locator('.message-pop').filter({hasText:message});
+      await item.hover();
+      await item.locator('button[title="Edit"]').click();
+      const composer = alice['page'].locator('textarea:visible').last();
+      await expect(composer).toHaveValue(message);
+      await composer.fill(revised);
+      await composer.press('Enter');
+      for (const agent of agents) {
+        await agent.waitForMessage(revised);
+        await expect(agent['page'].locator('.msg-bubble').filter({hasText:message})).toHaveCount(0);
+      }
+      await bob['page'].reload();
+      await bob.waitForWebSocketConnection();
+      await bob.selectGroup(groupName);
+      await bob.waitForMessage(revised);
     } finally {
       for (const agent of agents) {
         await agent.close();

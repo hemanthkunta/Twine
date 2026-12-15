@@ -1,5 +1,22 @@
 import { Message, MeshPacket } from '../types/index';
 
+// Older builds copied the original plaintext onto a replacement envelope by
+// message ID. Only trust an edited encrypted body saved by a revision-aware
+// writer. Leave all other history (including single-use message keys) intact.
+type CachedMessage = Message & { revisionAware?: true };
+function cachedBody(row: CachedMessage): Message {
+  const { revisionAware, ...message } = row;
+  if (message.is_edited && message.ciphertext_payload && !revisionAware) {
+    return { ...message, content_text: '' };
+  }
+  return message;
+}
+
+function cacheRow(message: Message): CachedMessage {
+  return message.is_edited && message.ciphertext_payload
+    ? { ...message, revisionAware: true } : message;
+}
+
 const DB_NAME = 'aerogram_offline_db';
 const DB_VERSION = 6; // Incremented for history transfer support
 
@@ -187,13 +204,14 @@ class OfflineStorageService {
   private writeMessage(store: IDBObjectStore, message: Message): void {
     if (!isPlaceholderBody(message.content_text)) {
       // A real body always wins: it is newer than whatever is stored.
-      store.put(message);
+      store.put(cacheRow(message));
       return;
     }
 
     const keepExisting = (existing: Message | undefined) => {
-      if (existing && !isPlaceholderBody(existing.content_text)) {
-        store.put({ ...message, content_text: existing.content_text });
+      if (existing && existing.sender_id === message.sender_id &&
+          existing.ciphertext_payload === message.ciphertext_payload && !isPlaceholderBody(cachedBody(existing).content_text)) {
+        store.put(cacheRow({ ...message, content_text: existing.content_text }));
         return true;
       }
       return false;
@@ -278,16 +296,37 @@ class OfflineStorageService {
       tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
     });
   }
-  async acknowledgeMessage(tempId: string, id: string, status: Message['status'], createdAt: string): Promise<void> {
+  async markUnconfirmed(tempId: string, owner: string, chatId: string): Promise<void> {
     const db = await this.getDB();
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction('messages', 'readwrite');
+    return new Promise((resolve,reject) => {
+      const tx = db.transaction('messages','readwrite');
       const store = tx.objectStore('messages');
       const request = store.get(tempId);
       request.onsuccess = () => {
+        const row = request.result;
+        if (row?.sender_id === owner && row.chat_id === chatId) {
+          store.put({...row,isSending:false,status:'FAILED'});
+        }
+      };
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error ?? new Error('Status update aborted'));
+    });
+  }
+
+  async acknowledgeMessage(tempId: string, id: string, status: Message['status'], createdAt: string): Promise<void> {
+    const db = await this.getDB();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(['messages','outbox'], 'readwrite');
+      const store = tx.objectStore('messages');
+      tx.objectStore('outbox').delete(tempId);
+      const request = store.get(tempId);
+      request.onsuccess = () => {
         if (request.result) {
-          store.put({ ...request.result, id, status, created_at: createdAt, isSending: false });
-          store.delete(tempId);
+          const existing = store.get(id);
+          existing.onsuccess = () => {
+            if (!existing.result) store.put({ ...request.result, id, status, created_at: createdAt, isSending: false });
+            if (id !== tempId) store.delete(tempId);
+          };
         }
       };
       tx.oncomplete = () => resolve();
@@ -317,7 +356,7 @@ class OfflineStorageService {
       const req = index.getAll(chatId);
 
       req.onsuccess = () => {
-        const msgs: Message[] = req.result || [];
+        const msgs: Message[] = (req.result || []).map(cachedBody);
         msgs.sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
         resolve(msgs);
       };
@@ -353,6 +392,8 @@ class OfflineStorageService {
   // --- Store-and-Forward Outbox Queue ---
   async enqueueOutbox(item: {
     id: string; // temp_id
+    owner: string;
+    request_id: string;
     chat_id: string;
     content: string;
     type?: string;
@@ -371,6 +412,26 @@ class OfflineStorageService {
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
       tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
+    });
+  }
+
+  // Only one tab can take a queued message. After a crash, a claimed
+  // submission is checked by reference instead of sending its body again.
+  async claimOutbox(id: string, owner: string): Promise<boolean> {
+    const db = await this.getDB();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction('outbox', 'readwrite');
+      const store = tx.objectStore('outbox');
+      let claimed = false;
+      const request = store.get(id);
+      request.onsuccess = () => {
+        const row = request.result;
+        if (!row || row.owner !== owner || row.submitted) return;
+        store.put({...row,submitted:true});
+        claimed = true;
+      };
+      tx.oncomplete = () => resolve(claimed);
+      tx.onabort = () => reject(tx.error ?? new Error('Outbox claim aborted'));
     });
   }
 

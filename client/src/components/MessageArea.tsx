@@ -1208,6 +1208,11 @@ export const MessageArea: React.FC<MessageAreaProps> = ({
                                                             </span>
                                                         </span>
                                                     )}
+                                                    {isOut && msg.status === 'FAILED' && (
+                                                        <span className="text-xs text-amber-300" role="status">
+                                                            Delivery unconfirmed. Check before resending.
+                                                        </span>
+                                                    )}
                                                     {msg.status === 'QUEUED' && (
                                                         <span className="text-[9px] text-amber-300 font-medium">
                                                             ⏳ Queued

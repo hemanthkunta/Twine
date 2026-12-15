@@ -227,22 +227,33 @@ class MeshTransportService {
 
   // --- Auto-Flush Outbox Queue on Reconnect ---
   async flushOutbox(): Promise<number> {
+    const owner = wsClient.sendOwner;
+    if (!owner) return 0;
     const queue = await offlineStorage.getOutbox();
     if (queue.length === 0) return 0;
 
     let flushed = 0;
     for (const item of queue) {
       try {
+        if (owner !== wsClient.sendOwner) break;
+        if (item.owner !== owner || !item.request_id) continue;
+        const ref = {temp_id:item.id, chat_id:item.chat_id, request_id:item.request_id};
+        if (item.submitted) {
+          wsClient.send('chat:send_status',ref);
+          continue;
+        }
+        if (!item.ciphertext_payload && item.is_plaintext !== true) continue;
+        if (!await offlineStorage.claimOutbox(item.id,owner)) continue;
+        if (owner !== wsClient.sendOwner) break;
         wsClient.send('chat:send_message', {
-          temp_id: item.id,
-          chat_id: item.chat_id,
-          content: item.content,
+          ...ref,
+          content: item.ciphertext_payload ? '' : item.content,
+          ciphertext_payload: item.ciphertext_payload,
           type: item.type || 'TEXT',
           reply_to_id: item.reply_to_id,
           media_url: item.media_url,
           media_metadata: item.media_metadata,
         });
-        await offlineStorage.removeFromOutbox(item.id);
         flushed++;
       } catch (err) {
         console.error('Failed to flush outbox item', item.id, err);

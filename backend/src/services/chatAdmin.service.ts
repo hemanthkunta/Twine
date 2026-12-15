@@ -223,6 +223,11 @@ export class ChatAdminService {
      * its own action).
      */
     static removeMember(chatId: string, targetUserId: string, actorId: string): void {
+        ChatAdminService.requireRemovableMember(chatId, targetUserId, actorId);
+        GroupService.removeMember(chatId, targetUserId);
+    }
+
+    static requireRemovableMember(chatId: string, targetUserId: string, actorId: string): void {
         const actorRole = ChatAdminService.requireAdmin(chatId, actorId);
 
         if (targetUserId === actorId) {
@@ -254,7 +259,6 @@ export class ChatAdminService {
             );
         }
 
-        GroupService.removeMember(chatId, targetUserId);
     }
 
     /**
@@ -303,14 +307,14 @@ export class ChatAdminService {
             // The new owner becomes the owner and the previous owner keeps
             // the chat as an admin — otherwise the chat would be left without
             // an owner.
-            BaseService.execute(
-                `UPDATE chat_members SET role = 'OWNER' WHERE chat_id = ? AND user_id = ?`,
-                [chatId, targetUserId]
-            );
-            BaseService.execute(
-                `UPDATE chat_members SET role = 'ADMIN' WHERE chat_id = ? AND user_id = ?`,
-                [chatId, actorId]
-            );
+            if (actorId === targetUserId) return;
+            BaseService.transaction(conn => {
+                const change = conn.prepare(`UPDATE chat_members
+                    SET role = CASE WHEN user_id=? THEN 'OWNER' ELSE 'ADMIN' END
+                    WHERE chat_id=? AND user_id IN (?,?)`)
+                    .run(targetUserId, chatId, targetUserId, actorId);
+                if (Number(change.changes) !== 2) throw Error('Membership changed during transfer');
+            }, true);
             return;
         }
 
@@ -476,17 +480,9 @@ export class ChatAdminService {
         const banId = `ban_${crypto.randomBytes(8).toString('hex')}`;
         const trimmedReason = typeof reason === 'string' ? reason.trim() : '';
 
-        BaseService.execute(
-            `
-      INSERT INTO chat_bans (id, chat_id, user_id, banned_by, reason)
-      VALUES (?, ?, ?, ?, ?)
-      `,
-            [banId, chatId, targetUserId, actorId, trimmedReason || null]
-        );
-
-        // A ban takes the member out of the chat as well. The row is what
-        // keeps them out when somebody tries to add them back.
-        GroupService.removeMember(chatId, targetUserId);
+        GroupService.removeMember(chatId, targetUserId, {
+            id: banId, actor: actorId, reason: trimmedReason || null,
+        });
 
         return {
             id: banId,

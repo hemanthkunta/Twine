@@ -1,6 +1,33 @@
 import { BaseService } from './base.service.js';
 import { KeyDirectoryService } from './keyDirectory.service.js';
 import crypto from 'crypto';
+import { gatewayStore } from '../db/gatewayStore.js';
+
+type TransferParams = (string | number | Buffer | null)[];
+function postgresSql(sql: string) {
+    let index = 0;
+    return sql.replaceAll('?', () => '$' + ++index);
+}
+const transferDb = {
+    async query<T>(sql:string, values:TransferParams):Promise<T[]> {
+        if (!gatewayStore) return BaseService.query<T>(sql,values);
+        return (await gatewayStore.query(postgresSql(sql),values)).rows;
+    },
+    async queryOne<T>(sql:string, values:TransferParams):Promise<T | undefined> {
+        return (await transferDb.query<T>(sql,values))[0];
+    },
+    async execute(sql:string, values:TransferParams) {
+        if (!gatewayStore) return BaseService.execute(sql,values);
+        const result = await gatewayStore.query(postgresSql(sql),values);
+        return {changes:result.rowCount ?? 0};
+    }
+};
+async function transferDevice(user:string, device:number) {
+    if (!gatewayStore) return KeyDirectoryService.getDevice(user,device);
+    const [row] = (await gatewayStore.query(
+        'SELECT public_key,is_revoked FROM devices WHERE user_id=$1 AND device_id=$2',[user,device])).rows;
+    return row ? {publicKey:row.public_key as string,isRevoked:Number(row.is_revoked)===1} : null;
+}
 
 export interface TransferPolicy {
     include_groups?: boolean;
@@ -127,13 +154,13 @@ export class HistoryTransferService {
         expiresAt: string;
     }> {
         // Validate source device
-        const sourceDevice = KeyDirectoryService.getDevice(sourceUserId, sourceDeviceId);
+        const sourceDevice = await transferDevice(sourceUserId, sourceDeviceId);
         if (!sourceDevice || sourceDevice.isRevoked) {
             throw new TransferError('Source device not found or revoked', 'TRANSFER_003');
         }
 
         // Validate destination device
-        const destDevice = KeyDirectoryService.getDevice(destUserId, destDeviceId);
+        const destDevice = await transferDevice(destUserId, destDeviceId);
         if (!destDevice || destDevice.isRevoked) {
             throw new TransferError('Destination device not found or revoked', 'TRANSFER_003');
         }
@@ -152,7 +179,7 @@ export class HistoryTransferService {
 
         const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString().replace('T', ' ').slice(0, 19);
 
-        BaseService.execute(
+        await transferDb.execute(
             `INSERT INTO history_transfer_auth
              (transfer_id, source_user_id, source_device_id, dest_user_id, dest_device_id,
               challenge, source_ephemeral_pubkey, policy, status, expires_at)
@@ -177,7 +204,7 @@ export class HistoryTransferService {
         transferId: string,
         signatureB64: string
     ): Promise<{ success: boolean }> {
-        const authRecord = BaseService.queryOne(
+        const authRecord = await transferDb.queryOne(
             'SELECT * FROM history_transfer_auth WHERE transfer_id = ? AND source_user_id = ?',
             [transferId, sourceUserId]
         ) as TransferAuthRecord | null;
@@ -192,12 +219,12 @@ export class HistoryTransferService {
 
         const expiresAt = new Date(authRecord.expires_at.replace(' ', 'T') + 'Z');
         if (expiresAt < new Date()) {
-            BaseService.execute('UPDATE history_transfer_auth SET status = ? WHERE transfer_id = ?', ['expired', transferId]);
+            await transferDb.execute('UPDATE history_transfer_auth SET status = ? WHERE transfer_id = ?', ['expired', transferId]);
             throw new TransferError('Transfer authorization has expired', 'TRANSFER_006');
         }
 
         const signature = Buffer.from(signatureB64, 'base64');
-        const sourceDevice = KeyDirectoryService.getDevice(sourceUserId, authRecord.source_device_id);
+        const sourceDevice = await transferDevice(sourceUserId, authRecord.source_device_id);
         if (!sourceDevice) {
             throw new TransferError('Source device not found', 'TRANSFER_404');
         }
@@ -212,7 +239,7 @@ export class HistoryTransferService {
             throw new TransferError('Invalid signature', 'TRANSFER_005');
         }
 
-        BaseService.execute(
+        await transferDb.execute(
             'UPDATE history_transfer_auth SET source_challenge_signature = ? WHERE transfer_id = ?',
             [signature, transferId]
         );
@@ -240,7 +267,7 @@ export class HistoryTransferService {
         signatureB64: string,
         destEphemeralPubKeyB64?: string
     ): Promise<{ success: boolean }> {
-        const authRecord = BaseService.queryOne(
+        const authRecord = await transferDb.queryOne(
             'SELECT * FROM history_transfer_auth WHERE transfer_id = ? AND dest_user_id = ?',
             [transferId, destUserId]
         ) as TransferAuthRecord | null;
@@ -256,7 +283,7 @@ export class HistoryTransferService {
         // Check expiration
         const expiresAt = new Date(authRecord.expires_at.replace(' ', 'T') + 'Z');
         if (expiresAt < new Date()) {
-            BaseService.execute('UPDATE history_transfer_auth SET status = ? WHERE transfer_id = ?', ['expired', transferId]);
+            await transferDb.execute('UPDATE history_transfer_auth SET status = ? WHERE transfer_id = ?', ['expired', transferId]);
             throw new TransferError('Transfer authorization has expired', 'TRANSFER_006');
         }
 
@@ -278,7 +305,7 @@ export class HistoryTransferService {
         // Verify signature
         const challenge = authRecord.challenge;
         const signature = Buffer.from(signatureB64, 'base64');
-        const destDevice = KeyDirectoryService.getDevice(destUserId, authRecord.dest_device_id);
+        const destDevice = await transferDevice(destUserId, authRecord.dest_device_id);
         if (!destDevice) {
             throw new TransferError('Destination device not found', 'TRANSFER_404');
         }
@@ -294,7 +321,21 @@ export class HistoryTransferService {
         }
 
         const approvedAt = new Date().toISOString().replace('T', ' ').slice(0, 19);
-        BaseService.execute(
+        if (gatewayStore) {
+            // Publish the approval and its session together, including when
+            // two destination requests reach different workers concurrently.
+            const result = await gatewayStore.query(`WITH approved AS (
+                UPDATE history_transfer_auth SET status='approved', approved_at=$1,
+                    challenge_signature=$2, dest_ephemeral_pubkey=$3
+                WHERE transfer_id=$4 AND status='pending' AND expires_at>$1
+                RETURNING transfer_id
+            ) INSERT INTO history_transfer_sessions(transfer_id,session_enc_key,session_auth_key,status)
+              SELECT transfer_id,$5,$6,'active' FROM approved`,
+                [approvedAt,signature,destEphemeralPubKey,transferId,crypto.randomBytes(32),crypto.randomBytes(32)]);
+            if (!result.rowCount) throw new TransferError('Transfer is no longer pending','TRANSFER_006');
+            return {success:true};
+        }
+        await transferDb.execute(
             `UPDATE history_transfer_auth
              SET status = 'approved', approved_at = ?, challenge_signature = ?, dest_ephemeral_pubkey = ?
              WHERE transfer_id = ?`,
@@ -305,7 +346,7 @@ export class HistoryTransferService {
         const sessionEncKey = crypto.randomBytes(32);
         const sessionAuthKey = crypto.randomBytes(32);
 
-        BaseService.execute(
+        await transferDb.execute(
             `INSERT INTO history_transfer_sessions (transfer_id, session_enc_key, session_auth_key, status)
              VALUES (?, ?, ?, 'active')`,
             [transferId, sessionEncKey, sessionAuthKey]
@@ -324,7 +365,7 @@ export class HistoryTransferService {
      * ephemeral exchange on each side, the two devices derive the same
      * transfer key without the server ever seeing a private key.
      */
-    static getTransferStatus(userId: string, transferId: string): {
+    static async getTransferStatus(userId: string, transferId: string): Promise<{
         transferId: string;
         status: string;
         isSource: boolean;
@@ -358,8 +399,8 @@ export class HistoryTransferService {
             sentAt: string | null;
             ackedAt: string | null;
         }>;
-    } | null {
-        const authRecord = BaseService.queryOne(
+    } | null> {
+        const authRecord = await transferDb.queryOne(
             'SELECT * FROM history_transfer_auth WHERE transfer_id = ? AND (source_user_id = ? OR dest_user_id = ?)',
             [transferId, userId, userId]
         ) as TransferAuthRecord | null;
@@ -371,7 +412,7 @@ export class HistoryTransferService {
         const isSource = authRecord.source_user_id === userId;
         const isDest = authRecord.dest_user_id === userId;
 
-        const sessionRecord = BaseService.queryOne(
+        const sessionRecord = await transferDb.queryOne(
             'SELECT * FROM history_transfer_sessions WHERE transfer_id = ?',
             [transferId]
         ) as TransferSessionRecord | null;
@@ -399,7 +440,7 @@ export class HistoryTransferService {
                 ? Buffer.from(authRecord.source_challenge_signature).toString('base64')
                 : null,
             session: sessionRecord ? { status: sessionRecord.status, totalBatches: sessionRecord.total_batches } : null,
-            batches: this.listBatches(transferId)
+            batches: await this.listBatches(transferId)
         };
     }
 
@@ -410,15 +451,15 @@ export class HistoryTransferService {
      * learn what is waiting for it, and the source uses it to see which
      * batches the destination has acknowledged.
      */
-    static listBatches(transferId: string): Array<{
+    static async listBatches(transferId: string): Promise<Array<{
         batchSeq: number;
         status: string;
         messageCount: number;
         byteSize: number;
         sentAt: string | null;
         ackedAt: string | null;
-    }> {
-        const rows = BaseService.query<TransferBatchRecord>(
+    }>> {
+        const rows = await transferDb.query<TransferBatchRecord>(
             'SELECT * FROM history_transfer_batches WHERE transfer_id = ? ORDER BY batch_seq ASC',
             [transferId]
         );
@@ -439,14 +480,14 @@ export class HistoryTransferService {
      * the destination. It is opaque to the server, and only the destination
      * may read it — the source already holds the plaintext it sealed.
      */
-    static getBatchEnvelope(transferId: string, batchSeq: number): {
+    static async getBatchEnvelope(transferId: string, batchSeq: number): Promise<{
         batchSeq: number;
         envelope: Buffer;
         messageCount: number;
         byteSize: number;
         status: string;
-    } | null {
-        const row = BaseService.queryOne<TransferBatchRecord>(
+    } | null> {
+        const row = await transferDb.queryOne<TransferBatchRecord>(
             'SELECT * FROM history_transfer_batches WHERE transfer_id = ? AND batch_seq = ?',
             [transferId, batchSeq]
         );
@@ -463,7 +504,7 @@ export class HistoryTransferService {
     /**
      * List all active transfers for a user (as source or destination).
      */
-    static listActiveTransfers(userId: string): Array<{
+    static async listActiveTransfers(userId: string): Promise<Array<{
         transferId: string;
         role: 'source' | 'dest';
         status: string;
@@ -471,8 +512,8 @@ export class HistoryTransferService {
         partnerDeviceId: number;
         createdAt: string;
         progress: { current: number; total: number };
-    }> {
-        const rows = BaseService.query<TransferAuthRecord>(
+    }>> {
+        const rows = await transferDb.query<TransferAuthRecord>(
             `SELECT * FROM history_transfer_auth
              WHERE (source_user_id = ? OR dest_user_id = ?)
                AND status IN ('pending', 'approved')
@@ -480,9 +521,9 @@ export class HistoryTransferService {
             [userId, userId]
         );
 
-        return rows.map((row) => {
+        return Promise.all(rows.map(async (row) => {
             const isSource = row.source_user_id === userId;
-            const session = BaseService.queryOne<TransferSessionRecord>(
+            const session = await transferDb.queryOne<TransferSessionRecord>(
                 'SELECT * FROM history_transfer_sessions WHERE transfer_id = ?',
                 [row.transfer_id]
             );
@@ -498,14 +539,14 @@ export class HistoryTransferService {
                     total: session?.total_batches ?? 0,
                 },
             };
-        });
+        }));
     }
 
     /**
      * Cancel a transfer (by source or destination user).
      */
-    static cancelTransfer(userId: string, transferId: string): void {
-        const authRecord = BaseService.queryOne(
+    static async cancelTransfer(userId: string, transferId: string): Promise<void> {
+        const authRecord = await transferDb.queryOne(
             'SELECT * FROM history_transfer_auth WHERE transfer_id = ? AND (source_user_id = ? OR dest_user_id = ?)',
             [transferId, userId, userId]
         );
@@ -515,12 +556,20 @@ export class HistoryTransferService {
         }
 
         const cancelledAt = new Date().toISOString().replace('T', ' ').slice(0, 19);
-        BaseService.execute(
+        if (gatewayStore) {
+            await gatewayStore.query(`WITH cancelled AS (
+                UPDATE history_transfer_auth SET status='cancelled',cancelled_at=$1
+                WHERE transfer_id=$2 RETURNING transfer_id
+            ) UPDATE history_transfer_sessions SET status='failed'
+              WHERE transfer_id IN (SELECT transfer_id FROM cancelled)`,[cancelledAt,transferId]);
+            return;
+        }
+        await transferDb.execute(
             'UPDATE history_transfer_auth SET status = ?, cancelled_at = ? WHERE transfer_id = ?',
             ['cancelled', new Date().toISOString().replace('T', ' ').slice(0, 19), transferId]
         );
 
-        BaseService.execute(
+        await transferDb.execute(
             'UPDATE history_transfer_sessions SET status = ? WHERE transfer_id = ?',
             ['failed', transferId]
         );
@@ -534,16 +583,33 @@ export class HistoryTransferService {
      * the payload was discarded on arrival and the destination could never
      * read a batch — no amount of client work could complete a transfer.
      */
-    static recordBatchSent(
+    static async recordBatchSent(
         transferId: string,
         batchSeq: number,
         messageCount: number,
         byteSize: number,
         envelope: Buffer,
         totalBatches?: number
-    ): void {
+    ): Promise<void> {
         const now = new Date().toISOString().replace('T', ' ').slice(0, 19);
-        BaseService.execute(
+        if (gatewayStore) {
+            const total = Number.isInteger(totalBatches) && totalBatches! >= 0 ? totalBatches! : null;
+            const result = await gatewayStore.query(`WITH active AS (
+                UPDATE history_transfer_sessions SET updated_at=$6,
+                    next_batch_seq=GREATEST(next_batch_seq,$2::integer+1),
+                    total_batches=COALESCE($7::integer,total_batches)
+                WHERE transfer_id=$1 AND status='active' RETURNING transfer_id
+            ) INSERT INTO history_transfer_batches
+                (transfer_id,batch_seq,message_count,byte_size,envelope,status,sent_at)
+              SELECT transfer_id,$2,$3,$4,$5,'pending',$6 FROM active
+              ON CONFLICT(transfer_id,batch_seq) DO UPDATE SET
+                message_count=excluded.message_count,byte_size=excluded.byte_size,
+                envelope=excluded.envelope,status='pending',sent_at=excluded.sent_at,acked_at=NULL`,
+                [transferId,batchSeq,messageCount,byteSize,envelope,now,total]);
+            if (!result.rowCount) throw new TransferError('Transfer is not active','TRANSFER_006');
+            return;
+        }
+        await transferDb.execute(
             `INSERT INTO history_transfer_batches (transfer_id, batch_seq, message_count, byte_size, envelope, status, sent_at)
              VALUES (?, ?, ?, ?, ?, 'pending', ?)
              ON CONFLICT(transfer_id, batch_seq) DO UPDATE SET
@@ -559,12 +625,12 @@ export class HistoryTransferService {
         // Update session next_batch_seq. `total_batches` is the source's own
         // count — the destination needs it to know when the transfer is over.
         if (typeof totalBatches === 'number' && Number.isInteger(totalBatches) && totalBatches >= 0) {
-            BaseService.execute(
+            await transferDb.execute(
                 'UPDATE history_transfer_sessions SET total_batches = ?, next_batch_seq = ?, updated_at = ? WHERE transfer_id = ?',
                 [totalBatches, batchSeq + 1, now, transferId]
             );
         } else {
-            BaseService.execute(
+            await transferDb.execute(
                 'UPDATE history_transfer_sessions SET next_batch_seq = ?, updated_at = ? WHERE transfer_id = ?',
                 [batchSeq + 1, now, transferId]
             );
@@ -574,11 +640,11 @@ export class HistoryTransferService {
     /**
      * Record batch acknowledgment.
      */
-    static recordBatchAck(transferId: string, batchSeq: number, success: boolean): void {
+    static async recordBatchAck(transferId: string, batchSeq: number, success: boolean): Promise<void> {
         const status = success ? 'acknowledged' : 'failed';
         const ackedAt = new Date().toISOString().replace('T', ' ').slice(0, 19);
         
-        BaseService.execute(
+        await transferDb.execute(
             `UPDATE history_transfer_batches 
              SET status = ?, acked_at = ? 
              WHERE transfer_id = ? AND batch_seq = ?`,
@@ -589,8 +655,8 @@ export class HistoryTransferService {
     /**
      * Complete the transfer.
      */
-    static completeTransfer(transferId: string): void {
-        BaseService.execute(
+    static async completeTransfer(transferId: string): Promise<void> {
+        await transferDb.execute(
             `UPDATE history_transfer_sessions SET status = 'completed', updated_at = ? WHERE transfer_id = ?`,
             [new Date().toISOString().replace('T', ' ').slice(0, 19), transferId]
         );
@@ -599,8 +665,8 @@ export class HistoryTransferService {
     /**
      * Check if a transfer is still valid (not expired, cancelled, or revoked).
      */
-    static isTransferValid(transferId: string): boolean {
-        const authRecord = BaseService.queryOne<{ status: string; expires_at: string }>(
+    static async isTransferValid(transferId: string): Promise<boolean> {
+        const authRecord = await transferDb.queryOne<{ status: string; expires_at: string }>(
             'SELECT status, expires_at FROM history_transfer_auth WHERE transfer_id = ?',
             [transferId]
         );
@@ -625,8 +691,8 @@ export class HistoryTransferService {
      * session's counter forward, so the source would sit and wait for an
      * acknowledgement that nobody is going to give any more.
      */
-    static isSessionOpen(transferId: string): boolean {
-        const session = BaseService.queryOne<{ status: string }>(
+    static async isSessionOpen(transferId: string): Promise<boolean> {
+        const session = await transferDb.queryOne<{ status: string }>(
             'SELECT status FROM history_transfer_sessions WHERE transfer_id = ?',
             [transferId]
         );
@@ -641,9 +707,9 @@ export class HistoryTransferService {
     /**
      * Clean up expired transfers (called periodically).
      */
-    static cleanupExpiredTransfers(): number {
+    static async cleanupExpiredTransfers(): Promise<number> {
         const now = new Date().toISOString().replace('T', ' ').slice(0, 19);
-        const result = BaseService.execute(
+        const result = await transferDb.execute(
             `UPDATE history_transfer_auth SET status = 'expired' WHERE status = 'pending' AND expires_at < ?`,
             [now]
         );

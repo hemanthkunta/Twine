@@ -3,6 +3,8 @@ import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import React from 'react';
 import SearchScreen from '../src/components/SearchScreen';
 import api from '../src/services/api';
+import OfflineStorageService from '../src/services/offlineStorage';
+import type { Message } from '../src/types';
 import { FakeServer, uninstallFakeServer } from '../test/helpers/fakeServer';
 
 const CHAT = 'chat_alice_bob_101';
@@ -43,6 +45,42 @@ describe('mobile search screen', () => {
 
   afterEach(() => {
     uninstallFakeServer();
+  });
+
+  it('searches opened copies beyond the first page without sending the query or plaintext', async () => {
+    const chat = 'encrypted';
+    const path = '/chats/'+chat+'/messages?limit=50';
+    const cached = ['older','removed','changed','expired','missing'].map(id => message({
+      id, chat_id:chat, ciphertext_payload:'envelope-'+id, content_text:'Private tulip '+id,
+    }) as Message);
+    await OfflineStorageService.saveMessagesLocally(ALICE,cached);
+    const blank = cached.map(row=>({...row,content_text:''}));
+    server.reply('GET',path,200,{messages:[
+      {...blank[1],is_deleted:true}, {...blank[2],ciphertext_payload:'edited'},
+      {...blank[3],expires_at:'2020-01-01 00:00:00'},
+    ],has_more:true,next_cursor:'older/page'});
+    server.reply('GET',path+'&cursor=older%2Fpage',200,{messages:[blank[0]],has_more:false});
+    const screen=await render(<SearchScreen scopeChatId={chat} deviceSearch={{userId:ALICE}} />);
+    expect(screen.queryByTestId('search-mode-semantic')).toBeNull();
+    await fireEvent.changeText(screen.getByTestId('search-input'),'TULIP');
+    await waitFor(()=>expect(screen.getByTestId('search-result-older')).toHaveTextContent(/Private tulip older$/));
+    expect(screen.getByTestId('search-result-count')).toHaveTextContent('1 result');
+    expect(server.requests).toHaveLength(2);
+    expect(JSON.stringify(server.requests).toLowerCase()).not.toContain('tulip');
+  });
+
+  it('does not fall back to server search when private history is unavailable', async () => {
+    const chat='private-unavailable';
+    await OfflineStorageService.saveMessageLocally(ALICE,message({
+      chat_id:chat,ciphertext_payload:'sealed',content_text:'private word',
+    }) as Message);
+    server.reply('GET','/chats/'+chat+'/messages?limit=50',403,{error:'Access ended'});
+    const screen=await render(<SearchScreen scopeChatId={chat} deviceSearch={{userId:ALICE}} />);
+    await fireEvent.changeText(screen.getByTestId('search-input'),'private word');
+    await waitFor(()=>expect(screen.getByTestId('search-error')).toBeTruthy());
+    expect(screen.queryByTestId('search-result-msg_1')).toBeNull();
+    expect(server.requests).toHaveLength(1);
+    expect(JSON.stringify(server.requests)).not.toContain('private word');
   });
 
   it('renders the messages the server answered with', async () => {

@@ -1,4 +1,5 @@
 ﻿import React, { useEffect, useRef, useState } from 'react';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   View,
   TextInput,
@@ -280,7 +281,7 @@ export default function MessageInput({
   };
 
   return (
-    <View style={styles.wrapper}>
+    <SafeAreaView edges={['bottom']} style={styles.wrapper} testID="composer-safe-area">
       {replyTo ? (
         <View style={styles.replyBar} testID="composer-reply-bar">
           <View style={styles.replyBarContent}>
@@ -369,7 +370,7 @@ export default function MessageInput({
         onSelect={runAttachOption}
         onClose={() => setAttachMenuOpen(false)}
       />
-    </View>
+    </SafeAreaView>
   );
 }
 

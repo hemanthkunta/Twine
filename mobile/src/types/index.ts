@@ -423,6 +423,7 @@ export interface SendMessagePayload {
 }
 
 export interface WsMessageAck {
+  reconciled?: boolean;
   temp_id: string;
   message_id: string;
   chat_id: string;
@@ -431,6 +432,7 @@ export interface WsMessageAck {
 }
 
 export interface WsReceiptUpdate {
+  replay_id?: string;
   chat_id: string;
   message_id: string;
   user_id: string;
@@ -439,6 +441,7 @@ export interface WsReceiptUpdate {
 }
 
 export interface WsNewMessagePayload {
+  replay_id?: string;
   chat_id: string;
   message: Message;
 }

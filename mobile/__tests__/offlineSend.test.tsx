@@ -3,6 +3,7 @@ import { act, render, waitFor } from '@testing-library/react-native';
 import React from 'react';
 import { AppProvider, useApp } from '../src/context/AppContext';
 import { SessionService } from '../src/services/session';
+import OfflineStorageService from '../src/services/offlineStorage';
 import { FakeServer } from '../test/helpers/fakeServer';
 import { resetSecureStore } from '../test/mocks/expo-secure-store';
 
@@ -271,6 +272,43 @@ describe('a message that cannot leave the phone', () => {
     return ctx.state.messages[SAVED_CHAT.id] ?? [];
   }
 
+  it('refreshes the chat list once for a burst of group invitations', async () => {
+    const ctx = await renderApp();
+    await act(async () => { await ctx().loadChats(); });
+    const path = '/chats?limit=100&offset=0';
+    const before = server.requestsFor('GET',path).length;
+    const invited = {...SAVED_CHAT,id:'new_group',type:'SUPERGROUP',title:'Invitation',is_saved_messages:false};
+    server.reply('GET',path,200,{chats:[SAVED_CHAT,invited],total:2,has_more:false});
+    const handler = socketState().handlers.get('chat:created')![0];
+    const event = {type:'chat:created',payload:{chat_id:'new_group'}};
+    await act(async () => { await Promise.all([handler(event),handler(event)]); });
+    expect(server.requestsFor('GET',path)).toHaveLength(before+1);
+    expect(ctx().state.chats.map(chat=>chat.id)).toContain(invited.id);
+    await act(async () => { await handler(event); });
+    expect(server.requestsFor('GET',path)).toHaveLength(before+1);
+  });
+
+  it('accepts repeated queue delivery after persistence without repeating the bubble', async () => {
+    const ctx = await renderApp();
+    await act(async () => { await ctx().loadChats(); });
+    const message = {id:'queued-01',chat_id:SAVED_CHAT.id,sender_id:'peer',content_text:'queued',
+      type:'TEXT',status:'SENT',created_at:new Date().toISOString()};
+    const frame = {type:'chat:new_message',payload:{chat_id:SAVED_CHAT.id,message,replay_id:'replay_01'}};
+    const handler = socketState().handlers.get(frame.type)![0];
+    const save = jest.spyOn(OfflineStorageService,'saveMessageLocally');
+    try {
+      save.mockRejectedValueOnce(Error('disk full'));
+      await expect(handler(frame)).rejects.toThrow('disk full');
+      expect(bubbles(ctx())).toHaveLength(0);
+      await act(async () => { expect(await handler(frame)).toBe(true); });
+      OfflineStorageService.dropMemoryCache();
+      await act(async () => { expect(await handler(frame)).toBe(true); });
+      expect(save).toHaveBeenCalledTimes(2);
+      expect(bubbles(ctx())).toHaveLength(1);
+      expect(ctx().state.chats[0].unread_count).toBe(1);
+    } finally { save.mockRestore(); }
+  });
+
   it('refuses the send before the bubble when the socket is closed', async () => {
     const ctx = await renderApp();
     await act(async () => {
@@ -452,7 +490,7 @@ describe('a message that cannot leave the phone', () => {
     expect(bubbles(ctx())[0].status).toBe('FAILED');
   });
 
-  it('leaves an acknowledged message alone', async () => {
+  it.each([false, true])('keeps one acknowledged bubble with history present = %s', async (history) => {
     const ctx = await renderApp();
     await act(async () => {
       await ctx().loadChats();
@@ -469,6 +507,13 @@ describe('a message that cannot leave the phone', () => {
     const tempId = bubbles(ctx())[0].id;
 
     // The server's answer carries the real id.
+    if (history) {
+      const message = { ...bubbles(ctx())[0], id: 'msg_real_001', isSending: false, is_edited: true, status: 'READ' as const };
+      await act(async () => {
+        ctx().dispatch({ type: 'ADD_MESSAGE', chatId: SAVED_CHAT.id, message });
+      });
+      expect(bubbles(ctx())).toHaveLength(2);
+    }
     await act(async () => {
       for (const handler of socketState().handlers.get('chat:message_ack') ?? []) {
         handler({
@@ -486,6 +531,7 @@ describe('a message that cannot leave the phone', () => {
 
     expect(bubbles(ctx())).toHaveLength(1);
     expect(bubbles(ctx())[0].id).toBe('msg_real_001');
+    if (history) expect(bubbles(ctx())[0].is_edited).toBe(true);
     expect(bubbles(ctx())[0].isSending).toBe(false);
 
     // The timeout that was armed for the temporary id must not touch the
@@ -495,6 +541,6 @@ describe('a message that cannot leave the phone', () => {
     });
 
     expect(bubbles(ctx())).toHaveLength(1);
-    expect(bubbles(ctx())[0].status).toBe('SENT');
+    expect(bubbles(ctx())[0].status).toBe(history ? 'READ' : 'SENT');
   });
 });

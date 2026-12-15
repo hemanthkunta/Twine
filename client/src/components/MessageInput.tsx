@@ -30,7 +30,7 @@ interface MessageInputProps {
         mediaType?: any,
         mediaMetadata?: any
     ) => boolean | Promise<boolean>;
-    onEditSubmit: (messageId: string, newText: string) => void;
+    onEditSubmit: (messageId: string, newText: string) => Promise<boolean>;
     /** Queue the current draft for future server-side delivery. */
     onScheduleMessage?: (text: string, scheduledAtIso: string, replyToId?: string) => void;
     onTyping: (isTyping: boolean) => void;
@@ -67,6 +67,9 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     onTyping,
 }) => {
     const [text, setText] = useState('');
+    const [savingEdit, setSavingEdit] = useState(false);
+    const currentEditor = useRef(editingMessage);
+    currentEditor.current = editingMessage;
     const [isVoiceRecording, setIsVoiceRecording] = useState(false);
     const [showEmojiPicker, setShowEmojiPicker] = useState(false);
     const [showAttachMenu, setShowAttachMenu] = useState(false);
@@ -128,7 +131,13 @@ export const MessageInput: React.FC<MessageInputProps> = ({
         onTyping(false);
 
         if (editingMessage) {
-            onEditSubmit(editingMessage.id, trimmed);
+            if (savingEdit) return;
+            setSavingEdit(true);
+            try {
+                if (!await onEditSubmit(editingMessage.id, trimmed) || currentEditor.current !== editingMessage) return;
+            } finally {
+                setSavingEdit(false);
+            }
             onClearEdit();
             setText('');
             setShowEmojiPicker(false);
@@ -349,7 +358,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                     <div className="flex items-center justify-between px-3.5 py-2 mb-2 bg-[#17212b] border-l-2 border-amber-400 rounded-r-xl border border-[rgba(255,255,255,0.06)] shadow-sm">
                         <div className="text-xs min-w-0 flex items-center space-x-2">
                             <Edit3 className="w-3.5 h-3.5 text-amber-400" />
-                            <span className="font-semibold text-amber-400">Editing Message</span>
+                            <span className="font-semibold text-amber-400">{savingEdit ? 'Saving edit…' : 'Editing Message'}</span>
                         </div>
                         <button
                             onClick={onClearEdit}
@@ -478,6 +487,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
 
                         {/* Input box */}
                         <textarea
+                            readOnly={savingEdit}
                             ref={inputRef}
                             rows={1}
                             value={text}

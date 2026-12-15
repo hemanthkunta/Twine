@@ -10,6 +10,8 @@ import {
 } from 'react-native';
 import { SearchService, SEARCH_MAX_RESULTS } from '../services/search.service';
 import AIService from '../services/ai.service';
+import { searchableHistory } from '../services/deviceSearch';
+import { messageHasExpired, parseServerTimestamp } from '../services/messageExpiry';
 import type { Message } from '../types';
 
 /** How long the user has to stop typing before the search is sent. */
@@ -28,6 +30,7 @@ interface SearchHit {
 }
 
 interface Props {
+  deviceSearch?: { userId: string };
   /** Scope the search to one chat — the phone's "search in conversation". */
   scopeChatId?: string | null;
   /** Called with the message the user tapped. */
@@ -59,7 +62,8 @@ function formatDate(iso?: string): string {
  * user can be in (loading, empty, failed, results) and the note that says
  * out loud what the backend can and cannot search.
  *
- * There are **two** modes, exactly as on the browser:
+ * An encrypted conversation uses device search exclusively. Other screens
+ * offer two server modes:
  *
  *  - **Exact keyword** — the backend's FTS5 search.
  *  - **AI semantic** — the backend's ranking over the same messages.
@@ -72,7 +76,10 @@ function formatDate(iso?: string): string {
  * left for the user to discover. The semantic mode has the same limit: the
  * server ranks the messages it can read.
  */
-export default function SearchScreen({ scopeChatId, onSelectResult }: Props) {
+export default function SearchScreen({ scopeChatId, onSelectResult, deviceSearch }: Props) {
+  const deviceUser = deviceSearch?.userId;
+  const local = deviceSearch !== undefined;
+  const [expanded, setExpanded] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [mode, setMode] = useState<'keyword' | 'semantic'>('keyword');
   const [results, setResults] = useState<SearchHit[]>([]);
@@ -86,6 +93,17 @@ export default function SearchScreen({ scopeChatId, onSelectResult }: Props) {
   const [retryToken, setRetryToken] = useState(0);
 
   const trimmed = query.trim();
+
+  useEffect(() => {
+    if (!local) return;
+    const expiries = results.map(hit => parseServerTimestamp(hit.message.expires_at))
+      .filter((time): time is number => time !== null);
+    if (!expiries.length) return;
+    const timer = setTimeout(() => {
+      setResults(previous => previous.filter(hit => !messageHasExpired(hit.message)));
+    }, Math.min(2_147_483_647, Math.max(0, Math.min(...expiries) - Date.now())));
+    return () => clearTimeout(timer);
+  }, [results, local]);
 
   useEffect(() => {
     if (!trimmed) {
@@ -102,7 +120,14 @@ export default function SearchScreen({ scopeChatId, onSelectResult }: Props) {
 
     const timer = setTimeout(async () => {
       try {
-        if (mode === 'semantic') {
+        if (local) {
+          if (!deviceUser || !scopeChatId) throw Error('Open the conversation again to search.');
+          const messages = await searchableHistory(deviceUser, scopeChatId, () => id === requestId.current);
+          if (id !== requestId.current) return;
+          const term = trimmed.normalize().toLowerCase();
+          setResults(messages.filter(message => !messageHasExpired(message) &&
+            message.content_text?.normalize().toLowerCase().includes(term)).map(message => ({message})));
+        } else if (mode === 'semantic') {
           const hits = await AIService.semanticSearch(
             trimmed,
             scopeChatId ?? undefined,
@@ -137,12 +162,13 @@ export default function SearchScreen({ scopeChatId, onSelectResult }: Props) {
       // must not land on top of the newer one.
       requestId.current++;
     };
-  }, [trimmed, scopeChatId, mode, retryToken]);
+  }, [trimmed, scopeChatId, mode, retryToken, local, deviceUser]);
 
   const renderResult = ({ item }: { item: SearchHit }) => (
     <TouchableOpacity
       style={styles.resultRow}
-      onPress={() => onSelectResult?.(item.message)}
+      onPress={() => local ? setExpanded(id => id === item.message.id ? null : item.message.id)
+        : onSelectResult?.(item.message)}
       activeOpacity={0.7}
       testID={`search-result-${item.message.id}`}>
       <View style={styles.resultHeader}>
@@ -153,7 +179,7 @@ export default function SearchScreen({ scopeChatId, onSelectResult }: Props) {
         </Text>
         <Text style={styles.resultDate}>{formatDate(item.message.created_at)}</Text>
       </View>
-      <Text style={styles.resultBody} numberOfLines={3}>
+      <Text style={styles.resultBody} numberOfLines={local && expanded === item.message.id ? undefined : 3}>
         {item.message.content_text ||
           TYPE_LABELS[item.message.type] ||
           'Message'}
@@ -179,7 +205,7 @@ export default function SearchScreen({ scopeChatId, onSelectResult }: Props) {
         ) : null}
       </View>
 
-      <View style={styles.modeRow}>
+      {!local && <View style={styles.modeRow}>
         <TouchableOpacity
           style={[styles.modeButton, mode === 'keyword' && styles.modeButtonSelected]}
           onPress={() => setMode('keyword')}
@@ -208,7 +234,7 @@ export default function SearchScreen({ scopeChatId, onSelectResult }: Props) {
             ✨ AI semantic
           </Text>
         </TouchableOpacity>
-      </View>
+      </View>}
 
       <View style={styles.searchBar}>
         <TextInput
@@ -231,7 +257,9 @@ export default function SearchScreen({ scopeChatId, onSelectResult }: Props) {
       </View>
 
       <Text style={styles.note} testID="search-plaintext-note">
-        {mode === 'semantic'
+        {local
+          ? 'Your search stays on this device. Searches up to 300 recent messages opened here. A connection is needed to check chat history.'
+          : mode === 'semantic'
           ? 'The AI ranks the messages the server can read. Encrypted (E2EE) message contents stay on your devices and are not searched here.'
           : 'Search covers unencrypted messages only. Encrypted (E2EE) message contents stay on your devices and are not searched here.'}
       </Text>
@@ -272,7 +300,7 @@ export default function SearchScreen({ scopeChatId, onSelectResult }: Props) {
             <Text style={styles.resultCount} testID="search-result-count">
               {results.length} {results.length === 1 ? 'result' : 'results'}
             </Text>
-            {mode === 'keyword' ? (
+            {!local && mode === 'keyword' ? (
               <Text style={styles.limitNote} testID="search-limit-note">
                 The server returns at most {SEARCH_MAX_RESULTS} matches, newest
                 first.

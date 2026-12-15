@@ -27,7 +27,7 @@ export interface MessageActionMenuProps {
   /** The user picked a reaction. */
   onReact?: (emoji: string) => void;
   /** The user saved an edit — the callback gets the new text. */
-  onEdit?: (content: string) => void;
+  onEdit?: (content: string) => void | Promise<boolean>;
   /** The user confirmed the deletion. */
   onDelete?: () => void;
   /** The user confirmed the pin — the callback gets the *next* state. */
@@ -48,11 +48,7 @@ export interface MessageActionMenuProps {
   /**
    * Whether the message may be edited at all.
    *
-   * The sender's rule is `canEditMessage`; this is the *chat's* rule. An
-   * end-to-end encrypted chat has no edit protocol: the backend's edit
-   * frame carries a **plaintext** body, so editing a sealed message would
-   * hand that body to the server and destroy the ciphertext the
-   * recipient still needs. The phone refuses that, and says why.
+   * Encrypted edits require the original envelope and a fresh seal.
    */
   allowEdit?: boolean;
   /**
@@ -113,6 +109,8 @@ export default function MessageActionMenu({
   const [editingMode, setEditingMode] = useState(false);
   const [editDismissed, setEditDismissed] = useState(false);
   const [draft, setDraft] = useState('');
+  const [original, setOriginal] = useState<Message | null>(null);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [confirmingPin, setConfirmingPin] = useState(false);
@@ -120,6 +118,7 @@ export default function MessageActionMenu({
   // The parent may open the menu straight in the edit mode.
   useEffect(() => {
     if (editing) {
+      setOriginal(message);
       setEditingMode(true);
       setEditDismissed(false);
       setDraft(message?.content_text ?? '');
@@ -130,6 +129,7 @@ export default function MessageActionMenu({
   // Every new sheet starts from a clean slate.
   useEffect(() => {
     if (!visible) {
+      setOriginal(null);
       setEditingMode(false);
       setEditDismissed(false);
       setDraft('');
@@ -175,6 +175,7 @@ export default function MessageActionMenu({
   };
 
   const handleStartEdit = () => {
+    setOriginal(message);
     setEditingMode(true);
     setEditDismissed(false);
     setDraft(message?.content_text ?? '');
@@ -188,15 +189,32 @@ export default function MessageActionMenu({
     setError(null);
   };
 
-  const handleSaveEdit = () => {
+  const handleSaveEdit = async () => {
+    if (saving) return;
+    if (!original || original.id !== message.id ||
+        original.ciphertext_payload !== message.ciphertext_payload ||
+        original.content_text !== message.content_text) {
+      setError('This message changed while you were editing. Copy your draft, then reopen the latest message.');
+      return;
+    }
     const content = draft.trim();
     if (!content) {
       // An empty edit is not an edit — the server would refuse it anyway.
       setError('The message cannot be empty');
       return;
     }
-    onEdit?.(content);
-    onClose();
+    setSaving(true);
+    try {
+      if (onEdit && await onEdit(content) !== false) {
+        onClose();
+        return;
+      }
+    } catch {
+      // A rejected send leaves the draft in the editor.
+    } finally {
+      setSaving(false);
+    }
+    setError('Edit unconfirmed. Check the latest message before trying again.');
   };
 
   const handleConfirmDelete = () => {
@@ -226,6 +244,7 @@ export default function MessageActionMenu({
               <TextInput
                 style={styles.input}
                 value={draft}
+                editable={!saving}
                 onChangeText={setDraft}
                 multiline
                 autoFocus
@@ -247,9 +266,10 @@ export default function MessageActionMenu({
                 </TouchableOpacity>
                 <TouchableOpacity
                   onPress={handleSaveEdit}
+                  disabled={saving}
                   style={styles.primaryButton}
                   testID="message-edit-save">
-                  <Text style={styles.primaryText}>Save</Text>
+                  <Text style={styles.primaryText}>{saving ? 'Saving…' : 'Save'}</Text>
                 </TouchableOpacity>
               </View>
             </View>
@@ -280,8 +300,7 @@ export default function MessageActionMenu({
 
               {!allowEdit ? (
                 <Text style={styles.notice} testID="message-edit-unavailable">
-                  Editing is not available in encrypted chats — the server would
-                  receive the message in the clear.
+                  Editing is unavailable for this message.
                 </Text>
               ) : null}
 

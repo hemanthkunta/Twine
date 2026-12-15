@@ -45,10 +45,48 @@ function stored(userId: string, chatId: string): Array<{ content_text: string }>
  * bodies it already holds, and the races that could lose them.
  */
 describe('mobile offline cache', () => {
+  it('binds a cached outgoing body to the recovered id only once after restart', async () => {
+    const row = message({id:'temp_123',content_text:'saved locally'});
+    await AsyncStorage.setItem(storageKey(ALICE, CHAT), JSON.stringify([row]));
+    const ack = {temp_id:row.id, chat_id:CHAT, message_id:'msg_confirmed', status:'READ' as const};
+    await OfflineStorageService.confirmCachedSend(ALICE, ack);
+    await OfflineStorageService.confirmCachedSend(ALICE, ack);
+    expect(stored(ALICE, CHAT)).toEqual([expect.objectContaining({
+      id:'msg_confirmed',content_text:'saved locally',
+    })]);
+  });
+
   beforeEach(() => {
     resetAsyncStorage();
     OfflineStorageService.dropMemoryCache();
     jest.restoreAllMocks();
+  });
+
+  it('can confirm a queued delivery older than a full cached history page', async () => {
+    const page = Array.from({length:300},(_,i)=>message({id:'history-'+i,ciphertext_payload:'sealed-'+i}));
+    await OfflineStorageService.saveMessagesLocally(BOB,page);
+    const late=message({id:'delayed',created_at:'2020-01-01T00:00:00.000Z'});
+    await OfflineStorageService.saveMessageLocally(BOB,late,true);
+    expect(await OfflineStorageService.persistedDelivery(BOB,late)).toBe(true);
+    expect(await OfflineStorageService.persistedDelivery(BOB,{...late,ciphertext_payload:'other'})).toBe(false);
+    expect(stored(BOB,CHAT)).toHaveLength(300);
+  });
+
+  it('recognises socket replays after restart without suppressing history-only deliveries', async () => {
+    const msg = message({ content_text: 'opened' });
+    await OfflineStorageService.saveMessageLocally(BOB, msg);
+    OfflineStorageService.dropMemoryCache();
+    expect(await OfflineStorageService.wasDelivered(BOB, msg)).toBe(false);
+    await OfflineStorageService.saveMessageLocally(BOB, msg, true);
+    await OfflineStorageService.saveMessageLocally(BOB, msg);
+    OfflineStorageService.dropMemoryCache();
+    expect(await OfflineStorageService.wasDelivered(BOB, msg)).toBe(true);
+    expect(await OfflineStorageService.wasDelivered(ALICE, msg)).toBe(false);
+    expect(await OfflineStorageService.wasDelivered(BOB, { ...msg, chat_id: 'other' })).toBe(false);
+    expect(await OfflineStorageService.wasDelivered(BOB, { ...msg, id: 'new' })).toBe(false);
+    await OfflineStorageService.clearMessagesForChat(BOB, CHAT);
+    OfflineStorageService.dropMemoryCache();
+    expect(await OfflineStorageService.wasDelivered(BOB, msg)).toBe(false);
   });
 
   it('keeps a body and finds it again', async () => {

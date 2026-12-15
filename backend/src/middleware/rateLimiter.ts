@@ -6,6 +6,7 @@ interface RateLimitBucket {
 }
 
 export class RateLimiter {
+  private static nextScope = 0;
   private static buckets: Map<string, RateLimitBucket> = new Map();
 
   /**
@@ -14,10 +15,12 @@ export class RateLimiter {
    * @param refillRateTokensPerSec Refill rate in tokens per second
    */
   static createMiddleware(maxTokens = 300, refillRateTokensPerSec = 20.0) {
+    // Nested middleware can share a base URL but must keep independent budgets.
+    const scope = this.nextScope++;
     return (req: Request, res: Response, next: NextFunction): void => {
       const clientIp = req.ip || req.socket.remoteAddress || '127.0.0.1';
       const userId = (req as any).user?.id || (req.headers.authorization ? 'auth_user' : 'anonymous');
-      const key = `${clientIp}:${userId}:${req.baseUrl || req.path}`;
+      const key = `${scope}:${clientIp}:${userId}:${req.baseUrl || req.path}`;
       const now = Date.now();
 
       let bucket = this.buckets.get(key);

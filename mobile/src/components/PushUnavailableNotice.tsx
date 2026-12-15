@@ -19,7 +19,7 @@ interface Props {
  *    WebSocket,
  *  - a message that arrives while the app is closed produces **no**
  *    notification in this build,
- *  - a custom development build with the push SDK is what changes that.
+ *  - local Android alerts depend on an active connection.
  */
 export default function PushUnavailableNotice({ visible, reason, onClose }: Props) {
   return (
@@ -40,9 +40,8 @@ export default function PushUnavailableNotice({ visible, reason, onClose }: Prop
           </Text>
 
           <Text style={styles.detail}>
-            Messages still arrive while the app is open — they come over the WebSocket. A message
-            that arrives while the app is closed produces no notification here. A custom
-            development build with the push SDK is needed for background push.
+            Messages arrive while connected. Android can pause the connection in the background.
+            A local alert cannot wake a stopped app.
           </Text>
 
           {onClose ? (

@@ -1294,6 +1294,33 @@ of the default chain (806 with the OTP suite), mobile **793/793** across 71 suit
 - Tests used temporary SQLite databases and an isolated live server on port 4407. Browser E2E and real SMS/push delivery were not run.
 - Do not infer completeness from these passes: forwarding tests disable E2EE and push tests accept simulated success. See QA_REPORT.md for limitations and live reproductions.
 
+### Verification snapshot (2026-12-12) — Item 5: signed group sender-key wraps + @ai routing in sealed chats
+
+**5a — Group sender-key trust / signed wraps:**
+- Backend: added `sender_device_id` + `signature` columns to `group_sender_keys` table (schema.sql, schema.ts with migrations). `SenderKeyService.publish` validates and persists them; `getForRecipient` returns them.
+- Client: new `senderKeySignature.ts` module using libsignal's internal Ed25519 (`signWrap`/`verifyWrapSignature` with canonical length-prefixed bytes). `e2eeGroup.service.ts` signs on publish (device's Ed25519 identity key) and verifies on ingest, then checks trust via `SignalClientService.isTrustedIdentity` (TOFU + explicit safety-number pin). Rewrote the inaccurate "server substitution" security banner to describe the real threat: server-minted wrap impersonation.
+- Mobile: mirror of client — `senderKeySignature.ts`, `e2eeGroup.service.ts` sign/verify, new `SignalClientService.isTrustedIdentity` delegating to `SignalStore.isTrustedIdentity`. Rewrote the matching security banner.
+- Both clients: per-(sender,device) TOFU trust pin reuses the direct-message trust store; legacy unsigned wraps accepted for backward compatibility.
+
+**5b — @ai in sealed chats:**
+- Assistant channel is the bot's own direct chat (`usr_ai_bot`, `is_e2ee = 0`).
+- An `@ai` trigger in a sealed chat is **routed** (not posted) into the assistant chat.
+- Clients send a normal `chat:send_message` frame addressed to the assistant chat with new optional `assistant_source_chat_id` on `WSSendMessagePayload`.
+- Server verifies caller is a member of the source chat and computes readability itself (server-authoritative). `MessageService.createAssistantMessage` bypasses membership checks and refuses a sealed conversation (returns `null`).
+- Browser UX: route → ensure assistant chat exists → send question → switch pane.
+- Mobile UX: `AppContext.sendMessageIntoChat` + `routeAssistantQuestion` + navigator switch.
+- New test suites: backend `assistant_channel.test.ts` (48 checks), client `assistantChannel.test.ts` (19), mobile `assistantChannel.test.ts` + `assistantRouting.test.tsx` (58 total).
+
+**Gates after the work:**
+- Backend: 830/830 across 21 suites (incl. OTP 806), build OK
+- Client: vitest 119 passed, typecheck OK, build OK
+- Mobile: 819/820 (1 pre-existing flaky timeout in aiSurface.test.tsx), typecheck OK
+- Route-contract: 17/17
+- verify:deploy: 46 file-level + 4 production-seed
+- Playwright agent gate: 73/73 (re-run after browser code changes)
+
+**Still open (operational, not code):** real mailbox/SMS delivery, Docker image build, live S3 bucket, mobile calls (needs custom dev build), real push (needs expo-notifications + custom build).
+
 ## References
 
 - `TODO.md` — detailed completion checklist

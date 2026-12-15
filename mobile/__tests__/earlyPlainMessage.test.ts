@@ -131,8 +131,18 @@ describe('a plain message that arrives before the pre-key message', () => {
 
     // And the conversation keeps working in both directions.
     const aliceThird = await SignalClientService.encrypt(ALICE, 1, bobAddress, 'A3');
+    const bobSecond = await SignalClientService.encrypt(BOB, 1, aliceAddress, 'B2');
     await expect(
       SignalClientService.decrypt(BOB, 1, aliceAddress, aliceThird, async () => {}),
     ).resolves.toBe('A3');
+    await expect(SignalClientService.decrypt(ALICE, 1, bobAddress, bobSecond)).resolves.toBe('B2');
+    // A session that did not open the last message must still be usable
+    // when both peers send again before either side receives the reply.
+    for (let i=4;i<=8;i++) {
+      const a = await SignalClientService.encrypt(ALICE, 1, bobAddress, 'A'+i);
+      const b = await SignalClientService.encrypt(BOB, 1, aliceAddress, 'B'+i);
+      await expect(SignalClientService.decrypt(BOB, 1, aliceAddress, a)).resolves.toBe('A'+i);
+      await expect(SignalClientService.decrypt(ALICE, 1, bobAddress, b)).resolves.toBe('B'+i);
+    }
   });
 });

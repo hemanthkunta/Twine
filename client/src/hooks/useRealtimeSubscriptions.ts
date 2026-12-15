@@ -30,6 +30,7 @@ interface UseRealtimeSubscriptionsParams {
     activeChatRef: React.MutableRefObject<string | null>;
     /** Latest chat list; a group message needs its Chat to find the sender's chain. */
     chatsRef: React.MutableRefObject<Chat[]>;
+    historyChanges?: React.MutableRefObject<import('../services/historyChanges').HistoryChanges | null>;
     activeCallRef: React.MutableRefObject<ActiveCallState | null>;
     /** Signed-in user, needed to tell "their" sealed messages from "mine". */
     currentUserIdRef: React.MutableRefObject<string | null>;
@@ -76,6 +77,7 @@ export function useRealtimeSubscriptions({
     enabled,
     activeChatRef,
     chatsRef,
+    historyChanges,
     activeCallRef,
     currentUserIdRef,
     currentUsernameRef,
@@ -94,6 +96,10 @@ export function useRealtimeSubscriptions({
     // Callers re-create these every render; keep the latest ones in refs so
     // the subscriptions below never need to be torn down and re-attached.
     const refreshChatsRef = useRef(refreshChats);
+    // Keep recent deliveries across socket reconnects, scoped to this sign-in.
+    const recentMessages = useRef(new Set<string>());
+    const tabHistory = useRef<{ storageKey: string; ids: string[] } | null>(null);
+    const accountId = currentUserIdRef.current;
     useEffect(() => {
         refreshChatsRef.current = refreshChats;
     });
@@ -107,13 +113,43 @@ export function useRealtimeSubscriptions({
     });
 
     useEffect(() => {
-        if (!enabled) return;
+        const storageKey = 'twine.recentDeliveries.v1.' + accountId;
+        // Initial session restore also starts disabled. Clear only a previous
+        // active account's history on logout or account switch.
+        if (tabHistory.current && (!enabled || tabHistory.current.storageKey !== storageKey)) {
+            try { sessionStorage.removeItem(tabHistory.current.storageKey); } catch { /* unavailable */ }
+        }
+        if (!enabled || !accountId) {
+            recentMessages.current.clear();
+            tabHistory.current = null;
+            return;
+        }
+        if (tabHistory.current?.storageKey !== storageKey) {
+            recentMessages.current.clear();
+            let ids: string[] = [];
+            try {
+                const saved = JSON.parse(sessionStorage.getItem(storageKey) ?? '[]');
+                if (Array.isArray(saved)) ids = saved.slice(-128).filter(id => typeof id === 'string');
+            } catch { /* In-memory deduplication still works. */ }
+            for (const id of ids) recentMessages.current.add(id);
+            tabHistory.current = { storageKey, ids };
+        }
 
         // A. Receive new message (with deduplication)
         const unsubNewMsg = wsClient.on(
             'chat:new_message',
-            async (payload: { message: Message; chat_id: string }) => {
+            async (payload: { message: Message; chat_id: string; replay_id?: string }) => {
                 const { message, chat_id } = payload;
+                // Reserve before the asynchronous open so concurrent copies
+                // cannot both play a sound or increment either unread count.
+                const owner = currentUserIdRef.current;
+                if (!owner || owner !== accountId || !tabHistory.current) return;
+                const seen = recentMessages.current;
+                const history = tabHistory.current;
+                const key = JSON.stringify([chat_id, message.id]);
+                if (seen.has(key)) return history.ids.includes(key);
+                seen.add(key);
+                if (seen.size > 2048) seen.delete(seen.values().next().value!);
 
                 // Open sealed bodies *before* caching, rendering or notifying
                 // so an encrypted message never flashes an empty bubble — and
@@ -142,6 +178,17 @@ export function useRealtimeSubscriptions({
                     );
                 }
 
+                if (currentUserIdRef.current !== owner || tabHistory.current !== history) return;
+                try {
+                    await offlineStorage.saveMessageLocally(message);
+                } catch {
+                    if (payload.replay_id) {
+                        seen.delete(key);
+                        return false;
+                    }
+                    console.warn('Incoming message could not be cached');
+                }
+                if (currentUserIdRef.current !== owner || tabHistory.current !== history) return false;
                 // Per-chat notify mode + global mentions-only toggle decide
                 // whether this message makes a sound; the resolved per-chat /
                 // global tone is what plays. Reply-to context and the signed-in
@@ -157,9 +204,8 @@ export function useRealtimeSubscriptions({
                     NotificationPrefs.playChatSound(chat_id);
                 }
 
-                offlineStorage.saveMessageLocally(message);
-
                 if (activeChatRef.current === chat_id) {
+                    historyChanges?.current?.delivered(chat_id,message.id);
                     setMessages((prev) => {
                         if (prev.some((m) => m.id === message.id)) return prev;
                         return [...prev, message];
@@ -240,14 +286,30 @@ export function useRealtimeSubscriptions({
                             new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime()
                     );
                 });
+                // Remember only completed deliveries, never bodies or keys.
+                history.ids.push(key);
+                if (history.ids.length > 128) history.ids.shift();
+                try { sessionStorage.setItem(storageKey, JSON.stringify(history.ids)); } catch { /* unavailable */ }
+                return true;
             }
         );
 
         // B. Message Sent ACK
+        const unsubUnconfirmed = wsClient.on('chat:send_unconfirmed', ({temp_id,chat_id}) => {
+            const owner = currentUserIdRef.current;
+            if (!owner || !temp_id?.startsWith('temp_')) return;
+            setMessages(prev => prev.map(m => m.id === temp_id && m.sender_id === owner && m.chat_id === chat_id
+                ? {...m,status:'FAILED',isSending:false} : m));
+            return offlineStorage.markUnconfirmed(temp_id,owner,chat_id);
+        });
         const unsubMsgAck = wsClient.on('chat:message_ack', (payload) => {
+            historyChanges?.current?.delivered(payload.chat_id,payload.message_id);
             void offlineStorage.acknowledgeMessage(payload.temp_id, payload.message_id, payload.status ?? 'SENT', payload.created_at);
-            setMessages((prev) =>
-                prev.map((m) =>
+            setMessages((prev) => {
+                if (prev.some(m => m.id === payload.message_id)) {
+                    return prev.filter(m => m.id !== payload.temp_id);
+                }
+                return prev.map((m) =>
                     m.id === payload.temp_id
                         ? {
                               ...m,
@@ -257,19 +319,27 @@ export function useRealtimeSubscriptions({
                               created_at: payload.created_at,
                           }
                         : m
-                )
-            );
+                );
+            });
             setChats(prev => prev.map(chat => chat.last_message && chat.last_message.id === payload.temp_id ? {
                 ...chat, last_message: { ...chat.last_message, id: payload.message_id,
                     status: payload.status ?? 'SENT', isSending: false, created_at: payload.created_at },
             } : chat));
-            offlineStorage.removeFromOutbox(payload.temp_id);
         });
 
         // C. Message Edited
         const unsubMsgEdited = wsClient.on(
             'chat:message_edited',
-            (payload: { message: Message; chat_id: string }) => {
+            async (payload: { message: Message; chat_id: string }) => {
+                const owner = currentUserIdRef.current;
+                if (!owner) return;
+                const chat = chatsRef.current.find(c => c.id === payload.chat_id);
+                await E2EEService.decryptIncoming(payload.message, owner, DeviceService.getCurrentDeviceId(),
+                    chat?.peer_user?.id, chat);
+                if (owner !== currentUserIdRef.current) return;
+                historyChanges?.current?.edited(payload.message);
+                setChats(prev => prev.map(c => c.last_message?.id === payload.message.id
+                    ? {...c,last_message:payload.message} : c));
                 setMessages((prev) =>
                     prev.map((m) => (m.id === payload.message.id ? payload.message : m))
                 );
@@ -281,6 +351,7 @@ export function useRealtimeSubscriptions({
         const unsubMsgDeleted = wsClient.on(
             'chat:message_deleted',
             (payload: { message_id: string; chat_id: string }) => {
+                historyChanges?.current?.deleted(payload.chat_id,payload.message_id);
                 setMessages((prev) => prev.filter((m) => m.id !== payload.message_id));
 
                 // The chat-list preview is the chat's **last message**. When the
@@ -413,8 +484,9 @@ export function useRealtimeSubscriptions({
         // H. Receipt updates
         const unsubReceipt = wsClient.on(
             'chat:receipt_update',
-            (payload: { message_id: string; status: ReceiptStatus; chat_id?: string }) => {
+            (payload: { message_id: string; status: ReceiptStatus; chat_id?: string; replay_id?: string }) => {
                 const { message_id, status, chat_id } = payload;
+                if (!accountId || accountId !== currentUserIdRef.current) return false;
 
                 // Update the visible message immediately.
                 setMessages((prev) => {
@@ -470,6 +542,7 @@ export function useRealtimeSubscriptions({
                         };
                     })
                 );
+                return !!payload.replay_id && !!message_id && !!chat_id && status === 'DELIVERED';
             }
         );
 
@@ -570,6 +643,7 @@ export function useRealtimeSubscriptions({
         return () => {
             unsubNewMsg();
             unsubMsgAck();
+            unsubUnconfirmed();
             unsubMsgEdited();
             unsubMsgDeleted();
             unsubChatUpdated();
@@ -588,6 +662,7 @@ export function useRealtimeSubscriptions({
         };
     }, [
         enabled,
+        accountId,
         activeChatRef,
         activeCallRef,
         setMessages,
