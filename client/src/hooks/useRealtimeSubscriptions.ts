@@ -222,9 +222,9 @@ export function useRealtimeSubscriptions({
                     // suggestions and the reason the list is what it is. The
                     // reason lets the bar explain an empty list truthfully
                     // instead of guessing why.
-                    ApiService.getSmartReplies(chat_id)
+                    if (!message.ciphertext_payload) ApiService.getSmartReplies(chat_id)
                         .then((answer) => {
-                            setSmartReplies(answer);
+                            if (activeChatRef.current === chat_id) setSmartReplies(answer);
                         })
                         .catch(() => setSmartReplies({ replies: [], reason: 'unknown' }));
 

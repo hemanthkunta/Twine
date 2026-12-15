@@ -11,6 +11,7 @@ import {
 import { SearchService, SEARCH_MAX_RESULTS } from '../services/search.service';
 import AIService from '../services/ai.service';
 import { searchableHistory } from '../services/deviceSearch';
+import { topicMatches } from '../services/topicMatches';
 import { messageHasExpired, parseServerTimestamp } from '../services/messageExpiry';
 import type { Message } from '../types';
 
@@ -80,6 +81,7 @@ export default function SearchScreen({ scopeChatId, onSelectResult, deviceSearch
   const deviceUser = deviceSearch?.userId;
   const local = deviceSearch !== undefined;
   const [extended, setExtended] = useState(false);
+  const [related, setRelated] = useState(false);
   const opened = useRef(deviceSearch?.opened);
   opened.current = deviceSearch?.opened;
   const [expanded, setExpanded] = useState<string | null>(null);
@@ -128,8 +130,10 @@ export default function SearchScreen({ scopeChatId, onSelectResult, deviceSearch
           const messages = await searchableHistory(deviceUser, scopeChatId, () => id === requestId.current, opened.current, extended);
           if (id !== requestId.current) return;
           const term = trimmed.normalize().toLowerCase();
-          setResults(messages.filter(message => !messageHasExpired(message) &&
-            message.content_text?.normalize().toLowerCase().includes(term)).map(message => ({message})));
+          const readable = messages.filter(message => !messageHasExpired(message));
+          const matches = related ? topicMatches(readable, term) :
+            readable.filter(message => message.content_text?.normalize().toLowerCase().includes(term));
+          setResults(matches.map(message => ({message})));
         } else if (mode === 'semantic') {
           const hits = await AIService.semanticSearch(
             trimmed,
@@ -165,7 +169,7 @@ export default function SearchScreen({ scopeChatId, onSelectResult, deviceSearch
       // must not land on top of the newer one.
       requestId.current++;
     };
-  }, [trimmed, scopeChatId, mode, retryToken, local, deviceUser, extended]);
+  }, [trimmed, scopeChatId, mode, retryToken, local, deviceUser, extended, related]);
 
   const renderResult = ({ item }: { item: SearchHit }) => (
     <TouchableOpacity
@@ -267,9 +271,14 @@ export default function SearchScreen({ scopeChatId, onSelectResult, deviceSearch
           : 'Search covers unencrypted messages only. Encrypted (E2EE) message contents stay on your devices and are not searched here.'}
       </Text>
 
-      {local && <TouchableOpacity accessibilityRole="button" onPress={() => setExtended(previous => !previous)}>
+      {local && <View style={{flexDirection:'row',flexWrap:'wrap'}}>
+        <TouchableOpacity accessibilityRole="checkbox" accessibilityState={{checked:related}} onPress={() => setRelated(value => !value)}>
+          <Text style={{color:'#79d4ff',padding:12}}>{related ? '✓ ' : ''}Include related words</Text>
+        </TouchableOpacity>
+        <TouchableOpacity accessibilityRole="button" onPress={() => setExtended(previous => !previous)}>
         <Text style={{color:'#79d4ff',padding:12}}>{extended ? 'Search recent messages only' : 'Include older messages'}</Text>
-      </TouchableOpacity>}
+        </TouchableOpacity>
+      </View>}
       {loading ? (
         <View style={styles.stateBox} testID="search-loading">
           <ActivityIndicator color="#4FC3F7" />

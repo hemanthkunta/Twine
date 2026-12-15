@@ -54,6 +54,18 @@ describe('browser smart replies', () => {
         vi.unstubAllGlobals();
     });
 
+    it('shows local excerpts without making a network request', async () => {
+        const local = {summary:'Latest · Offline',keyPoints:['Offline'],actionItems:[],replies:['Thanks']};
+        await act(async () => {
+            root.render(<AIAssistantBar chatId="private" smartReplies={[]} local={local} onSelectReply={vi.fn()} />);
+        });
+        await act(async () => {
+            Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Summarize')!.click();
+        });
+        expect(container.textContent).toContain('Latest · Offline');
+        expect(fetchMock).not.toHaveBeenCalled();
+    });
+
     it('reads the suggestions and the reason the server sent', async () => {
         fetchMock.mockResolvedValue(
             jsonResponse({ replies: ['Sounds good', 'On it'], reason: 'available' })

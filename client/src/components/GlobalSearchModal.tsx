@@ -3,6 +3,7 @@ import { Search, X, MessageSquare, Sparkles, Zap, BrainCircuit, Check } from 'lu
 import { Message } from '../types/index';
 import { ApiService } from '../services/api';
 import { localHistory, downloadHistory } from '../services/localHistory';
+import { topicMatches } from '../services/topicMatches';
 
 interface GlobalSearchModalProps {
     onClose: () => void;
@@ -31,13 +32,15 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
     >([]);
     const [loading, setLoading] = useState(false);
     const [failure, setFailure] = useState('');
+    const [related, setRelated] = useState(false);
 
     useEffect(() => {
         setFailure('');
         if (mode === 'device') {
             setLoading(false);
             setResults(query.trim() && scopeChatId
-                ? localHistory(loadedMessages ?? [], scopeChatId, query).map(message => ({ message }))
+                ? (related ? topicMatches(localHistory(loadedMessages ?? [], scopeChatId),query)
+                    : localHistory(loadedMessages ?? [], scopeChatId, query)).map(message => ({ message }))
                 : []);
             return;
         }
@@ -65,7 +68,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
         }, 250);
 
         return () => { active = false; clearTimeout(timer); };
-    }, [query, mode, scopeChatId, loadedMessages]);
+    }, [query, mode, scopeChatId, loadedMessages, related]);
 
     function changeMode(next: typeof mode) {
         if (mode === next) return;
@@ -164,6 +167,10 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
                 <p className="px-4 py-2 text-xs text-[#7f91a4]" role="note">
                     {mode === 'device' && scopeChatId ? <>
                         Search and export on this device. {loadedMessages?.length ?? 0} messages loaded.
+                        <label className="ml-2 inline-flex items-center gap-1 text-sky-200">
+                            <input type="checkbox" checked={related} onChange={e => setRelated(e.target.checked)} />
+                            Include related words
+                        </label>
                         {loadOlder && <button className="ml-2 underline text-[#3fc5f0]" disabled={loadingOlder} onClick={async () => {
                             setFailure('');
                             try { await loadOlder(); }

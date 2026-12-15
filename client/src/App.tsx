@@ -50,6 +50,7 @@ import { GlobalSearchModal } from './components/GlobalSearchModal';
 import { GroupRoom } from './components/GroupRoom';
 import { WebRTCManager } from './components/WebRTCManager';
 import { AIAssistantBar } from './components/AIAssistantBar';
+import { deviceDigest } from './services/deviceDigest';
 import { MeshRadarModal } from './components/MeshRadarModal';
 import { LoRaBridgeModal } from './components/LoRaBridgeModal';
 import { SafetyNumberModal } from './components/SafetyNumberModal';
@@ -381,6 +382,9 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
      * of placeholders.
      */
     const activeChatReady = Boolean(activeChat);
+    const localDigest = useMemo(() => activeChat && currentUser && E2EEService.canSeal(activeChat) &&
+        messages.some(row => row.chat_id === activeChat.id && row.ciphertext_payload)
+        ? deviceDigest(messages, activeChat.id, currentUser.id) : undefined, [messages, activeChat, currentUser]);
 
     /**
      * Every conversation id this client has ever seen.
@@ -1059,9 +1063,10 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
                 // truthfully — it used to guess from the chat's encryption
                 // flag and claimed the server could not read conversations it
                 // reads perfectly well.
+                if (openChat && E2EEService.canSeal(openChat) && loadedMessages.some(row => row.ciphertext_payload)) return;
                 ApiService.getSmartReplies(activeChatId)
                     .then((answer) => {
-                        setSmartReplies(answer);
+                        if (!cancelled && activeChatRef.current === activeChatId) setSmartReplies(answer);
                     })
                     .catch(() => setSmartReplies({ replies: [], reason: 'unknown' }));
             })
@@ -1965,6 +1970,8 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
 
                                 {/* AI Assistant Smart Replies & Summarize Bar */}
                                 <AIAssistantBar
+                                    key={activeChat.id}
+                                    local={localDigest}
                                     chatId={activeChat.id}
                                     smartReplies={smartReplies.replies}
                                     onSelectReply={(replyText) => handleSendMessage(replyText)}

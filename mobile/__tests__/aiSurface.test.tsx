@@ -379,6 +379,13 @@ describe('mobile AI components', () => {
     }
   });
 
+  it('shows private excerpts without asking the server', async () => {
+    const local = {summary:'Latest · Offline',keyPoints:['Offline'],actionItems:[],replies:[]};
+    const view = await render(<AISummarySheet visible chatId="private" local={local} onClose={jest.fn()} />);
+    expect(view.getByTestId('ai-summary-text')).toHaveTextContent(/Latest · Offline/);
+    expect(server.requests).toHaveLength(0);
+  });
+
   it("shows the server's own summary and the note about encrypted chats", async () => {
     server.reply('POST', '/ai/summarize', 200, {
       summary: 'Three readable messages about the pipeline.',

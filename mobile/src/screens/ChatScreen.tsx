@@ -28,6 +28,7 @@ import SearchScreen from '../components/SearchScreen';
 import BlockContactSheet from '../components/BlockContactSheet';
 import AIAssistantBar from '../components/AIAssistantBar';
 import AISummarySheet from '../components/AISummarySheet';
+import { deviceDigest } from '../services/deviceDigest';
 import AIModerationSheet from '../components/AIModerationSheet';
 import AITranslateSheet from '../components/AITranslateSheet';
 import AITopicBar from '../components/AITopicBar';
@@ -188,6 +189,10 @@ export default function ChatScreen({ chat, onBack, onOpenAssistantChat }: Props)
    * same chats.
    */
   const encrypted = E2EEService.canSeal(chat);
+  const digest = React.useMemo(() => encrypted && messages.some(row => row.ciphertext_payload)
+    ? deviceDigest(messages, chat.id, currentUserId) : undefined,
+    [encrypted, messages, chat.id, currentUserId]);
+  const useDeviceReplies = !!digest;
 
   /**
    * Whether the signed-in account may moderate this chat.
@@ -268,6 +273,7 @@ export default function ChatScreen({ chat, onBack, onOpenAssistantChat }: Props)
    */
   const fetchSmartReplies = useCallback(
     (conversationId: string) => {
+      if (useDeviceReplies) return;
       let cancelled = false;
       setLoadingReplies(true);
 
@@ -293,16 +299,16 @@ export default function ChatScreen({ chat, onBack, onOpenAssistantChat }: Props)
         cancelled = true;
       };
     },
-    [],
+    [useDeviceReplies],
   );
 
   useEffect(() => {
-    if (repliesChatRef.current === chat.id) return;
+    if (repliesChatRef.current === chat.id && useDeviceReplies) return;
     repliesChatRef.current = chat.id;
     setSmartReplies([]);
     setSmartRepliesReason('unknown');
-    fetchSmartReplies(chat.id);
-  }, [chat.id, fetchSmartReplies]);
+    return fetchSmartReplies(chat.id);
+  }, [chat.id, fetchSmartReplies, useDeviceReplies]);
 
   /**
    * A message arrived: the suggestions have to answer **it**.
@@ -319,7 +325,7 @@ export default function ChatScreen({ chat, onBack, onOpenAssistantChat }: Props)
     if (incomingId === null) return;
     if (repliesForMessageRef.current === incomingId) return;
     repliesForMessageRef.current = incomingId;
-    fetchSmartReplies(chat.id);
+    return fetchSmartReplies(chat.id);
   }, [chat.id, state.lastIncomingMessageId, fetchSmartReplies]);
 
   /** The current scroll offset, so the viewport can be restored after a prepend. */
@@ -843,8 +849,9 @@ export default function ChatScreen({ chat, onBack, onOpenAssistantChat }: Props)
 
       {/* The AI bar: the quick replies and the summary. */}
       <AIAssistantBar
-        smartReplies={smartReplies}
-        loadingReplies={loadingReplies}
+        local={!!digest}
+        smartReplies={digest?.replies ?? smartReplies}
+        loadingReplies={!digest && loadingReplies}
         reason={smartRepliesReason}
         onSelectReply={(reply) => insertInComposer(reply, 'replace')}
         onOpenSummary={() => setShowSummary(true)}
@@ -966,6 +973,7 @@ export default function ChatScreen({ chat, onBack, onOpenAssistantChat }: Props)
 
       {/* The AI sheets. They show what the server answered — never more. */}
       <AISummarySheet
+        local={digest}
         visible={showSummary}
         chatId={chat.id}
         chatTitle={title}

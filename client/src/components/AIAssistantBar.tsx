@@ -2,8 +2,10 @@ import React, { useState } from 'react';
 import { Sparkles, FileText, X, Check, Globe, HelpCircle } from 'lucide-react';
 import { ApiService } from '../services/api';
 import { SmartReplyReason } from '../types/index';
+import type { DeviceDigest } from '../services/deviceDigest';
 
 interface AIAssistantBarProps {
+  local?: DeviceDigest;
   chatId: string;
   smartReplies: string[];
   onSelectReply: (replyText: string) => void;
@@ -44,15 +46,20 @@ export function smartReplyEmptyReason(reason?: SmartReplyReason): string {
 
 export const AIAssistantBar: React.FC<AIAssistantBarProps> = ({
   chatId,
-  smartReplies,
+  smartReplies: serverReplies,
+  local,
   onSelectReply,
   reason = 'unknown',
 }) => {
   const [showSummary, setShowSummary] = useState(false);
-  const [summaryData, setSummaryData] = useState<any>(null);
+  const [serverSummary, setSummaryData] = useState<any>(null);
+  const summaryData = local ?? serverSummary;
+  const smartReplies = local?.replies ?? serverReplies;
   const [loadingSummary, setLoadingSummary] = useState(false);
 
   const handleFetchSummary = async () => {
+    if (local) { setShowSummary(true); return; }
+    setSummaryData(null);
     setLoadingSummary(true);
     setShowSummary(true);
     try {
@@ -73,7 +80,7 @@ export const AIAssistantBar: React.FC<AIAssistantBarProps> = ({
           <div className="flex items-center space-x-1.5 min-w-0 overflow-x-auto py-0.5">
             <div className="flex items-center space-x-1 text-[11px] font-semibold text-[#3fc5f0] flex-shrink-0 pr-1">
               <Sparkles className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">AI Replies:</span>
+              <span className="hidden sm:inline">{local ? 'On device' : 'AI Replies'}</span>
             </div>
 
             {smartReplies.map((reply, idx) => (
@@ -88,7 +95,7 @@ export const AIAssistantBar: React.FC<AIAssistantBarProps> = ({
 
             {smartReplies.length === 0 && (
               <span className="min-w-0 text-xs text-[#aabed1] italic whitespace-normal break-words">
-                {smartReplyEmptyReason(reason)}
+                {local ? 'No local suggestions yet.' : smartReplyEmptyReason(reason)}
               </span>
             )}
           </div>
@@ -97,7 +104,7 @@ export const AIAssistantBar: React.FC<AIAssistantBarProps> = ({
           <button
             onClick={handleFetchSummary}
             className="px-3 py-1 rounded-xl bg-[#2f88ff]/15 hover:bg-[#2f88ff]/25 text-[#3fc5f0] text-xs font-semibold flex items-center space-x-1.5 flex-shrink-0 transition-colors border border-[#2f88ff]/20"
-            title="Summarize conversation with AI"
+            title={local ? 'Summarize on this device' : 'Summarize conversation with AI'}
           >
             <FileText className="w-3.5 h-3.5" />
             <span>Summarize</span>
@@ -112,17 +119,19 @@ export const AIAssistantBar: React.FC<AIAssistantBarProps> = ({
             <div className="flex items-center justify-between px-6 py-4 border-b border-[rgba(255,255,255,0.06)] bg-[#17212b]">
               <div className="flex items-center space-x-2">
                 <Sparkles className="w-5 h-5 text-[#3fc5f0]" />
-                <h3 className="text-base font-bold text-white">AI Conversation Summary</h3>
+                <h3 className="text-base font-bold text-white">{local ? 'On-device highlights' : 'AI Conversation Summary'}</h3>
               </div>
               <button
                 onClick={() => setShowSummary(false)}
+                aria-label="Close summary"
                 className="p-1 rounded-lg text-[#7f91a4] hover:text-white hover:bg-[#242f3d]"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="p-6 space-y-4">
+            <div className="p-6 space-y-4 max-h-[70dvh] overflow-y-auto break-words">
+              {local && <p className="text-xs text-slate-300">Excerpts from up to 100 loaded messages. Disappearing messages are excluded. Requests may already be resolved.</p>}
               {loadingSummary ? (
                 <div className="py-12 text-center text-xs text-[#7f91a4] flex flex-col items-center space-y-2">
                   <span className="animate-spin text-xl">✨</span>

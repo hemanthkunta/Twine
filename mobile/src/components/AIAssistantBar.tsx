@@ -9,6 +9,7 @@ import {
 import type { SmartReplyReason } from '../types';
 
 interface Props {
+  local?: boolean;
   /** The quick replies the server suggested for this conversation. */
   smartReplies: string[];
   /** The user tapped a quick reply — the composer takes the text. */
@@ -72,6 +73,7 @@ export function smartReplyEmptyReason(reason?: SmartReplyReason): string {
  *    shows the server's own words.
  */
 export default function AIAssistantBar({
+  local,
   smartReplies,
   onSelectReply,
   onOpenSummary,
@@ -79,13 +81,13 @@ export default function AIAssistantBar({
   reason = 'unknown',
 }: Props) {
   const hasReplies = smartReplies.length > 0;
-  const emptyReason = smartReplyEmptyReason(reason);
+  const emptyReason = local ? 'No local suggestions yet.' : smartReplyEmptyReason(reason);
 
   return (
     <View style={styles.wrapper} testID="ai-assistant-bar">
       <View style={styles.row}>
         <View style={styles.repliesBox}>
-          <Text style={styles.label}>✨ AI Replies:</Text>
+          <Text style={styles.label}>{local ? 'On device' : '✨ AI Replies:'}</Text>
           {hasReplies ? (
             <ScrollView
               horizontal

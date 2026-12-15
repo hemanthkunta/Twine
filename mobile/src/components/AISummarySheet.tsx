@@ -9,8 +9,10 @@ import {
   View,
 } from 'react-native';
 import AIService, { type AISummary } from '../services/ai.service';
+import type { DeviceDigest } from '../services/deviceDigest';
 
 interface Props {
+  local?: DeviceDigest;
   /** Whether the sheet is on screen. */
   visible: boolean;
   /** The conversation to summarise. */
@@ -33,13 +35,14 @@ interface Props {
  * the server answers that it has no readable text, and the sheet shows that
  * answer instead of pretending to have understood the thread.
  */
-export default function AISummarySheet({ visible, chatId, chatTitle, onClose }: Props) {
-  const [summary, setSummary] = useState<AISummary | null>(null);
+export default function AISummarySheet({ visible, chatId, chatTitle, onClose, local }: Props) {
+  const [serverSummary, setSummary] = useState<AISummary | null>(null);
+  const summary = local ?? serverSummary;
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!visible) {
+    if (!visible || local) {
       setSummary(null);
       setError(null);
       setLoading(false);
@@ -71,7 +74,7 @@ export default function AISummarySheet({ visible, chatId, chatTitle, onClose }: 
     return () => {
       cancelled = true;
     };
-  }, [visible, chatId]);
+  }, [visible, chatId, local]);
 
   return (
     <Modal
@@ -84,7 +87,7 @@ export default function AISummarySheet({ visible, chatId, chatTitle, onClose }: 
         <View style={styles.card}>
           <View style={styles.header}>
             <View style={styles.headerText}>
-              <Text style={styles.title}>✨ Conversation summary</Text>
+              <Text style={styles.title}>{local ? 'On-device highlights' : '✨ Conversation summary'}</Text>
               {chatTitle ? (
                 <Text style={styles.subtitle} numberOfLines={1}>
                   {chatTitle}
@@ -103,9 +106,8 @@ export default function AISummarySheet({ visible, chatId, chatTitle, onClose }: 
 
           <ScrollView style={styles.body} contentContainerStyle={styles.bodyContent}>
             <Text style={styles.note} testID="ai-summary-note">
-              The summary is built from the messages the server can read. In an
-              end-to-end encrypted chat the server never sees the text — it says
-              so instead of guessing.
+              {local ? 'Excerpts from up to 100 loaded messages. Disappearing messages are excluded. Requests may already be resolved.'
+                : 'The summary is built from the messages the server can read. In an end-to-end encrypted chat the server never sees the text — it says so instead of guessing.'}
             </Text>
 
             {loading ? (
@@ -129,7 +131,7 @@ export default function AISummarySheet({ visible, chatId, chatTitle, onClose }: 
                 <Text style={styles.sectionLabel}>Key takeaways</Text>
                 {summary.keyPoints.length === 0 ? (
                   <Text style={styles.emptyText} testID="ai-summary-no-key-points">
-                    None — the server had no readable text to draw them from.
+                    {local ? 'No other highlights.' : 'None — the server had no readable text to draw them from.'}
                   </Text>
                 ) : (
                   summary.keyPoints.map((point, index) => (
@@ -154,10 +156,11 @@ export default function AISummarySheet({ visible, chatId, chatTitle, onClose }: 
                   ))
                 )}
 
-                <Text style={styles.sectionLabel}>Tone</Text>
+                {!local && serverSummary && <><Text style={styles.sectionLabel}>Tone</Text>
                 <Text style={styles.sentiment} testID="ai-summary-sentiment">
-                  {summary.sentiment}
+                  {serverSummary.sentiment}
                 </Text>
+                </>}
               </>
             ) : null}
           </ScrollView>
