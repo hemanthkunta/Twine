@@ -79,6 +79,10 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     const [showSchedulePicker, setShowSchedulePicker] = useState(false);
     const [scheduleAt, setScheduleAt] = useState('');
     const [isUploading, setIsUploading] = useState(false);
+    const upload = useRef<AbortController | null>(null);
+    const [progress, setProgress] = useState(0);
+    const [uploadNotice, setUploadNotice] = useState('');
+    useEffect(() => () => upload.current?.abort(), []);
 
     const typingTimeoutRef = useRef<any>(null);
     const inputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -248,7 +252,21 @@ export const MessageInput: React.FC<MessageInputProps> = ({
 
     const handleFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
-        if (!file) return;
+        e.target.value = '';
+        if (!file || upload.current) return;
+        if (file.size > 50 * 1024 * 1024) {
+            setUploadNotice('Choose a file of 50 MB or less.');
+            return;
+        }
+        const controller = new AbortController();
+        upload.current = controller;
+        setProgress(0);
+        setUploadNotice('');
+        const finish = () => {
+            if (upload.current !== controller) return;
+            upload.current = null;
+            setIsUploading(false);
+        };
 
         setIsUploading(true);
         setShowAttachMenu(false);
@@ -256,8 +274,9 @@ export const MessageInput: React.FC<MessageInputProps> = ({
         try {
             const reader = new FileReader();
 
-            reader.onloadend = async () => {
+            reader.onload = async () => {
                 try {
+                    if (controller.signal.aborted) return;
                     const base64Data = reader.result as string;
 
                     const isImg = file.type.startsWith('image/');
@@ -278,7 +297,9 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                         base64Data,
                         fileName: file.name,
                         mimeType: file.type,
-                    });
+                    }, {signal:controller.signal, progress:setProgress});
+                    if (controller.signal.aborted) return;
+                    setProgress(100);
 
                     const contentText =
                         mediaType === 'IMAGE' || mediaType === 'VIDEO' || mediaType === 'AUDIO'
@@ -300,34 +321,42 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                     );
 
                     if (accepted === false) {
-                        console.warn('The attachment was not accepted by the send path.');
+                        setUploadNotice('The attachment was uploaded but the message was not accepted.');
                     }
 
-                    setIsUploading(false);
-
-                    // Allow selecting the same file again later.
-                    e.target.value = '';
-                } catch (err) {
-                    console.error('File upload error', err);
-                    setIsUploading(false);
-                }
+                } catch {
+                    if (!controller.signal.aborted) setUploadNotice('Upload interrupted. Select the same file to retry.');
+                } finally { finish(); }
             };
 
             reader.onerror = () => {
-                console.error('Failed to read selected file');
-                setIsUploading(false);
+                setUploadNotice('Unable to read this file. Select it again.');
+                finish();
             };
+            reader.onabort = finish;
+            controller.signal.addEventListener('abort', () => {
+                if (reader.readyState === FileReader.LOADING) reader.abort();
+            }, {once:true});
 
             reader.readAsDataURL(file);
         } catch (err) {
-            console.error('File upload error', err);
-            setIsUploading(false);
+            setUploadNotice('Unable to open this file. Select it again.');
+            finish();
         }
     };
 
     return (
         <div className="w-full bg-[#0e1621] px-4 pb-4 pt-1 flex justify-center select-none">
             <div className="w-full max-w-3xl relative">
+                {isUploading && <div className="flex items-center gap-3 py-2 text-sm text-sky-100">
+                    <span role="status">{progress === 100 ? 'Sending attachment…' : 'Uploading ' + progress + '%'}</span>
+                    <progress className="flex-1 min-w-0" max={100} value={progress} aria-label="Upload progress" />
+                    {progress < 100 && <button type="button" onClick={() => {
+                        upload.current?.abort();
+                        setUploadNotice('Attachment cancelled.');
+                    }}>Cancel</button>}
+                </div>}
+                {uploadNotice && <p role="status" className="text-sm text-sky-100">{uploadNotice}</p>}
                 {draftUser && !editingMessage && <div className="text-xs text-sky-200">
                     <button type="button" className="py-2" aria-expanded={draft.open}
                       onClick={() => draft.toggle(!draft.open)}>Transfer draft</button>

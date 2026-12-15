@@ -9,6 +9,7 @@ import api, {
   type LoadFailure,
 } from '../services/api';
 import * as ImagePicker from 'expo-image-picker';
+import { qualities, readQuality } from '../services/photoQuality';
 import { File } from 'expo-file-system';
 import { DeviceService } from '../services/device';
 import { SessionService } from '../services/session';
@@ -1743,27 +1744,36 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
 
       try {
+        const account = stateRef.current.user?.id;
+        if (!account) return;
         const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
         if (!permission.granted) {
-          console.warn('Media library permission denied');
+          dispatch({type:'SET_SEND_ERROR',error:'Allow photo access in device settings to attach photos or videos.'});
           return;
         }
 
         const result = await ImagePicker.launchImageLibraryAsync({
           mediaTypes: kind === 'video' ? ['videos'] : ['images'],
-          quality: 0.8,
+          quality: kind === 'video' ? 0.8 : qualities[await readQuality(account)],
         });
         if (result.canceled || !result.assets?.[0]) return;
 
         const asset = result.assets[0];
         const fileUri = asset.uri;
+        if (stateRef.current.user?.id !== account) return;
+        if ((asset.fileSize ?? 0) > 50 * 1024 * 1024) {
+          dispatch({type:'SET_SEND_ERROR',error:'Choose a file of 50 MB or less.'});
+          return;
+        }
         const mimeType = asset.mimeType || (kind === 'video' ? 'video/mp4' : 'image/jpeg');
         const fileName = asset.fileName || fileUri.split('/').pop() || 'media';
         const messageType = deriveMessageType(mimeType);
 
         const base64 = await new File(fileUri).base64();
+        if (stateRef.current.user?.id !== account) return;
 
         const uploaded = await api.uploadMedia(base64, fileName, mimeType);
+        if (stateRef.current.user?.id !== account) return;
         const mediaUrl = uploaded.media?.url;
         if (!mediaUrl) return;
 
@@ -1820,8 +1830,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         }
         scheduleAckTimeout(dispatch, chatId, tempId);
       } catch (e) {
-        console.warn('Failed to send media:', e);
-        throw e;
+        dispatch({type:'SET_SEND_ERROR',error:'Attachment interrupted. Select the same file to retry.'});
       }
     },
     [sendFileMessage],

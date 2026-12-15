@@ -25,6 +25,35 @@ import { androidAlerts, requestAccess } from '../services/localNotification';
 import { registerAppleAlerts } from '../services/appleAlerts';
 import api, { API_BASE } from '../services/api';
 import { LockContext } from '../components/DeviceLock';
+import { qualities, readQuality, saveQuality, type Quality } from '../services/photoQuality';
+
+function PhotoQuality({user}: {user:string}) {
+  const [selected, select] = useState<Quality>();
+  const [saving, setSaving] = useState(false);
+  React.useEffect(() => {
+    let active = true;
+    void readQuality(user).then(value => { if (active) select(value); });
+    return () => { active = false; };
+  }, [user]);
+  return <View style={{paddingVertical:12}}>
+    <Text style={styles.sectionTitle}>Photo quality on this device</Text>
+    <View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>
+      {(Object.keys(qualities) as Quality[]).map(label => (
+        <TouchableOpacity key={label} accessibilityRole="radio" accessibilityState={{checked:selected === label}}
+          disabled={!selected || saving} style={{padding:12,borderRadius:12,backgroundColor:selected === label ? '#236495' : '#243546'}}
+          onPress={async () => {
+            setSaving(true);
+            try { await saveQuality(user,label); select(label); }
+            catch { Alert.alert('Could not save photo quality'); }
+            finally { setSaving(false); }
+          }}>
+          <Text style={{color:'white'}}>{label}</Text>
+        </TouchableOpacity>
+      ))}
+    </View>
+    <Text style={{color:'#afc5d6',marginTop:8}}>Compact can reduce data use. Send a file to preserve the original.</Text>
+  </View>;
+}
 
 interface Props {
   /**
@@ -226,6 +255,7 @@ export default function SettingsScreen({ onBack }: Props = {}) {
       </View>
 
       <ScrollView contentContainerStyle={styles.scroll}>
+        {user && <PhotoQuality key={user.id} user={user.id} />}
         {/* Profile Card */}
         <View style={styles.profileCard}>
           <TouchableOpacity

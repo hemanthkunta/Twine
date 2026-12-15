@@ -1,16 +1,48 @@
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { mkdir, readdir, stat, truncate, readFile, rm, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
 
 const partSize = 2 * 1024 * 1024; // Base64 characters, aligned to a quartet.
 const maxLength = Math.ceil(50 * 1024 * 1024 / 3) * 4;
-type Pending = { dir: string; digest: string; length: number; offset: number; expires: number };
+type Pending = { file: string; digest: string; length: number; offset: number; expires: number };
 const pending = new Map<string, Pending>();
 const busy = new Set<string>();
+const ttl = 30 * 60_000;
+const hash = (value:string) => createHash('sha256').update(value).digest('hex');
+// Private, single-gateway spool, separate from the directory that serves media.
+const root = process.env.TWINE_PARTS_DIR || join(homedir(), '.twine', 'parts',
+    hash(resolve(process.env.DB_PATH || 'messaging.db')));
+
+async function recover() {
+    await mkdir(root, {recursive:true, mode:0o700});
+    for (const item of await readdir(root, {withFileTypes:true})) {
+        const match = /^([a-f0-9]{64})-([a-f0-9]{64})-(\d{1,8})\.part$/.exec(item.name);
+        if (!match || !item.isFile()) continue;
+        const [, user, digest, size] = match;
+        const file = join(root, item.name);
+        const info = await stat(file);
+        const length = Number(size);
+        const expires = info.mtimeMs + ttl;
+        // Drop a torn write. Replay the final part if the process died before
+        // the media service could validate and publish the completed body.
+        const offset = Math.floor(Math.min(info.size, length - 1) / partSize) * partSize;
+        if (expires <= Date.now() || offset <= 0 || length > maxLength || length % 4 ||
+            info.size > length || pending.has(user) || pending.size >= 32) {
+            await rm(file, {force:true});
+            continue;
+        }
+        if (offset !== info.size) await truncate(file, offset);
+        pending.set(user, { file, digest, length, offset, expires });
+    }
+}
+const ready = recover().then(() => true, () => {
+    console.warn('Partial upload recovery unavailable');
+    return false;
+});
 
 async function discard(user: string, entry: Pending) {
-    await rm(entry.dir, { recursive: true, force: true });
+    await rm(entry.file, { force: true });
     pending.delete(user);
 }
 
@@ -24,7 +56,9 @@ setInterval(() => {
 
 // One bounded partial upload per account. A retry asks for its committed
 // offset, so a disconnected response never causes the same bytes to append twice.
-export async function acceptPart(user: string, input: any) {
+export async function acceptPart(account: string, input: any) {
+    if (!await ready) throw Error('Partial storage unavailable');
+    const user = hash(account);
     const { digest, length, offset, data } = input ?? {};
     if (typeof digest !== 'string' || !/^[a-f0-9]{64}$/.test(digest) ||
         !Number.isSafeInteger(length) || length < 4 || length > maxLength || length % 4 !== 0) {
@@ -34,6 +68,10 @@ export async function acceptPart(user: string, input: any) {
     busy.add(user);
     try {
         let entry = pending.get(user);
+        if (input.cancel === true) {
+            if (entry && entry.digest === digest && entry.length === length) await discard(user, entry);
+            return { offset: 0 };
+        }
         if (entry && (entry.digest !== digest || entry.length !== length || entry.expires < Date.now())) {
             if (offset !== undefined) throw Error('Restart this upload');
             await discard(user, entry);
@@ -46,16 +84,17 @@ export async function acceptPart(user: string, input: any) {
         }
         if (!entry) {
             if (pending.size >= 32) throw Error('Upload capacity reached');
-            const dir = await mkdtemp(join(tmpdir(), 'twine-part-'));
-            entry = { dir, length, digest, offset: 0, expires: Date.now() };
+            const file = join(root, user + '-' + digest + '-' + length + '.part');
+            entry = { file, length, digest, offset: 0, expires: Date.now() };
             pending.set(user, entry);
         }
-        const file = join(entry.dir, 'body');
-        entry.expires = Date.now() + 30 * 60_000;
+        const file = entry.file;
+        entry.expires = Date.now() + ttl;
         try {
-            await writeFile(file, data, { flag: 'a', mode: 0o600 });
+            await writeFile(file, data, { flag: offset === 0 ? 'wx' : 'a', mode: 0o600, flush: true });
         } catch (error) {
-            await discard(user, entry);
+            if (offset === 0 && (error as NodeJS.ErrnoException).code === 'EEXIST') pending.delete(user);
+            else await discard(user, entry);
             throw error;
         }
         entry.offset += data.length;

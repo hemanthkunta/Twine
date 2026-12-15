@@ -26,6 +26,13 @@ import express from 'express';
 
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'twine-media-'));
 process.env.DB_PATH = path.join(directory, 'test.db');
+process.env.TWINE_PARTS_DIR = path.join(directory, 'parts');
+const { createHash } = await import('node:crypto');
+const accountHash = createHash('sha256').update('usr_alice_001').digest('hex');
+const checkpoint = { digest: 'a'.repeat(64), length: 2097160 };
+fs.mkdirSync(process.env.TWINE_PARTS_DIR);
+const torn = path.join(process.env.TWINE_PARTS_DIR, accountHash + '-' + checkpoint.digest + '-' + checkpoint.length + '.part');
+fs.writeFileSync(torn, 'A'.repeat(2097155));
 process.env.UPLOADS_DIR = path.join(directory, 'uploads');
 process.env.NODE_ENV = 'test';
 
@@ -88,6 +95,12 @@ try {
     const login = await call('/auth/demo-login', undefined, { userId: 'usr_alice_001' });
     const token = login.body.accessToken ?? login.body.token;
     assert.ok(token, 'demo login returns a token');
+    check('recovers the last complete chunk after a torn write',
+        (await call('/media/part', token, checkpoint)).body.offset === 2097152 && fs.statSync(torn).size === 2097152);
+    await call('/media/part', token, { ...checkpoint, cancel: true });
+    check('cancelling removes the partial file', !fs.existsSync(torn));
+    check('checksum mismatch never publishes media',
+        (await call('/media/part', token, { digest: checkpoint.digest, length:4, offset:0, data:'AAAA' })).status === 400);
     check('no CDN by default', privateMediaUrl('example.png', {}) === null);
     const { generateKeyPairSync } = await import('node:crypto');
     const pair = generateKeyPairSync('rsa', { modulusLength: 2048 });

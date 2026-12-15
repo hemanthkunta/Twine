@@ -209,6 +209,10 @@ The local artifact `mobile/dist/Twine-Local-QA.apk` is debug-signed and uses loo
 
 ## 3. Media and calls
 
+- [x] Resume ordinary attachments up to 50 MiB on one gateway. Reselecting the same bytes on web or mobile resumes at the last complete 2 MiB base64 chunk. The client checks the returned offset and the gateway verifies SHA-256 before publication. Web cancellation stops message submission and requests cleanup between chunks. A completed upload can outlive a cancelled send.
+- [x] Keep partial files outside served media. The default folder is under the service user's home directory in `.twine/parts`, scoped by database path. Set `TWINE_PARTS_DIR` to a private, writable directory dedicated to this instance to override it. One upload per account, 32 total, with 30 minutes of inactivity before cleanup. Partial files contain readable base64 and require the same storage protections as media. Use one writer per directory. Restart recovery requires the same persistent directory. The local test seeds a torn file before startup.
+- [x] Offer Compact, Balanced and High photo quality in mobile settings per account on this device. Image picker compression depends on OS and format. File attachments bypass it.
+- [x] Web group rooms can share a screen, then restore the camera. A simulated browser test covers capture consent, stopping and teardown. Native rooms use the four-person peer mesh. Cross-network hardware validation remains open.
 - [ ] Add configurable compression and persistent multipart uploads to private object storage. Validate a 2 GB synthetic file across restart, cancellation and retry by checksum. Enforce quotas and clean abandoned parts.
 - [ ] Queue FFmpeg renditions only for media the server may read. Use client processing for private media. Verify adaptive playback, range requests, CDN authorization and expiry. Add sticker and GIF discovery.
 - [ ] Pilot an SFU beyond four callers. Test reconnect, screen sharing, participant removal and media privacy under packet loss. Keep direct calls working.

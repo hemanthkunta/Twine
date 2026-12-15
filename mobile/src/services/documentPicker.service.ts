@@ -341,13 +341,7 @@ export class FileAttachmentService {
       media?: { url?: string; fileName?: string; fileSize?: number; mimeType?: string };
     };
     try {
-      response = await api.call<{
-        media?: { url?: string; fileName?: string; fileSize?: number; mimeType?: string };
-      }>('POST', '/media/upload', {
-        base64Data: picked.base64Data,
-        fileName: picked.fileName,
-        mimeType: picked.mimeType,
-      });
+      response = await api.uploadMedia(picked.base64Data, picked.fileName, picked.mimeType);
     } catch (err) {
       // The server's refusal — "File content does not match declared MIME
       // type: …" and friends — is the answer the user needs. It is passed

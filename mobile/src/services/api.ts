@@ -1,5 +1,6 @@
 ﻿import { User, Chat, Message, LoginResult, TwoFactorChallenge, ChatMember } from '../types';
 
+import { partSize, uploadParts } from './uploadParts';
 export const API_BASE = process.env.EXPO_PUBLIC_API_BASE_URL || 'http://localhost:4000/api';
 
 /**
@@ -670,6 +671,10 @@ class ApiService {
 
   // ── Media Upload ──────────────────────────────────────────────────
   async uploadMedia(base64Data: string, fileName: string, mimeType: string, waveform?: number[]) {
+    const data = base64Data.slice(base64Data.indexOf(',') + 1);
+    if (!waveform && data.length > partSize) {
+      return uploadParts(data, fileName, mimeType, body => this.call('POST', '/media/part', body));
+    }
     return this.request<{ media: { url: string; fileName: string; fileSize: number; mimeType: string } }>('POST', '/media/upload', {
       base64Data,
       fileName,

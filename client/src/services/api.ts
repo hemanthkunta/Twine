@@ -1210,7 +1210,7 @@ export class ApiService {
         fileName: string;
         mimeType: string;
         waveform?: number[];
-    }): Promise<{
+    }, controls?: { signal: AbortSignal; progress: (percent:number) => void }): Promise<{
         media: {
             url: string;
             fileName: string;
@@ -1230,11 +1230,19 @@ export class ApiService {
                 offset: number;
                 media?: { url: string; fileName: string; fileSize: number; mimeType: string };
             }>('/media/part', { method: 'POST', body: JSON.stringify({ ...metadata, ...part }) });
+            if (controls?.signal.aborted) throw new DOMException('Cancelled', 'AbortError');
             let { offset } = await send({});
+            if (!Number.isSafeInteger(offset) || offset < 0 || offset % partSize || offset >= data.length)
+                throw Error('Invalid upload checkpoint');
             while (offset < data.length) {
+                if (controls?.signal.aborted) {
+                    await send({ cancel: true });
+                    throw new DOMException('Cancelled', 'AbortError');
+                }
+                controls?.progress(Math.floor(100 * offset / data.length));
                 const result = await send({ offset, data: data.slice(offset, offset + partSize) });
-                if (result.media) return { media: result.media };
-                if (result.offset <= offset) throw Error('Upload did not advance');
+                if (result.offset !== Math.min(offset + partSize, data.length)) throw Error('Upload checkpoint mismatch');
+                if (result.offset === data.length && result.media?.url) return { media: result.media };
                 offset = result.offset;
             }
             throw Error('Upload did not complete');

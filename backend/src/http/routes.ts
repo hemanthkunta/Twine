@@ -830,7 +830,7 @@ router.post('/group-invites/request', authMiddleware, async (req, res, next) => 
 
 // Explicit, encrypted draft handoff. Compare the previous ciphertext in the
 // write itself so that two devices cannot silently replace one another's work.
-router.route('/chats/:id/draft').all(authMiddleware).get(async (req, res, next) => {
+router.get('/chats/:id/draft', authMiddleware, async (req, res, next) => {
     res.set('Cache-Control', 'no-store');
     try {
         const args = [(req as any).user.id, req.params.id];
@@ -843,7 +843,8 @@ router.route('/chats/:id/draft').all(authMiddleware).get(async (req, res, next) 
             return res.status(409).json({error:'Unsupported draft format'});
         res.json({ envelope: row.content_text });
     } catch (error) { next(error); }
-}).put(async (req, res, next) => {
+});
+router.put('/chats/:id/draft', authMiddleware, async (req, res, next) => {
     const { envelope, previous } = req.body ?? {};
     const valid = (value: unknown) => value === null ||
         (typeof value === 'string' && /^v1:(?:[a-f0-9]{2}){29,20000}$/.test(value));
