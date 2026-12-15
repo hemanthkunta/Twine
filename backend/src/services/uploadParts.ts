@@ -56,7 +56,7 @@ setInterval(() => {
 
 // One bounded partial upload per account. A retry asks for its committed
 // offset, so a disconnected response never causes the same bytes to append twice.
-export async function acceptPart(account: string, input: any) {
+export async function acceptPart<T>(account: string, input: any, publish: (body: string) => Promise<T>) {
     if (!await ready) throw Error('Partial storage unavailable');
     const user = hash(account);
     const { digest, length, offset, data } = input ?? {};
@@ -79,7 +79,8 @@ export async function acceptPart(account: string, input: any) {
         }
         if (offset === undefined) return { offset: entry?.offset ?? 0 };
         if (offset !== (entry?.offset ?? 0) || typeof data !== 'string' ||
-            data.length !== Math.min(partSize, length - offset) || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) {
+            data.length !== Math.min(partSize, length - offset) ||
+            (offset + data.length < length && data.includes('=')) || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) {
             throw Error('Invalid upload part');
         }
         if (!entry) {
@@ -99,9 +100,31 @@ export async function acceptPart(account: string, input: any) {
         }
         entry.offset += data.length;
         if (entry.offset < length) return { offset: entry.offset };
-        const body = await readFile(file, 'ascii');
+        // Keep the account lock through storage and ownership registration.
+        // On failure the client can replay just the last chunk, as after a restart.
+        let media: T;
+        try {
+            const body = await readFile(file, 'ascii');
+            if (hash(body) !== digest) {
+                await discard(user, entry);
+                throw Error('Upload checksum mismatch');
+            }
+            media = await publish(body);
+        } catch (error) {
+            if (pending.has(user)) {
+                if (!offset) await discard(user, entry);
+                else {
+                    try {
+                        await truncate(file, offset);
+                        entry.offset = offset;
+                    } catch {
+                        await discard(user, entry);
+                    }
+                }
+            }
+            throw error;
+        }
         await discard(user, entry);
-        if (createHash('sha256').update(body).digest('hex') !== digest) throw Error('Upload checksum mismatch');
-        return { offset: length, body };
+        return { offset: length, media };
     } finally { busy.delete(user); }
 }

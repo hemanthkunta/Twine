@@ -1520,16 +1520,18 @@ async function recordUploadOwner(url:string, user:string) {
 router.post('/media/part', authMiddleware, uploadRateLimiter, async (req, res) => {
     const user = (req as any).user.id;
     try {
-        const part = await acceptPart(user, req.body);
-        if (!part.body) return res.json({ offset: part.offset });
-        const body = readBody(res, MEDIA_UPLOAD_BODY, {
-            base64Data: part.body, fileName: req.body.fileName, mimeType: req.body.mimeType,
+        const part = await acceptPart(user, req.body, async base64Data => {
+            const body = readBody(res, MEDIA_UPLOAD_BODY, {
+                base64Data, fileName: req.body.fileName, mimeType: req.body.mimeType,
+            });
+            if (!body) throw Error('Invalid media metadata');
+            const media = await MediaService.saveBase64Media(body as Parameters<typeof MediaService.saveBase64Media>[0]);
+            await recordUploadOwner(media.url,user);
+            return media;
         });
-        if (!body) return;
-        const media = await MediaService.saveBase64Media(body as Parameters<typeof MediaService.saveBase64Media>[0]);
-        await recordUploadOwner(media.url,user);
-        res.json({ media, offset: part.offset });
+        res.json(part);
     } catch (error) {
+        if (res.headersSent) return;
         res.status(400).json({ error: 'Upload interrupted or invalid. Select the same file to resume.' });
     }
 });

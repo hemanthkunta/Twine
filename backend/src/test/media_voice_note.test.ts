@@ -126,10 +126,23 @@ try {
     const info = { digest, length: body64.length, fileName: 'large.m4a', mimeType: 'audio/mp4' };
     const split = 2 * 1024 * 1024;
     const first = { ...info, offset: 0, data: body64.slice(0, split) };
+    check('reject padding before the last chunk', (await call('/media/part', token, {
+        ...first, data: first.data.slice(0,-1) + '=',
+    })).status === 400);
     check('part saved', (await call('/media/part', token, first)).body.offset === split);
     check('duplicate cannot append twice', (await call('/media/part', token, first)).status === 400);
     check('resume starts after first part', (await call('/media/part', token, info)).body.offset === split);
-    const completed = await call('/media/part', token, { ...info, offset: split, data: body64.slice(split) });
+    const last = { ...info, offset: split, data: body64.slice(split) };
+    const service = (await import('../services/media.service.js')).MediaService;
+    const save = service.saveBase64Media;
+    try {
+        service.saveBase64Media = async () => { throw Error('Storage temporarily offline'); };
+        check('failed storage does not acknowledge completion', (await call('/media/part', token, last)).status === 400);
+    } finally {
+        service.saveBase64Media = save;
+    }
+    check('storage retry preserves earlier chunks', (await call('/media/part', token, info)).body.offset === split);
+    const completed = await call('/media/part', token, last);
     check('reassembled upload validated', completed.body.media?.fileSize === Buffer.from(body64, 'base64').length);
     check('completed upload cleared', (await call('/media/part', token, info)).body.offset === 0);
     const { S3MediaStorage } = await import('../services/media-storage.service.js');
@@ -141,11 +154,37 @@ try {
         if (req.headers.range === 'bytes=1-3') return res.status(206).set('Content-Range','bytes 1-3/6').send('bcd');
         res.send('abcdef');
     });
+    const sizes: number[] = [];
+    let aborted = 0, failCompletion = false, ordered = false;
+    fake.all('/bucket/large.bin', express.raw({type:()=>true,limit:'9mb'}), (req,res) => {
+        if (!req.headers.authorization) return res.sendStatus(403);
+        if (req.method === 'POST' && req.query.uploads === '') return res.send('<UploadId>a+/=</UploadId>');
+        if (req.query.uploadId !== 'a+/=') return res.sendStatus(400);
+        if (req.method === 'DELETE') {
+            aborted++;
+            return res.sendStatus(204);
+        }
+        if (req.method === 'PUT') {
+            sizes.push(req.body.length);
+            return res.set('ETag','"part' + req.query.partNumber + '"').end();
+        }
+        ordered = /<ETag>"part1"<\/ETag>.*<ETag>"part2"<\/ETag>/.test(req.body.toString());
+        return res.send(failCompletion ? '<Error>Unavailable</Error>' :
+            '<CompleteMultipartUploadResult><ETag>"ok"</ETag></CompleteMultipartUploadResult>');
+    });
     const storeServer = fake.listen(0,'127.0.0.1');
     await new Promise<void>(resolve => storeServer.once('listening',resolve));
     try {
         const store = new S3MediaStorage({endpoint:'http://127.0.0.1:'+(storeServer.address() as any).port,
-            bucket:'bucket',region:'local',accessKeyId:'test',secretAccessKey:'test',forcePathStyle:true});
+            bucket:'bucket',region:'local',accessKeyId:'test',secretAccessKey:'test',forcePathStyle:true,multipart:true});
+        const large = Buffer.alloc(8 * 1024 * 1024 + 7, 42);
+        await store.save('large.bin',large,'application/octet-stream');
+        check('multipart stores ordered parts and completes', ordered && sizes.join(',') === '8388608,7' && !aborted);
+        failCompletion = true;
+        const refused = await store.save('large.bin',large,'application/octet-stream').then(()=>false,()=>true);
+        check('multipart aborts on error inside HTTP 200', refused && Number(aborted) === 1);
+        check('missing destination fails a write', await store.save('missing.bin',Buffer.from('a'),'text/plain')
+            .then(()=>false,()=>true));
         const slice = await store.open('movie.mp4','bytes=1-3');
         check('signed range returns only requested bytes', signedRange && slice.status === 206 && await slice.text() === 'bcd');
         const invalid = await store.open('movie.mp4','bytes=10-');

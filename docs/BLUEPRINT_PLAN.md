@@ -214,6 +214,10 @@ The local artifact `mobile/dist/Twine-Local-QA.apk` is debug-signed and uses loo
 
 ## 3. Media and calls
 
+- [x] Keep confirmed gateway chunks until media storage and ownership registration succeed. Retry by selecting the same file within 30 minutes. Corrupt checksums discard the transfer. The gateway still stores one partial transfer per account locally.
+- [x] Optional S3 multipart publishing for validated attachments over 8 MiB. Set TWINE_S3_MULTIPART=1 with the S3 backend to enable, or unset it and restart to return to single PUT. Configure bucket cleanup for abandoned multipart sessions before use. The local HTTP simulator checks ordering, completion errors, aborts and missing destinations. Real provider signatures and lifecycle cleanup remain unverified.
+- The 50 MiB input limit still applies. Gateway retries restart the object-store session. A crash after storage but before ownership registration can leave an orphan. A lost final response can still cause a duplicate upload. Streaming clients, persistent object-store checkpoints and a 2 GiB test remain open.
+
 - [x] Record short video notes on web and mobile with a 60-second capture limit and explicit send confirmation. The round preview crops the display only. The server receives the full frame as a regular attachment without end-to-end encryption. Test camera permissions, playback and cancellation on physical devices before release.
 - [x] Insert one foreground position into an editable draft on request. Switching chats discards pending results. Live tracking remains out of scope for this control. Mobile needs a new native build with expo-location.
 - Local verification uses browser recorder mocks, mobile camera and location mocks, and backend media format tests. To roll back, revert the video note and pin commit and rebuild both clients. Previously sent coordinates remain text and videos remain regular attachments.

@@ -90,6 +90,7 @@ export class LocalMediaStorage implements MediaStorage {
 }
 
 export interface S3Options {
+    multipart?: boolean;
     /** The endpoint, e.g. `https://s3.example.com` or an R2 endpoint. */
     endpoint: string;
     bucket: string;
@@ -125,7 +126,37 @@ export class S3MediaStorage implements MediaStorage {
     }
 
     async save(key: string, buffer: Buffer, contentType: string): Promise<void> {
-        await this.request('PUT', key, buffer, contentType);
+        const size = 8 * 1024 * 1024;
+        if (!this.options.multipart || buffer.length <= size) {
+            await this.request('PUT', key, buffer, contentType);
+            return;
+        }
+        const start = await this.request('POST', key, undefined, contentType, undefined, 'uploads=');
+        const id = (await start.text()).match(/<UploadId>([^<&]+)<\/UploadId>/)?.[1];
+        if (!id) throw Error('Missing multipart upload ID');
+        const query = 'uploadId=' + encodeURIComponent(id).replace(/[!'()*]/g, c =>
+            '%' + c.charCodeAt(0).toString(16).toUpperCase());
+        try {
+            const parts: string[] = [];
+            for (let i = 0; i < buffer.length; i += size) {
+                const number = parts.length + 1;
+                const response = await this.request('PUT', key, buffer.subarray(i, i + size),
+                    undefined, undefined, 'partNumber=' + number + '&' + query);
+                const tag = response.headers.get('etag');
+                if (!tag || /[<>&]/.test(tag)) throw Error('Invalid multipart ETag');
+                parts.push('<Part><PartNumber>' + number + '</PartNumber><ETag>' + tag + '</ETag></Part>');
+            }
+            const manifest = Buffer.from('<CompleteMultipartUpload>' + parts.join('') + '</CompleteMultipartUpload>');
+            const done = await this.request('POST', key, manifest, 'application/xml', undefined, query);
+            // Completion can return HTTP 200 with an error document.
+            const xml = await done.text();
+            if (!/<CompleteMultipartUploadResult[\s>]/.test(xml) || !xml.includes('</CompleteMultipartUploadResult>') ||
+                /<Error[\s>]/.test(xml)) throw Error('Multipart completion failed');
+        } catch (error) {
+            await this.request('DELETE', key, undefined, undefined, undefined, query)
+                .catch(() => console.warn('Multipart abort failed. Check the bucket cleanup policy.'));
+            throw error;
+        }
     }
 
     async read(key: string): Promise<StoredObject | null> {
@@ -152,11 +183,12 @@ export class S3MediaStorage implements MediaStorage {
      * header.
      */
     private async request(
-        method: 'PUT' | 'GET' | 'HEAD',
+        method: 'PUT' | 'GET' | 'HEAD' | 'POST' | 'DELETE',
         key: string,
         body?: Buffer,
         contentType?: string,
-        range?: string
+        range?: string,
+        query = ''
     ): Promise<Response> {
         const payload = body ?? Buffer.alloc(0);
         const payloadHash = crypto.createHash('sha256').update(payload).digest('hex');
@@ -192,7 +224,7 @@ export class S3MediaStorage implements MediaStorage {
         const canonicalRequest = [
             method,
             canonicalUri,
-            '', // no query string
+            query,
             canonicalHeaderBlock,
             signedHeaders,
             payloadHash,
@@ -235,13 +267,15 @@ export class S3MediaStorage implements MediaStorage {
 
         const url = `${this.options.forcePathStyle ? endpoint.origin : `https://${host}`}${canonicalUri}`;
 
-        const response = await fetch(url, {
+        const response = await fetch(query ? url + '?' + query : url, {
             method,
             headers,
-            body: method === 'PUT' ? payload : undefined,
+            body: method === 'PUT' || method === 'POST' ? payload : undefined,
+            redirect: 'error',
         });
 
-        if (!response.ok && response.status !== 404 && !(range && response.status === 416)) {
+        const missingRead = (method === 'GET' || method === 'HEAD') && response.status === 404;
+        if (!response.ok && !missingRead && !(range && response.status === 416)) {
             const detail = await response.text().catch(() => '');
             throw new Error(
                 `The object store refused the ${method}: ${response.status} ${detail}`.trim()
@@ -288,6 +322,7 @@ export function getMediaStorage(): MediaStorage {
             accessKeyId: mediaS3AccessKeyId,
             secretAccessKey: mediaS3SecretAccessKey,
             forcePathStyle: config.mediaS3ForcePathStyle !== false,
+            multipart: process.env.TWINE_S3_MULTIPART === '1',
         });
         logger.info({ backend: 's3', bucket: mediaS3Bucket }, 'Media storage: S3-compatible endpoint');
         return storage;
