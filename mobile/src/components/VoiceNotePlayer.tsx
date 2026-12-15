@@ -2,6 +2,7 @@ import React, { useCallback, useMemo, useState } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { formatDuration } from '../services/voiceNote.service';
+import { mediaSource } from '../services/mediaSource';
 
 interface Props {
   /** The media URL the backend stored. */
@@ -43,11 +44,21 @@ export default function VoiceNotePlayer({ url, duration, waveform, isOwn }: Prop
   const total = status.duration > 0 ? status.duration : duration || 0;
   const progress = total > 0 ? Math.min(1, status.currentTime / total) : 0;
 
-  const toggle = useCallback(() => {
-    if (!url || failed) return;
+  const pending = React.useRef(false);
+  const active = React.useRef(true);
+  React.useEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
+  const toggle = useCallback(async () => {
+    if (!url || pending.current) return;
+    pending.current = true;
+    setFailed(false);
     try {
       if (!loaded) {
-        player.replace(url);
+        const source = await mediaSource(url);
+        if (!active.current) return;
+        player.replace(source);
         setLoaded(true);
       }
       if (status.playing) {
@@ -55,11 +66,10 @@ export default function VoiceNotePlayer({ url, duration, waveform, isOwn }: Prop
       } else {
         player.play();
       }
-    } catch (err: any) {
-      setFailed(true);
-      console.warn('Voice note playback failed:', err);
-    }
-  }, [failed, loaded, player, status.playing, url]);
+    } catch {
+      if (active.current) { setFailed(true); setLoaded(false); }
+    } finally { pending.current = false; }
+  }, [loaded, player, status.playing, url]);
 
   if (!url) {
     return (
@@ -76,7 +86,7 @@ export default function VoiceNotePlayer({ url, duration, waveform, isOwn }: Prop
       <TouchableOpacity
         style={styles.playBtn}
         onPress={toggle}
-        disabled={failed}
+        accessibilityLabel={failed ? 'Retry audio' : status.playing ? 'Pause audio' : 'Play audio'}
         testID="voice-note-play">
         <Text style={styles.playIcon}>{status.playing ? '❚❚' : '▶'}</Text>
       </TouchableOpacity>

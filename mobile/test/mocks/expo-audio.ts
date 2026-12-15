@@ -32,7 +32,7 @@ export const __audioController = {
   /** The length of the played file, in seconds. `0` until a file is loaded. */
   playerDuration: 0,
   /** The source the player was given, if any. */
-  playerSource: null as string | null,
+  playerSource: null as string | {uri:string;headers?:Record<string,string>} | null,
   /** Whether the microphone stream was started. */
   streamStarted: false,
   /** Whether the microphone stream was stopped. */
@@ -222,7 +222,7 @@ export function useAudioRecorderState(_recorder: unknown, _interval?: number) {
 /** The player instance. */
 export function useAudioPlayer(_source?: unknown, _options?: unknown) {
   return {
-    replace: (source: string) => {
+    replace: (source: string | {uri:string;headers?:Record<string,string>}) => {
       __audioController.playerSource = source;
       notifyStatus();
     },

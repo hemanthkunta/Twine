@@ -3,6 +3,25 @@ import { View, Text, TouchableOpacity, Image, StyleSheet } from 'react-native';
 import { Message, Poll } from '../types';
 import StatusTicks from './StatusTicks';
 import VoiceNotePlayer from './VoiceNotePlayer';
+import ChatVideo from './ChatVideo';
+import { mediaSource } from '../services/mediaSource';
+
+function ChatImage({url}: {url:string}) {
+  const [source, setSource] = useState<Awaited<ReturnType<typeof mediaSource>>>();
+  const [failed, fail] = useState(false);
+  const [attempt, retry] = useState(0);
+  React.useEffect(() => {
+    let active = true;
+    void mediaSource(url).then(result => { if (active) setSource(result); })
+      .catch(() => { if (active) fail(true); });
+    return () => { active = false; };
+  }, [url,attempt]);
+  if (failed) return <TouchableOpacity accessibilityRole="button" onPress={() => {
+    fail(false); setSource(undefined); retry(n => n+1);
+  }}><Text style={{color:'#bde6ff',padding:10}}>Retry photo</Text></TouchableOpacity>;
+  return source ? <Image source={source} style={styles.image} resizeMode="cover" onError={() => fail(true)} />
+    : <View style={styles.image} />;
+}
 import ReactionBar from './ReactionBar';
 import MessageActionMenu from './MessageActionMenu';
 import PollCard from './PollCard';
@@ -122,32 +141,13 @@ export default function MessageBubble({
         if (!message.media_url) return renderText();
         return (
           <View style={styles.imageWrap}>
-            <Image
-              source={{ uri: message.media_url }}
-              style={styles.image}
-              resizeMode="cover"
-            />
+            <ChatImage key={message.media_url} url={message.media_url} />
           </View>
         );
 
       case 'VIDEO': {
         if (!message.media_url) return renderText();
-        const width = meta?.width || 0;
-        const height = meta?.height || 0;
-        const aspectStyle = width && height ? { aspectRatio: width / height } : null;
-        return (
-          <View style={styles.videoWrap}>
-            <Image
-              source={{ uri: message.media_url }}
-              style={[styles.videoThumb, aspectStyle]}
-              resizeMode="cover"
-            />
-            <View style={styles.playOverlay}>
-              <Text style={styles.playIcon}>▶</Text>
-            </View>
-            {duration ? <Text style={styles.videoDuration}>{duration}</Text> : null}
-          </View>
-        );
+        return <ChatVideo key={message.media_url} url={message.media_url} duration={duration} />;
       }
 
       case 'VOICE':
@@ -155,6 +155,7 @@ export default function MessageBubble({
         // the player fetches it when the note is tapped.
         return (
           <VoiceNotePlayer
+            key={message.media_url}
             url={message.media_url}
             duration={meta?.duration}
             waveform={meta?.waveform}
@@ -163,6 +164,10 @@ export default function MessageBubble({
         );
 
       case 'AUDIO':
+        if (message.media_url) return <View>
+          <Text style={styles.audioTitle} numberOfLines={1}>{meta?.file_name || 'Audio'}</Text>
+          <VoiceNotePlayer key={message.media_url} url={message.media_url} duration={meta?.duration} waveform={meta?.waveform} isOwn={isOwn} />
+        </View>;
         return (
           <View style={styles.audioRow}>
             <View style={styles.audioIcon}>

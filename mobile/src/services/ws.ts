@@ -1,5 +1,6 @@
 ﻿import { WsFrame } from '../types';
 import { isSessionGoneError } from './api';
+import { uploadReference } from './mediaSource';
 import { resolveWsUrl } from './endpoints';
 import { randomUUID } from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
@@ -366,6 +367,10 @@ class WebSocketService {
   }
 
   send(type: string, payload: any = {}, correlation_id?: string): boolean {
+    if (type === 'chat:send_message' && payload?.media_url) {
+      try { payload = {...payload, media_url: uploadReference(payload.media_url)}; }
+      catch { return false; }
+    }
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
       console.warn('WS not open, cannot send:', type);
       return false;

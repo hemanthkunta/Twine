@@ -4,7 +4,11 @@
   "main": "index.ts",
   "expo": {
     "autolinking": {
-      "android": { "exclude": ["expo-notifications"] }
+      "android": {
+        "exclude": [
+          "expo-notifications"
+        ]
+      }
     }
   },
   "dependencies": {
@@ -30,6 +34,7 @@
     "expo-notifications": "~57.0.20",
     "expo-secure-store": "~57.0.4",
     "expo-status-bar": "~57.0.1",
+    "expo-video": "~57.0.4",
     "libsignal-protocol-typescript": "^0.0.18",
     "react": "19.2.3",
     "react-dom": "^19.2.3",

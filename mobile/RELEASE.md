@@ -13,3 +13,9 @@ EXPO_PUBLIC_WS_URL=wss://twine-app.azurewebsites.net/ws
 ```
 
 Keep QA builds separate from the production application ID. Before distribution, verify the signed app on real devices with USB disconnected, including session recovery, encrypted sends and edits, background alerts, and calls across different networks.
+
+## Protected media
+
+Rebuild the Android and iOS native binaries with `expo-video` before distributing the new player. A JavaScript update alone cannot add this native module. With two QA accounts, send a photo, a voice note, an audio attachment and a short MP4. Verify each after both clients reload. Seek the video, close it while it plays, check that sound stops, and retry after the session renews. Check that a removed participant cannot reopen the attachment. Use synthetic files only.
+
+New mobile sends store canonical `/uploads/…` references. This release does not rewrite earlier records containing absolute media URLs. Check those records separately before rollout.

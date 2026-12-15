@@ -149,6 +149,21 @@ describe('the reconnect backoff', () => {
     service.disconnect();
   });
 
+  it('sends canonical upload references and refuses foreign media addresses', () => {
+    const service = new WebSocketService('ws://test/ws');
+    service.connect('token','device',1,true);
+    const socket = FakeWebSocket.instances[0];
+    socket.serverOpen();
+    socket.serverMessage(handshake);
+    const send = (media_url:string) => service.send('chat:send_message',{chat_id:'c',type:'VIDEO',media_url});
+    expect(send('http://localhost:4000/uploads/movie.mp4')).toBe(true);
+    expect(JSON.parse(socket.sent[socket.sent.length-1]).payload.media_url).toBe('/uploads/movie.mp4');
+    const count = socket.sent.length;
+    expect(send('https://other.invalid/uploads/movie.mp4')).toBe(false);
+    expect(socket.sent.length).toBe(count);
+    service.disconnect();
+  });
+
   it('confirms only the requested revision and leaves rejected or unanswered edits unsent again', async () => {
     const service = new WebSocketService('ws://test/ws');
     const edit = {message_id:'m',chat_id:'c',ciphertext_payload:'revised',previous_ciphertext_payload:'old'};

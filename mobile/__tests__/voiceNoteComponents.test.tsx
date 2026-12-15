@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import VoiceRecorder from '../src/components/VoiceRecorder';
 import VoiceNotePlayer from '../src/components/VoiceNotePlayer';
+import api from '../src/services/api';
 import { __audioController } from '../test/mocks/expo-audio';
 import { __fileSystemController } from '../test/mocks/expo-file-system.controller';
 import { formatDuration, type VoiceRecording } from '../src/services/voiceNote.service';
@@ -16,12 +17,14 @@ import { formatDuration, type VoiceRecording } from '../src/services/voiceNote.s
  */
 describe('mobile voice note components', () => {
   beforeEach(() => {
+    jest.spyOn(api, 'ensureFreshToken').mockResolvedValue('test-access');
     __audioController.reset();
     __fileSystemController.reset();
     __fileSystemController.set('file:///tmp/voice-note.m4a', 'QUJDRA==');
   });
 
   afterEach(() => {
+    jest.restoreAllMocks();
     __audioController.reset();
     __fileSystemController.reset();
   });
@@ -194,7 +197,9 @@ describe('mobile voice note components', () => {
 
     await fireEvent.press(screen.getByTestId('voice-note-play'));
 
-    expect(__audioController.playerSource).toBe('http://localhost:4000/uploads/a.m4a');
+    expect(__audioController.playerSource).toEqual({
+      uri:'http://localhost:4000/api/uploads/a.m4a',headers:{Authorization:'Bearer test-access'},
+    });
     expect(__audioController.playing).toBe(true);
   });
 

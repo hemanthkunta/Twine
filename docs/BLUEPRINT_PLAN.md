@@ -229,6 +229,10 @@ The local artifact `mobile/dist/Twine-Local-QA.apk` is debug-signed and uses loo
 
 ## 5. Extensions and advanced options
 
+- [x] Pilot on-device highlights and reply suggestions in chats containing encrypted messages. The two clients extract short excerpts and possible requests from the most recent 100 loaded messages. The rules skip disappearing, deleted and unreadable bodies. The local summary does not call a model or send text for summarization. The existing server summary remains available for readable chats.
+- [x] Add optional related-word matching to device search. A small bundled vocabulary covers selected English, Hindi and Telugu terms. This is dictionary matching, with no general translation or embedding model. Mobile still needs the ordinary history checks for authorization.
+- [x] Add native video controls and authenticated image and audio sources. Gate playback credentials on a same-server upload path and normalize new attachment references for authorization. Tests use mocked native playback. Hardware playback, older absolute URL records, and signed builds remain release checks.
+
 - [ ] Add scoped bot webhooks, consent, quotas and revocation. Isolate mini apps and custom message plugins. Verify access boundaries and retry handling.
 - [ ] Pilot local summaries, replies, translation and semantic search. Test offline use and ensure private text stays on device. Evaluate private contact discovery, reduced metadata and sealed sender support.
 - [ ] Prototype collaborative tasks, documents and whiteboards, peer file transfers, federation and organizational audit, retention and DLP controls separately. Document privacy tradeoffs and test interoperability, access removal and offline conflicts before opt-in release.
