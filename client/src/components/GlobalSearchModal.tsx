@@ -6,10 +6,12 @@ import { localHistory, downloadHistory } from '../services/localHistory';
 
 interface GlobalSearchModalProps {
     onClose: () => void;
-    onSelectResult: (chatId: string) => void;
+    onSelectResult: (chatId: string, message: Message) => void;
     /** When set, search is scoped to this chat (opened from a chat header). */
     scopeChatId?: string | null;
     loadedMessages?: Message[];
+    loadOlder?: () => Promise<void>;
+    loadingOlder?: boolean;
 }
 
 export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
@@ -17,6 +19,8 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
     onSelectResult,
     scopeChatId,
     loadedMessages,
+    loadOlder,
+    loadingOlder,
 }) => {
     const [query, setQuery] = useState('');
     const [mode, setMode] = useState<'keyword' | 'semantic' | 'device'>(
@@ -26,8 +30,10 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
         { message: Message; score?: number; matchReason?: string }[]
     >([]);
     const [loading, setLoading] = useState(false);
+    const [failure, setFailure] = useState('');
 
     useEffect(() => {
+        setFailure('');
         if (mode === 'device') {
             setLoading(false);
             setResults(query.trim() && scopeChatId
@@ -41,18 +47,19 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
             return;
         }
 
+        setResults([]);
         setLoading(true);
         let active = true;
         const timer = setTimeout(() => {
             if (mode === 'semantic') {
                 ApiService.semanticSearch(query, scopeChatId ?? undefined)
                     .then((res) => { if (active) setResults(res.results); })
-                    .catch((err) => console.error(err))
+                    .catch(() => { if (active) setFailure('Search failed. Check your connection and try again.'); })
                     .finally(() => { if (active) setLoading(false); });
             } else {
                 ApiService.searchMessages({ query, chatId: scopeChatId ?? undefined })
                     .then((res) => { if (active) setResults(res.messages.map((m) => ({ message: m }))); })
-                    .catch((err) => console.error(err))
+                    .catch(() => { if (active) setFailure('Search failed. Check your connection and try again.'); })
                     .finally(() => { if (active) setLoading(false); });
             }
         }, 250);
@@ -70,7 +77,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
 
     return (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
-            <div className="w-full max-w-xl glass-modal rounded-3xl overflow-hidden shadow-2xl border border-[rgba(255,255,255,0.12)]">
+            <div className="w-full max-w-xl glass-modal rounded-3xl max-h-[92dvh] overflow-y-auto shadow-2xl border border-[rgba(255,255,255,0.12)]">
                 {/* Search Header */}
                 <div className="p-4 bg-[#17212b] border-b border-[rgba(255,255,255,0.06)] flex items-center space-x-3">
                     {mode === 'semantic' ? (
@@ -156,8 +163,13 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
 
                 <p className="px-4 py-2 text-xs text-[#7f91a4]" role="note">
                     {mode === 'device' && scopeChatId ? <>
-                        Search loaded messages, including decrypted text, on this device.
-                        <button className="ml-2 underline text-[#3fc5f0]" onClick={() => {
+                        Search and export on this device. {loadedMessages?.length ?? 0} messages loaded.
+                        {loadOlder && <button className="ml-2 underline text-[#3fc5f0]" disabled={loadingOlder} onClick={async () => {
+                            setFailure('');
+                            try { await loadOlder(); }
+                            catch { setFailure('Older messages could not be loaded. Try again.'); }
+                        }}>{loadingOlder ? 'Loading history…' : 'Include older messages'}</button>}
+                        <button disabled={loadingOlder} className="ml-2 underline text-[#3fc5f0]" onClick={() => {
                             if (window.confirm('Save loaded chat text as an unencrypted JSON file? Anyone with the file can read it. Attachments and disappearing messages are excluded.')) {
                                 downloadHistory(loadedMessages ?? [], scopeChatId);
                             }
@@ -166,10 +178,10 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
                 </p>
                 {/* Results Stream */}
                 <div className="max-h-96 overflow-y-auto p-3 space-y-2 divide-y divide-[rgba(255,255,255,0.03)]">
-                    {loading ? (
+                    {failure ? <p role="alert" className="p-3 text-sm text-rose-200">{failure}</p> : loading ? (
                         <div className="py-12 text-center text-xs text-[#7f91a4] flex flex-col items-center space-y-2">
                             <span className="animate-spin text-lg">✨</span>
-                            <span>Evaluating semantic vector search...</span>
+                            <span>Searching…</span>
                         </div>
                     ) : query && results.length === 0 ? (
                         <div className="py-12 text-center text-xs text-[#7f91a4]">
@@ -180,20 +192,28 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
                             <p className="font-semibold text-white/80">
                                 {scopeChatId
                                     ? 'Searching This Conversation'
-                                    : 'Semantic Vector Search Active'}
+                                    : mode === 'keyword' ? 'Keyword search' : 'Search by meaning'}
                             </p>
                             <p>
                                 {scopeChatId
                                     ? 'Results are limited to the current chat.'
-                                    : 'Type any topic or concept to find messages by meaning.'}
+                                    : mode === 'keyword' ? 'Enter words from a message.' : 'Type any topic or concept to find messages by meaning.'}
                             </p>
                         </div>
                     ) : (
                         results.map((item, idx) => (
                             <div
                                 key={item.message.id || idx}
+                                role="button"
+                                tabIndex={0}
+                                onKeyDown={event => {
+                                    if (event.key === 'Enter' || event.key === ' ') {
+                                        event.preventDefault();
+                                        event.currentTarget.click();
+                                    }
+                                }}
                                 onClick={() => {
-                                    onSelectResult(item.message.chat_id);
+                                    onSelectResult(item.message.chat_id, item.message);
                                     onClose();
                                 }}
                                 className="p-3 rounded-2xl hover:bg-[#1e2a38] cursor-pointer transition-colors pt-3"

@@ -126,6 +126,27 @@ try {
     const completed = await call('/media/part', token, { ...info, offset: split, data: body64.slice(split) });
     check('reassembled upload validated', completed.body.media?.fileSize === Buffer.from(body64, 'base64').length);
     check('completed upload cleared', (await call('/media/part', token, info)).body.offset === 0);
+    const { S3MediaStorage } = await import('../services/media-storage.service.js');
+    const fake = express();
+    let signedRange = false;
+    fake.get('/bucket/movie.mp4', (req,res) => {
+        signedRange = !!req.headers.authorization?.includes('host;range;x-amz-content-sha256');
+        if (req.headers.range === 'bytes=10-') return res.status(416).set('Content-Range','bytes */6').end();
+        if (req.headers.range === 'bytes=1-3') return res.status(206).set('Content-Range','bytes 1-3/6').send('bcd');
+        res.send('abcdef');
+    });
+    const storeServer = fake.listen(0,'127.0.0.1');
+    await new Promise<void>(resolve => storeServer.once('listening',resolve));
+    try {
+        const store = new S3MediaStorage({endpoint:'http://127.0.0.1:'+(storeServer.address() as any).port,
+            bucket:'bucket',region:'local',accessKeyId:'test',secretAccessKey:'test',forcePathStyle:true});
+        const slice = await store.open('movie.mp4','bytes=1-3');
+        check('signed range returns only requested bytes', signedRange && slice.status === 206 && await slice.text() === 'bcd');
+        const invalid = await store.open('movie.mp4','bytes=10-');
+        check('unsatisfiable range preserves object size', invalid.status === 416 && invalid.headers.get('content-range') === 'bytes */6');
+        const multi = await store.open('movie.mp4','bytes=0-1,3-4');
+        check('unsupported multipart ranges fall back to full content', !signedRange && await multi.text() === 'abcdef');
+    } finally { storeServer.close(); }
 
     // ── the phone's own recording ────────────────────────────────────
     const voice = await call('/media/upload', token, {

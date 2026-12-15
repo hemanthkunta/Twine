@@ -5,6 +5,8 @@ import { gatewayStore } from '../db/gatewayStore.js';
 import fs from 'node:fs';
 import { createHash, randomBytes, randomInt } from 'node:crypto';
 import { acceptPart } from '../services/uploadParts.js';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { privateMediaUrl } from '../services/mediaCdn.js';
 import { refreshRoom } from '../ws/groupRoom.js';
 import path from 'node:path';
@@ -1418,8 +1420,8 @@ const serveMediaFile = async (req: Request, res: Response) => {
         return;
     }
 
-    // The local backend streams the file from disk (with range support); the
-    // object-store backend sends the bytes it just read.
+    // Authenticate every seek before opening the local or remote stream.
+    res.set('Cache-Control', 'private, no-store');
     const localPath = storage.localPath?.(safeFilename) ?? null;
     if (localPath) {
         res.sendFile(localPath);
@@ -1435,6 +1437,25 @@ const serveMediaFile = async (req: Request, res: Response) => {
             return;
         }
     }
+    if (storage.open) {
+        const upstream = await storage.open(safeFilename, req.headers['if-range'] ? undefined : req.headers.range, req.method === 'HEAD');
+        if (res.destroyed) { await upstream.body?.cancel(); return; }
+        if (upstream.status === 404 || upstream.status === 416) {
+            await upstream.body?.cancel();
+            const range = upstream.headers.get('content-range');
+            if (upstream.status === 416 && range) res.setHeader('Content-Range',range);
+            res.status(upstream.status).end();
+            return;
+        }
+        res.status(upstream.status);
+        for (const name of ['content-range','content-length','content-type','accept-ranges','etag','last-modified']) {
+            const value = upstream.headers.get(name);
+            if (value) res.setHeader(name,value);
+        }
+        if (upstream.body) await pipeline(Readable.fromWeb(upstream.body),res);
+        else res.end();
+        return;
+    }
     const object = await storage.read(safeFilename);
     if (!object) {
         res.status(404).json({
@@ -1446,6 +1467,7 @@ const serveMediaFile = async (req: Request, res: Response) => {
     res.setHeader('Content-Type', object.contentType || 'application/octet-stream');
     res.send(object.buffer);
     } catch (err: any) {
+        if (res.destroyed || res.headersSent) { res.destroy(); return; }
         console.error('[media] delivery failed:', err?.message);
         res.status(500).json({
             error: 'The media store could not be reached',

@@ -30,7 +30,7 @@ interface SearchHit {
 }
 
 interface Props {
-  deviceSearch?: { userId: string };
+  deviceSearch?: { userId: string; opened?: Message[] };
   /** Scope the search to one chat — the phone's "search in conversation". */
   scopeChatId?: string | null;
   /** Called with the message the user tapped. */
@@ -79,6 +79,9 @@ function formatDate(iso?: string): string {
 export default function SearchScreen({ scopeChatId, onSelectResult, deviceSearch }: Props) {
   const deviceUser = deviceSearch?.userId;
   const local = deviceSearch !== undefined;
+  const [extended, setExtended] = useState(false);
+  const opened = useRef(deviceSearch?.opened);
+  opened.current = deviceSearch?.opened;
   const [expanded, setExpanded] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [mode, setMode] = useState<'keyword' | 'semantic'>('keyword');
@@ -122,7 +125,7 @@ export default function SearchScreen({ scopeChatId, onSelectResult, deviceSearch
       try {
         if (local) {
           if (!deviceUser || !scopeChatId) throw Error('Open the conversation again to search.');
-          const messages = await searchableHistory(deviceUser, scopeChatId, () => id === requestId.current);
+          const messages = await searchableHistory(deviceUser, scopeChatId, () => id === requestId.current, opened.current, extended);
           if (id !== requestId.current) return;
           const term = trimmed.normalize().toLowerCase();
           setResults(messages.filter(message => !messageHasExpired(message) &&
@@ -162,7 +165,7 @@ export default function SearchScreen({ scopeChatId, onSelectResult, deviceSearch
       // must not land on top of the newer one.
       requestId.current++;
     };
-  }, [trimmed, scopeChatId, mode, retryToken, local, deviceUser]);
+  }, [trimmed, scopeChatId, mode, retryToken, local, deviceUser, extended]);
 
   const renderResult = ({ item }: { item: SearchHit }) => (
     <TouchableOpacity
@@ -258,12 +261,15 @@ export default function SearchScreen({ scopeChatId, onSelectResult, deviceSearch
 
       <Text style={styles.note} testID="search-plaintext-note">
         {local
-          ? 'Your search stays on this device. Searches up to 300 recent messages opened here. A connection is needed to check chat history.'
+          ? `Your search stays on this device. Checks up to ${extended ? '1,500' : '300'} recent messages against copies available here. A connection is required.`
           : mode === 'semantic'
           ? 'The AI ranks the messages the server can read. Encrypted (E2EE) message contents stay on your devices and are not searched here.'
           : 'Search covers unencrypted messages only. Encrypted (E2EE) message contents stay on your devices and are not searched here.'}
       </Text>
 
+      {local && <TouchableOpacity accessibilityRole="button" onPress={() => setExtended(previous => !previous)}>
+        <Text style={{color:'#79d4ff',padding:12}}>{extended ? 'Search recent messages only' : 'Include older messages'}</Text>
+      </TouchableOpacity>}
       {loading ? (
         <View style={styles.stateBox} testID="search-loading">
           <ActivityIndicator color="#4FC3F7" />

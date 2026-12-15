@@ -502,7 +502,7 @@ export default function ChatScreen({ chat, onBack, onOpenAssistantChat }: Props)
         </View>
         <SearchScreen
           key={JSON.stringify([chat.id,state.user?.id,encrypted])}
-          deviceSearch={encrypted ? {userId:state.user?.id ?? ''} : undefined}
+          deviceSearch={encrypted ? {userId:state.user?.id ?? '', opened:messages} : undefined}
           scopeChatId={chat.id}
           onSelectResult={(message) => {
             if (message.chat_id !== chat.id) return;

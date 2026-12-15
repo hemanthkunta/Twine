@@ -48,6 +48,7 @@ export interface MediaStorage {
     save(key: string, buffer: Buffer, contentType: string): Promise<void>;
     /** Read the bytes, or `null` when there is no such object. */
     read(key: string): Promise<StoredObject | null>;
+    open?(key: string, range?: string, head?: boolean): Promise<Response>;
     /** Is there an object under this key? */
     exists(key: string): Promise<boolean>;
     /**
@@ -55,7 +56,7 @@ export interface MediaStorage {
      *
      * The local backend has one, and the server hands it to `res.sendFile`,
      * which streams the file (and supports range requests). The S3 backend
-     * has none, so the bytes are sent from memory.
+     * has none and streams through open().
      */
     localPath?(key: string): string | null;
 }
@@ -116,6 +117,13 @@ export class S3MediaStorage implements MediaStorage {
 
     constructor(private readonly options: S3Options) {}
 
+    async open(key: string, range?: string, head = false) {
+        // Ignore malformed and multipart ranges. Never sign an arbitrary header.
+        const single = !head && range && /^bytes=(?:\d{1,16}-\d{0,16}|-\d{1,16})$/.test(range)
+            ? range : undefined;
+        return this.request(head ? 'HEAD' : 'GET', key, undefined, undefined, single);
+    }
+
     async save(key: string, buffer: Buffer, contentType: string): Promise<void> {
         await this.request('PUT', key, buffer, contentType);
     }
@@ -147,7 +155,8 @@ export class S3MediaStorage implements MediaStorage {
         method: 'PUT' | 'GET' | 'HEAD',
         key: string,
         body?: Buffer,
-        contentType?: string
+        contentType?: string,
+        range?: string
     ): Promise<Response> {
         const payload = body ?? Buffer.alloc(0);
         const payloadHash = crypto.createHash('sha256').update(payload).digest('hex');
@@ -172,6 +181,7 @@ export class S3MediaStorage implements MediaStorage {
             'x-amz-date': amzDate,
         };
         if (contentType) canonicalHeaders['content-type'] = contentType;
+        if (range) canonicalHeaders.range = range;
 
         const signedHeaderNames = Object.keys(canonicalHeaders).sort();
         const canonicalHeaderBlock = signedHeaderNames
@@ -231,7 +241,7 @@ export class S3MediaStorage implements MediaStorage {
             body: method === 'PUT' ? payload : undefined,
         });
 
-        if (!response.ok && response.status !== 404) {
+        if (!response.ok && response.status !== 404 && !(range && response.status === 416)) {
             const detail = await response.text().catch(() => '');
             throw new Error(
                 `The object store refused the ${method}: ${response.status} ${detail}`.trim()

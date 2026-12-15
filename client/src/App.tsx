@@ -1096,6 +1096,7 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
                 HISTORY_PAGE_SIZE,
                 historyCursor
             );
+            if (activeChatRef.current !== activeChatId) return;
             if (res.messages.length === 0) {
                 setHasOlderMessages(false);
                 return;
@@ -1114,6 +1115,7 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
             );
 
             const older = res.messages;
+            if (activeChatRef.current !== activeChatId) return;
             setMessages((prev) => {
                 // A response that lands after the user switched chats must not
                 // be mixed into the newly-opened conversation.
@@ -2160,10 +2162,17 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
                 <GlobalSearchModal
                     scopeChatId={searchScopeChatId}
                     loadedMessages={searchScopeChatId === activeChatId ? messages : undefined}
+                    loadOlder={searchScopeChatId === activeChatId && hasOlderMessages ? loadOlderMessages : undefined}
+                    loadingOlder={loadingOlderMessages}
                     onClose={() => setShowGlobalSearchModal(false)}
-                    onSelectResult={(chatId) => {
+                    onSelectResult={(chatId, message) => {
                         setActiveChatId(chatId);
                         setMobileChatOpen(true);
+                        if (searchScopeChatId === chatId && activeChatId === chatId) {
+                            const match = messages.find(row => row.id === message.id && row.chat_id === chatId &&
+                                !row.is_deleted && (!row.expires_at || Date.parse(row.expires_at) > Date.now()));
+                            if (match) setThreadParentMessage(match);
+                        }
                     }}
                 />
             )}

@@ -69,6 +69,24 @@ describe('mobile search screen', () => {
     expect(JSON.stringify(server.requests).toLowerCase()).not.toContain('tulip');
   });
 
+  it('can extend device-only search beyond six pages without transmitting the search term', async () => {
+    const chat = 'deep';
+    const path = '/chats/'+chat+'/messages?limit=50';
+    const row = message({id:'old',chat_id:chat,ciphertext_payload:'sealed',content_text:'daffodil'}) as Message;
+    for (let i=0;i<7;i++) {
+      server.reply('GET',path+(i ? '&cursor='+i : ''),200,{
+        messages:[i===6 ? {...row,content_text:''} : {...row,id:'other'+i,ciphertext_payload:'other'+i,content_text:''}],
+        has_more:i<6,next_cursor:String(i+1),
+      });
+    }
+    const screen=await render(<SearchScreen scopeChatId={chat} deviceSearch={{userId:ALICE,opened:[row]}} />);
+    await fireEvent.press(screen.getByText('Include older messages'));
+    await fireEvent.changeText(screen.getByTestId('search-input'),'daffodil');
+    await waitFor(()=>expect(screen.getByTestId('search-result-old')).toHaveTextContent(/daffodil$/));
+    expect(server.requests).toHaveLength(7);
+    expect(JSON.stringify(server.requests)).not.toContain('daffodil');
+  });
+
   it('does not fall back to server search when private history is unavailable', async () => {
     const chat='private-unavailable';
     await OfflineStorageService.saveMessageLocally(ALICE,message({
