@@ -820,6 +820,11 @@ export class ApiService {
         );
     }
 
+    static draft(chatId: string, update?: { envelope: string | null; previous: string | null }) {
+        return this.request<{ envelope: string | null }>(`/chats/${encodeURIComponent(chatId)}/draft`,
+            update ? { method: 'PUT', body: JSON.stringify(update) } : {});
+    }
+
     static createInvite(chatId: string) {
         return this.request<{ code: string }>(`/chats/${encodeURIComponent(chatId)}/invites`, { method: 'POST' });
     }

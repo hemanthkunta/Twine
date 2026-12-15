@@ -365,6 +365,21 @@ try {
             body:JSON.stringify(body),
         });
     }
+    {
+        const path = 'mod-test/draft';
+        const save = (previous:string|null, envelope:string|null) => api(path,aliceToken,'PUT',{previous,envelope});
+        const first = 'v1:' + 'ab'.repeat(35), second = 'v1:' + 'cd'.repeat(38);
+        assert.equal((await save(null,'private text')).status,400);
+        assert.equal((await save(null,first)).status,200);
+        assert.deepEqual(await (await api(path,aliceToken)).json(),{envelope:first});
+        assert.deepEqual(await (await api(path,token)).json(),{envelope:null});
+        assert.equal((await save(null,second)).status,409);
+        assert.equal((await save(first,second)).status,200);
+        assert.equal((await save(first,null)).status,409);
+        assert.equal((await save(second,null)).status,200);
+        assert.equal((await save(second,first)).status,409);
+        console.log('PASS private draft handoff, conflict and deletion');
+    }
     async function search(q: string) {
         const response = await api('search?q='+encodeURIComponent(q),aliceToken);
         assert.equal(response.status,200);

@@ -1991,6 +1991,8 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
                                     </div>
                                 ) : (
                                     <MessageInput
+                                        key={JSON.stringify([currentUser?.id,activeChat.id])}
+                                        draftUser={currentUser?.id}
                                         chatId={activeChat.id}
                                         replyToMessage={replyToMessage}
                                         editingMessage={editingMessage}

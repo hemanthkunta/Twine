@@ -12,11 +12,13 @@ import {
   Platform,
 } from 'react-native';
 import { MediaKind } from '../types';
+import { useDraft } from '../services/useDraft';
 import VoiceRecorder from './VoiceRecorder';
 import AttachMenuSheet, { type AttachMenuOption } from './AttachMenuSheet';
 import type { VoiceRecording } from '../services/voiceNote.service';
 
 interface Props {
+  draftScope?: {user: string; chat: string};
   /**
    * Sends the text.
    *
@@ -86,6 +88,7 @@ interface Props {
 }
 
 export default function MessageInput({
+  draftScope,
   onSend,
   onSendImage,
   onSendMedia,
@@ -102,6 +105,7 @@ export default function MessageInput({
   placeholder = 'Message...',
 }: Props) {
   const [text, setText] = useState('');
+  const draft = useDraft(draftScope?.user ?? '', draftScope?.chat ?? '', text, setText);
   const [uploading, setUploading] = useState(false);
   const [recording, setRecording] = useState(false);
   /** The last insert command the composer applied. */
@@ -282,6 +286,27 @@ export default function MessageInput({
 
   return (
     <SafeAreaView edges={['bottom']} style={styles.wrapper} testID="composer-safe-area">
+      {!!draftScope?.user && <View style={{ paddingHorizontal: 12 }}>
+        <TouchableOpacity accessibilityRole="button" onPress={() => draft.toggle(!draft.open)}>
+          <Text style={{ color: '#88dafa', paddingVertical: 7 }}>Transfer draft</Text>
+        </TouchableOpacity>
+        {draft.open && <>
+          <Text style={{color:'#ddd'}}>Keep the key private. Enter it on your other device. Sending does not remove the saved copy.</Text>
+          <TextInput accessibilityLabel="Private draft key" placeholder="Private draft key" placeholderTextColor="#aaa"
+            style={{color:'white', paddingVertical:8}} editable={!draft.busy} autoCorrect={false} autoCapitalize="none"
+            autoComplete="off" value={draft.key} onChangeText={draft.change} />
+          <View style={{flexDirection:'row', flexWrap:'wrap', gap:12}}>
+            {!draft.key && <TouchableOpacity disabled={draft.busy} onPress={draft.generate}>
+              <Text style={{color:'#88dafa', paddingVertical:8}}>Generate key</Text>
+            </TouchableOpacity>}
+            {(['Save','Restore','Remove'] as const).map(a =>
+              <TouchableOpacity key={a} disabled={draft.busy} onPress={() => draft.run(a)}>
+                <Text style={{color:'#88dafa', paddingVertical:8}}>{a} draft</Text>
+              </TouchableOpacity>)}
+          </View>
+          {!!draft.notice && <Text accessibilityLiveRegion="polite" style={{color:'white'}}>{draft.notice}</Text>}
+        </>}
+      </View>}
       {replyTo ? (
         <View style={styles.replyBar} testID="composer-reply-bar">
           <View style={styles.replyBarContent}>

@@ -828,6 +828,44 @@ router.post('/group-invites/request', authMiddleware, async (req, res, next) => 
     res.status(201).json({ requested: true });
 });
 
+// Explicit, encrypted draft handoff. Compare the previous ciphertext in the
+// write itself so that two devices cannot silently replace one another's work.
+router.route('/chats/:id/draft').all(authMiddleware).get(async (req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    try {
+        const args = [(req as any).user.id, req.params.id];
+        const sql = 'SELECT d.content_text FROM chat_members m LEFT JOIN chat_drafts d ' +
+            'ON m.chat_id=d.chat_id AND m.user_id=d.user_id WHERE m.user_id=$1 AND m.chat_id=$2';
+        const row = gatewayStore ? (await gatewayStore.query(sql,args)).rows[0] :
+            db.prepare(sql.replace(/\$[12]/g,'?')).get(...args) as {content_text:string|null}|undefined;
+        if (!row) return res.status(403).json({error:'Membership required'});
+        if (row.content_text != null && !/^v1:[a-f0-9]{58,40000}$/.test(row.content_text))
+            return res.status(409).json({error:'Unsupported draft format'});
+        res.json({ envelope: row.content_text });
+    } catch (error) { next(error); }
+}).put(async (req, res, next) => {
+    const { envelope, previous } = req.body ?? {};
+    const valid = (value: unknown) => value === null ||
+        (typeof value === 'string' && /^v1:(?:[a-f0-9]{2}){29,20000}$/.test(value));
+    if (!valid(envelope) || !valid(previous) || (previous === null && envelope === null))
+        return res.status(400).json({error:'Invalid draft'});
+    try {
+        const args = [(req as any).user.id, req.params.id];
+        const member = 'SELECT 1 FROM chat_members WHERE user_id=$1 AND chat_id=$2';
+        const sql = envelope === null ?
+            'DELETE FROM chat_drafts WHERE user_id=$1 AND chat_id=$2 AND content_text=$3 AND EXISTS ('+member+')' :
+            previous === null ?
+            'INSERT INTO chat_drafts(user_id,chat_id,content_text) SELECT $1,$2,$3 WHERE EXISTS ('+member+') ON CONFLICT(user_id,chat_id) DO NOTHING' :
+            'UPDATE chat_drafts SET content_text=$3,updated_at=CURRENT_TIMESTAMP WHERE user_id=$1 AND chat_id=$2 AND content_text=$4 AND EXISTS ('+member+')';
+        const values = [...args, envelope ?? previous];
+        if (envelope && previous) values.push(previous);
+        const changed = gatewayStore ? (await gatewayStore.query(sql,values)).rowCount :
+            db.prepare(sql).run(Object.fromEntries(values.map((v,i)=>[String(i+1),v]))).changes;
+        if (!changed) return res.status(409).json({error:'Draft changed or membership ended'});
+        res.json({ok:true});
+    } catch (error) { next(error); }
+});
+
 const inviteAdmin = async (req: Request, res: Response, next: NextFunction) => {
         try { await requireGroupAdmin(req.params.id, (req as any).user.id); }
         catch (error) { return answerChatAdminError(res, error); }

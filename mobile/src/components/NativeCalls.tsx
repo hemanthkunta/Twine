@@ -3,6 +3,8 @@ import { Alert, Button, Modal, NativeModules, Text, View } from 'react-native';
 import { randomUUID } from 'expo-crypto';
 import { useApp } from '../context/AppContext';
 import api from '../services/api';
+import NativeRoom from './NativeRoom';
+export const RoomContext = React.createContext<null | ((chat: string) => void)>(null);
 import type { MediaStream, RTCPeerConnection } from 'react-native-webrtc';
 
 type Mode = 'audio' | 'video';
@@ -24,6 +26,9 @@ export function NativeCalls({ children }: React.PropsWithChildren) {
 function Phone({ children, socket }: React.PropsWithChildren<{ socket: NonNullable<ReturnType<typeof useApp>['ws']> }>) {
   const rtc = require('react-native-webrtc') as typeof import('react-native-webrtc');
   const active = React.useRef<Call | null>(null);
+  const room = React.useRef('');
+  const [joined, setJoined] = React.useState('');
+  const leave = React.useCallback(() => { room.current = ''; setJoined(''); }, []);
   const [status, setStatus] = React.useState('');
   const [video, setVideo] = React.useState('');
   const [muted, setMuted] = React.useState(false);
@@ -105,7 +110,7 @@ function Phone({ children, socket }: React.PropsWithChildren<{ socket: NonNullab
     const off = socket.on('*', ({ type, payload: p }: any) => {
       if (!p || !type.startsWith('webrtc:')) return;
       const call = active.current;
-      if (type === 'webrtc:incoming_call' && !call && p.offer && p.caller_id) {
+      if (type === 'webrtc:incoming_call' && !room.current && !call && p.offer && p.caller_id) {
         active.current = { id: p.call_id, peer: p.caller_id, name: p.caller?.display_name || p.caller_id,
           mode: p.call_type === 'video' ? 'video' : 'audio', offer: p.offer, ice: [], outgoingIce: [], announced: false };
         setStatus('Incoming');
@@ -128,7 +133,7 @@ function Phone({ children, socket }: React.PropsWithChildren<{ socket: NonNullab
 
   function dial(peer: string, name: string) {
     const place = (mode: Mode) => {
-      if (active.current) return;
+      if (active.current || room.current) return;
       const call = { id: randomUUID(), peer, name, mode, ice: [], outgoingIce: [], announced: false };
       active.current = call;
       void start(call);
@@ -141,7 +146,12 @@ function Phone({ children, socket }: React.PropsWithChildren<{ socket: NonNullab
   }
   const call = active.current;
   return <CallContext.Provider value={dial}>
-    {children}
+    <RoomContext.Provider value={chat => {
+      if (!active.current && !room.current) { room.current = chat; setJoined(chat); }
+    }}>
+      {children}
+    </RoomContext.Provider>
+    {!!joined && <NativeRoom socket={socket} chat={joined} leave={leave} />}
     {call && <Modal visible onRequestClose={() => end()}>
       <View style={{ flex: 1, justifyContent: 'center', padding: 20, backgroundColor: '#101924', gap: 18 }}>
         <Text style={{ color: 'white', fontSize: 20 }}>{call.name} · {call.mode} · {status}</Text>

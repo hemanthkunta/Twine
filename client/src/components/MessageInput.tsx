@@ -16,8 +16,10 @@ import {
 import { Message } from '../types/index';
 import { VoiceRecorder } from './VoiceRecorder';
 import { ApiService } from '../services/api';
+import { useDraft } from '../services/useDraft';
 
 interface MessageInputProps {
+    draftUser?: string;
     chatId: string;
     replyToMessage: Message | null;
     editingMessage: Message | null;
@@ -56,7 +58,7 @@ const COMMON_EMOJIS = [
 ];
 
 export const MessageInput: React.FC<MessageInputProps> = ({
-    chatId,
+    chatId, draftUser,
     replyToMessage,
     editingMessage,
     onClearReply,
@@ -67,6 +69,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     onTyping,
 }) => {
     const [text, setText] = useState('');
+    const draft = useDraft(draftUser ?? '', chatId, text, setText);
     const [savingEdit, setSavingEdit] = useState(false);
     const currentEditor = useRef(editingMessage);
     currentEditor.current = editingMessage;
@@ -325,6 +328,22 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     return (
         <div className="w-full bg-[#0e1621] px-4 pb-4 pt-1 flex justify-center select-none">
             <div className="w-full max-w-3xl relative">
+                {draftUser && !editingMessage && <div className="text-xs text-sky-200">
+                    <button type="button" className="py-2" aria-expanded={draft.open}
+                      onClick={() => draft.toggle(!draft.open)}>Transfer draft</button>
+                    {draft.open && <fieldset disabled={draft.busy} className="space-y-2 pb-2">
+                      <p>Save an encrypted copy. Keep the key private and enter it on your other device. Sending does not remove the copy.</p>
+                      <input className="w-full rounded bg-slate-800 p-2 font-mono select-text" aria-label="Private draft key"
+                        placeholder="Private draft key" autoComplete="off" spellCheck={false} value={draft.key}
+                        onChange={e => draft.change(e.target.value)} />
+                      <div className="flex flex-wrap gap-4">
+                        {!draft.key && <button type="button" onClick={draft.generate}>Generate key</button>}
+                        {(['Save','Restore','Remove'] as const).map(a =>
+                          <button type="button" key={a} onClick={() => draft.run(a)}>{a} draft</button>)}
+                      </div>
+                      <p role="status">{draft.notice}</p>
+                    </fieldset>}
+                </div>}
                 {/* Hidden File Picker Input */}
                 <input
                     type="file"

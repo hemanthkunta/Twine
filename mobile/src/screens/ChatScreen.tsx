@@ -36,7 +36,7 @@ import FederationSheet from '../components/FederationSheet';
 import LoadFailureNotice from '../components/LoadFailureNotice';
 import CallUnavailableNotice from '../components/CallUnavailableNotice';
 import { CallsService } from '../services/calls.service';
-import { CallContext } from '../components/NativeCalls';
+import { CallContext, RoomContext } from '../components/NativeCalls';
 import { decideScroll, isFollowing } from '../services/conversationScroll';
 import { E2EEService } from '../services/e2ee';
 import OfflineStorageService from '../services/offlineStorage';
@@ -204,6 +204,7 @@ export default function ChatScreen({ chat, onBack, onOpenAssistantChat }: Props)
     chat.viewer_role === 'OWNER' || chat.viewer_role === 'ADMIN';
 
   const dial = React.useContext(CallContext);
+  const joinRoom = React.useContext(RoomContext);
   const callCapability = CallsService.capability({ nativeModuleAvailable: Boolean(dial) });
 
   const title =
@@ -545,6 +546,12 @@ export default function ChatScreen({ chat, onBack, onOpenAssistantChat }: Props)
         </View>
       </View>
       <ScrollView horizontal style={styles.actions} contentContainerStyle={styles.actionRow}>
+        {joinRoom && (chat.type === 'GROUP' || chat.type === 'SUPERGROUP') && (
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel="Join group video call"
+            style={styles.headerBtn} onPress={() => joinRoom(chat.id)}>
+            <Text style={styles.headerIcon}>📹</Text>
+          </TouchableOpacity>
+        )}
         <TouchableOpacity
           onPress={() => setShowSearch(true)}
           style={styles.headerBtn}
@@ -845,6 +852,8 @@ export default function ChatScreen({ chat, onBack, onOpenAssistantChat }: Props)
 
       {/* Input */}
       <MessageInput
+        key={JSON.stringify([currentUserId,chat.id])}
+        draftScope={{ user: currentUserId, chat: chat.id }}
         onSend={handleSend}
         onSendMedia={(kind) => sendMediaMessage(chat.id, kind)}
         // A **file** is a document the user picks from the device. The
