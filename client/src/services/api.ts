@@ -825,8 +825,8 @@ export class ApiService {
             update ? { method: 'PUT', body: JSON.stringify(update) } : {});
     }
 
-    static createInvite(chatId: string) {
-        return this.request<{ code: string }>(`/chats/${encodeURIComponent(chatId)}/invites`, { method: 'POST' });
+    static createInvite(chatId: string, lifetime = 86400) {
+        return this.request<{ code: string }>(`/chats/${encodeURIComponent(chatId)}/invites`, { method: 'POST', body: JSON.stringify({ lifetime }) });
     }
 
     static requestMembership(code: string) {

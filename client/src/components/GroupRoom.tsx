@@ -17,12 +17,55 @@ export function GroupRoom({ chat, close }: { chat: string; close: () => void }) 
     const [error, setError] = useState('');
     const [mute, setMute] = useState(false);
     const [camera, setCamera] = useState(true);
+    const [display, setDisplay] = useState<MediaStream>();
+    const [shareNotice, setShareNotice] = useState('');
+    const [switching, setSwitching] = useState(false);
+    const share = React.useRef<() => void>(() => {});
     useEffect(() => {
         let stopped = false;
         let joined = false;
         let media: MediaStream | undefined;
         let configuration: RTCConfiguration;
         const peers = new Map<string, RTCPeerConnection>();
+        let screen: MediaStream | undefined;
+        let changing = false;
+        async function replaceVideo(track: MediaStreamTrack) {
+            await Promise.all([...peers.values()].map(async pc => {
+                const sender = pc.getSenders().find(sender => sender.track?.kind === 'video');
+                if (sender) await sender.replaceTrack(track);
+            }));
+        }
+        async function restoreCamera() {
+            const previous = screen;
+            screen = undefined;
+            previous?.getTracks().forEach(t => t.stop());
+            if (stopped || !media) return;
+            setDisplay(undefined);
+            try { await replaceVideo(media.getVideoTracks()[0]); }
+            catch { fail('Camera could not be restored. Rejoin the room.'); }
+        }
+        share.current = async () => {
+            if (changing || stopped || !media) return;
+            changing = true;
+            setSwitching(true);
+            setShareNotice('');
+            try {
+                if (screen) return await restoreCamera();
+                const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+                if (stopped) { stream.getTracks().forEach(t => t.stop()); return; }
+                screen = stream;
+                const track = stream.getVideoTracks()[0];
+                track.onended = () => { if (screen === stream) void restoreCamera(); };
+                await replaceVideo(track);
+                if (!stopped && screen === stream) setDisplay(stream);
+            } catch {
+                if (screen) await restoreCamera();
+                if (!stopped) setShareNotice('Screen sharing did not start. Check your browser permissions or try again.');
+            } finally {
+                changing = false;
+                if (!stopped) setSwitching(false);
+            }
+        };
         const queue = new Map<string, RTCIceCandidateInit[]>();
         const signal = (fields: object) => {
             if (wsClient.getIsReady()) wsClient.send('room:signal', { chat, ...fields });
@@ -38,6 +81,7 @@ export function GroupRoom({ chat, close }: { chat: string; close: () => void }) 
             stopped = true;
             if (joined) signal({ action: 'leave' });
             peers.forEach(pc => pc.close());
+            screen?.getTracks().forEach(track => track.stop());
             media?.getTracks().forEach(track => track.stop());
         };
         const fail = (reason: string) => { if (!stopped) { stop(); setError(reason); } };
@@ -47,7 +91,8 @@ export function GroupRoom({ chat, close }: { chat: string; close: () => void }) 
             if (existing) return existing;
             const pc = new RTCPeerConnection(configuration);
             peers.set(target, pc);
-            media!.getTracks().forEach(track => pc.addTrack(track, media!));
+            media!.getTracks().forEach(track => pc.addTrack(
+                track.kind === 'video' && screen ? screen.getVideoTracks()[0] : track, media!));
             pc.onicecandidate = ({ candidate }) => {
                 if (candidate && !stopped) signal({ target, candidate });
             };
@@ -112,14 +157,20 @@ export function GroupRoom({ chat, close }: { chat: string; close: () => void }) 
             {!local ? <p>Opening camera and microphone…</p> : !Object.keys(remote).length &&
                 <p>Waiting for others to join from the group header.</p>}
             <div className="grid max-h-[65vh] w-full max-w-4xl grid-cols-2 auto-rows-fr gap-2">
-                {local && <Tile stream={local} label="You" local />}
+                {local && <Tile stream={display ?? local} label={display ? 'Your screen' : 'You'} local />}
                 {Object.entries(remote).map(([id, stream]) => <Tile key={id} stream={stream} label={names[id] || id} />)}
             </div>
         </>}
+        {shareNotice && <p role="status">{shareNotice}</p>}
+        {local && !error && typeof navigator.mediaDevices?.getDisplayMedia === 'function' && <p className="text-sm text-slate-300">
+            {display ? 'Sharing your screen. Your camera setting resumes when you stop.' : 'Everyone in the room, including new arrivals, can see a shared screen.'}
+        </p>}
         <div className="flex flex-wrap items-center justify-center gap-4">
             {local && !error && <>
                 <button onClick={() => { local.getAudioTracks().forEach(t => t.enabled = mute); setMute(!mute); }}>{mute ? 'Unmute' : 'Mute'}</button>
-                <button onClick={() => { local.getVideoTracks().forEach(t => t.enabled = !camera); setCamera(!camera); }}>{camera ? 'Camera off' : 'Camera on'}</button>
+                <button disabled={!!display || switching} onClick={() => { local.getVideoTracks().forEach(t => t.enabled = !camera); setCamera(!camera); }}>{camera ? 'Camera off' : 'Camera on'}</button>
+                {typeof navigator.mediaDevices?.getDisplayMedia === 'function' &&
+                    <button disabled={switching} onClick={() => share.current()}>{display ? 'Stop sharing' : 'Share screen'}</button>}
             </>}
             <button className="rounded-xl bg-red-700 px-4 py-2" onClick={close}>Leave room</button>
         </div>

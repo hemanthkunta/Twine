@@ -679,6 +679,20 @@ try {
         const seen = await gatewayStore.query('SELECT last_seen_at FROM users WHERE id=$1',[firstOtp.user.id]);
         assert.equal(seen.rows[0].last_seen_at,guestPresence()[0].payload.last_seen_at);
     }
+    {
+        const issue = (lifetime:number) => api('mod-test/invites',owner,'POST',{lifetime});
+        assert.equal((await issue(0)).status,400);
+        assert.equal((await issue(86401)).status,400);
+        const response = await issue(900);
+        assert.equal(response.status,201);
+        const {code} = await response.json() as {code:string};
+        const digest = (await import('node:crypto')).createHash('sha256').update(code).digest('hex');
+        const remaining = gatewayStore ?
+            (await gatewayStore.query('SELECT expires-extract(epoch FROM clock_timestamp()) AS ttl FROM group_invites WHERE digest=$1',[digest])).rows[0].ttl :
+            (database.db.prepare('SELECT expires-unixepoch() AS ttl FROM group_invites WHERE digest=?').get(digest) as {ttl:number}).ttl;
+        assert.ok(Number(remaining) > 870 && Number(remaining) <= 900);
+        console.log('PASS bounded single-use invite lifetime');
+    }
     const join = {chat:'mod-test',action:'join'};
     returning.send('room:signal',join);
     await until(()=>returning.frames.some(f=>f.type==='room:event' && f.payload.peers),'room entry');

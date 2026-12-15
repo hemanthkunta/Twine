@@ -872,16 +872,18 @@ const inviteAdmin = async (req: Request, res: Response, next: NextFunction) => {
         next();
 };
 router.post('/chats/:id/invites', authMiddleware, inviteAdmin, async (req, res) => {
+        const lifetime = req.body?.lifetime === undefined ? 86400 : req.body.lifetime;
+        if (![900, 3600, 86400].includes(lifetime)) return res.status(400).json({error:'Invalid invite lifetime'});
         const code = randomBytes(32).toString('base64url');
         const digest = createHash('sha256').update(code).digest('hex');
         if (gatewayStore) {
             try {
-                await postgresAdmin(req.params.id,(req as any).user.id,{kind:'issue',digest});
+                await postgresAdmin(req.params.id,(req as any).user.id,{kind:'issue',digest,lifetime});
                 return res.status(201).json({code});
             } catch (error) { return answerChatAdminError(res,error); }
         }
         db.prepare('DELETE FROM group_invites WHERE expires<=unixepoch()').run();
-        db.prepare('INSERT INTO group_invites VALUES (?, ?, unixepoch()+86400)').run(digest, req.params.id);
+        db.prepare('INSERT INTO group_invites VALUES (?, ?, unixepoch()+?)').run(digest, req.params.id, lifetime);
         res.status(201).json({ code });
 });
 router.get('/chats/:id/invites', authMiddleware, inviteAdmin, async (req, res) => {

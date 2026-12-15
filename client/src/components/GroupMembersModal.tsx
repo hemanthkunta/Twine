@@ -168,6 +168,8 @@ export const GroupMembersModal: React.FC<GroupMembersModalProps> = ({
   const [slowMode, setSlowMode] = useState<number | null>(null);
   const [savingMode, setSavingMode] = useState(false);
   const [invite, setInvite] = useState('');
+  const [lifetime, setLifetime] = useState(86400);
+  const [issuing, setIssuing] = useState(false);
   const [pending, setPending] = useState<Awaited<ReturnType<typeof ApiService.listJoinRequests>>['requests'] | null>(null);
   useEffect(() => { setInvite(''); setPending(null); }, [chatId]);
   const showRequests = async () => {
@@ -440,13 +442,20 @@ export const GroupMembersModal: React.FC<GroupMembersModalProps> = ({
               <div className="flex flex-wrap gap-3 text-[#3fc5f0]">
                 <button onClick={async () => {
                   try {
-                    const { code } = await ApiService.createInvite(chatId);
+                    setIssuing(true);
+                    const { code } = await ApiService.createInvite(chatId, lifetime);
                     setInvite(window.location.origin + '/#join=' + code);
-                  } catch (err: any) { setError(err.message); }
-                }}>Create single-use invite</button>
+                  } catch (err: any) { setError(err.message); } finally { setIssuing(false); }
+                }} disabled={issuing}>Create single-use invite</button>
+                <select className="rounded bg-[#242f3d] p-2" aria-label="Invite lifetime" value={lifetime}
+                  disabled={issuing} onChange={e => {setInvite(''); setLifetime(Number(e.target.value));}}>
+                  <option value={900}>15 minutes</option>
+                  <option value={3600}>1 hour</option>
+                  <option value={86400}>24 hours</option>
+                </select>
                 <button onClick={showRequests}>Review join requests</button>
               </div>
-              {invite && <label>Expires in 24 hours · Requires approval
+              {invite && <label>Single use · Requires approval before expiry
                 <input aria-label="Invite link" readOnly value={invite} onFocus={e => e.target.select()}
                   className="w-full rounded bg-[#242f3d] p-2" />
               </label>}

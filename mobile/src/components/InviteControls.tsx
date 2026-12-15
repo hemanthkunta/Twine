@@ -16,6 +16,7 @@ export default function InviteControls({ admin }: {
 }) {
   const [open, setOpen] = useState(false);
   const [link, setLink] = useState('');
+  const [lifetime, setLifetime] = useState(86400);
   const [people, setPeople] = useState<Applicant[] | null>(null);
   const [seconds, setSeconds] = useState<number | null>(null);
   const [notice, setNotice] = useState('');
@@ -45,12 +46,20 @@ export default function InviteControls({ admin }: {
       title={open ? 'Hide options' : admin ? 'Manage group access' : 'Join by invitation'}
       onPress={() => { setOpen(!open); setNotice(''); setLink(''); setPeople(null); setSeconds(null); }} />
     {open && (admin ? <>
+      <Text style={styles.text}>Invite lifetime</Text>
+      <View style={styles.row}>
+        {([900, 3600, 86400] as const).map(value =>
+          <Button key={value} title={value === 900 ? '15 min' : value === 3600 ? '1 hour' : '24 hours'}
+            color={lifetime === value ? '#24689d' : '#485665'} disabled={busy}
+            accessibilityState={{selected:lifetime === value}}
+            onPress={() => { setLifetime(value); setLink(''); }} />)}
+      </View>
       {action('Create single-use invite', async () => {
-        const { code } = await api.call<{ code: string }>('POST', path + '/invites');
+        const { code } = await api.call<{ code: string }>('POST', path + '/invites', {lifetime});
         setLink(api.getApiOrigin() + '/#join=' + code);
       })}
       {!!link && <>
-        <Text style={styles.text}>Expires in 24 hours · Requires approval</Text>
+        <Text style={styles.text}>Single use · Requires approval before expiry</Text>
         <Text selectable style={styles.text}>{link}</Text>
       </>}
       {action('Review join requests', async () => {

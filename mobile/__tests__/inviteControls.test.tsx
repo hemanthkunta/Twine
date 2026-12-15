@@ -7,6 +7,16 @@ import api from '../src/services/api';
 const code = 'a'.repeat(43);
 afterEach(() => { jest.restoreAllMocks(); });
 
+it('requests the selected invite lifetime', async () => {
+  const call = jest.spyOn(api, 'call').mockResolvedValue({code});
+  const view = await render(<InviteControls admin={{id:'group',channel:false,refresh:async () => {}}} />);
+  await fireEvent.press(view.getByText('Manage group access'));
+  await fireEvent.press(view.getByText('15 min'));
+  await fireEvent.press(view.getByText('Create single-use invite'));
+  expect(call).toHaveBeenCalledWith('POST','/chats/group/invites',{lifetime:900});
+  expect(view.getByText(api.getApiOrigin() + '/#join=' + code)).toBeTruthy();
+});
+
 it('accepts only raw codes and links from this server', () => {
   const origin = 'https://example.test';
   expect(inviteCode(code, origin)).toBe(code);
