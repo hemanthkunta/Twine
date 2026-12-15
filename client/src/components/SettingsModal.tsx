@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { OutboxReview } from './OutboxReview';
 import {
   User as UserIcon,
   Shield,
@@ -718,6 +719,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
           {tab === 'sessions' && (
             <div className="space-y-3">
+              <OutboxReview key={currentUser.id} owner={currentUser.id} />
               <div className="flex items-center justify-between mb-2">
                 <span className="text-xs font-bold text-[#7f91a4] uppercase tracking-wider">
                   Active Devices & Web Sessions

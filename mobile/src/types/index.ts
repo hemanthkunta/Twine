@@ -14,7 +14,7 @@ export type MessageType =
   | 'LOCATION'
   | 'POLL';
 export type ReceiptStatus = 'SENT' | 'DELIVERED' | 'READ' | 'QUEUED' | 'FAILED';
-export type MediaKind = 'image' | 'video' | 'file' | 'video-note';
+export type MediaKind = 'image' | 'video' | 'file' | 'video-note' | `reaction:${string}`;
 
 /**
  * Why the smart-reply list is what it is.

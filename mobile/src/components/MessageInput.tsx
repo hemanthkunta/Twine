@@ -8,12 +8,15 @@ import {
   StyleSheet,
   ActivityIndicator,
   ActionSheetIOS,
+  Image, Modal, ScrollView,
   Alert,
   Platform,
 } from 'react-native';
 import { MediaKind } from '../types';
 import { useDraft } from '../services/useDraft';
 import { locationPin } from '../services/locationPin';
+import { reactions } from '../services/reactionPack';
+import { matchesReaction } from '../services/reactionSearch';
 import VoiceRecorder from './VoiceRecorder';
 import AttachMenuSheet, { type AttachMenuOption } from './AttachMenuSheet';
 import type { VoiceRecording } from '../services/voiceNote.service';
@@ -107,6 +110,8 @@ export default function MessageInput({
 }: Props) {
   const [text, setText] = useState('');
   const [locating, setLocating] = useState(false);
+  const [searchPack, setSearchPack] = useState<string|null>(null);
+  useEffect(() => {setSearchPack(null);}, [draftScope?.chat, draftScope?.user]);
   const locationRequest = useRef(0);
   useEffect(() => {
     setLocating(false);
@@ -228,6 +233,7 @@ export default function MessageInput({
    * "File" entry needs `onSendFile`, and without one it could only fail.
    */
   const attachOptions: AttachMenuOption[] = [];
+  if (onSendMedia) attachOptions.push({key:'pack',label:'Stickers and GIFs',icon:'✨'});
   if (draftScope?.user) attachOptions.push({key:'location',label:'Add current location to draft',icon:'📍'});
   if (onSendMedia || onSendImage) {
     attachOptions.push({ key: 'image', label: 'Photo', icon: '🖼' });
@@ -251,6 +257,7 @@ export default function MessageInput({
   /** Carries out one entry of the menu. */
   const runAttachOption = (key: string) => {
     setAttachMenuOpen(false);
+    if (key === 'pack') { setSearchPack(''); return; }
     if (key === 'location') { void addLocation(); return; }
     if (key === 'poll') {
       onCreatePoll?.();
@@ -319,6 +326,25 @@ export default function MessageInput({
 
   return (
     <SafeAreaView edges={['bottom']} style={styles.wrapper} testID="composer-safe-area">
+      {searchPack !== null && <Modal visible animationType="slide" onRequestClose={()=>setSearchPack(null)}>
+        <SafeAreaView style={{flex:1,padding:16,backgroundColor:'#17243e'}}>
+          <TouchableOpacity onPress={()=>setSearchPack(null)}><Text style={{color:'#88dafa',padding:12}}>Close stickers and GIFs</Text></TouchableOpacity>
+          <TextInput accessibilityLabel="Search stickers and GIFs" placeholder="Try love, cool or GIF" placeholderTextColor="#afc6dd"
+            style={{color:'white',padding:12}} value={searchPack} onChangeText={setSearchPack}/>
+          <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{flexDirection:'row',flexWrap:'wrap'}}>
+            {reactions.filter(r=>matchesReaction(r,searchPack)).map(r=>
+              <TouchableOpacity key={r.id} accessibilityRole="button" accessibilityLabel={r.label}
+                style={{width:'50%',alignItems:'center',paddingVertical:10}}
+                onPress={()=>Alert.alert('Send '+r.label+'?', 'This image will be uploaded without end-to-end encryption.', [
+                  {text:'Cancel',style:'cancel'}, {text:'Send',onPress:()=>{setSearchPack(null); void pickMedia(`reaction:${r.id}`);}},
+                ])}>
+                <Image style={{width:96,height:96}} source={{uri:'data:'+r.mime+';base64,'+r.data}}/>
+                <Text style={{color:'white'}}>{r.label}</Text>
+              </TouchableOpacity>)}
+            {!reactions.some(r=>matchesReaction(r,searchPack)) && <Text style={{color:'white'}}>No matching stickers or GIFs</Text>}
+          </ScrollView>
+        </SafeAreaView>
+      </Modal>}
       {locating && <TouchableOpacity accessibilityRole="button" onPress={() => {
         locationRequest.current++; setLocating(false);
       }}><Text style={{color:'#88dafa',padding:10}}>Finding location… Cancel</Text></TouchableOpacity>}

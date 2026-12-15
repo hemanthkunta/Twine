@@ -417,7 +417,8 @@ class OfflineStorageService {
 
   // Only one tab can take a queued message. After a crash, a claimed
   // submission is checked by reference instead of sending its body again.
-  async claimOutbox(id: string, owner: string): Promise<boolean> {
+  async updateOutbox(id: string, owner: string, requestId: string | undefined,
+    action: 'claim' | 'unsent' | 'discard-legacy'): Promise<boolean> {
     const db = await this.getDB();
     return new Promise((resolve, reject) => {
       const tx = db.transaction('outbox', 'readwrite');
@@ -426,8 +427,14 @@ class OfflineStorageService {
       const request = store.get(id);
       request.onsuccess = () => {
         const row = request.result;
-        if (!row || row.owner !== owner || row.submitted) return;
-        store.put({...row,submitted:true});
+        if (!owner || !row || row.owner !== owner || row.request_id !== requestId) return;
+        if (action === 'discard-legacy') {
+          if (row.request_id) return;
+          store.delete(id);
+        } else {
+          if (!requestId || !!row.submitted !== (action === 'unsent')) return;
+          store.put({...row,submitted:action === 'claim'});
+        }
         claimed = true;
       };
       tx.oncomplete = () => resolve(claimed);

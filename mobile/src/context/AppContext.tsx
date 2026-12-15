@@ -2,6 +2,7 @@
 import { Alert, AppState as NativeAppState } from 'react-native';
 import { androidAlerts, liveAlertCount } from '../services/localNotification';
 import { User, Chat, Message, MessageType, MediaKind, WsFrame, ReceiptStatus, WsMessageAck, WsReceiptUpdate, WsNewMessagePayload, LoginSession, Reaction } from '../types';
+import { reactions as reactionPack } from '../services/reactionPack';
 import WebSocketService from '../services/ws';
 import api, {
   describeLoadFailure,
@@ -1747,7 +1748,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const account = stateRef.current.user?.id;
         if (!account) return;
         const note = kind === 'video-note';
-        const permission = note ? await ImagePicker.requestCameraPermissionsAsync()
+        const reaction = reactionPack.find(item => kind === 'reaction:' + item.id);
+        if (kind.startsWith('reaction:') && (!reaction || stateRef.current.activeChatId !== chatId)) return;
+        const permission = reaction ? {granted:true} : note ? await ImagePicker.requestCameraPermissionsAsync()
           : await ImagePicker.requestMediaLibraryPermissionsAsync();
         if (!permission.granted) {
           dispatch({type:'SET_SEND_ERROR',error:note ? 'Allow camera access to record video notes.' :
@@ -1756,7 +1759,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
         }
 
         if (stateRef.current.user?.id !== account) return;
-        const result = note ? await ImagePicker.launchCameraAsync({
+        const result = reaction ? {canceled:false,assets:[{
+          uri:'', fileName:reaction.id, mimeType:reaction.mime, width:128, height:128,
+          duration:null, fileSize:Math.floor(reaction.data.replace(/=+$/, '').length * 3/4),
+        }]} : note ? await ImagePicker.launchCameraAsync({
           mediaTypes:['videos'],cameraType:ImagePicker.CameraType.front,videoMaxDuration:60,
         }) : await ImagePicker.launchImageLibraryAsync({
           mediaTypes: kind === 'video' ? ['videos'] : ['images'],
@@ -1786,11 +1792,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const fileName = asset.fileName || fileUri.split('/').pop() || 'media';
         const messageType = deriveMessageType(mimeType);
 
-        const base64 = await new File(fileUri).base64();
+        const base64 = reaction?.data ?? await new File(fileUri).base64();
         if (stateRef.current.user?.id !== account) return;
 
         const uploaded = await api.uploadMedia(base64, fileName, mimeType);
-        if (stateRef.current.user?.id !== account) return;
+        if (stateRef.current.user?.id !== account || (reaction && stateRef.current.activeChatId !== chatId)) return;
         const mediaUrl = uploaded.media?.url;
         if (!mediaUrl) return;
 

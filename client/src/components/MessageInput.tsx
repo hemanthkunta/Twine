@@ -19,6 +19,8 @@ import { ApiService } from '../services/api';
 import { useDraft } from '../services/useDraft';
 import { VideoNoteRecorder } from './VideoNoteRecorder';
 import { locationPin } from '../services/locationPin';
+import { reactions } from '../services/reactionPack';
+import { matchesReaction } from '../services/reactionSearch';
 
 interface MessageInputProps {
     draftUser?: string;
@@ -71,6 +73,8 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     onTyping,
 }) => {
     const [text, setText] = useState('');
+    const [searchPack, setSearchPack] = useState<string|null>(null);
+    useEffect(() => { setSearchPack(null); }, [chatId, draftUser, editingMessage]);
     const draft = useDraft(editingMessage ? '' : draftUser ?? '', chatId, text, setText);
     const [savingEdit, setSavingEdit] = useState(false);
     const currentEditor = useRef(editingMessage);
@@ -508,6 +512,29 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                     setVideoNote(false);
                     void uploadAttachment(file,true);
                 }} />}
+                {searchPack !== null && !editingMessage && <section aria-label="Stickers and GIFs"
+                    className="absolute bottom-full left-0 z-50 w-80 max-w-full rounded-xl bg-[#17243e] text-white p-3 shadow-xl">
+                    <div className="flex gap-2 mb-2">
+                        <input autoFocus aria-label="Search stickers and GIFs" placeholder="Try love, cool or GIF"
+                            className="min-w-0 flex-1 rounded bg-black/25 px-2 py-1 text-sm" value={searchPack}
+                            onKeyDown={e=>{if(e.key==='Escape') setSearchPack(null);}}
+                            onChange={e=>setSearchPack(e.target.value)}/>
+                        <button type="button" onClick={()=>setSearchPack(null)}>Close</button>
+                    </div>
+                    <div className="grid grid-cols-3 gap-1 max-h-[40vh] overflow-auto">
+                        {reactions.filter(r=>matchesReaction(r,searchPack)).map(r=>
+                            <button type="button" key={r.id} className="rounded-lg hover:bg-white/10 p-1 text-xs"
+                                onClick={()=>{
+                                    if (!window.confirm('Send '+r.label+'? This image will be uploaded without end-to-end encryption.')) return;
+                                    const bytes = Uint8Array.from(atob(r.data), c=>c.charCodeAt(0));
+                                    setSearchPack(null);
+                                    void uploadAttachment(new File([bytes],r.id,{type:r.mime}));
+                                }}>
+                                <img src={'data:'+r.mime+';base64,'+r.data} alt="" width={80} height={80}/>{r.label}
+                            </button>)}
+                    </div>
+                    {!reactions.some(r=>matchesReaction(r,searchPack)) && <p>No matching stickers or GIFs</p>}
+                </section>}
                 {showAttachMenu && (
                     <div className="absolute bottom-16 left-10 z-20 p-2 bg-[#1e2a38] border border-[rgba(255,255,255,0.1)] rounded-2xl shadow-2xl space-y-1 w-48">
                         <button
@@ -517,6 +544,11 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                             <Image className="w-4 h-4 text-[#3fc5f0]" />
                             <span>Photo or Video</span>
                         </button>
+                        {!editingMessage && <button type="button" disabled={isUploading || isVoiceRecording}
+                            onClick={()=>{setShowAttachMenu(false); setSearchPack('');}}
+                            className="w-full px-3 py-2 text-left text-xs text-white hover:bg-[#2b5278] rounded-xl">
+                            Stickers and GIFs
+                        </button>}
                         {!editingMessage && <button type="button" disabled={locating} onClick={addLocation}
                             className="w-full px-3 py-2 text-left text-xs text-white hover:bg-[#2b5278] rounded-xl">
                             Add current location to draft

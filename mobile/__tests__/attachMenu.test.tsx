@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, jest } from '@jest/globals';
-import { fireEvent, render } from '@testing-library/react-native';
+import { act, fireEvent, render } from '@testing-library/react-native';
 import React from 'react';
-import { ActionSheetIOS, Platform } from 'react-native';
+import { Alert, ActionSheetIOS, Platform } from 'react-native';
 import MessageInput from '../src/components/MessageInput';
 
 /** The composer's own props. */
@@ -52,6 +52,21 @@ describe('mobile attach menu', () => {
     await fireEvent.press(screen.getByTestId('open-attach-menu'));
     await fireEvent.press(screen.getByTestId('attach-menu-option-video-note'));
     expect(options.onSendMedia).toHaveBeenCalledWith('video-note');
+  });
+
+  it('filters offline GIFs and sends only after approval', async () => {
+    jest.replaceProperty(Platform, 'OS', 'android');
+    const prompt = jest.spyOn(Alert,'alert').mockImplementation(()=>{});
+    const options = props();
+    const screen = await render(<MessageInput {...options} />);
+    await fireEvent.press(screen.getByTestId('open-attach-menu'));
+    await fireEvent.press(screen.getByTestId('attach-menu-option-pack'));
+    await fireEvent.changeText(screen.getByLabelText('Search stickers and GIFs'),'heart GIF');
+    expect(screen.queryByLabelText('Love sticker')).toBeNull();
+    await fireEvent.press(screen.getByLabelText('Love GIF'));
+    expect(options.onSendMedia).not.toHaveBeenCalled();
+    await act(async()=>{prompt.mock.calls[0][2]?.[1].onPress?.();});
+    expect(options.onSendMedia).toHaveBeenCalledWith('reaction:love.gif');
   });
 
   it('shows every entry on Android, not only the first three', async () => {

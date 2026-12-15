@@ -243,8 +243,13 @@ class MeshTransportService {
           continue;
         }
         if (!item.ciphertext_payload && item.is_plaintext !== true) continue;
-        if (!await offlineStorage.claimOutbox(item.id,owner)) continue;
-        if (owner !== wsClient.sendOwner) break;
+        if (!await offlineStorage.updateOutbox(item.id,owner,item.request_id,'claim')) continue;
+        // Only release when we know send was never called. Once handed to
+        // the socket, even a thrown error can leave delivery uncertain.
+        if (owner !== wsClient.sendOwner) {
+          await offlineStorage.updateOutbox(item.id,owner,item.request_id,'unsent');
+          break;
+        }
         wsClient.send('chat:send_message', {
           ...ref,
           content: item.ciphertext_payload ? '' : item.content,

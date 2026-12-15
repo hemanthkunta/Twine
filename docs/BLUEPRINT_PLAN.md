@@ -202,6 +202,8 @@ The local artifact `mobile/dist/Twine-Local-QA.apk` is debug-signed and uses loo
 
 ## 2. Finish device and messaging flows
 
+Browser Settings → Sessions lists this account's offline queue. Delivery checks use references only. An older owned entry without a reference can be discarded with confirmation. Rows with no known owner remain hidden. Disconnecting before transmission releases the claim. A possible transmission keeps the claim to prevent duplicates. Local tests cover the queue UI and mocked disconnects. Review actual legacy entries with their owners before closing the release item.
+
 - [x] Opt-in encrypted draft sync in an open web or mobile chat. Keep a private copy of the key before leaving the chat. Both devices need the same key. Changes wait 1.5 seconds, including clearing the composer. Leaving sooner can leave an earlier saved copy. Idle clients check every 10 seconds. A stale write, unreadable draft or remote removal pauses sync and preserves local edits. Copy edits before restoring a conflicting draft.
 - Local coverage includes the backend replay suite, mobile draft transfer and browser draft sync tests. Revert the sync commit to return to manual transfers using the same encrypted format. Background sync, settings and physical device verification remain open.
 
@@ -213,6 +215,8 @@ The local artifact `mobile/dist/Twine-Local-QA.apk` is debug-signed and uses loo
 - [ ] Sync encrypted drafts and settings with conflict handling. Extend device search to more history and export beyond loaded messages. Exercise device recovery with user-held keys, lost keys, revoked devices and expired content. Define device-only secret chat retention and platform limits on screenshot signals.
 
 ## 3. Media and calls
+
+The web and mobile attachment menus search six original stickers and six looping GIFs locally. Regenerate the bundled assets with Pillow using scripts/build-reactions.py. Confirmed sends are ordinary image attachments visible to the server. Test actual GIF playback on installed builds before release. Reverting the picker leaves existing images readable.
 
 - [x] Keep confirmed gateway chunks until media storage and ownership registration succeed. Retry by selecting the same file within 30 minutes. Corrupt checksums discard the transfer. The gateway still stores one partial transfer per account locally.
 - [x] Optional S3 multipart publishing for validated attachments over 8 MiB. Set TWINE_S3_MULTIPART=1 with the S3 backend to enable, or unset it and restart to return to single PUT. Configure bucket cleanup for abandoned multipart sessions before use. The local HTTP simulator checks ordering, completion errors, aborts and missing destinations. Real provider signatures and lifecycle cleanup remain unverified.
