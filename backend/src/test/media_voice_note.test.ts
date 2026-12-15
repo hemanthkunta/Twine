@@ -130,6 +130,11 @@ try {
         ...first, data: first.data.slice(0,-1) + '=',
     })).status === 400);
     check('part saved', (await call('/media/part', token, first)).body.offset === split);
+    const other = { ...info, digest:'e'.repeat(64) };
+    check('another file reports its own empty checkpoint', (await call('/media/part', token, other)).body.offset === 0);
+    check('another device probing does not erase the transfer', (await call('/media/part', token, info)).body.offset === split);
+    check('invalid replacement refused', (await call('/media/part', token, {...other, offset:0, data:'AAAA'})).status === 400);
+    check('invalid replacement preserves the transfer', (await call('/media/part', token, info)).body.offset === split);
     check('duplicate cannot append twice', (await call('/media/part', token, first)).status === 400);
     check('resume starts after first part', (await call('/media/part', token, info)).body.offset === split);
     const last = { ...info, offset: split, data: body64.slice(split) };

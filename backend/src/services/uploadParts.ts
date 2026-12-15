@@ -72,16 +72,23 @@ export async function acceptPart<T>(account: string, input: any, publish: (body:
             if (entry && entry.digest === digest && entry.length === length) await discard(user, entry);
             return { offset: 0 };
         }
-        if (entry && (entry.digest !== digest || entry.length !== length || entry.expires < Date.now())) {
-            if (offset !== undefined) throw Error('Restart this upload');
+        if (entry && entry.expires <= Date.now()) {
             await discard(user, entry);
             entry = undefined;
         }
-        if (offset === undefined) return { offset: entry?.offset ?? 0 };
-        if (offset !== (entry?.offset ?? 0) || typeof data !== 'string' ||
+        const matches = entry?.digest === digest && entry.length === length;
+        const checkpoint = matches ? entry!.offset : 0;
+        // A progress query or malformed first chunk must never evict another
+        // device's resumable file. Replace it only for a valid new transfer.
+        if (offset === undefined) return { offset: checkpoint };
+        if (offset !== checkpoint || typeof data !== 'string' ||
             data.length !== Math.min(partSize, length - offset) ||
             (offset + data.length < length && data.includes('=')) || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) {
             throw Error('Invalid upload part');
+        }
+        if (entry && !matches) {
+            await discard(user, entry);
+            entry = undefined;
         }
         if (!entry) {
             if (pending.size >= 32) throw Error('Upload capacity reached');
