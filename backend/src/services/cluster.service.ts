@@ -29,6 +29,72 @@ export class PubSubClusterBroker {
   private subscriber?: Redis;
   private topic = '';
 
+  get connectedForPresence() { return !!this.publisher; }
+  get readyForDelivery() { return this.publisher?.status==='ready' && this.subscriber?.status==='ready'; }
+
+  // One renewable lease per gateway holding at least one local connection.
+  // The index contains the last expiry of each account. A sweep and a fresh
+  // heartbeat race safely because both recalculate the result inside Redis.
+  async presenceTransition(user:string, action:'join'|'leave'|'sweep', ttlMs=45000, devices:number[]=[]) {
+    if (!this.publisher) throw Error('Cluster broker is disconnected');
+    // Older Redis versions disallow writes after TIME inside a script.
+    const [seconds,micros] = await this.publisher.time();
+    const now = Number(seconds)*1000+Math.floor(Number(micros)/1000);
+    const result = await this.publisher.eval(`
+      local now=tonumber(ARGV[5])
+      local before=redis.call('ZSCORE',KEYS[2],ARGV[1])
+      redis.call('ZREMRANGEBYSCORE',KEYS[1],'-inf',now)
+      if ARGV[3]=='join' then
+        redis.call('ZADD',KEYS[1],now+tonumber(ARGV[4]),ARGV[2])
+        redis.call('SET',KEYS[3],ARGV[6],'PX',ARGV[4])
+        redis.call('PEXPIRE',KEYS[1],tonumber(ARGV[4])*2)
+      elseif ARGV[3]=='leave' then
+        redis.call('ZREM',KEYS[1],ARGV[2])
+        redis.call('DEL',KEYS[3])
+      end
+      local last=redis.call('ZREVRANGE',KEYS[1],0,0,'WITHSCORES')
+      if #last>0 then
+        redis.call('ZADD',KEYS[2],last[2],ARGV[1])
+        if not before then return 1 end
+      else
+        redis.call('ZREM',KEYS[2],ARGV[1])
+        if before then return -1 end
+      end
+      return 0`,3,this.topic+':user:'+user,this.topic+':presence',this.topic+':devices:'+user+':'+this.nodeId,
+      user,this.nodeId,action,ttlMs,now,JSON.stringify(devices));
+    return result === 1 ? true : result === -1 ? false : undefined;
+  }
+
+  async connectedDevices(user:string): Promise<number[]> {
+    if (!this.publisher) return [];
+    const nodes = await this.publisher.zrange(this.topic+':user:'+user,0,-1);
+    if (!nodes.length) return [];
+    const records = await this.publisher.mget(...nodes.map(node=>this.topic+':devices:'+user+':'+node));
+    return records.flatMap(record=>record ? JSON.parse(record) : []).filter(Number.isSafeInteger);
+  }
+
+  async onlineAmong(users:string[]) {
+    const online = new Set<string>();
+    if (!this.publisher || !users.length) return online;
+    const pipeline = this.publisher.pipeline().time();
+    for (const user of users) pipeline.zscore(this.topic+':presence',user);
+    const results = await pipeline.exec();
+    if (!results || results[0][0]) return online;
+    const [seconds,micros] = results[0][1] as string[];
+    const now = Number(seconds)*1000+Math.floor(Number(micros)/1000);
+    users.forEach((id,i)=>{
+      if (Number(results[i+1][1])>now) online.add(id);
+    });
+    return online;
+  }
+
+  async expiredPresence(): Promise<string[]> {
+    if (!this.publisher) return [];
+    const [seconds,micros] = await this.publisher.time();
+    return this.publisher.zrangebyscore(this.topic+':presence','-inf',
+      Number(seconds)*1000+Math.floor(Number(micros)/1000),'LIMIT',0,250);
+  }
+
   async connect(options: RedisOptions, namespace: string): Promise<void> {
     if (this.publisher) throw Error('Cluster broker already connected');
     if (!/^[a-zA-Z0-9_-]{1,80}$/.test(namespace)) throw Error('Invalid cluster namespace');
@@ -38,7 +104,12 @@ export class PubSubClusterBroker {
     this.publisher = publisher;
     this.subscriber = subscriber;
     for (const peer of [publisher, subscriber]) {
-      peer.on('error', () => console.warn('Gateway Redis connection unavailable'));
+      let warned = false;
+      peer.on('error', () => {
+        if (!warned) console.warn('Gateway Redis connection unavailable');
+        warned=true;
+      });
+      peer.on('ready',()=>{ warned=false; });
     }
     subscriber.on('message', (topic, body) => {
       if (topic !== this.topic) return;
@@ -52,10 +123,16 @@ export class PubSubClusterBroker {
     try {
       await Promise.all([publisher.connect(), subscriber.connect()]);
       await subscriber.subscribe(this.topic);
+      publisher.on('ready',()=>this.emitter.emit('publisher-restored'));
     } catch (error) {
       this.disconnect();
       throw error;
     }
+  }
+
+  onPublisherRestored(listener:()=>void) {
+    this.emitter.on('publisher-restored',listener);
+    return ()=>this.emitter.off('publisher-restored',listener);
   }
 
   disconnect(): void {

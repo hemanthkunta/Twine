@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { db } from '../db/index.js';
+import { gatewayStore } from '../db/gatewayStore.js';
 import { BaseService } from './base.service.js';
 import { Chat, ChatType, UserRole, UserSummary, Message } from '../types/protocol.js';
 import { ChatService } from './chat.service.js';
@@ -20,6 +21,29 @@ export class GroupService {
             params.avatarUrl ||
             `https://api.dicebear.com/7.x/shapes/svg?seed=${encodeURIComponent(params.title)}`;
 
+        if (gatewayStore) {
+            const memberIds = [...new Set([params.creatorId,...(params.memberIds ?? [])])];
+            await gatewayStore.adminTransaction(async query => {
+                await query(`INSERT INTO chats(id,type,title,description,avatar_url,creator_id,is_e2ee)
+                    VALUES ($1,$2,$3,$4,$5,$6,1)`,
+                    [chatId,params.type,params.title,params.description || '',avatar,params.creatorId]);
+                const rows = memberIds.map(uid=>({uid,id:'cm_'+crypto.randomUUID()}));
+                await query(`INSERT INTO chat_members(id,chat_id,user_id,role)
+                    SELECT id,$1,uid,CASE WHEN uid=$2 THEN 'OWNER' ELSE 'MEMBER' END
+                    FROM jsonb_to_recordset($3::jsonb) AS m(id text,uid text)`,
+                    [chatId,params.creatorId,JSON.stringify(rows)]);
+                const message = 'msg_'+crypto.randomUUID();
+                await query(`INSERT INTO messages(id,chat_id,sender_id,type,content_text)
+                    VALUES ($1,$2,$3,'SYSTEM',$4)`,[message,chatId,params.creatorId,
+                    params.type==='CHANNEL' ? 'Channel created.' : 'Group created.']);
+                await query(`INSERT INTO message_receipts(id,message_id,user_id,status)
+                    VALUES ($1,$2,$3,'SENT')`,['rcpt_'+crypto.randomUUID(),message,params.creatorId]);
+            });
+            PresenceService.broadcastToUsers(memberIds, {
+                type:'chat:created',payload:{chat_id:chatId,title:params.title,type:params.type},timestamp:Date.now(),
+            });
+            return (await ChatService.getChatById(chatId,params.creatorId))!;
+        }
         BaseService.execute(
             `
       INSERT INTO chats (id, type, title, description, avatar_url, creator_id, is_e2ee)
@@ -126,11 +150,16 @@ export class GroupService {
         });
     }
 
-    static removeMember(chatId: string, userId: string) {
-        BaseService.execute(`DELETE FROM chat_members WHERE chat_id = ? AND user_id = ?`, [
-            chatId,
-            userId,
-        ]);
+    static removeMember(chatId: string, userId: string, ban?: {id:string; actor:string; reason:string|null}) {
+        BaseService.transaction(conn => {
+            if (ban) {
+                conn.prepare('INSERT INTO chat_bans (id,chat_id,user_id,banned_by,reason) VALUES (?,?,?,?,?)')
+                    .run(ban.id,chatId,userId,ban.actor,ban.reason);
+            }
+            conn.prepare('DELETE FROM chat_members WHERE chat_id=? AND user_id=?').run(chatId,userId);
+            conn.prepare(`DELETE FROM outbox_queue WHERE chat_id=? AND recipient_user_id=?
+                AND status='PENDING' AND id GLOB 'replay_*'`).run(chatId,userId);
+        }, true);
     }
 
     static pinMessage(chatId: string, messageId: string, pinnedByUserId: string) {

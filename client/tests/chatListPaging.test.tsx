@@ -443,6 +443,16 @@ describe('the paged chat list — the unread badge', () => {
         expect(harness.deltas).toEqual([1]);
     });
 
+    it('counts a replay once and still counts the next message in the same chat', async () => {
+        const harness = mountHook({ activeChatId: null });
+        const frame = incoming('chat_loaded');
+        await harness.emit('chat:new_message', frame);
+        await harness.emit('chat:new_message', { ...frame, message: { ...frame.message } });
+        expect(harness.deltas).toEqual([1]);
+        await harness.emit('chat:new_message', incoming('chat_loaded'));
+        expect(harness.deltas).toEqual([1, 1]);
+    });
+
     it('does not move the badge for the account’s own message', async () => {
         const harness = mountHook({ activeChatId: null });
         await harness.emit('chat:new_message', incoming('chat_loaded', 'usr_alice_001'));

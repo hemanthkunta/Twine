@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { BaseService } from './base.service.js';
+import { gatewayStore } from '../db/gatewayStore.js';
 import { ChatService } from './chat.service.js';
 
 /**
@@ -135,7 +136,12 @@ export class SenderKeyService {
         senderId: string,
         uploads: SenderKeyUpload[]
     ): { stored: number } {
-        if (!ChatService.isChatMember(chatId, senderId)) {
+        this.validateBatch(uploads,id=>ChatService.isChatMember(chatId,id),senderId);
+        return this.storeLocal(chatId,senderId,uploads);
+    }
+
+    private static validateBatch(uploads: SenderKeyUpload[], member: (id:string)=>boolean, senderId:string) {
+        if (!member(senderId)) {
             throw new ForbiddenError('You are not a member of this chat');
         }
 
@@ -155,7 +161,7 @@ export class SenderKeyService {
             if (!SenderKeyService.isValidWrappedKey(entry.wrappedKey)) {
                 throw new BadRequestError('Each wrapped key must be a sealed {n,c} payload');
             }
-            if (!ChatService.isChatMember(chatId, entry.recipientId)) {
+            if (!member(entry.recipientId)) {
                 throw new BadRequestError('A recipient is not a member of this chat');
             }
             // New: validate senderDeviceId and signature if present
@@ -171,6 +177,44 @@ export class SenderKeyService {
             }
         }
 
+    }
+
+    static async publishBatch(chat:string, sender:string, uploads:SenderKeyUpload[]) {
+        if (!gatewayStore) return this.publish(chat,sender,uploads);
+        return gatewayStore.adminTransaction(async query=>{
+            await query('SELECT id FROM chats WHERE id=$1 FOR UPDATE',[chat]);
+            const members = new Set((await query('SELECT user_id FROM chat_members WHERE chat_id=$1',[chat]))
+                .map(row=>row.user_id));
+            this.validateBatch(uploads,id=>members.has(id),sender);
+            for (const entry of uploads) {
+                if (!entry.senderDeviceId || !entry.signature) throw new BadRequestError('Signed sender key required');
+                await query(`INSERT INTO group_sender_keys
+                    (id,chat_id,sender_id,recipient_id,wrapped_key,sender_device_id,signature)
+                    VALUES ($1,$2,$3,$4,$5,$6,$7)
+                    ON CONFLICT(chat_id,sender_id,recipient_id) DO UPDATE SET
+                    wrapped_key=excluded.wrapped_key,sender_device_id=excluded.sender_device_id,
+                    signature=excluded.signature,updated_at=excluded.updated_at`,
+                    ['gsk_'+crypto.randomUUID(),chat,sender,entry.recipientId,entry.wrappedKey,
+                        String(entry.senderDeviceId),entry.signature]);
+            }
+            return {stored:uploads.length};
+        });
+    }
+
+    static async directory(chat:string, user:string) {
+        if (!gatewayStore) return {keys:this.getForRecipient(chat,user),my_recipients:this.getMyRecipients(chat,user)};
+        return gatewayStore.adminTransaction(async query=>{
+            await query('SELECT id FROM chats WHERE id=$1 FOR SHARE',[chat]);
+            if (!(await query('SELECT 1 FROM chat_members WHERE chat_id=$1 AND user_id=$2',[chat,user])).length)
+                throw new ForbiddenError('You are not a member of this chat');
+            const keys = await query(`SELECT sender_id,sender_device_id,wrapped_key,signature,updated_at
+                FROM group_sender_keys WHERE chat_id=$1 AND recipient_id=$2`,[chat,user]);
+            const sent = await query('SELECT recipient_id FROM group_sender_keys WHERE chat_id=$1 AND sender_id=$2',[chat,user]);
+            return {keys,my_recipients:sent.map(row=>row.recipient_id)};
+        });
+    }
+
+    private static storeLocal(chatId:string,senderId:string,uploads:SenderKeyUpload[]) {
         let stored = 0;
         for (const entry of uploads) {
             const id = `gsk_${crypto.randomUUID().replace(/-/g, '').slice(0, 20)}`;

@@ -9,6 +9,14 @@
 
 const items = new Map<string, string>();
 
+export function getItem(key: string): string | null {
+  return items.get(key) ?? null;
+}
+
+export function setItem(key: string, value: string): void {
+  items.set(key, value);
+}
+
 export async function getItemAsync(key: string): Promise<string | null> {
   return items.has(key) ? (items.get(key) as string) : null;
 }

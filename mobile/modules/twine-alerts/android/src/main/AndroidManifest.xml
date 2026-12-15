@@ -1,0 +1,7 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+  <application>
+    <service android:name="app.twine.alerts.TwineCheckJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true" />
+  </application>
+</manifest>

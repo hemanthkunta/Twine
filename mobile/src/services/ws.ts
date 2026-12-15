@@ -1,8 +1,13 @@
 ﻿import { WsFrame } from '../types';
 import { isSessionGoneError } from './api';
 import { resolveWsUrl } from './endpoints';
+import { randomUUID } from 'expo-crypto';
+import * as SecureStore from 'expo-secure-store';
 
-type MessageHandler = (frame: WsFrame) => void;
+import { pendingSendKey as checkpointKey } from './session';
+const lifetime = 300_000;
+
+type MessageHandler = (frame: WsFrame) => unknown;
 
 /**
  * Hands out an access token that is valid right now.
@@ -37,6 +42,88 @@ function describeSocketEvent(event: unknown): string {
 }
 
 class WebSocketService {
+  private requestReplayAcks = false;
+  private statusOwner?: string;
+  private statusReady = false;
+  private pendingSends = new Map<string, {
+    ref: {chat_id:string; temp_id:string; request_id:string};
+    expires:number;
+    timer?:ReturnType<typeof setTimeout>;
+  }>();
+
+  // Commit before socket handoff so a process exit cannot race an async write.
+  // Keep only the newest references that fit a small native storage item.
+  private checkpoint() {
+    if (!this.statusOwner) return;
+    try {
+      const rows: unknown[] = [];
+      let snapshot = '';
+      for (const {ref, expires} of Array.from(this.pendingSends.values()).reverse()) {
+        rows.unshift([ref.chat_id, ref.temp_id, ref.request_id, expires]);
+        const value = JSON.stringify([this.url, this.statusOwner, this.deviceId, rows]);
+        if (encodeURIComponent(value).replace(/%../g, '_').length > 1800) break;
+        snapshot = value;
+      }
+      SecureStore.setItem(checkpointKey, snapshot);
+    } catch {
+      // In-memory reconciliation still works when native storage is unavailable.
+    }
+  }
+
+  private restoreCheckpoint() {
+    try {
+      const raw = SecureStore.getItem(checkpointKey);
+      if (!raw) return;
+      const [url, owner, device, rows] = JSON.parse(raw);
+      if (url !== this.url || owner !== this.statusOwner || device !== this.deviceId ||
+          !Array.isArray(rows)) return;
+      const now = Date.now();
+      for (const row of rows.slice(-32)) {
+        if (!Array.isArray(row)) continue;
+        const [chat_id, temp_id, request_id, expires] = row;
+        if (![chat_id, temp_id, request_id].every(x => typeof x === 'string' && x.length > 0) ||
+            !Number.isSafeInteger(expires) || expires <= now || expires > now + lifetime) continue;
+        this.pendingSends.set(temp_id, {ref: {chat_id, temp_id, request_id}, expires});
+      }
+    } catch {
+      // A damaged checkpoint must never prevent authentication.
+    } finally {
+      this.checkpoint();
+    }
+  }
+
+  private forgetSend(temp: string, save = true) {
+    const item = this.pendingSends.get(temp);
+    if (item?.timer) clearTimeout(item.timer);
+    if (this.pendingSends.delete(temp) && save) this.checkpoint();
+  }
+
+  private clearPendingSends() {
+    for (const temp of this.pendingSends.keys()) this.forgetSend(temp, false);
+    this.checkpoint();
+    this.statusOwner = undefined;
+    this.statusReady = false;
+  }
+
+  // A lost acknowledgement is ambiguous. Only ask about the original
+  // submission. Do not retain plaintext, seal again or repeat the send.
+  private checkLater(temp:string, delay:number) {
+    const item = this.pendingSends.get(temp);
+    if (!item) return;
+    if (item.timer) clearTimeout(item.timer);
+    item.timer = setTimeout(() => {
+      if (this.pendingSends.get(temp) !== item) return;
+      if (Date.now() >= item.expires) return this.forgetSend(temp);
+      this.checkLater(temp, item.expires - Date.now());
+      if (this.statusReady && this.ws?.readyState === WebSocket.OPEN) {
+        try {
+          this.send('chat:send_status',item.ref);
+        } catch {
+          // A closing socket can reject the write. Recheck on reconnect.
+        }
+      }
+    },delay);
+  }
   private ws: WebSocket | null = null;
   private url: string;
   private token: string | null = null;
@@ -103,7 +190,9 @@ class WebSocketService {
    * otherwise a pending automatic reconnect would open a second socket
    * next to this one.
    */
-  connect(token: string, deviceId: string, e2eeDeviceId: number) {
+  connect(token: string, deviceId: string, e2eeDeviceId: number, replayAcks = false) {
+    this.requestReplayAcks = replayAcks;
+    this.clearPendingSends();
     this.generation++;
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
@@ -120,7 +209,9 @@ class WebSocketService {
     // The server rejects a non-positive id, so it is left out of the
     // handshake instead of being sent as 0.
     this.e2eeDeviceId = e2eeDeviceId > 0 ? e2eeDeviceId : null;
-    this.ws = new WebSocket(this.url);
+    this.statusReady = false;
+    const current = this.ws = new WebSocket(this.url);
+    let replayEnabled = false;
 
     this.ws.onopen = () => {
       this.isConnected = true;
@@ -134,6 +225,7 @@ class WebSocketService {
         token,
         device_id: this.deviceId ?? undefined,
         device_type: 'mobile',
+        ...(this.requestReplayAcks ? { replay_acks: true } : {}),
         // The Signal device id of this installation. Presence uses it to mark
         // the exact device as live, so a peer can choose a reachable target.
         e2ee_device_id: this.e2eeDeviceId ?? undefined,
@@ -142,6 +234,7 @@ class WebSocketService {
     };
 
     this.ws.onmessage = (event) => {
+      if (current !== this.ws) return;
       try {
         const frame: WsFrame = JSON.parse(event.data);
 
@@ -150,10 +243,37 @@ class WebSocketService {
         // backoff start over (the browser client does the same).
         if (frame.type === 'auth:ack') {
           this.reconnectAttempts = 0;
+          const owner = frame.payload?.user?.id;
+          replayEnabled = this.requestReplayAcks && !!owner && frame.payload?.replay_acks === true;
+          const first = !this.statusOwner;
+          if (owner !== this.statusOwner) this.clearPendingSends();
+          this.statusOwner = owner;
+          this.statusReady = !!owner && frame.payload?.send_status === true;
+          if (this.statusReady) {
+            if (first) this.restoreCheckpoint();
+            let delay = 0;
+            for (const temp of this.pendingSends.keys()) this.checkLater(temp,delay += 100);
+          }
+        } else if (frame.type === 'chat:message_ack') {
+          const temp = frame.payload?.temp_id;
+          if (this.pendingSends.get(temp)?.ref.chat_id === frame.payload?.chat_id) this.forgetSend(temp);
         }
 
         const handlers = this.handlers.get(frame.type) || [];
-        handlers.forEach((h) => h(frame));
+        const phase = frame.type === 'chat:new_message' ? 'message' :
+          frame.type === 'chat:receipt_update' ? 'receipt' : undefined;
+        const replay_id = frame.payload?.replay_id;
+        const owner = this.statusOwner;
+        const results = [...handlers].map(handler => handler(frame));
+        // Only an explicit acceptance from the inbox can retire a queued
+        // frame. Never carry a late confirmation onto another connection.
+        void Promise.all(results).then(accepted => {
+          if (phase && replayEnabled && typeof replay_id === 'string' && replay_id.startsWith('replay_') &&
+              accepted.includes(true) && current === this.ws && current.readyState === WebSocket.OPEN &&
+              owner === this.statusOwner) {
+            this.send('chat:replay_ack', { replay_id, phase });
+          }
+        }).catch(() => console.warn('Socket event handling failed. Delivery remains unconfirmed.'));
 
         // Also notify wildcard handlers
         const wildcardHandlers = this.handlers.get('*') || [];
@@ -164,6 +284,9 @@ class WebSocketService {
     };
 
     this.ws.onclose = (event) => {
+      if (current !== this.ws) return;
+      replayEnabled = false;
+      this.statusReady = false;
       this.isConnected = false;
       // The close code is the diagnosis: `4001 Unauthorized` means the
       // server refused the handshake (an expired or revoked token), any
@@ -198,6 +321,7 @@ class WebSocketService {
    *  - the token is dropped, so no later reconnect can reuse it.
    */
   disconnect() {
+    this.clearPendingSends();
     this.generation++;
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     if (this.ws) {
@@ -211,30 +335,64 @@ class WebSocketService {
     this.token = null;
   }
 
-  /**
-   * Hand a frame to the socket.
-   *
-   * The answer says whether the frame actually left the device: `false`
-   * means the socket was not open and the frame went nowhere.
-   *
-   * The caller has to know. A frame that was dropped on the floor is a
-   * message that was never sent, and a bubble that spins for ever in front
-   * of such a message is a lie: the phone used to `console.warn` and carry
-   * on, so a send during a socket outage vanished without a word.
-   */
+  // Keep the draft until the gateway echoes the exact replacement.
+  confirmEdit(edit: {message_id:string; chat_id:string; ciphertext_payload?:string; content_text?:string}): Promise<boolean> {
+    if (!this.connected) return Promise.resolve(false);
+    const request = randomUUID();
+    return new Promise(resolve => {
+      const finish = (accepted: boolean) => {
+        clearTimeout(timeout);
+        stopEdit();
+        stopError();
+        stopDisconnect();
+        resolve(accepted);
+      };
+      const stopEdit = this.on('chat:message_edited', frame => {
+        const message = (frame.payload as {message?: {id:string; chat_id:string; ciphertext_payload?:string; content_text?:string}})?.message;
+        if (message?.id !== edit.message_id || message.chat_id !== edit.chat_id) return;
+        if (edit.ciphertext_payload
+            ? message.ciphertext_payload === edit.ciphertext_payload
+            : !message.ciphertext_payload && message.content_text === edit.content_text) finish(true);
+      });
+      const stopError = this.on('error', frame => {
+        if (frame.correlation_id === request) finish(false);
+      });
+      const stopDisconnect = this.onDisconnect(() => finish(false));
+      const timeout = setTimeout(() => finish(false), 10000);
+      try {
+        if (!this.send('chat:edit_message',edit,request)) finish(false);
+      } catch { finish(false); }
+    });
+  }
+
   send(type: string, payload: any = {}, correlation_id?: string): boolean {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
       console.warn('WS not open, cannot send:', type);
       return false;
     }
+    const ref = type === 'chat:send_message' && this.statusReady && payload?.temp_id && payload?.chat_id
+      ? {temp_id:payload.temp_id,chat_id:payload.chat_id,request_id:randomUUID()} : undefined;
     const frame: WsFrame = {
       seq: ++this.seq,
       type,
-      payload,
+      payload:ref ? {...payload,request_id:ref.request_id} : payload,
       correlation_id,
       timestamp: new Date().toISOString(),
     };
-    this.ws.send(JSON.stringify(frame));
+    const encoded = JSON.stringify(frame);
+    if (ref) {
+      this.forgetSend(ref.temp_id, false);
+      if (this.pendingSends.size >= 32) this.forgetSend(this.pendingSends.keys().next().value!, false);
+      this.pendingSends.set(ref.temp_id,{ref,expires:Date.now()+lifetime});
+      this.checkpoint();
+      this.checkLater(ref.temp_id,5000);
+    }
+    try {
+      this.ws.send(encoded);
+    } catch {
+      if (ref) this.forgetSend(ref.temp_id);
+      return false;
+    }
     return true;
   }
 
@@ -322,6 +480,7 @@ class WebSocketService {
         if (generation !== this.generation) return;
         const reason = err instanceof Error ? err : new Error(String(err));
         if (isSessionGoneError(reason)) {
+          this.clearPendingSends();
           console.warn(
             '[WS] reconnect aborted — the session could not be renewed:',
             reason.message,

@@ -118,6 +118,14 @@ if (!fs.existsSync(PLAYWRIGHT_CLI)) {
 // groups, and the browser client loads the whole chat list — which makes the
 // stress test time out. See QA_REPORT.md § "Playwright agent E2E — 2026-11-29".
 const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'twine-agent-gate-'));
+if (process.env.TWINE_PRIOR_WEB_DIST) {
+    const prior = path.resolve(process.env.TWINE_PRIOR_WEB_DIST);
+    const combined = path.join(workDir, 'mixed-web');
+    fs.cpSync(args.dist, combined, {recursive:true});
+    fs.copyFileSync(path.join(prior,'index.html'),path.join(combined,'prior.html'));
+    fs.cpSync(path.join(prior,'assets'),path.join(combined,'assets'),{recursive:true,force:false});
+    args.dist = combined;
+}
 const dbPath = path.join(workDir, 'messaging.db');
 const uploadsDir = path.join(workDir, 'uploads');
 fs.mkdirSync(uploadsDir, { recursive: true });

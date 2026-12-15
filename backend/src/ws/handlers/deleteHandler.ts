@@ -1,4 +1,5 @@
 import { WebSocket } from 'ws';
+import { gatewayStore } from '../../db/gatewayStore.js';
 import { ChatService } from '../../services/chat.service.js';
 import { MessageService } from '../../services/message.service.js';
 import { GroupService } from '../../services/group.service.js';
@@ -40,7 +41,8 @@ export async function handleDeleteMessage(
         return { clientSession, registeredClient };
     }
 
-    if (!clientSession || !ChatService.isChatMember(message.chat_id, clientSession.userId)) {
+    if (!clientSession || (gatewayStore ? !await gatewayStore.isMember(message.chat_id,clientSession.userId)
+        : !ChatService.isChatMember(message.chat_id, clientSession.userId))) {
         sendError('FORBIDDEN', 'You are not a member of this chat');
         return { clientSession, registeredClient };
     }
@@ -58,7 +60,9 @@ export async function handleDeleteMessage(
     // sender's rule stands there.
     let deletedAsModerator = false;
     if (message.sender_id !== clientSession.userId) {
-        const membership = ChatAdminService.getMembership(
+        const membership = gatewayStore ? (await gatewayStore.query(
+            'SELECT role FROM chat_members WHERE chat_id=$1 AND user_id=$2',
+            [message.chat_id,clientSession.userId])).rows[0] : ChatAdminService.getMembership(
             message.chat_id,
             clientSession.userId
         );
@@ -72,12 +76,15 @@ export async function handleDeleteMessage(
         deletedAsModerator = true;
     }
 
-    const { success, chatId } = deletedAsModerator
+    const { success, chatId } = gatewayStore
+        ? await gatewayStore.deleteMessage(delPayload.message_id, clientSession.userId, deletedAsModerator)
+        : deletedAsModerator
         ? MessageService.deleteMessageAsModerator(delPayload.message_id, clientSession.userId)
         : MessageService.deleteMessage(delPayload.message_id, clientSession.userId);
 
-    if (success) {
-        const memberIds = ChatService.getChatMemberIds(chatId);
+    if (success && chatId) {
+        const memberIds = gatewayStore ? (await gatewayStore.members(chatId)).map(m=>m.user_id)
+            : ChatService.getChatMemberIds(chatId);
 
         const frame = {
             type: 'chat:message_deleted',
@@ -89,6 +96,8 @@ export async function handleDeleteMessage(
         };
 
         PresenceService.broadcastToUsers(memberIds, frame);
+    } else {
+        sendError('DELETE_FAILED', 'Message could not be deleted');
     }
 
     return { clientSession, registeredClient };

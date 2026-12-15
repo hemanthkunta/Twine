@@ -17,6 +17,7 @@ import {
   StoredPreKey,
 } from './signalStore';
 import { SessionRecord } from 'libsignal-protocol-typescript/lib/session-record.js';
+import { isolateSessionCandidates } from './sessionCandidates';
 import { SessionLock } from 'libsignal-protocol-typescript/lib/session-lock.js';
 
 /**
@@ -596,6 +597,7 @@ export class SignalClientService {
     // Hold back the write of the advanced ratchet (and of the pre-key the
     // handshake spent) until the body has been taken.
     store.deferDurableWrites();
+    isolateSessionCandidates(cipher);
 
     let plaintext: string;
     try {

@@ -1,15 +1,16 @@
 ﻿import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AppState,
   View,
   FlatList,
   Text,
   TouchableOpacity,
   StyleSheet,
   KeyboardAvoidingView,
-  Platform,
 } from 'react-native';
 import { Chat, Message, Poll, SmartReplyReason } from '../types';
 import { useApp } from '../context/AppContext';
+import { createReadBatch } from '../services/readReceipts';
 import MessageBubble from '../components/MessageBubble';
 import MessageInput from '../components/MessageInput';
 import TypingIndicator from '../components/TypingIndicator';
@@ -215,10 +216,38 @@ export default function ChatScreen({ chat, onBack, onOpenAssistantChat }: Props)
     chat.type === 'DIRECT' ? chat.peer_user?.avatar_url : chat.avatar_url;
 
   useEffect(() => {
+    const update = (status: string) => {
+      dispatch({ type: 'SET_ACTIVE_CHAT', chatId: status === 'active' ? chat.id : null });
+    };
+    update(AppState.currentState);
+    const subscription = AppState.addEventListener('change', update);
+    return () => {
+      subscription.remove();
+      dispatch({ type: 'SET_ACTIVE_CHAT', chatId: null });
+    };
+  }, [chat.id, dispatch]);
+
+  useEffect(() => {
     loadMessages(chat.id);
-    // Mark messages as read when opening chat
-    markRead(chat.id);
-  }, [chat.id, loadMessages, markRead]);
+  }, [chat.id, loadMessages]);
+
+  const latestIncoming = state.lastIncomingMessageId?.[chat.id];
+  const readBatch = useRef<ReturnType<typeof createReadBatch> | null>(null);
+  useEffect(() => {
+    if (state.activeChatId !== chat.id) return;
+    const batch = createReadBatch(async () => {
+      if (AppState.currentState === 'active') await markRead(chat.id);
+    });
+    readBatch.current = batch;
+    return () => {
+      batch.close();
+      readBatch.current = null;
+    };
+  }, [chat.id, state.activeChatId, markRead]);
+
+  useEffect(() => {
+    if (AppState.currentState === 'active') readBatch.current?.request();
+  }, [chat.id, state.activeChatId, latestIncoming, markRead]);
 
   /**
    * The quick replies for this conversation.
@@ -411,7 +440,7 @@ export default function ChatScreen({ chat, onBack, onOpenAssistantChat }: Props)
   };
 
   const handleEdit = (msg: Message, content: string) => {
-    editMessage(chat.id, msg.id, content);
+    return editMessage(chat.id, msg.id, content);
   };
 
   const handleDelete = (msg: Message) => {
@@ -469,6 +498,8 @@ export default function ChatScreen({ chat, onBack, onOpenAssistantChat }: Props)
           </TouchableOpacity>
         </View>
         <SearchScreen
+          key={JSON.stringify([chat.id,state.user?.id,encrypted])}
+          deviceSearch={encrypted ? {userId:state.user?.id ?? ''} : undefined}
           scopeChatId={chat.id}
           onSelectResult={(message) => {
             setShowSearch(false);
@@ -481,10 +512,7 @@ export default function ChatScreen({ chat, onBack, onOpenAssistantChat }: Props)
   }
 
   return (
-    <KeyboardAvoidingView
-      style={styles.container}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 0}>
+    <KeyboardAvoidingView style={styles.container} behavior="padding" testID="chat-keyboard">
       {/* Header */}
       <View style={styles.header}>
         <TouchableOpacity onPress={onBack} style={styles.backBtn}>
@@ -917,6 +945,7 @@ export default function ChatScreen({ chat, onBack, onOpenAssistantChat }: Props)
       <ChatSettingsSheet
         visible={showSettings}
         chat={chat}
+        onMutedChanged={is_muted => dispatch({ type: 'UPDATE_CHAT', chat: { id: chat.id, is_muted } })}
         onClose={() => setShowSettings(false)}
       />
 

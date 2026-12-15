@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { gatewayStore } from '../db/gatewayStore.js';
 import { BaseService } from './base.service.js';
 import { ChatService } from './chat.service.js';
 import { MessageService } from './message.service.js';
@@ -30,7 +31,7 @@ export class ScheduledMessageService {
      * send path (MessageService.createMessage + chat:new_message fanout) when
      * the server-side sweep sees scheduled_at pass.
      */
-    static create(params: {
+    static async create(params: {
         chatId: string;
         senderId: string;
         contentText: string;
@@ -39,8 +40,8 @@ export class ScheduledMessageService {
         mediaUrl?: string;
         mediaMetadata?: Record<string, unknown>;
         scheduledAt: Date;
-    }): ScheduledMessageRow {
-        if (!ChatService.isChatMember(params.chatId, params.senderId)) {
+    }): Promise<ScheduledMessageRow> {
+        if (!gatewayStore && !ChatService.isChatMember(params.chatId, params.senderId)) {
             throw new Error('You are not a member of this chat');
         }
         if (!params.contentText || params.contentText.length > 10000) {
@@ -57,6 +58,23 @@ export class ScheduledMessageService {
             throw new Error('Messages cannot be scheduled more than a year ahead');
         }
 
+        const id = `sched_${crypto.randomUUID().replace(/-/g, '').slice(0, 20)}`;
+        const scheduledAtIso = params.scheduledAt.toISOString().replace('T', ' ').slice(0, 19);
+        if (gatewayStore) {
+            return gatewayStore.adminTransaction(async query => {
+                const key = [params.chatId,params.senderId];
+                const members = await query('SELECT id FROM chat_members WHERE chat_id=$1 AND user_id=$2 FOR UPDATE',key);
+                if (!members.length) throw Error('You are not a member of this chat');
+                const [pending] = await query('SELECT COUNT(*) AS n FROM scheduled_messages WHERE chat_id=$1 AND sender_id=$2 AND sent_message_id IS NULL',key);
+                if (Number(pending.n)>=MAX_PENDING_PER_CHAT) throw Error(`At most ${MAX_PENDING_PER_CHAT} pending scheduled messages per chat`);
+                const [saved] = await query(`INSERT INTO scheduled_messages
+                    (id,chat_id,sender_id,reply_to_message_id,content_text,type,media_url,media_metadata,scheduled_at)
+                    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
+                    [id,...key,params.replyToMessageId || null,params.contentText,params.type || 'TEXT',
+                     params.mediaUrl || null,params.mediaMetadata ? JSON.stringify(params.mediaMetadata) : null,scheduledAtIso]);
+                return saved;
+            });
+        }
         const pending = BaseService.queryOne<{ count: number }>(
             `SELECT COUNT(*) as count FROM scheduled_messages
              WHERE chat_id = ? AND sender_id = ? AND sent_message_id IS NULL`,
@@ -66,8 +84,6 @@ export class ScheduledMessageService {
             throw new Error(`At most ${MAX_PENDING_PER_CHAT} pending scheduled messages per chat`);
         }
 
-        const id = `sched_${crypto.randomUUID().replace(/-/g, '').slice(0, 20)}`;
-        const scheduledAtIso = params.scheduledAt.toISOString().replace('T', ' ').slice(0, 19);
         BaseService.execute(
             `INSERT INTO scheduled_messages
                (id, chat_id, sender_id, reply_to_message_id, content_text, type, media_url, media_metadata, scheduled_at)
@@ -91,7 +107,12 @@ export class ScheduledMessageService {
     }
 
     /** The caller's pending (unsent) scheduled messages in a chat. */
-    static listPending(chatId: string, userId: string): ScheduledMessageRow[] {
+    static async listPending(chatId: string, userId: string): Promise<ScheduledMessageRow[]> {
+        if (gatewayStore) {
+            if (!await gatewayStore.isMember(chatId,userId)) throw Error('You are not a member of this chat');
+            return (await gatewayStore.query(`SELECT * FROM scheduled_messages
+                WHERE chat_id=$1 AND sender_id=$2 AND sent_message_id IS NULL ORDER BY scheduled_at,id`,[chatId,userId])).rows;
+        }
         if (!ChatService.isChatMember(chatId, userId)) {
             throw new Error('You are not a member of this chat');
         }
@@ -104,7 +125,17 @@ export class ScheduledMessageService {
     }
 
     /** Cancel a not-yet-sent scheduled message the caller owns. */
-    static cancel(id: string, userId: string): void {
+    static async cancel(id: string, userId: string): Promise<void> {
+        if (gatewayStore) {
+            await gatewayStore.adminTransaction(async query=>{
+                const [schedule] = await query('SELECT sender_id,sent_message_id FROM scheduled_messages WHERE id=$1 FOR UPDATE',[id]);
+                if (!schedule) throw Error('Scheduled message not found');
+                if (schedule.sender_id!==userId) throw Error('Not authorized to cancel this scheduled message');
+                if (schedule.sent_message_id) throw Error('Message has already been sent');
+                await query('DELETE FROM scheduled_messages WHERE id=$1',[id]);
+            });
+            return;
+        }
         const row = BaseService.queryOne<ScheduledMessageRow>(
             'SELECT * FROM scheduled_messages WHERE id = ?',
             [id]
@@ -128,7 +159,9 @@ export class ScheduledMessageService {
      * like a live send.
      */
     static async dispatchDue(): Promise<number> {
-        const due = BaseService.query<ScheduledMessageRow>(
+        const due: ScheduledMessageRow[] = gatewayStore ? (await gatewayStore.query(`SELECT * FROM scheduled_messages
+            WHERE sent_message_id IS NULL AND scheduled_at<=to_char(statement_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS')
+            ORDER BY scheduled_at,id LIMIT 50`,[])).rows : BaseService.query<ScheduledMessageRow>(
             `SELECT * FROM scheduled_messages
              WHERE sent_message_id IS NULL AND scheduled_at <= datetime('now')
              ORDER BY scheduled_at ASC
@@ -140,12 +173,15 @@ export class ScheduledMessageService {
         for (const row of due) {
             try {
                 // Sender may have left the chat since scheduling.
-                if (!ChatService.isChatMember(row.chat_id, row.sender_id)) {
-                    BaseService.execute('DELETE FROM scheduled_messages WHERE id = ?', [row.id]);
+                if (gatewayStore ? !await gatewayStore.isMember(row.chat_id,row.sender_id) :
+                    !ChatService.isChatMember(row.chat_id, row.sender_id)) {
+                    if (gatewayStore) await gatewayStore.query('DELETE FROM scheduled_messages WHERE id=$1 AND sent_message_id IS NULL',[row.id]);
+                    else BaseService.execute('DELETE FROM scheduled_messages WHERE id = ?', [row.id]);
                     continue;
                 }
 
                 const msg = await MessageService.createMessage({
+                    scheduleId: row.id,
                     chatId: row.chat_id,
                     senderId: row.sender_id,
                     contentText: row.content_text,
@@ -159,10 +195,11 @@ export class ScheduledMessageService {
 
                 // Mirror the live-send fanout: delivery receipts for online
                 // peers first, then chat:new_message to every member.
-                const memberIds = ChatService.getChatMemberIds(row.chat_id);
+                const memberIds = gatewayStore ? await gatewayStore.memberIds(row.chat_id) : ChatService.getChatMemberIds(row.chat_id);
                 for (const memberId of memberIds) {
                     if (memberId !== row.sender_id && PresenceService.isUserOnline(memberId)) {
-                        MessageService.updateReceipt(msg.id, memberId, 'DELIVERED');
+                        if (gatewayStore) await gatewayStore.delivered(msg.id,memberId);
+                        else await MessageService.updateReceipt(msg.id, memberId, 'DELIVERED');
                         msg.status = 'DELIVERED';
                     }
                 }
@@ -172,12 +209,9 @@ export class ScheduledMessageService {
                     timestamp: Date.now(),
                 });
 
-                BaseService.execute(
-                    'UPDATE scheduled_messages SET sent_message_id = ? WHERE id = ?',
-                    [msg.id, row.id]
-                );
                 dispatched++;
             } catch (err) {
+                if (err instanceof Error && err.message === 'Schedule no longer pending') continue;
                 console.error(`[Scheduled Dispatch] failed for ${row.id}:`, err);
             }
         }
@@ -190,8 +224,8 @@ export class ScheduledMessageService {
      * the same frame a manual delete emits. Cascades clean up receipts, reactions
      * and pins; the messages_fts delete trigger keeps search consistent.
      */
-    static deleteExpiredMessages(): number {
-        const expired = BaseService.query<{ id: string; chat_id: string }>(
+    static async deleteExpiredMessages(): Promise<number> {
+        const expired = gatewayStore ? await gatewayStore.deleteExpired() : BaseService.query<{ id: string; chat_id: string }>(
             `SELECT id, chat_id FROM messages
              WHERE expires_at IS NOT NULL AND expires_at <= datetime('now')
              LIMIT 200`,
@@ -210,13 +244,17 @@ export class ScheduledMessageService {
         // Single DELETE per chat with IN clause.
         for (const [chatId, ids] of idsByChat) {
             const placeholders = ids.map(() => '?').join(',');
-            BaseService.execute(
+            // The sent-message foreign key uses SET NULL. Remove completed
+            // schedules first so expiry cannot requeue their original text.
+            if (!gatewayStore) BaseService.execute(
+                `DELETE FROM scheduled_messages WHERE sent_message_id IN (${placeholders})`,ids);
+            if (!gatewayStore) BaseService.execute(
                 `DELETE FROM messages WHERE id IN (${placeholders})`,
                 ids
             );
 
             // One batched broadcast per chat.
-            const memberIds = ChatService.getChatMemberIds(chatId);
+            const memberIds = gatewayStore ? await gatewayStore.memberIds(chatId) : ChatService.getChatMemberIds(chatId);
             PresenceService.broadcastToUsers(memberIds, {
                 type: 'chat:messages_deleted',
                 payload: { chat_id: chatId, message_ids: ids },

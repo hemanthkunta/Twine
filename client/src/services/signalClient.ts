@@ -10,6 +10,7 @@ import {
   DeviceType,
 } from 'libsignal-protocol-typescript';
 import { SessionRecord } from 'libsignal-protocol-typescript/lib/session-record.js';
+import { isolateSessionCandidates } from './sessionCandidates';
 import { SessionLock } from 'libsignal-protocol-typescript/lib/session-lock.js';
 import { offlineStorage } from './storage';
 import type { DurableWrite } from './storage';
@@ -753,6 +754,7 @@ export class SignalClientService {
     // Hold back the write of the advanced ratchet (and of the pre-key the
     // handshake spent) until the body is durable.
     store.deferDurableWrites();
+    isolateSessionCandidates(cipher);
 
     let plaintext: string;
     try {

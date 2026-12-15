@@ -1388,7 +1388,7 @@ async function runE2ETest() {
     console.log('   Push subscription persistence: PASS');
 
     // Verify the service can retrieve Bob's persisted subscription.
-    const bobSubscriptions = PushNotificationService.getSubscriptions(bob.user.id);
+    const bobSubscriptions = await PushNotificationService.getSubscriptions(bob.user.id);
 
     if (!bobSubscriptions.some((sub) => sub.endpoint === endpoint)) {
         throw new Error(
@@ -1397,7 +1397,7 @@ async function runE2ETest() {
     }
 
     // Alice must not see Bob's subscription.
-    const aliceSubscriptions = PushNotificationService.getSubscriptions(alice.user.id);
+    const aliceSubscriptions = await PushNotificationService.getSubscriptions(alice.user.id);
 
     if (aliceSubscriptions.some((sub) => sub.endpoint === endpoint)) {
         throw new Error('SECURITY FAILURE: Alice could retrieve Bob push subscription');

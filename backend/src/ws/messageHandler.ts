@@ -10,7 +10,7 @@ import { RateLimiter } from '../middleware/rateLimiter.js';
 import { MetricsService } from '../services/metrics.service.js';
 import { clusterBroker } from '../services/cluster.service.js';
 import { handleAuthHandshake } from './handlers/authHandler.js';
-import { handleSendMessage } from './handlers/messageHandler.js';
+import { handleSendMessage, checkSendStatus } from './handlers/messageHandler.js';
 import { handleEditMessage } from './handlers/editHandler.js';
 import { handleDeleteMessage } from './handlers/deleteHandler.js';
 import { handleReaction } from './handlers/reactionHandler.js';
@@ -53,6 +53,7 @@ import {
 } from '../types/protocol.js';
 
 import { signalRoom } from './groupRoom.js';
+import { acknowledgeReplay } from './replay.js';
 export async function handleMessage(
     socket: WebSocket,
     raw: string,
@@ -91,8 +92,17 @@ export async function handleMessage(
 
         // Route to appropriate handler based on message type
         switch (type) {
+            case 'chat:send_status':
+                if (clientSession && payload) await checkSendStatus(socket,clientSession.userId,payload,correlation_id);
+                return {clientSession,registeredClient};
+            case 'chat:replay_ack':
+                if (clientSession && registeredClient?.replayAcks && typeof payload?.replay_id==='string' &&
+                    (payload.phase==='message' || payload.phase==='receipt')) {
+                    await acknowledgeReplay(clientSession.userId,payload.replay_id,payload.phase);
+                }
+                return {clientSession,registeredClient};
             case 'room:signal':
-                if (clientSession) signalRoom(socket, clientSession.userId, payload);
+                if (clientSession) await signalRoom(socket, clientSession.userId, payload);
                 return { clientSession, registeredClient };
             case 'auth:handshake':
                 return handleAuthHandshake(
@@ -103,14 +113,31 @@ export async function handleMessage(
                     correlation_id
                 );
 
-            case 'chat:send_message':
-                return handleSendMessage(
-                    socket,
-                    payload as WSSendMessagePayload,
-                    clientSession,
-                    registeredClient,
-                    correlation_id
-                );
+            case 'chat:send_message': {
+                // Database and profile reads can complete out of order. Keep
+                // writes and broadcasts in arrival order for each socket.
+                const queue = sendQueues.get(socket) ?? {tail:Promise.resolve(),size:0};
+                if (queue.size>=128) {
+                    if (socket.readyState===WebSocket.OPEN) socket.send(JSON.stringify({
+                        type:'error',correlation_id,timestamp:Date.now(),
+                        payload:{code:'RATE_LIMIT_EXCEEDED',message:'Too many pending sends'},
+                    }));
+                    return {clientSession,registeredClient};
+                }
+                queue.size++;
+                sendQueues.set(socket,queue);
+                const send=queue.tail.then(()=>{
+                    if (socket.readyState!==WebSocket.OPEN) return {clientSession,registeredClient};
+                    return handleSendMessage(socket,payload as WSSendMessagePayload,
+                        clientSession,registeredClient,correlation_id);
+                });
+                // Report a failure through the dispatcher without blocking later sends.
+                queue.tail=send.then(()=>{},()=>{});
+                try { return await send; }
+                finally {
+                    if (--queue.size===0) sendQueues.delete(socket);
+                }
+            }
 
             case 'chat:edit_message':
                 return handleEditMessage(
@@ -167,7 +194,7 @@ export async function handleMessage(
                 );
 
             case 'webrtc:call_user':
-                return handleWebRtcCallUser(
+                return await handleWebRtcCallUser(
                     socket,
                     payload,
                     clientSession,
@@ -322,3 +349,5 @@ export async function handleMessage(
         return { clientSession, registeredClient };
     }
 }
+
+const sendQueues = new WeakMap<WebSocket,{tail:Promise<void>;size:number}>();

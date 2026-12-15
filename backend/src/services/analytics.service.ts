@@ -1,3 +1,4 @@
+import { gatewayStore } from '../db/gatewayStore.js';
 import { BaseService } from './base.service.js';
 import { RedisService } from './redis.service.js';
 import { SignalProtocolService } from './signalProtocol.service.js';
@@ -90,29 +91,28 @@ export class ChannelAnalyticsService {
      */
     static async getChannelAnalytics(
         chatId: string,
-        channelTitle: string
+        channelTitle: string,
+        viewerId?: string
     ): Promise<ChannelAnalytics> {
-        const subscriberCount =
-            BaseService.queryOne<{ count: number }>(
-                'SELECT COUNT(*) AS count FROM chat_members WHERE chat_id = ?',
-                [chatId]
-            )?.count ?? 0;
-
-        const posts = BaseService.query<ChannelPost>(
-            `
-      SELECT m.id,
-             m.content_text,
-             m.ciphertext_payload,
-             m.media_url,
-             CAST(strftime('%H', ${SQL_UTC_TIMESTAMP}) AS INTEGER) AS hour_of_day,
-             CASE WHEN ${SQL_UTC_TIMESTAMP} >= datetime('now', '-1 day') THEN 1 ELSE 0 END
-                 AS is_recent,
-             (SELECT COUNT(*) FROM message_reactions mr WHERE mr.message_id = m.id) AS reactions
-      FROM messages m
-      WHERE m.chat_id = ? AND m.is_deleted = 0
-    `,
-            [chatId]
-        );
+        const pg = gatewayStore;
+        const subscriberCount = pg
+            ? Number((await pg.query('SELECT COUNT(*) AS count FROM chat_members WHERE chat_id=$1',[chatId])).rows[0].count)
+            : BaseService.queryOne<{count:number}>('SELECT COUNT(*) AS count FROM chat_members WHERE chat_id=?',[chatId])?.count ?? 0;
+        const hour = pg ? 'EXTRACT(HOUR FROM m.created_at::timestamp)::int'
+            : `CAST(strftime('%H', ${SQL_UTC_TIMESTAMP}) AS INTEGER)`;
+        const recent = pg ? "m.created_at::timestamp >= (statement_timestamp() AT TIME ZONE 'UTC') - interval '24 hours'"
+            : `${SQL_UTC_TIMESTAMP} >= datetime('now','-1 day')`;
+        const live = pg ? "m.expires_at::timestamp > (statement_timestamp() AT TIME ZONE 'UTC')"
+            : "datetime(m.expires_at) > datetime('now')";
+        const sql = `SELECT m.id,m.content_text,m.ciphertext_payload,m.media_url,
+            ${hour} AS hour_of_day, CASE WHEN ${recent} THEN 1 ELSE 0 END AS is_recent,
+            (SELECT CAST(COUNT(*) AS INTEGER) FROM message_reactions mr WHERE mr.message_id=m.id) AS reactions
+            FROM messages m WHERE m.chat_id=${pg?'$1':'?'} AND m.is_deleted=0
+            AND (m.expires_at IS NULL OR ${live})
+            ${viewerId ? `AND EXISTS (SELECT 1 FROM chat_members cm WHERE cm.chat_id=m.chat_id
+                AND cm.user_id=${pg?'$2':'?'} AND m.created_at>COALESCE(cm.cleared_at,''))` : ''}`;
+        const args = viewerId ? [chatId,viewerId] : [chatId];
+        const posts: ChannelPost[] = pg ? (await pg.query(sql,args)).rows : BaseService.query<ChannelPost>(sql,args);
 
         const views = await this.readViewCounters(posts.map((post) => post.id));
 

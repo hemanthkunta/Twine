@@ -102,6 +102,19 @@ try {
     const bob = await login('usr_bob_002');
 
     insertChat('chat_paging_group', 'usr_alice_001');
+    const { MessageService } = await import('../services/message.service.js');
+    db.exec(`CREATE TRIGGER reject_test_receipt BEFORE INSERT ON message_receipts
+        BEGIN SELECT RAISE(ABORT, 'test receipt failed'); END;`);
+    try {
+        await assert.rejects(MessageService.createMessage({
+            chatId: 'chat_paging_group', senderId: 'usr_alice_001',
+            type: 'TEXT', contentText: 'must roll back',
+        }), /test receipt failed/);
+        check('a failed sender receipt leaves no message in history',
+            !db.prepare("SELECT id FROM messages WHERE chat_id='chat_paging_group'").get());
+    } finally {
+        db.exec('DROP TRIGGER reject_test_receipt');
+    }
 
     // --- a burst inside ONE second -----------------------------------------
     // Twelve messages, all stamped the same second. This is the case a
@@ -203,6 +216,40 @@ try {
     const stranger = await call('/chats/chat_paging_group/messages?limit=5', bob);
     check('a non-member cannot read the history', stranger.status === 403);
 
+    process.env.WS_OFFLINE_REPLAY = '1';
+    delete process.env.GATEWAY_CLUSTER_NAMESPACE;
+    const { handleSendMessage } = await import('../ws/handlers/messageHandler.js');
+    const { replayPending } = await import('../ws/replay.js');
+    const { PresenceService } = await import('../services/presence.service.js');
+    insertChat('replay_chat', 'usr_alice_001');
+    db.exec("INSERT INTO chat_members(id,chat_id,user_id) VALUES ('peer','replay_chat','usr_bob_002')");
+    const frames: any[] = [];
+    const socket = { readyState: 1, send: (data: string) => frames.push(JSON.parse(data)) } as any;
+    for (const content of ['keep','removed','elapsed','seen']) {
+        await handleSendMessage(socket,{chat_id:'replay_chat',temp_id:content,content},
+            {userId:'usr_alice_001'}, null, content);
+    }
+    const queued = db.prepare("SELECT payload_json FROM outbox_queue WHERE chat_id='replay_chat'").all();
+    check('offline sends persist only membership references', queued.length === 4 &&
+        queued.every(row => (row as {payload_json:string}).payload_json === '{"membership":"peer"}'));
+    db.exec(`UPDATE messages SET is_deleted=1 WHERE content_text='removed';
+        UPDATE messages SET expires_at='2000-01-01' WHERE content_text='elapsed';
+        INSERT INTO message_receipts(id,message_id,user_id,status)
+        SELECT 'read',id,'usr_bob_002','READ' FROM messages WHERE content_text='seen'`);
+    const { outboxService } = await import('../services/outbox.service.js');
+    check('general outbox worker cannot claim reconnect entries',outboxService.claimDue().length === 0);
+    PresenceService.registerConnection('usr_bob_002',socket);
+    await Promise.all([replayPending('usr_bob_002'),replayPending('usr_bob_002')]);
+    await replayPending('usr_bob_002');
+    const received = () => frames.filter(frame => frame.type === 'chat:new_message');
+    check('replay skips deleted, expired and read messages and does not repeat',
+        received().length === 1 && received()[0].payload.message.content_text === 'keep');
+    await MessageService.createMessage({chatId:'replay_chat',senderId:'usr_alice_001',contentText:'old membership',
+        offlineDelivery:{recipients:new Set(['usr_bob_002']),tempId:'prior'}});
+    db.exec("UPDATE chat_members SET id='replacement' WHERE id='peer'");
+    await replayPending('usr_bob_002');
+    check('new membership cannot replay the previous membership queue', received().length === 1 &&
+        !db.prepare("SELECT id FROM outbox_queue WHERE chat_id='replay_chat'").get());
     console.log(`\nPAGING AUDIT: ${checks} checks passed.`);
     server.close();
     process.exit(0);

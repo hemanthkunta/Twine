@@ -119,6 +119,7 @@ export class OutboxService {
             .prepare(
                 `SELECT id FROM outbox_queue
                  WHERE status = 'PENDING' AND next_attempt_at <= datetime('now')
+                   AND id NOT GLOB 'replay_*'
                  ORDER BY next_attempt_at ASC
                  LIMIT ?`
             )
@@ -260,7 +261,8 @@ export class OutboxService {
             .prepare(
                 `UPDATE outbox_queue
                  SET status = 'EXPIRED', updated_at = datetime('now')
-                 WHERE status IN ('PENDING', 'IN_FLIGHT') AND created_at <= ?`
+                 WHERE status IN ('PENDING', 'IN_FLIGHT') AND created_at <= ?
+                   AND id NOT GLOB 'replay_*'`
             )
             .run(cutoff);
         return result.changes;

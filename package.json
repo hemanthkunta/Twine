@@ -11,6 +11,7 @@
     "build": "npm --prefix backend run build && npm --prefix client run build",
     "test:backend": "npm --prefix backend run test:e2e",
     "test:mobile": "npm --prefix mobile run test",
+    "test:recovery": "node scripts/sqlite-snapshot.mjs test && node scripts/recovery.test.mjs",
     "test:e2e": "npx playwright test",
     "test:e2e:headed": "npx playwright test --headed",
     "test:e2e:debug": "npx playwright test --debug",

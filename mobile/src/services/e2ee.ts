@@ -195,6 +195,20 @@ export class E2EEService {
   }
 
   /** Whether this chat is one we can actually seal. */
+  static async sealEdit(message: Message, text: string, chat: Chat, user: string, device: number) {
+    const previous = message.ciphertext_payload;
+    if (!previous || message.sender_id !== user || message.chat_id !== chat.id || !text.trim()) {
+      throw new Error('This message cannot be edited');
+    }
+    const next = await this.sealForChat(text, chat, user, device);
+    if (!next || next === '__PLAINTEXT__' || next === previous) throw new Error('Cannot encrypt edit');
+    // The originating device cannot open its own outgoing Signal envelope.
+    // Only a matching confirmed version can retrieve this text.
+    if (this.opened.size > 5000) this.opened.clear();
+    this.opened.set(`${user}:${device}:${message.id}:${next}`, text);
+    return {previous_ciphertext_payload: previous, ciphertext_payload: next};
+  }
+
   static canSeal(chat: Chat | null | undefined): boolean {
     if (GroupE2EEService.isGroupChat(chat)) return true;
     return E2EEService.isSealable(chat);

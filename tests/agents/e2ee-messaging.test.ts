@@ -85,13 +85,14 @@ test.describe('E2EE Browser Acceptance Tests', () => {
   });
 
   test('Group E2EE: Alice creates group and sends encrypted message', async () => {
-    await alice.createGroup('E2EE Test Group', ['Bob Vance']);
+    const groupName = 'E2EE acceptance ' + Date.now();
+    await alice.createGroup(groupName, ['Bob Vance']);
     
     const groupMsg = `Group E2EE test ${Date.now()}`;
     await alice.sendMessage(groupMsg);
     await alice.waitForMessage(groupMsg);
     
-    await bob.selectGroup('E2EE Test Group');
+    await bob.selectGroup(groupName);
     await bob.waitForMessage(groupMsg, 30000);
     
     await expect(bobPage.locator('header >> text=E2EE')).toBeVisible();

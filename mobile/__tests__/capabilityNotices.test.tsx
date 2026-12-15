@@ -85,9 +85,10 @@ describe('mobile capability notices', () => {
       /cannot be delivered/i,
     );
     // The honest part: what still works.
-    expect(screen.getByTestId('push-notice')).toHaveTextContent(/WebSocket/i);
+    expect(screen.getByTestId('push-notice')).toHaveTextContent(/Messages arrive while connected/i);
+    expect(screen.getByTestId('push-notice')).toHaveTextContent(/pause the connection/i);
     expect(screen.getByTestId('push-notice')).toHaveTextContent(
-      /custom development build/i,
+      /cannot wake a stopped app/i,
     );
   });
 });

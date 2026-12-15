@@ -1,5 +1,6 @@
 ﻿import React, { createContext, useContext, useReducer, useCallback, ReactNode } from 'react';
-import { Alert } from 'react-native';
+import { Alert, AppState as NativeAppState } from 'react-native';
+import { androidAlerts, liveAlertCount } from '../services/localNotification';
 import { User, Chat, Message, MessageType, MediaKind, WsFrame, ReceiptStatus, WsMessageAck, WsReceiptUpdate, WsNewMessagePayload, LoginSession, Reaction } from '../types';
 import WebSocketService from '../services/ws';
 import api, {
@@ -22,6 +23,7 @@ import { BlockService } from '../services/block.service';
 import AIService from '../services/ai.service';
 import { AI_BOT_USER_ID } from '../services/assistantChannel';
 import { filterExpiredMessages } from '../services/messageExpiry';
+import { hasDelivery, receiveMessage, replaceMessages } from '../services/incomingMessage';
 import {
   MessageActionsService,
   applyMessageDeleted,
@@ -93,6 +95,7 @@ interface AppState {
   chats: Chat[];
   activeChatId: string | null;
   messages: Record<string, Message[]>;
+  retiredMessageIds: ReadonlyMap<string, string>;
   onlineUsers: Set<string>;
   typingUsers: Record<string, { user_id: string; display_name: string }[]>;
   isConnected: boolean;
@@ -178,6 +181,7 @@ const initialState: AppState = {
   chats: [],
   activeChatId: null,
   messages: {},
+  retiredMessageIds: new Map(),
   onlineUsers: new Set(),
   typingUsers: {},
   isConnected: false,
@@ -220,7 +224,7 @@ type Action =
   | { type: 'REMOVE_CHAT'; chatId: string }
   | { type: 'SET_HISTORY_PAGE'; chatId: string; cursor: string | null; hasMore: boolean }
   | { type: 'SET_LOADING_OLDER'; chatId: string; loading: boolean }
-  | { type: 'SET_LAST_INCOMING_MESSAGE'; chatId: string; messageId: string }
+  | { type: 'RECEIVE_MESSAGE'; message: Message }
   | { type: 'SET_CHATS_ERROR'; error: LoadFailure | null }
   | { type: 'SET_MESSAGE_ERROR'; chatId: string; error: LoadFailure | null }
   | { type: 'PREPEND_MESSAGES'; chatId: string; messages: Message[] };
@@ -228,7 +232,8 @@ type Action =
 function reducer(state: AppState, action: Action): AppState {
   switch (action.type) {
     case 'SET_USER':
-      return { ...state, user: action.user, token: action.token };
+      return { ...state, user: action.user, token: action.token,
+        retiredMessageIds: state.user?.id === action.user.id ? state.retiredMessageIds : new Map() };
     case 'LOGOUT':
       return { ...initialState };
     case 'SET_CHATS':
@@ -242,7 +247,11 @@ function reducer(state: AppState, action: Action): AppState {
       return { ...state, chats };
     }
     case 'SET_ACTIVE_CHAT':
-      return { ...state, activeChatId: action.chatId };
+      return {
+        ...state, activeChatId: action.chatId,
+        chats: action.chatId ? state.chats.map(chat =>
+          chat.id === action.chatId ? { ...chat, unread_count: 0 } : chat) : state.chats,
+      };
     case 'REMOVE_CHAT': {
       // The account is no longer in this chat: the conversation, its
       // messages and its paging state all go with it.
@@ -261,6 +270,7 @@ function reducer(state: AppState, action: Action): AppState {
       return {
         ...state,
         chats: state.chats.filter((c) => c.id !== action.chatId),
+        retiredMessageIds: new Map([...state.retiredMessageIds].filter(([, id]) => id !== action.chatId)),
         activeChatId:
           state.activeChatId === action.chatId ? null : state.activeChatId,
         messages,
@@ -272,7 +282,7 @@ function reducer(state: AppState, action: Action): AppState {
       };
     }
     case 'SET_MESSAGES':
-      return { ...state, messages: { ...state.messages, [action.chatId]: action.messages } };
+      return replaceMessages(state, action.chatId, action.messages);
     case 'SET_HISTORY_PAGE':
       return {
         ...state,
@@ -287,14 +297,8 @@ function reducer(state: AppState, action: Action): AppState {
           [action.chatId]: action.loading,
         },
       };
-    case 'SET_LAST_INCOMING_MESSAGE':
-      return {
-        ...state,
-        lastIncomingMessageId: {
-          ...state.lastIncomingMessageId,
-          [action.chatId]: action.messageId,
-        },
-      };
+    case 'RECEIVE_MESSAGE':
+      return receiveMessage(state, action.message);
     case 'SET_CHATS_ERROR':
       return { ...state, chatsError: action.error };
     case 'SET_MESSAGE_ERROR':
@@ -332,13 +336,25 @@ function reducer(state: AppState, action: Action): AppState {
     case 'UPDATE_MESSAGE': {
       const msgs = state.messages[action.chatId];
       if (!msgs) return state;
+      // History may already contain the confirmed message when a late ACK
+      // arrives. Keep its position and edits, and discard the temporary copy.
+      const confirmedId = action.updates.id;
+      const rows = confirmedId && confirmedId !== action.messageId &&
+        msgs.some(m => m.id === confirmedId)
+        ? msgs.filter(m => m.id !== action.messageId) : msgs;
       return {
         ...state,
         messages: {
           ...state.messages,
-          [action.chatId]: msgs.map((m) =>
-            m.id === action.messageId ? { ...m, ...action.updates } : m,
-          ),
+          [action.chatId]: rows.map((m) => {
+            if (m.id !== action.messageId) return m;
+            const updated = { ...m, ...action.updates };
+            // A delayed ACK can carry an older receipt than history.
+            if (m.status === 'READ' || (m.status === 'DELIVERED' && updated.status === 'SENT')) {
+              updated.status = m.status;
+            }
+            return updated;
+          }),
         },
       };
     }
@@ -472,7 +488,7 @@ interface AppContextType {
    */
   reactToMessage: (chatId: string, messageId: string, emoji: string) => void;
   /** Replace the text of a message the account sent. */
-  editMessage: (chatId: string, messageId: string, content: string) => void;
+  editMessage: (chatId: string, messageId: string, content: string) => Promise<boolean>;
   /** Delete a message the account sent. */
   deleteMessage: (chatId: string, messageId: string) => void;
   /** Pin a message in the chat — or unpin it. */
@@ -522,13 +538,26 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const typingTimers = React.useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   const stateRef = React.useRef(state);
   stateRef.current = state;
+  const previousIncoming = React.useRef(state.lastIncomingMessageId);
+  React.useEffect(() => {
+    if (!androidAlerts) return;
+    const previous = previousIncoming.current;
+    previousIncoming.current = state.lastIncomingMessageId;
+    if (!state.user || !state.chats.some(chat => !chat.is_muted && chat.unread_count)) {
+      void androidAlerts.clear().catch(() => {});
+    } else if (NativeAppState.currentState === 'background' && previous !== state.lastIncomingMessageId) {
+      const count = liveAlertCount(state.chats, previous, state.lastIncomingMessageId,
+        state.user.id, state.blockedUserIds);
+      if (count) void androidAlerts.message(state.user.id, count).catch(() => {});
+    }
+  }, [state.user, state.chats, state.lastIncomingMessageId, state.blockedUserIds]);
 
   // The socket's reconnect handler has to fetch the chat list and the open
   // conversation again (the messages that arrived during the outage were
   // never delivered). The callbacks that do that are declared further down,
   // so the handler reaches them through these refs instead of closing over
   // them — a `useCallback` dependency would be evaluated before they exist.
-  const reloadChatsRef = React.useRef<() => void>(() => {});
+  const reloadChatsRef = React.useRef<() => Promise<void>>(async () => {});
   const reloadMessagesRef = React.useRef<(chatId: string) => void>(() => {});
 
   // Whether the chat list has ever been loaded successfully, and the load
@@ -567,6 +596,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     api.clearSession();
     sessionUserRef.current = null;
     void SessionService.clear();
+    void androidAlerts?.stopChecks?.().catch(() => {});
     dispatch({ type: 'LOGOUT' });
     dispatch({
       type: 'SET_AUTH_ERROR',
@@ -723,38 +753,52 @@ export function AppProvider({ children }: { children: ReactNode }) {
       ws.onDisconnect(() => dispatch({ type: 'SET_CONNECTED', connected: false }));
 
       // Handle incoming events (aligned with backend protocol)
-      ws.on('chat:new_message', (frame: WsFrame) => {
+      // A membership change can arrive after the current list request took
+      // its snapshot. Share one follow-up read across that burst of events.
+      let pendingMembershipRefresh: Promise<void> | undefined;
+      ws.on('chat:created', (frame: WsFrame) => {
+        const chatId = (frame.payload as {chat_id?: string})?.chat_id;
+        if (!chatId || wsRef.current !== ws || chatFor(chatId)) return;
+        if (!pendingMembershipRefresh) {
+          const current = chatsLoadRef.current;
+          pendingMembershipRefresh = Promise.resolve(current).then(() => {
+            pendingMembershipRefresh = undefined;
+            if (wsRef.current === ws && sessionUserRef.current && !chatFor(chatId)) {
+              return reloadChatsRef.current();
+            }
+          });
+        }
+        return pendingMembershipRefresh;
+      });
+      ws.on('chat:new_message', async (frame: WsFrame) => {
         const payload = frame.payload as WsNewMessagePayload;
         const msg = payload.message;
-        void (async () => {
-          await decryptMessages([msg], msg.chat_id);
-          // The body of a sealed message is single-use: the only copy that
-          // survives a restart is the one kept here.
-          const owner = stateRef.current.user;
-          if (owner) {
-            await OfflineStorageService.saveMessageLocally(owner.id, msg);
-          }
-          dispatch({ type: 'ADD_MESSAGE', chatId: msg.chat_id, message: msg });
-          // The quick replies answer the **newest** message, so a message
-          // that arrives changes the answer. The browser refetches the
-          // suggestions on the same event
-          // (`client/src/hooks/useRealtimeSubscriptions.ts`); without this
-          // the phone kept offering replies to a message the peer had
-          // already moved past.
-          dispatch({
-            type: 'SET_LAST_INCOMING_MESSAGE',
-            chatId: msg.chat_id,
-            messageId: msg.id,
-          });
-          dispatch({
-            type: 'UPDATE_CHAT',
-            chat: { id: msg.chat_id, last_message: msg, unread_count: 1 },
-          });
-        })();
+        const owner = stateRef.current.user;
+        if (!owner || !msg?.id || !msg.chat_id || !msg.sender_id || wsRef.current !== ws) return false;
+        const active = () => sessionUserRef.current?.id === owner.id && wsRef.current === ws;
+        if (payload.replay_id) {
+          if (payload.chat_id !== msg.chat_id) return false;
+          if (await OfflineStorageService.persistedDelivery(owner.id, msg)) return active();
+        } else if (hasDelivery(stateRef.current, msg) ||
+                   await OfflineStorageService.wasDelivered(owner.id, msg)) return false;
+        if (!active()) return false;
+        OfflineStorageService.markChatRead(owner.id, msg.chat_id);
+        await decryptMessages([msg], msg.chat_id);
+        if (!active()) return false;
+        await OfflineStorageService.saveMessageLocally(owner.id, msg, true);
+        if (!active()) return false;
+        dispatch({ type: 'RECEIVE_MESSAGE', message: msg });
+        if (!payload.replay_id) return false;
+        return await OfflineStorageService.persistedDelivery(owner.id, msg) && active();
       });
 
       ws.on('chat:message_ack', (frame: WsFrame) => {
         const ack = frame.payload as WsMessageAck;
+        const owner = sessionUserRef.current;
+        if (ack.reconciled && owner && wsRef.current === ws) {
+          void OfflineStorageService.confirmCachedSend(owner.id, ack).catch(() =>
+            console.warn('Could not update the cached send identifier'));
+        }
         // Update temp message with real id and status
         dispatch({
           type: 'UPDATE_MESSAGE',
@@ -782,12 +826,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
       ws.on('chat:receipt_update', (frame: WsFrame) => {
         const receipt = frame.payload as WsReceiptUpdate;
+        if (wsRef.current !== ws || !sessionUserRef.current || !receipt.chat_id || !receipt.message_id) return false;
         dispatch({
           type: 'UPDATE_MESSAGE',
           chatId: receipt.chat_id,
           messageId: receipt.message_id,
           updates: { status: receipt.status },
         });
+        return !!receipt.replay_id && receipt.status === 'DELIVERED';
       });
 
       // The four "act on a message" broadcasts. The server owns the truth
@@ -809,8 +855,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
         });
       });
 
-      ws.on('chat:message_edited', (frame: WsFrame) => {
+      ws.on('chat:message_edited', async (frame: WsFrame) => {
         const payload = frame.payload as { message: Message; chat_id: string };
+        const owner = stateRef.current.user;
+        if (!owner || !payload.message || wsRef.current !== ws) return;
+        await decryptMessages([payload.message],payload.chat_id);
+        if (wsRef.current !== ws || stateRef.current.user?.id !== owner.id) return;
+        void OfflineStorageService.saveMessageLocally(owner.id,payload.message);
+        if (chatFor(payload.chat_id)?.last_message?.id === payload.message.id) {
+          dispatch({type:'UPDATE_CHAT',chat:{id:payload.chat_id,last_message:payload.message}});
+        }
         const current = stateRef.current.messages[payload.chat_id];
         if (!current || !payload.message) return;
         dispatch({
@@ -961,7 +1015,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         void publishKeys();
       });
 
-      ws.connect(token, wsDeviceId, e2eeDeviceId);
+      ws.connect(token, wsDeviceId, e2eeDeviceId, true);
     },
     [decryptMessages, publishKeys, endSession],
   );
@@ -1045,6 +1099,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     // not survive the sign-out (the browser client clears them too).
     void OfflineStorageService.clearAll();
     E2EEService.reset();
+    void androidAlerts?.stopChecks?.().catch(() => {});
     dispatch({ type: 'LOGOUT' });
   }, []);
 
@@ -1223,9 +1278,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // `initWs`, so the handler reads them through refs instead of closing over
   // values that do not exist yet.
   React.useEffect(() => {
-    reloadChatsRef.current = () => {
-      void loadChats();
-    };
+    reloadChatsRef.current = loadChats;
     reloadMessagesRef.current = (chatId: string) => {
       void loadMessages(chatId);
     };
@@ -1256,6 +1309,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         api.clearSession();
         sessionUserRef.current = null;
         await SessionService.clear();
+        void androidAlerts?.stopChecks?.().catch(() => {});
         dispatch({ type: 'LOGOUT' });
         dispatch({
           type: 'SET_AUTH_ERROR',
@@ -1799,10 +1853,29 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   /** Replace the text of a message this account sent. */
   const editMessage = useCallback(
-    (chatId: string, messageId: string, content: string) => {
-      MessageActionsService.edit(sendFrame, { messageId, chatId, content });
+    async (chatId: string, messageId: string, content: string) => {
+      const {user, messages, e2eeDeviceId} = stateRef.current;
+      const message = messages[chatId]?.find(m=>m.id===messageId);
+      const chat = chatFor(chatId);
+      const ws = wsRef.current;
+      try {
+        if (!user || !message || !chat || !ws?.connected) throw new Error('Reconnect before editing');
+        if (!message.ciphertext_payload) {
+          if (chat.is_e2ee) throw new Error('Cannot edit an unsealed message in an encrypted chat');
+          return await ws.confirmEdit({message_id:messageId,chat_id:chatId,content_text:content});
+        }
+        if (!e2eeDeviceId) throw new Error('Encryption keys are not ready');
+        const body = await E2EEService.sealEdit(message,content,chat,user.id,e2eeDeviceId);
+        if (wsRef.current !== ws || !ws.connected || stateRef.current.user?.id !== user.id) {
+          throw new Error('Reconnect before editing');
+        }
+        return await ws.confirmEdit({message_id:messageId,chat_id:chatId,...body});
+      } catch (error) {
+        Alert.alert('Edit failed',error instanceof Error ? error.message : 'Please try again');
+        return false;
+      }
     },
-    [sendFrame],
+    [chatFor],
   );
 
   /** Delete a message this account sent. */

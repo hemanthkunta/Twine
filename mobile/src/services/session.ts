@@ -1,4 +1,6 @@
 import * as SecureStore from 'expo-secure-store';
+
+export const pendingSendKey = 'twine.pendingSends.v1';
 import { User } from '../types';
 
 /**
@@ -67,6 +69,11 @@ export class SessionService {
 
   /** Forget the session (sign-out, or a session the server refused). */
   static async clear(): Promise<void> {
+    try {
+      SecureStore.setItem(pendingSendKey, '');
+    } catch {
+      // Continue removing the session even when send recovery is unavailable.
+    }
     try {
       await SecureStore.deleteItemAsync(SESSION_KEY);
     } catch (err) {

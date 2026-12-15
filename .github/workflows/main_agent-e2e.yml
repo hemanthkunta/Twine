@@ -71,6 +71,30 @@ jobs:
       - name: Install the Chromium browser
         run: npx playwright install --with-deps chromium
 
+      - name: Check encrypted delivery, edit confirmation and delayed chat history
+        timeout-minutes: 5
+        run: node backend/scripts/browser-replay.mjs
+
+      - name: Check out the previous Twine web release
+        uses: actions/checkout@v4
+        with:
+          ref: 5b3992ad995df76e84f9e3855ea2b3a35c4d1542
+          path: prior-release
+          sparse-checkout: client
+          persist-credentials: false
+
+      - name: Build the previous web client in isolation
+        working-directory: prior-release/client
+        run: |
+          npm ci
+          npm run build
+
+      - name: Verify the previous browser can refresh into an encrypted edit
+        env:
+          TWINE_PRIOR_WEB_DIST: ${{ github.workspace }}/prior-release/client/dist
+          TWINE_TEST_WEB_UPGRADE: '1'
+        run: node scripts/run-agent-gate-prod.mjs --project chromium --retries 0 --grep "encrypted edit reaches"
+
       - name: Run the agent gate against the production bundle
         run: node scripts/run-agent-gate-prod.mjs --project chromium --retries 1
 

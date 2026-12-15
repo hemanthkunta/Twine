@@ -73,12 +73,14 @@ const FLUSH_DELAY_MS = 50;
  */
 const PLACEHOLDER_PATTERN = /^\[(Encrypted|Unable|Untrusted|No envelope)/;
 
-function isPlaceholderBody(text: string | null | undefined): boolean {
+export function isPlaceholderBody(text: string | null | undefined): boolean {
   return typeof text !== 'string' || text.length === 0 || PLACEHOLDER_PATTERN.test(text);
 }
 
 /** The part of a message the cache keeps. */
 export interface CachedMessage {
+  /** Only a live socket delivery counts. History and preview reads also cache bodies. */
+  receivedLive?: true;
   id: string;
   chat_id: string;
   sender_id: string;
@@ -236,7 +238,7 @@ export class OfflineStorageService {
     OfflineStorageService.markRead(cacheKey);
     const cached = list.find(
       (row) =>
-        row.id === message.id ||
+        (!message.ciphertext_payload && !row.ciphertext_payload && row.id === message.id) ||
         (Boolean(message.ciphertext_payload) &&
           row.ciphertext_payload === message.ciphertext_payload &&
           row.sender_id === message.sender_id),
@@ -272,8 +274,44 @@ export class OfflineStorageService {
   }
 
   /** Keep one message. */
-  static async saveMessageLocally(userId: string, message: Message): Promise<void> {
-    await OfflineStorageService.saveMessagesLocally(userId, [message]);
+  static async saveMessageLocally(userId: string, message: Message, receivedLive = false): Promise<void> {
+    await OfflineStorageService.saveMessagesLocally(userId, [message], receivedLive);
+  }
+
+  static async confirmCachedSend(userId: string, ack: import('../types').WsMessageAck): Promise<void> {
+    if (!ack.temp_id?.startsWith('temp_') || !ack.message_id || !ack.chat_id) return;
+    const key = this.cacheKey(userId, ack.chat_id);
+    const epoch = this.epoch;
+    const list = await this.load(userId, ack.chat_id);
+    if (epoch !== this.epoch || this.cache.get(key) !== list) return;
+    const i = list.findIndex(row => row.id === ack.temp_id && row.sender_id === userId);
+    if (i < 0) return;
+    if (messageHasExpired(list[i]) || list.some(row => row.id === ack.message_id)) {
+      list.splice(i, 1);
+    } else {
+      list[i] = { ...list[i], id: ack.message_id, created_at: ack.created_at || list[i].created_at };
+    }
+    this.dirty.add(key);
+    await this.scheduleFlush();
+  }
+
+  static async wasDelivered(userId: string, message: Message): Promise<boolean> {
+    if (!userId || !message.chat_id || !message.id) return false;
+    const list = await OfflineStorageService.load(userId, message.chat_id);
+    return list.some(row => row.receivedLive === true && row.id === message.id &&
+      row.chat_id === message.chat_id && row.sender_id === message.sender_id);
+  }
+
+  // The in-memory cache is updated before the batched write. It cannot prove
+  // that a previous delivery survived a failed write or process restart.
+  static async persistedDelivery(userId: string, message: Message): Promise<boolean> {
+    const raw = await AsyncStorage.getItem(this.key(userId, message.chat_id));
+    if (!raw) return false;
+    const rows: unknown = JSON.parse(raw);
+    return Array.isArray(rows) && rows.some(row =>
+      isCachedMessage(row) && row.receivedLive === true && row.id === message.id &&
+      row.chat_id === message.chat_id && row.sender_id === message.sender_id &&
+      (!message.ciphertext_payload || row.ciphertext_payload === message.ciphertext_payload));
   }
 
   /**
@@ -286,6 +324,7 @@ export class OfflineStorageService {
   static async saveMessagesLocally(
     userId: string,
     messages: Message[],
+    receivedLive = false,
   ): Promise<void> {
     if (!userId) return;
 
@@ -314,7 +353,11 @@ export class OfflineStorageService {
       // reach the device.
       if (OfflineStorageService.cache.get(cacheKey) !== list) return;
 
-      OfflineStorageService.merge(list, message);
+      OfflineStorageService.merge(list, message, receivedLive);
+      if (receivedLive) {
+        const row = list.find(item => item.id === message.id);
+        if (row) row.receivedLive = true;
+      }
       chats.add(message.chat_id);
     }
     if (chats.size === 0) return;
@@ -396,7 +439,7 @@ export class OfflineStorageService {
    * A real body always wins: the placeholder may be the only thing left of a
    * message whose key has already been spent.
    */
-  private static merge(list: CachedMessage[], message: Message): void {
+  private static merge(list: CachedMessage[], message: Message, receivedLive: boolean): void {
     const incomingBody = message.content_text ?? '';
     const incomingIsReal = !isPlaceholderBody(incomingBody);
 
@@ -420,12 +463,15 @@ export class OfflineStorageService {
         type: message.type,
         expires_at: message.expires_at ?? null,
       });
-      OfflineStorageService.trim(list);
+      // A delayed queued message may predate the whole cached page. Keep it
+      // through the write or it could never be confirmed to the gateway.
+      OfflineStorageService.trim(list, receivedLive ? message.id : undefined);
       return;
     }
 
     const existing = list[index];
-    const existingIsReal = !isPlaceholderBody(existing.content_text);
+    const existingIsReal = existing.ciphertext_payload === message.ciphertext_payload &&
+      !isPlaceholderBody(existing.content_text);
     const body = incomingIsReal
       ? incomingBody
       : existingIsReal
@@ -452,10 +498,10 @@ export class OfflineStorageService {
   }
 
   /** Drop the oldest messages when a chat grows past the cap. */
-  private static trim(list: CachedMessage[]): void {
+  private static trim(list: CachedMessage[], preserve?: string): void {
     if (list.length <= MAX_MESSAGES_PER_CHAT) return;
     list.sort(byCreatedAt);
-    list.splice(0, list.length - MAX_MESSAGES_PER_CHAT);
+    while (list.length > MAX_MESSAGES_PER_CHAT) list.splice(list[0].id === preserve ? 1 : 0, 1);
   }
 
   /**

@@ -36,10 +36,13 @@ process.env.DB_PATH = path.join(directory, 'test.db');
 process.env.UPLOADS_DIR = path.join(directory, 'uploads');
 process.env.NODE_ENV = 'test';
 
-const { db, initDatabase } = await import('../db/index.js');
+const database = await import('../db/index.js');
+const { gatewayStore } = await import('../db/gatewayStore.js');
 const { router } = await import('../http/routes.js');
 
-initDatabase();
+const {db,postgresOnlyTest} = database;
+if (postgresOnlyTest) assert.ok(gatewayStore);
+else database.initDatabase();
 
 // libsignal is the library the clients use, so the test signs with exactly
 // what the clients sign with: the Ed25519 identity key and an X25519
@@ -365,7 +368,8 @@ try {
     check('the source can close the transfer too', completedBySource.status === 200);
 
     // --- the rows are really in the database --------------------------------
-    const storedBatch = db
+    const storedBatch = gatewayStore ? (await gatewayStore.query(
+        'SELECT envelope FROM history_transfer_batches WHERE transfer_id=$1 AND batch_seq=0',[transferId])).rows[0] : db
         .prepare('SELECT envelope FROM history_transfer_batches WHERE transfer_id = ? AND batch_seq = 0')
         .get(transferId) as { envelope: Buffer } | undefined;
     check('the envelope is stored, not just indexed', !!storedBatch?.envelope);
@@ -374,7 +378,10 @@ try {
         Buffer.from(storedBatch!.envelope).equals(envelope)
     );
 
-    const storedAuth = db
+    if (gatewayStore) check('transfer did not write a SQLite shadow copy',
+        postgresOnlyTest ? database.sqliteAttempts===0 && !fs.existsSync(process.env.DB_PATH!) : !db.prepare('SELECT 1 FROM history_transfer_auth WHERE transfer_id=?').get(transferId));
+    const storedAuth = gatewayStore ? (await gatewayStore.query(
+        'SELECT source_challenge_signature FROM history_transfer_auth WHERE transfer_id=$1',[transferId])).rows[0] : db
         .prepare('SELECT source_challenge_signature FROM history_transfer_auth WHERE transfer_id = ?')
         .get(transferId) as { source_challenge_signature: Buffer | null } | undefined;
     check('the source signature is stored', !!storedAuth?.source_challenge_signature);

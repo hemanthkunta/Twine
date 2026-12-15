@@ -628,7 +628,7 @@ async function runTests() {
             keys: { p256dh: 'test', auth: 'test' },
         };
         let rejected = false;
-        try { PushNotificationService.saveSubscription(invalidSubscription); } catch { rejected = true; }
+        try { await PushNotificationService.saveSubscription(invalidSubscription); } catch { rejected = true; }
         assert(rejected, 'Fake push subscription rejected');
         const pushRes = await PushNotificationService.sendPush('usr_alice_001', 'Test', 'Body');
         assert(pushRes.sent === false, 'No simulated push success without a valid subscription/provider');

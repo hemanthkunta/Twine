@@ -254,6 +254,39 @@ describe('mobile message action menu', () => {
     expect(onClose).toHaveBeenCalled();
   });
 
+  it('preserves the draft when a new envelope arrives during editing', async () => {
+    const onEdit = jest.fn((_content: string) => {});
+    const onClose = jest.fn();
+    const original = makeMessage({ sender_id: BOB, ciphertext_payload: 'old' });
+    const menu = (ciphertext_payload: string) => (
+      <MessageActionMenu message={{...original,ciphertext_payload}} currentUserId={BOB}
+        visible onClose={onClose} onEdit={onEdit} />
+    );
+    const screen = await render(menu('old'));
+    await fireEvent.press(screen.getByTestId('message-action-edit'));
+    await fireEvent.changeText(screen.getByTestId('message-edit-input'), 'unfinished revision');
+    await screen.rerender(menu('new'));
+    await fireEvent.press(screen.getByTestId('message-edit-save'));
+    expect(screen.getByTestId('message-edit-input').props.value).toBe('unfinished revision');
+    expect(screen.getByText(/changed while you were editing/)).toBeTruthy();
+    expect(onEdit).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('keeps an unconfirmed edit open for recovery', async () => {
+    const onClose = jest.fn();
+    const screen = await render(
+      <MessageActionMenu message={makeMessage({sender_id:BOB})} currentUserId={BOB}
+        visible onClose={onClose} onEdit={async () => false} />
+    );
+    await fireEvent.press(screen.getByTestId('message-action-edit'));
+    await fireEvent.changeText(screen.getByTestId('message-edit-input'), 'retry me');
+    await fireEvent.press(screen.getByTestId('message-edit-save'));
+    expect(screen.getByTestId('message-edit-input').props.value).toBe('retry me');
+    expect(screen.getByText(/Edit unconfirmed/)).toBeTruthy();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
   it('refuses an edit without a body', async () => {
     const onEdit = jest.fn((_content: string) => {});
 

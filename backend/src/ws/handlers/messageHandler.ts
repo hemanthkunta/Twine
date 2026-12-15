@@ -1,4 +1,9 @@
 import { WebSocket } from 'ws';
+import { gatewayStore } from '../../db/gatewayStore.js';
+import { submissionId } from '../../db/messageWrites.js';
+import { db } from '../../db/index.js';
+import { safeSend, createFrame } from './frameUtils.js';
+import { notifyRemoteReplay, replayEnabled, requestReplay } from '../replay.js';
 import { ChatService } from '../../services/chat.service.js';
 import { MessageService } from '../../services/message.service.js';
 import { PresenceService, ConnectedClient } from '../../services/presence.service.js';
@@ -9,6 +14,26 @@ import {
     WSMessageAckPayload,
     WSReceiptUpdatePayload,
 } from '../../types/protocol.js';
+
+export async function checkSendStatus(socket: WebSocket, user: string,
+    ref: Pick<WSSendMessagePayload,'chat_id'|'temp_id'|'request_id'>, correlationId:string) {
+    const id = submissionId(user,ref.chat_id,ref.temp_id,ref.request_id ?? '');
+    const now = gatewayStore ? "to_char(statement_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS')" : "datetime('now')";
+    const sql = `SELECT m.created_at, COALESCE((SELECT CASE MAX(CASE r.status
+        WHEN 'READ' THEN 2 WHEN 'DELIVERED' THEN 1 ELSE 0 END)
+        WHEN 2 THEN 'READ' WHEN 1 THEN 'DELIVERED' END
+        FROM message_receipts r WHERE r.message_id=m.id AND r.user_id<>m.sender_id),'SENT') AS status
+        FROM messages m JOIN chat_members cm ON cm.chat_id=m.chat_id AND cm.user_id=m.sender_id
+        WHERE m.id=? AND m.chat_id=? AND m.sender_id=? AND m.is_deleted=0
+        AND m.created_at>COALESCE(cm.cleared_at,'') AND (m.expires_at IS NULL OR m.expires_at>${now})`;
+    const values = [id,ref.chat_id,user];
+    let n = 0;
+    const row = gatewayStore ? (await gatewayStore.query(sql.replaceAll('?',()=>'$'+ ++n),values)).rows[0]
+        : db.prepare(sql).get(...values);
+    const ids = {temp_id:ref.temp_id,chat_id:ref.chat_id};
+    safeSend(socket,row ? createFrame('chat:message_ack',{...ids,message_id:id,created_at:row.created_at,
+        status:row.status,reconciled:true},correlationId) : createFrame('chat:send_unconfirmed',ids,correlationId));
+}
 
 export async function handleSendMessage(
     socket: WebSocket,
@@ -64,7 +89,9 @@ export async function handleSendMessage(
         return { clientSession, registeredClient };
     }
 
-    const memberIds = ChatService.getChatMemberIds(msgPayload.chat_id);
+    const memberIds: string[] = gatewayStore
+        ? (await gatewayStore.members(msgPayload.chat_id)).map(m => m.user_id)
+        : ChatService.getChatMemberIds(msgPayload.chat_id);
 
     // The assistant's own conversation.
     //
@@ -98,15 +125,24 @@ export async function handleSendMessage(
 
     // Block check: verify if sender has blocked any recipient, or any recipient has blocked sender
     // For 1:1 chats, this checks the single peer. For groups, checks all members.
+    const blocked = gatewayStore ? new Set(await gatewayStore.blockedIds(clientSession.userId,true)) : null;
     for (const memberId of memberIds) {
         if (memberId === clientSession.userId) continue;
-        if (BlockService.isBlocked(clientSession.userId, memberId)) {
+        if (blocked ? blocked.has(memberId) : BlockService.isBlocked(clientSession.userId, memberId)) {
             sendError('BLOCKED', 'Message cannot be delivered due to blocking');
             return { clientSession, registeredClient };
         }
     }
 
+    const offline = new Set<string>();
+    if (replayEnabled()) {
+        for (const member of memberIds) {
+            if (member !== clientSession.userId && member !== AI_BOT_USER_ID &&
+                !PresenceService.isUserOnline(member)) offline.add(member);
+        }
+    }
     const message = await MessageService.createMessage({
+        offlineDelivery: {recipients:offline,tempId:msgPayload.temp_id,requestId:msgPayload.request_id},
         chatId: msgPayload.chat_id,
         senderId: clientSession.userId,
         // The trigger itself is not stored: the assistant is asked a
@@ -125,8 +161,9 @@ export async function handleSendMessage(
     // recipient (and the sender's other devices) rendered the wrong tick state.
     const deliveredTo: string[] = [];
     for (const memberId of memberIds) {
-        if (memberId !== clientSession.userId && PresenceService.isUserOnline(memberId)) {
-            MessageService.updateReceipt(message.id, memberId, 'DELIVERED');
+        if (!offline.has(memberId) && memberId !== clientSession.userId && PresenceService.isUserOnline(memberId)) {
+            if (gatewayStore) await gatewayStore.delivered(message.id,memberId);
+            else MessageService.updateReceipt(message.id, memberId, 'DELIVERED');
             deliveredTo.push(memberId);
         }
     }
@@ -155,7 +192,9 @@ export async function handleSendMessage(
         timestamp: Date.now(),
     };
 
-    PresenceService.broadcastToUsers(memberIds, newMsgFrame, socket);
+    PresenceService.broadcastToUsers(memberIds.filter(id => !offline.has(id)), newMsgFrame, socket);
+    notifyRemoteReplay(offline);
+    for (const id of offline) if (PresenceService.isUserOnline(id)) requestReplay(id);
 
     // Tell the sender (every device they are signed in on, not just this socket)
     // that the message reached an online peer.
@@ -203,7 +242,8 @@ export async function handleSendMessage(
                     false
                 );
                 try {
-                    const history = await MessageService.getChatMessages(message.chat_id, 10);
+                    const viewerId = clientSession.userId;
+                    const history = (await MessageService.getChatMessagesPage(message.chat_id, 10, {viewerId})).messages;
 
                     // The conversation a **routed** question came from.
                     //
@@ -215,14 +255,15 @@ export async function handleSendMessage(
                     // from nothing.
                     const sourceChatId = msgPayload.assistant_source_chat_id;
                     const routed =
-                        Boolean(sourceChatId) &&
-                        ChatService.isChatMember(sourceChatId!, clientSession.userId);
+                        sourceChatId && (gatewayStore
+                            ? await gatewayStore.isMember(sourceChatId,viewerId)
+                            : ChatService.isChatMember(sourceChatId,viewerId));
 
                     let contextMessages = history;
                     let contextUnreadable = false;
 
                     if (routed) {
-                        contextMessages = await MessageService.getChatMessages(sourceChatId!, 10);
+                        contextMessages = (await MessageService.getChatMessagesPage(sourceChatId!, 10, {viewerId})).messages;
                         contextUnreadable =
                             (await ChatService.isChatE2EE(sourceChatId!)) ||
                             !AIService.hasReadableMessages(contextMessages);

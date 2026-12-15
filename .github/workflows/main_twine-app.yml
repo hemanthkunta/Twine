@@ -74,8 +74,15 @@ jobs:
       - name: Backend test suite
         run: npm --prefix backend run test
 
-      - name: SQLite snapshot and recovery rehearsal
-        run: node scripts/sqlite-snapshot.mjs test
+      - name: Encrypted SQLite and media recovery rehearsal
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends restic
+          restic version
+          npm run test:recovery
+          node scripts/backup-startup.test.mjs
 
       # Browser client: typecheck (app + tests) and the vitest suite.
       - name: Browser client typecheck and tests
@@ -90,7 +97,10 @@ jobs:
           # The compiled API + WebSocket server.
           cp -R backend/dist "$DEPLOY_DIR/dist"
           mkdir -p "$DEPLOY_DIR/scripts"
-          cp scripts/sqlite-snapshot.mjs "$DEPLOY_DIR/scripts/"
+          cp scripts/sqlite-snapshot.mjs scripts/recovery.mjs scripts/check-rollout.mjs "$DEPLOY_DIR/scripts/"
+          mkdir -p "$DEPLOY_DIR/tools/postgres-rehearsal"
+          cp tools/postgres-rehearsal/integrity.mjs "$DEPLOY_DIR/tools/postgres-rehearsal/"
+          (cd "$DEPLOY_DIR" && node --input-type=module -e 'await import("./scripts/recovery.mjs")')
           # The built browser client. The server serves it from process.cwd()/public.
           cp -R client/dist "$DEPLOY_DIR/public"
 
@@ -110,7 +120,7 @@ jobs:
             "type": "module",
             "main": "dist/server.js",
             "engines": {
-              "node": ">=20.0.0"
+              "node": ">=24.2.0"
             }
           }
           JSON
@@ -119,6 +129,9 @@ jobs:
           ls -la "$DEPLOY_DIR"
           echo "--- package size ---"
           du -sh "$DEPLOY_DIR"
+
+      - name: Test release verification
+        run: node --test scripts/check-rollout.test.mjs
 
       - name: Upload artifact for deployment job
         uses: actions/upload-artifact@v4
@@ -141,6 +154,11 @@ jobs:
           name: node-app
           path: deploy
 
+      - name: Use the build runtime for release checks
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24.x'
+
       # OpenID Connect: no publish profile and no client secret. The managed
       # identity gha-twine-app-929a5cc0 has a federated credential for
       # "repo:hemanthkunta@53191677/Twine@1486760429:ref:refs/heads/main" and
@@ -162,3 +180,7 @@ jobs:
           startup-command: 'node dist/server.js'
           clean: true
           restart: true
+
+      - name: Verify Azure readiness and deployed browser files
+        timeout-minutes: 6
+        run: node deploy/scripts/check-rollout.mjs deploy/public

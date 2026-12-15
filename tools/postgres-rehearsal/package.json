@@ -1,0 +1,44 @@
+{
+  "name": "twine-postgres-rehearsal",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "pretest:mobile-acks": "npm --prefix ../../backend run build",
+    "test:mobile-acks": "node with-redis.mjs --gateways --mobile-acks --acks",
+    "pretest:pg-mobile-acks": "npm --prefix ../../backend run build",
+    "test:pg-mobile-acks": "node with-redis.mjs --pg-gateways --mobile-acks --acks",
+    "pretest:acks": "npm --prefix ../../backend run build",
+    "test:acks": "node with-redis.mjs --gateways --acks",
+    "pretest:pg-acks": "npm --prefix ../../backend run build",
+    "test:pg-acks": "node with-redis.mjs --pg-gateways --acks",
+    "pretest:load": "npm --prefix ../../backend run build",
+    "test:load": "node with-redis.mjs --gateways --load",
+    "pretest:pg-load": "npm --prefix ../../backend run build",
+    "test:pg-load": "node with-redis.mjs --pg-gateways --load",
+    "pretest:pg-gateways": "npm --prefix ../../backend run build",
+    "test:pg-gateways": "node with-redis.mjs --pg-gateways",
+    "pretest:gateways": "npm --prefix ../../backend run build",
+    "test:gateways": "node with-redis.mjs --gateways",
+    "test": "node --test integrity.test.mjs sqlite-file.test.mjs && node legacy.mjs --fixture-only && node smoke.mjs",
+    "pretest:native": "npm --prefix ../../backend run build",
+    "test:native": "node native.mjs",
+    "pretest:failover": "npm --prefix ../../backend run build",
+    "test:failover": "node native.mjs --failover",
+    "test:encrypted": "node native.mjs --encrypted",
+    "test:legacy": "node legacy.mjs",
+    "pretest:cutover": "npm --prefix ../../backend run build",
+    "test:cutover": "node native.mjs --cutover",
+    "test:file": "node native.mjs --sqlite",
+    "pretest:browser": "npm --prefix ../../backend run build",
+    "test:browser": "node native.mjs --browser",
+    "pretest:redis": "npm --prefix ../../backend run build",
+    "test:redis": "node with-redis.mjs"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "0.6.3",
+    "pg": "8.23.1"
+  },
+  "optionalDependencies": {
+    "@embedded-postgres/windows-x64": "17.12.0-beta.19"
+  }
+}

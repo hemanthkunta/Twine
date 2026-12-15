@@ -1,3 +1,6 @@
+import { messageWrites, submissionId } from '../db/messageWrites.js';
+import { gatewayStore } from '../db/gatewayStore.js';
+import { readMessagePage } from '../db/messagePage.js';
 import crypto from 'node:crypto';
 import { db } from '../db/index.js';
 import { BaseService } from './base.service.js';
@@ -46,7 +49,7 @@ interface MessageRowWithSender extends RawMessageRow {
     sender_avatar: string | null;
     sender_is_bot: number;
     /** SQLite's insertion order — the tie-break behind `created_at`. */
-    rowid?: number;
+    rowid?: string;
 }
 
 /**
@@ -93,6 +96,8 @@ interface MessageFormatContext {
  * assistant's reply), so both write the same kind of row.
  */
 interface CreateMessageParams {
+    /** Internal gateway routing only. Never populated from a client payload. */
+    offlineDelivery?: { recipients: ReadonlySet<string>; tempId: string; requestId?:string };
     chatId: string;
     senderId: string;
     contentText: string;
@@ -100,6 +105,7 @@ interface CreateMessageParams {
     replyToMessageId?: string;
     ciphertextPayload?: string;
     mediaUrl?: string;
+    poll?: Poll;
     mediaMetadata?: {
         width?: number;
         height?: number;
@@ -120,6 +126,8 @@ interface CreateMessageParams {
      *  the chat's `disappearing_ttl_seconds` default applies; an explicit
      *  0 forces a persistent message. */
     ttlSeconds?: number;
+    /** Internal sweep only. Commit the send and schedule together. */
+    scheduleId?: string;
 }
 
 export class MessageService {
@@ -184,7 +192,7 @@ export class MessageService {
         // point only through `createAssistantMessage`, which fixes the
         // sender to the assistant account.
         if (options.requireMembership) {
-            if (!ChatService.isChatMember(params.chatId, params.senderId)) {
+            if (!gatewayStore && !ChatService.isChatMember(params.chatId, params.senderId)) {
                 throw new Error(
                     `User ${params.senderId} is not authorized to send messages in chat ${params.chatId}`
                 );
@@ -220,15 +228,17 @@ export class MessageService {
             }
         }
 
-        const msgId = `msg_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
+        const msgId = params.offlineDelivery?.requestId !== undefined
+            ? submissionId(params.senderId,params.chatId,params.offlineDelivery.tempId,params.offlineDelivery.requestId)
+            : `msg_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
         const msgType = params.type || 'TEXT';
         const metadataStr = params.mediaMetadata ? JSON.stringify(params.mediaMetadata) : null;
 
         // Disappearing messages: resolve the effective TTL (per-message
         // override, else the chat default), then stamp expires_at. The sweep
         // in server.ts hard-deletes rows past this timestamp.
-        const ttl = params.ttlSeconds ?? ChatService.getDisappearingTtl(params.chatId);
-        const expiresAt =
+        const ttl = params.ttlSeconds ?? (gatewayStore ? 0 : ChatService.getDisappearingTtl(params.chatId));
+        const expiresAt = gatewayStore ? await gatewayStore.expiration(params.chatId, params.ttlSeconds) :
             ttl > 0
                 ? new Date(Date.now() + Math.min(ttl, 31536000) * 1000)
                       .toISOString()
@@ -236,41 +246,44 @@ export class MessageService {
                       .slice(0, 19)
                 : null;
 
-        BaseService.execute(
-            `
-      INSERT INTO messages (id, chat_id, sender_id, reply_to_message_id, type, content_text, ciphertext_payload, media_url, media_metadata, forwarded_from_message_id, forwarded_from_sender_id, expires_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `,
-            [
-                msgId,
-                params.chatId,
-                params.senderId,
-                params.replyToMessageId || null,
-                msgType,
-                contentToStore,
-                ciphertextToStore || null,
-                params.mediaUrl || null,
-                metadataStr,
-                params.forwardedFromMessageId || null,
-                params.forwardedFromSenderId || null,
-                expiresAt,
-            ]
-        );
-
-        // Initial receipt: creator has SENT it
-        const rcptId = `rcpt_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
-        BaseService.execute(
-            `
-      INSERT INTO message_receipts (id, message_id, user_id, status)
-      VALUES (?, ?, ?, 'SENT')
-    `,
-            [rcptId, msgId, params.senderId]
-        );
-
-        // Update chat updated_at
-        BaseService.execute(`UPDATE chats SET updated_at = datetime('now') WHERE id = ?`, [
-            params.chatId,
-        ]);
+        const write = {
+            poll: params.poll,
+            id: msgId, chatId: params.chatId, senderId: params.senderId,
+            receiptId: 'rcpt_' + crypto.randomUUID().replace(/-/g, '').slice(0, 16),
+            replyTo: params.replyToMessageId || null, type: msgType,
+            content: contentToStore, ciphertext: ciphertextToStore || null,
+            mediaUrl: params.mediaUrl || null, metadata: metadataStr,
+            forwardedMessage: params.forwardedFromMessageId || null,
+            forwardedSender: params.forwardedFromSenderId || null, expiresAt,
+        };
+        if (gatewayStore) {
+            await gatewayStore.save(write, params.offlineDelivery?.recipients ?? new Set<string>(),
+                params.offlineDelivery?.tempId ?? msgId,params.scheduleId);
+            const saved = await gatewayStore.load(msgId);
+            if (!saved) throw new Error('Committed message unavailable');
+            void PushNotificationService.notifyOfflineMessage(params.chatId,params.senderId,msgId);
+            return this.formatMessageRow(saved, await this.buildFormatContext([saved], gatewayStore));
+        }
+        const writes = messageWrites('sqlite', write);
+        db.transaction(conn => {
+            for (const { sql, values } of writes) conn.prepare(sql).run(...values);
+            if (params.scheduleId) {
+                const result = conn.prepare(`UPDATE scheduled_messages SET sent_message_id=?
+                    WHERE id=? AND chat_id=? AND sender_id=? AND sent_message_id IS NULL`)
+                    .run(msgId,params.scheduleId,params.chatId,params.senderId);
+                if (!result.changes) throw Error('Schedule no longer pending');
+            }
+            if (params.offlineDelivery?.recipients.size) {
+                const enqueue = conn.prepare(`INSERT INTO outbox_queue
+                    (id,chat_id,sender_id,recipient_user_id,message_id,temp_id,payload_json)
+                    SELECT ?,chat_id,?,user_id,?,?,json_object('membership',id)
+                    FROM chat_members WHERE chat_id=? AND user_id=?`);
+                for (const recipient of params.offlineDelivery.recipients) {
+                    enqueue.run('replay_' + crypto.randomUUID(), params.senderId, msgId,
+                        params.offlineDelivery.tempId, params.chatId, recipient);
+                }
+            }
+        }, true);
 
         // Emit dashboard event for message sent
         DashboardEventService.emitMessageFlowMetricsUpdate({
@@ -286,6 +299,10 @@ export class MessageService {
     }
 
     static async getMessageById(id: string): Promise<Message | null> {
+        if (gatewayStore) {
+            const saved = await gatewayStore.load(id);
+            return saved ? this.formatMessageRow(saved, await this.buildFormatContext([saved], gatewayStore)) : null;
+        }
         const row = BaseService.queryOne<MessageRowWithSender>(
             `
       SELECT m.*, u.username as sender_username, u.display_name as sender_name, u.avatar_url as sender_avatar, u.is_bot as sender_is_bot
@@ -355,45 +372,6 @@ export class MessageService {
     }
 
     /**
-     * Encode an ordering key as an opaque cursor.
-     *
-     * The key is `(created_at, rowid)`. `created_at` alone is not enough:
-     * `messages.created_at` is `datetime('now')` — **second** resolution — so a
-     * chat that sent three messages in the same second has three rows with the
-     * same `created_at`. The server orders by `created_at DESC, rowid DESC`,
-     * so a cursor carrying only `created_at` would either repeat those rows
-     * forever or skip them outright. The rowid is the tie-break, so it travels
-     * with the cursor.
-     */
-    private static encodeCursor(createdAt: string, rowid: number): string {
-        return Buffer.from(`${createdAt}|${rowid}`, 'utf8').toString('base64url');
-    }
-
-    /**
-     * Read a cursor back.
-     *
-     * A cursor that cannot be read is an error, not a silent "start from the
-     * newest page": the client asked for the page *before* the one it has, and
-     * answering with the newest page would leave it stuck, re-reading the
-     * messages it already has.
-     */
-    private static decodeCursor(cursor: string): { createdAt: string; rowid: number } {
-        let raw: string;
-        try {
-            raw = Buffer.from(cursor, 'base64url').toString('utf8');
-        } catch {
-            throw new Error('Invalid message cursor');
-        }
-        const separator = raw.lastIndexOf('|');
-        const rowid = Number.parseInt(raw.slice(separator + 1), 10);
-        const createdAt = separator > 0 ? raw.slice(0, separator) : '';
-        if (!createdAt || !Number.isFinite(rowid)) {
-            throw new Error('Invalid message cursor');
-        }
-        return { createdAt, rowid };
-    }
-
-    /**
      * One page of a chat's history, oldest → newest, with a cursor for the
      * page before it.
      *
@@ -413,61 +391,34 @@ export class MessageService {
         limit = 50,
         options: { cursor?: string | null; before?: string | null; viewerId?: string } = {}
     ): Promise<MessagePage> {
-        const decoded = options.cursor ? this.decodeCursor(options.cursor) : null;
+        const { rows, hasMore, nextCursor } = await readMessagePage<MessageRowWithSender & {rowid:string}>(gatewayStore ?? {
+            engine: 'sqlite',
+            all: (sql, params) => BaseService.query<MessageRowWithSender & { rowid: string }>(sql, params)
+        }, chatId, limit, options);
 
-        let query = `
-      SELECT m.rowid AS rowid, m.*, u.username as sender_username, u.display_name as sender_name, u.avatar_url as sender_avatar, u.is_bot as sender_is_bot
-      FROM messages m
-      JOIN visible_profiles u ON m.sender_id = u.id
-      WHERE m.chat_id = ? AND m.is_deleted = 0
-      -- Belt-and-braces: the sweep hard-deletes expired messages, but a
-      -- request can race it, so expired rows must never be served.
-      AND (m.expires_at IS NULL OR m.expires_at > datetime('now'))
-    `;
-        const params: (string | number)[] = [chatId];
-
-        // Hide messages this member cleared from their own history.
-        if (options.viewerId) {
-            query += ` AND ${ChatService.NOT_CLEARED_PREDICATE}`;
-            params.push(options.viewerId);
-        }
-
-        if (decoded) {
-            // The composite comparison: strictly older, or the same second but
-            // an earlier insertion. `created_at < ? OR (created_at = ? AND
-            // rowid < ?)` is what keeps same-second messages reachable.
-            query += ` AND (m.created_at < ? OR (m.created_at = ? AND m.rowid < ?))`;
-            params.push(decoded.createdAt, decoded.createdAt, decoded.rowid);
-        } else if (options.before) {
-            query += ` AND m.created_at < ?`;
-            params.push(options.before);
-        }
-
-        // One row more than asked for, so `hasMore` is a fact and not a guess.
-        query += ` ORDER BY m.created_at DESC, m.rowid DESC LIMIT ?`;
-        params.push(limit + 1);
-
-        const rows = BaseService.query<MessageRowWithSender>(query, params);
-        const hasMore = rows.length > limit;
-        if (hasMore) rows.pop();
-
-        // The cursor points at the oldest row of the page the client holds, so
-        // the next request returns the page *before* it. There is no cursor at
-        // the end of the chat: `has_more` is false, so there is no older page
-        // to ask for.
-        const oldest = rows.length > 0 ? rows[rows.length - 1] : null;
-        const nextCursor =
-            hasMore && oldest && oldest.rowid !== undefined
-                ? this.encodeCursor(oldest.created_at, oldest.rowid)
-                : null;
-
-        rows.reverse();
-
+        const context = gatewayStore ? await this.buildFormatContext(rows, gatewayStore) : undefined;
         const messages: Message[] = [];
         for (const r of rows) {
-            messages.push(await this.formatMessageRow(r));
+            messages.push(await this.formatMessageRow(r, context));
         }
         return { messages, hasMore, nextCursor };
+    }
+
+    static async editSealedMessage(id: string, sender: string, previous: string, next: string) {
+        if (!previous || !next.trim() || next === previous) return null;
+        const changed = gatewayStore
+            ? (await gatewayStore.query(`UPDATE messages m SET content_text='', ciphertext_payload=$4,
+                is_edited=1, edit_timestamp=to_char(statement_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS')
+                FROM chat_members cm WHERE m.id=$1 AND m.sender_id=$2 AND m.ciphertext_payload=$3
+                AND cm.chat_id=m.chat_id AND cm.user_id=$2 AND m.is_deleted=0 AND m.type='TEXT'
+                AND (m.expires_at IS NULL OR m.expires_at::timestamp > clock_timestamp() AT TIME ZONE 'UTC')`,
+                [id,sender,previous,next])).rowCount
+            : db.prepare(`UPDATE messages SET content_text='', ciphertext_payload=?, is_edited=1,
+                edit_timestamp=datetime('now') WHERE id=? AND sender_id=? AND ciphertext_payload=?
+                AND is_deleted=0 AND type='TEXT' AND (expires_at IS NULL OR datetime(expires_at)>datetime('now'))
+                AND EXISTS (SELECT 1 FROM chat_members WHERE chat_id=messages.chat_id AND user_id=?)`)
+                .run(next,id,sender,previous,sender).changes;
+        return changed === 1 ? this.getMessageById(id) : null;
     }
 
     static async editMessage(
@@ -475,6 +426,10 @@ export class MessageService {
         senderId: string,
         newText: string
     ): Promise<Message | null> {
+        if (gatewayStore) {
+            if (!await gatewayStore.edit(messageId, senderId, newText)) return null;
+            return this.getMessageById(messageId);
+        }
         const msg = db
             .prepare(
                 `
@@ -516,6 +471,8 @@ export class MessageService {
             WHERE id = ?
               AND sender_id = ?
               AND is_deleted = 0
+              AND ciphertext_payload IS NULL
+              AND (expires_at IS NULL OR datetime(expires_at)>datetime('now'))
         `,
             [newText, messageId, senderId]
         );
@@ -832,7 +789,7 @@ export class MessageService {
               JOIN chat_members cm ON m.chat_id = cm.chat_id AND cm.user_id = ?
               WHERE m.is_deleted = 0
                 AND (m.ciphertext_payload IS NULL OR m.ciphertext_payload = '')
-                AND (m.expires_at IS NULL OR m.expires_at > datetime('now'))
+                AND (m.expires_at IS NULL OR m.expires_at > ${gatewayStore ? "to_char(statement_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS')" : "datetime('now')"})
                 AND m.created_at > COALESCE(cm.cleared_at, '')
           `;
 
@@ -843,7 +800,11 @@ export class MessageService {
         // the MATCH syntax; tokens are OR-ed like the old LIKE behaviour
         // matched any substring. Falls back to LIKE only if the FTS query
         // itself throws (e.g. mirror table missing on a very old database).
-        let useFts = trimmedQuery !== '';
+        let useFts = !gatewayStore && trimmedQuery !== '';
+        if (gatewayStore && trimmedQuery) {
+            sql += " AND to_tsvector('simple',coalesce(m.content_text,'')) @@ plainto_tsquery('simple',?)";
+            paramsArray.push(trimmedQuery);
+        }
         let ftsMatch = '';
         if (useFts) {
             ftsMatch = trimmedQuery
@@ -855,7 +816,7 @@ export class MessageService {
             paramsArray.push(ftsMatch);
         }
 
-        const pushFiltersAndRun = (): MessageRowWithSender[] => {
+        const pushFiltersAndRun = async (): Promise<MessageRowWithSender[]> => {
             let filteredSql = sql;
             const allParams = [...paramsArray];
 
@@ -885,12 +846,16 @@ export class MessageService {
             }
 
             filteredSql += ` ORDER BY m.created_at DESC LIMIT 30`;
+            if (gatewayStore) {
+                let index = 0;
+                return (await gatewayStore.query(filteredSql.replaceAll('?',()=>'$'+ ++index),allParams)).rows;
+            }
             return BaseService.query(filteredSql, allParams) as MessageRowWithSender[];
         };
 
         let rows: MessageRowWithSender[];
         try {
-            rows = pushFiltersAndRun();
+            rows = await pushFiltersAndRun();
         } catch (err) {
             if (!useFts) throw err;
             // Defensive fallback to the pre-FTS LIKE semantics.
@@ -900,10 +865,11 @@ export class MessageService {
                 ` AND LOWER(m.content_text) LIKE ?`
             );
             paramsArray[paramsArray.length - 1] = `%${trimmedQuery.toLowerCase()}%`;
-            rows = pushFiltersAndRun();
+            rows = await pushFiltersAndRun();
         }
 
-        return Promise.all(rows.map((r) => this.formatMessageRow(r)));
+        const context = gatewayStore ? await this.buildFormatContext(rows,gatewayStore) : undefined;
+        return Promise.all(rows.map((r) => this.formatMessageRow(r,context)));
     }
 
     static updateReceipt(
@@ -962,6 +928,7 @@ export class MessageService {
             `
       SELECT m.id FROM messages m
       WHERE m.chat_id = ? AND m.sender_id != ?
+      AND m.is_deleted = 0 AND (m.expires_at IS NULL OR m.expires_at > datetime('now'))
       AND ${ChatService.NOT_CLEARED_PREDICATE}
       AND NOT EXISTS (
         SELECT 1 FROM message_receipts mr
@@ -1019,30 +986,12 @@ export class MessageService {
             closed: false,
         };
 
-        // Persist the poll and its options to SQLite so polls survive restarts
-        // (replaces the previous Redis/in-memory-only storage).
-        db.prepare(
-            `
-            INSERT INTO polls (id, question, is_anonymous, is_quiz, correct_option_id, explanation, total_votes, closed)
-            VALUES (?, ?, ?, ?, ?, ?, 0, 0)
-            `
-        ).run(
-            pollId,
-            params.question,
-            params.isAnonymous ? 1 : 0,
-            params.isQuiz ? 1 : 0,
-            correctOptionId || null,
-            params.explanation || null
-        );
-
-        const insertOption = db.prepare(
-            `
-            INSERT INTO poll_options (id, poll_id, position, text)
-            VALUES (?, ?, ?, ?)
-            `
-        );
-        pollOptions.forEach((option, idx) => {
-            insertOption.run(option.id, pollId, idx, option.text);
+        const msg = await this.createMessage({
+            chatId: params.chatId,
+            senderId: params.senderId,
+            contentText: `📊 Poll: ${params.question}`,
+            type: 'POLL', poll,
+            mediaMetadata: { pollId },
         });
 
         // Emit dashboard event for poll created
@@ -1056,26 +1005,23 @@ export class MessageService {
             timestamp: new Date().toISOString()
         });
 
-        const msg = await this.createMessage({
-            chatId: params.chatId,
-            senderId: params.senderId,
-            contentText: `📊 Poll: ${params.question}`,
-            type: 'POLL',
-            mediaMetadata: { pollId },
-        });
-
         msg.poll = poll;
         return msg;
     }
 
     static async votePoll(pollId: string, optionId: string, userId: string): Promise<Poll | null> {
-        // Get poll from SQLite (persists across restarts)
+
         const poll = await this.getPoll(pollId);
 
         if (!poll || poll.closed) {
             return null;
         }
 
+        if (gatewayStore) {
+            if (!poll.options.some(option => option.id === optionId)) throw Error('Poll option not found');
+            await gatewayStore.vote(pollId,optionId,userId);
+            return this.getPoll(pollId);
+        }
         // Locate the message containing this poll.
         const message = BaseService.queryOne<{ chat_id: string }>(
             `
@@ -1103,38 +1049,18 @@ export class MessageService {
             throw new Error('Poll option not found');
         }
 
-        // Replace any existing vote from this user (one vote per poll).
-        db.prepare('DELETE FROM poll_votes WHERE poll_id = ? AND user_id = ?').run(
-            pollId,
-            userId
-        );
-
-        db.prepare(
-            `
-            INSERT INTO poll_votes (poll_id, option_id, user_id)
-            VALUES (?, ?, ?)
-            `
-        ).run(pollId, targetOpt.id, userId);
-
-        // Recompute tallies from the persisted votes so counts stay accurate.
-        const updatedPoll = await this.getPoll(pollId);
-
-        if (updatedPoll) {
-            db.prepare('UPDATE polls SET total_votes = ? WHERE id = ?').run(
-                updatedPoll.total_votes,
-                pollId
-            );
-        }
-
-        return updatedPoll;
+        db.transaction(conn => {
+            conn.prepare(`INSERT INTO poll_votes(poll_id,option_id,user_id) VALUES (?,?,?)
+                ON CONFLICT(poll_id,user_id) DO UPDATE SET option_id=excluded.option_id`)
+                .run(pollId,optionId,userId);
+            conn.prepare('UPDATE polls SET total_votes=(SELECT COUNT(*) FROM poll_votes WHERE poll_id=?) WHERE id=?')
+                .run(pollId,pollId);
+        },true);
+        return this.getPoll(pollId);
     }
 
-    /**
-     * Load a poll and its current vote tallies from SQLite.
-     * Replaces the previous Redis-backed poll storage so polls survive restarts.
-     */
-    static async getPoll(pollId: string): Promise<Poll | null> {
-        const pollRow = db
+    static async getPoll(pollId: string, store = gatewayStore): Promise<Poll | null> {
+        const pollRow = store ? (await store.query('SELECT * FROM polls WHERE id=$1',[pollId])).rows[0] : db
             .prepare(
                 `
             SELECT id, question, is_anonymous, is_quiz, correct_option_id, explanation, closed
@@ -1158,7 +1084,8 @@ export class MessageService {
             return null;
         }
 
-        const optionRows = db
+        const optionRows: Array<{id:string; position:number; text:string}> = store ?
+            (await store.query('SELECT id, position, text FROM poll_options WHERE poll_id=$1 ORDER BY position',[pollId])).rows : db
             .prepare(
                 `
             SELECT id, position, text
@@ -1169,7 +1096,8 @@ export class MessageService {
             )
             .all(pollId) as Array<{ id: string; position: number; text: string }>;
 
-        const voteRows = db
+        const voteRows = store ?
+            (await store.query('SELECT option_id, user_id FROM poll_votes WHERE poll_id=$1',[pollId])).rows : db
             .prepare(
                 `
             SELECT option_id, user_id
@@ -1229,19 +1157,25 @@ export class MessageService {
         return await RedisService.getInstance().getViews(messageId);
     }
 
-    static async getThreadMessages(parentMessageId: string): Promise<Message[]> {
-        const rows = BaseService.query(
-            `
+    static async getThreadMessages(parentMessageId: string, viewer?: string): Promise<Message[]> {
+        const args = viewer ? [parentMessageId,viewer] : [parentMessageId];
+        const now = gatewayStore ? "to_char(statement_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS')" : "datetime('now')";
+        const sql = `
       SELECT m.*, u.username as sender_username, u.display_name as sender_name, u.avatar_url as sender_avatar, u.is_bot as sender_is_bot
       FROM messages m
       JOIN visible_profiles u ON m.sender_id = u.id
-      WHERE m.reply_to_message_id = ? AND m.is_deleted = 0
-      ORDER BY m.created_at ASC
-    `,
-            [parentMessageId]
-        ) as MessageRowWithSender[];
-
-        return Promise.all(rows.map((r) => this.formatMessageRow(r)));
+      JOIN messages parent ON parent.id=m.reply_to_message_id AND parent.chat_id=m.chat_id
+      WHERE parent.id=${gatewayStore?'$1':'?'} AND m.is_deleted=0 AND parent.is_deleted=0
+        AND (m.expires_at IS NULL OR m.expires_at>${now})
+        AND (parent.expires_at IS NULL OR parent.expires_at>${now})
+        ${viewer ? `AND EXISTS (SELECT 1 FROM chat_members cm WHERE cm.chat_id=m.chat_id
+          AND cm.user_id=${gatewayStore?'$2':'?'} AND m.created_at>COALESCE(cm.cleared_at,''))` : ''}
+      ORDER BY m.created_at,m.rowid`;
+        const rows: MessageRowWithSender[] = gatewayStore ? (await gatewayStore.query(sql,args)).rows
+            : BaseService.query<MessageRowWithSender>(sql,args);
+        if (!rows.length) return [];
+        const context = await this.buildFormatContext(rows,gatewayStore);
+        return Promise.all(rows.map(r => this.formatMessageRow(r,context)));
     }
 
     /**
@@ -1251,8 +1185,11 @@ export class MessageService {
      * is what makes loading the chat list cheap.
      */
     private static async buildFormatContext(
-        rows: MessageRowWithSender[]
+        rows: MessageRowWithSender[],
+        store?: typeof gatewayStore
     ): Promise<MessageFormatContext> {
+        const lookup = <T>(sql: string, ids: string[]) => store
+            ? store.queryIn<T>(sql, ids) : BaseService.queryIn<T>(sql, ids);
         const ctx: MessageFormatContext = {
             isE2EE: new Map(),
             receipts: new Map(),
@@ -1269,7 +1206,7 @@ export class MessageService {
         const chatIds = [...new Set(rows.map((r) => r.chat_id))];
 
         // E2EE flag per chat
-        for (const chat of BaseService.queryIn<{ id: string; is_e2ee: number }>(
+        for (const chat of await lookup<{ id: string; is_e2ee: number }>(
             `SELECT id, is_e2ee FROM chats WHERE id IN ({{IN}})`,
             chatIds
         )) {
@@ -1279,7 +1216,7 @@ export class MessageService {
         // Receipts: the sender's own receipt is ignored, and READ wins over
         // DELIVERED, which wins over SENT.
         const receiptRank: Record<string, number> = { SENT: 0, DELIVERED: 1, READ: 2 };
-        for (const receipt of BaseService.queryIn<{
+        for (const receipt of await lookup<{
             message_id: string;
             status: ReceiptStatus;
         }>(
@@ -1299,7 +1236,7 @@ export class MessageService {
         }
 
         // Reactions
-        for (const reaction of BaseService.queryIn<{
+        for (const reaction of await lookup<{
             message_id: string;
             emoji: string;
             user_id: string;
@@ -1317,7 +1254,7 @@ export class MessageService {
         }
 
         // Thread reply counts
-        for (const thread of BaseService.queryIn<{
+        for (const thread of await lookup<{
             reply_to_message_id: string;
             count: number;
         }>(
@@ -1326,7 +1263,7 @@ export class MessageService {
              GROUP BY reply_to_message_id`,
             ids
         )) {
-            ctx.threadCounts.set(thread.reply_to_message_id, thread.count);
+            ctx.threadCounts.set(thread.reply_to_message_id, Number(thread.count));
         }
 
         // Reply targets
@@ -1334,11 +1271,11 @@ export class MessageService {
             ...new Set(rows.map((r) => r.reply_to_message_id).filter(Boolean)),
         ] as string[];
         if (replyIds.length > 0) {
-            for (const parent of BaseService.queryIn<MessageSummary>(
+            for (const parent of await lookup<MessageSummary>(
                 `SELECT m.id, m.sender_id, m.content_text, m.type, u.display_name as sender_name
                  FROM messages m
                  JOIN visible_profiles u ON m.sender_id = u.id
-                 WHERE m.id IN ({{IN}})`,
+                 WHERE m.id IN ({{IN}}) AND m.is_deleted=0`,
                 replyIds
             )) {
                 ctx.replyTargets.set(parent.id, parent);
@@ -1350,7 +1287,7 @@ export class MessageService {
             ...new Set(rows.map((r) => r.forwarded_from_sender_id).filter(Boolean)),
         ] as string[];
         if (forwardedSenderIds.length > 0) {
-            for (const sender of BaseService.queryIn<{ id: string; display_name: string }>(
+            for (const sender of await lookup<{ id: string; display_name: string }>(
                 `SELECT id, display_name FROM users WHERE id IN ({{IN}})`,
                 forwardedSenderIds
             )) {
@@ -1375,7 +1312,7 @@ export class MessageService {
         if (pollIds.size > 0) {
             const pollIdList = [...pollIds];
             const loaded = await Promise.all(
-                pollIdList.map((pollId) => this.getPoll(pollId))
+                pollIdList.map((pollId) => this.getPoll(pollId, store))
             );
             pollIdList.forEach((pollId, index) => {
                 const poll = loaded[index];
@@ -1399,16 +1336,16 @@ export class MessageService {
         const unique = [...new Set(ids.filter((id): id is string => Boolean(id)))];
         if (unique.length === 0) return messages;
 
-        const rows = BaseService.queryIn<MessageRowWithSender>(
-            `SELECT m.*, u.username as sender_username, u.display_name as sender_name, u.avatar_url as sender_avatar, u.is_bot as sender_is_bot
+        const sql = `SELECT m.*, u.username as sender_username, u.display_name as sender_name, u.avatar_url as sender_avatar, u.is_bot as sender_is_bot
              FROM messages m
              JOIN visible_profiles u ON m.sender_id = u.id
-             WHERE m.id IN ({{IN}})`,
-            unique
-        );
+             WHERE m.id IN ({{IN}}) AND m.is_deleted=0`;
+        const rows = gatewayStore
+            ? await gatewayStore.queryIn<MessageRowWithSender>(sql, unique)
+            : BaseService.queryIn<MessageRowWithSender>(sql, unique);
         if (rows.length === 0) return messages;
 
-        const ctx = await this.buildFormatContext(rows);
+        const ctx = await this.buildFormatContext(rows, gatewayStore);
         for (const row of rows) {
             messages.set(row.id, await this.formatMessageRow(row, ctx));
         }
@@ -1507,7 +1444,7 @@ export class MessageService {
             SELECT m.id, m.sender_id, m.content_text, m.type, u.display_name as sender_name
             FROM messages m
             JOIN visible_profiles u ON m.sender_id = u.id
-            WHERE m.id = ?
+            WHERE m.id = ? AND m.is_deleted=0
           `,
                       [row.reply_to_message_id]
                   );

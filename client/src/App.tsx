@@ -29,6 +29,7 @@ import { wsClient } from './services/ws';
 import { sounds } from './services/sound';
 import { NotificationPrefs } from './services/notificationPrefs';
 import { offlineStorage } from './services/storage';
+import { HistoryChanges } from './services/historyChanges';
 import { CryptoService } from './services/crypto';
 import { E2EEService } from './services/e2ee';
 import { SignalClientService } from './services/signalClient';
@@ -276,6 +277,7 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
     const [mutedChatIds, setMutedChatIds] = useState<Set<string>>(new Set());
 
     const activeChatRef = useRef<string | null>(null);
+    const historyChanges = useRef<HistoryChanges | null>(null);
     activeChatRef.current = activeChatId;
 
     /**
@@ -908,6 +910,10 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
             })
             .catch(() => setSuggestedTopics([]));
 
+        const pending = new HistoryChanges(activeChatId);
+        historyChanges.current = pending;
+        let cancelled = false;
+        let networkLoaded = false;
         // Load local cached messages first for instant response
         offlineStorage.getLocalMessages(activeChatId).then(async (localMsgs) => {
             await keysReady;
@@ -923,7 +929,9 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
                 );
                 // Only use cached messages if the network request has
                 // not already populated the chat.
-                setMessages((prev) => (prev.length === 0 ? localMsgs : prev));
+                if (cancelled || networkLoaded) return;
+                const cached = pending.reconcile(localMsgs);
+                setMessages((prev) => (prev.length === 0 ? cached : prev));
             }
         });
 
@@ -934,6 +942,7 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
                 await keysReady;
 
                 // Start with the server's current messages and preserve pending queued messages
+                if (cancelled) return;
                 let loadedMessages = res.messages;
 
                 // Remember where the *next* (older) page starts. The cursor is
@@ -991,6 +1000,9 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
                     console.warn('Failed to mark chat as read:', readErr);
                 }
 
+                if (cancelled) return;
+                networkLoaded = true;
+                loadedMessages = pending.reconcile(loadedMessages);
                 // Merge the snapshot with state instead of replacing it.
                 //
                 // The fetch is a snapshot from a moment ago: anything that arrived
@@ -1016,7 +1028,8 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
                     const merged = loadedMessages.map((m) => {
                         if (!knownIds.has(m.id)) return m;
                         const existing = prev.find((p) => p.id === m.id)!;
-                        return isPlaceholder(m.content_text) && !isPlaceholder(existing.content_text)
+                        return m.ciphertext_payload === existing.ciphertext_payload &&
+                            isPlaceholder(m.content_text) && !isPlaceholder(existing.content_text)
                             ? { ...m, content_text: existing.content_text }
                             : m;
                     });
@@ -1024,7 +1037,7 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
                         if (loadedIds.has(m.id)) return false;
                         if (m.chat_id && m.chat_id !== activeChatId) return false;
                         // Optimistic / queued sends still awaiting an ACK.
-                        if (m.id.startsWith('temp_') || m.status === 'QUEUED') return true;
+                        if (m.id.startsWith('temp_') || m.status === 'QUEUED' || pending.keep(m)) return true;
                         // Received after the snapshot was taken, so it cannot be in it.
                         return m.created_at > newestLoaded;
                     });
@@ -1053,9 +1066,16 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
                     .catch(() => setSmartReplies({ replies: [], reason: 'unknown' }));
             })
             .catch((err) => {
+                if (cancelled) return;
                 console.warn('Network offline or fetch error, using local messages:', err);
                 setTransportMode('MESH');
+            }).finally(() => {
+                if (historyChanges.current === pending) historyChanges.current = null;
             });
+        return () => {
+            cancelled = true;
+            if (historyChanges.current === pending) historyChanges.current = null;
+        };
     }, [activeChatId, currentUser, currentDeviceId, activeChatReady]);
 
     /**
@@ -1124,6 +1144,7 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
     // its own; it attaches once per signed-in user rather than per render.
     useRealtimeSubscriptions({
         enabled: Boolean(currentUser),
+        historyChanges,
         activeChatRef,
         chatsRef,
         activeCallRef,
@@ -1214,8 +1235,9 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
 
         const isPlaintext = sealed === '__PLAINTEXT__';
 
-        const isConnected = wsClient.getIsConnected() && navigator.onLine;
-        const tempId = `temp_${Date.now()}`;
+        if (currentUserIdRef.current !== currentUser.id) return false;
+        const isConnected = wsClient.sendOwner === currentUser.id && navigator.onLine;
+        const tempId = `temp_${crypto.randomUUID()}`;
         const optimisticMessage: Message = {
             id: tempId,
             chat_id: targetChatId,
@@ -1260,6 +1282,7 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
         } catch (err) {
             console.warn('Could not write the message to the local cache:', err);
         }
+        if (currentUserIdRef.current !== currentUser.id) return false;
         setMessages((prev) => [...prev, optimisticMessage]);
         sounds.playSent();
 
@@ -1270,7 +1293,7 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
             }, disappearingTimerSeconds * 1000);
         }
 
-        if (isConnected) {
+        if (wsClient.sendOwner === currentUser.id && navigator.onLine) {
             // 2a. Send to Cloud WebSocket
             wsClient.send('chat:send_message', {
                 temp_id: tempId,
@@ -1306,8 +1329,10 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
             try {
                 await offlineStorage.enqueueOutbox({
                     id: tempId,
+                    owner: currentUser.id,
+                    request_id: crypto.randomUUID(),
                     chat_id: targetChatId,
-                    content,
+                    content: isPlaintext ? content : '',
                     type: mediaType,
                     reply_to_id: replyToId,
                     media_url: mediaUrl,
@@ -1317,13 +1342,15 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
                     is_plaintext: isPlaintext,
                 });
             } catch (err) {
-                // The message is already on screen. The outbox is what makes
-                // it survive a reload while offline, so a failure here is
-                // worth reporting — but it does not undo the send.
                 console.warn('Could not queue the message for later delivery:', err);
+                setMessages(prev => prev.filter(m => m.id !== tempId));
+                alert('Could not queue this message. Your draft is still in the composer.');
+                return false;
             }
 
-            meshService.broadcastMessage(targetChatId, content, currentUser.display_name);
+            if (currentUserIdRef.current !== currentUser.id) return false;
+            if (wsClient.sendOwner === currentUser.id && navigator.onLine) void meshService.flushOutbox();
+            if (isPlaintext) meshService.broadcastMessage(targetChatId, content, currentUser.display_name);
         }
 
         setChats((prev) =>
@@ -1428,18 +1455,28 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
         });
     };
 
-    const handleEditSubmit = (messageId: string, newText: string) => {
-        if (!activeChatId) return;
-        wsClient.send('chat:edit_message', {
-            message_id: messageId,
-            chat_id: activeChatId,
-            content_text: newText,
-        });
-        setMessages((prev) =>
-            prev.map((m) =>
-                m.id === messageId ? { ...m, content_text: newText, is_edited: true } : m
-            )
-        );
+    const handleEditSubmit = async (messageId: string, newText: string) => {
+        const message = messages.find(m => m.id === messageId && m.chat_id === activeChatId);
+        if (!message || !activeChat || !currentUser || activeChat.id !== activeChatId || editingMessage?.id !== messageId) return false;
+        if (editingMessage.ciphertext_payload !== message.ciphertext_payload ||
+            editingMessage.content_text !== message.content_text) {
+            alert('This message changed while you were editing. Copy your draft, then reopen the latest message.');
+            return false;
+        }
+        try {
+            const body = message.ciphertext_payload
+                ? await E2EEService.sealEdit(message,newText,activeChat,currentUser.id,DeviceService.getCurrentDeviceId())
+                : {content_text:newText};
+            if (wsClient.sendOwner !== currentUser.id) throw new Error('Reconnect before editing');
+            const confirmed = await wsClient.confirmEdit({ message_id: messageId, chat_id: activeChatId, ...body });
+            if (!confirmed && currentUserIdRef.current === currentUser.id) {
+                alert('Edit unconfirmed. Check the latest message before trying again.');
+            }
+            return confirmed;
+        } catch (err) {
+            alert(err instanceof Error ? err.message : 'Edit failed');
+            return false;
+        }
     };
 
     /**

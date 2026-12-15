@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { db } from '../db/index.js';
+import { gatewayStore } from '../db/gatewayStore.js';
 import { getLogger } from './logger.service.js';
 import webPush from 'web-push';
 import { PresenceService } from './presence.service.js';
@@ -21,13 +22,19 @@ export class PushNotificationService {
             ? process.env.VAPID_PUBLIC_KEY : null;
     }
 
-    static removeSubscription(userId: string, endpoint: string) {
+    static async removeSubscription(userId: string, endpoint: string) {
+        if (gatewayStore) {
+            await gatewayStore.query('DELETE FROM push_subscriptions WHERE user_id=$1 AND endpoint=$2',[userId,endpoint]);
+            return;
+        }
         db.prepare('DELETE FROM push_subscriptions WHERE user_id = ? AND endpoint = ?').run(userId, endpoint);
     }
 
     static async notifyOfflineMessage(chatId: string, senderId: string, messageId: string) {
         try {
-            const members = db.prepare('SELECT user_id FROM chat_members WHERE chat_id = ? AND user_id != ? AND is_muted = 0')
+            const members = gatewayStore ? (await gatewayStore.query(
+                'SELECT user_id FROM chat_members WHERE chat_id=$1 AND user_id<>$2 AND is_muted=0',[chatId,senderId])).rows
+                : db.prepare('SELECT user_id FROM chat_members WHERE chat_id = ? AND user_id != ? AND is_muted = 0')
                 .all(chatId, senderId) as { user_id: string }[];
             await Promise.all(members.filter(m => !PresenceService.isUserOnline(m.user_id)).map(m =>
                 Promise.all([
@@ -41,7 +48,9 @@ export class PushNotificationService {
     }
 
     static async notifyMobile(userId: string) {
-        const rows = db.prepare(`SELECT DISTINCT push_token FROM user_sessions
+        const rows = gatewayStore ? (await gatewayStore.query(
+            'SELECT DISTINCT push_token FROM user_sessions WHERE user_id=$1 AND is_revoked=0 AND push_token IS NOT NULL',[userId])).rows
+            : db.prepare(`SELECT DISTINCT push_token FROM user_sessions
             WHERE user_id=? AND is_revoked=0 AND push_token IS NOT NULL`).all(userId) as { push_token: string }[];
         const tokens = rows.map(row => row.push_token).filter(t => /^(Expo|Exponent)PushToken\[[\w-]{8,200}\]$/.test(t));
         for (let i = 0; i < tokens.length; i += 100) {
@@ -54,16 +63,18 @@ export class PushNotificationService {
             });
             if (!result.ok) throw Error('Mobile notification provider returned ' + result.status);
             const tickets = await result.json() as { data?: { details?: { error?: string } }[] };
-            tickets.data?.forEach((ticket, index) => {
+            for (const [index,ticket] of (tickets.data ?? []).entries()) {
                 if (ticket.details?.error === 'DeviceNotRegistered' && batch[index]) {
-                    db.prepare('UPDATE user_sessions SET push_token=NULL WHERE user_id=? AND push_token=?')
+                    if (gatewayStore) await gatewayStore.query(
+                        'UPDATE user_sessions SET push_token=NULL WHERE user_id=$1 AND push_token=$2',[userId,batch[index]]);
+                    else db.prepare('UPDATE user_sessions SET push_token=NULL WHERE user_id=? AND push_token=?')
                         .run(userId, batch[index]);
                 }
-            });
+            }
         }
     }
 
-    static saveSubscription(sub: PushSubscriptionPayload) {
+    static async saveSubscription(sub: PushSubscriptionPayload) {
         if (
             !sub ||
             typeof sub.userId !== 'string' ||
@@ -89,6 +100,15 @@ export class PushNotificationService {
             throw new Error('Invalid push subscription endpoint or keys');
         }
 
+        if (gatewayStore) {
+            const result = await gatewayStore.query(`INSERT INTO push_subscriptions(id,user_id,endpoint,p256dh,auth)
+                SELECT $1,id,$3,$4,$5 FROM users WHERE id=$2
+                ON CONFLICT(endpoint) DO UPDATE SET user_id=EXCLUDED.user_id,p256dh=EXCLUDED.p256dh,
+                    auth=EXCLUDED.auth,updated_at=to_char(statement_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS')`,
+                ['push_'+crypto.randomUUID(),sub.userId,sub.endpoint,sub.keys.p256dh,sub.keys.auth]);
+            if (!result.rowCount) throw Error('User not found');
+            return {success:true};
+        }
         // Make sure the authenticated user actually exists.
         const user = db.prepare('SELECT id FROM users WHERE id = ?').get(sub.userId) as
             | { id: string }
@@ -138,8 +158,9 @@ export class PushNotificationService {
         return { success: true };
     }
 
-    static getSubscriptions(userId: string): PushSubscriptionPayload[] {
-        const rows = db
+    static async getSubscriptions(userId: string): Promise<PushSubscriptionPayload[]> {
+        const rows = gatewayStore ? (await gatewayStore.query(
+            'SELECT user_id,endpoint,p256dh,auth FROM push_subscriptions WHERE user_id=$1 ORDER BY updated_at DESC',[userId])).rows : db
             .prepare(
                 `
                 SELECT user_id, endpoint, p256dh, auth
@@ -166,7 +187,7 @@ export class PushNotificationService {
     }
 
     static async sendPush(userId: string, title: string, body: string, data?: unknown) {
-        const subscriptions = this.getSubscriptions(userId);
+        const subscriptions = await this.getSubscriptions(userId);
 
         if (subscriptions.length === 0) {
             logger.info(
@@ -189,7 +210,7 @@ export class PushNotificationService {
                 });
                 return true;
             } catch (error: any) {
-                if (error.statusCode === 404 || error.statusCode === 410) this.removeSubscription(userId, sub.endpoint);
+                if (error.statusCode === 404 || error.statusCode === 410) await this.removeSubscription(userId, sub.endpoint);
                 logger.warn({ statusCode: error.statusCode }, 'Push provider rejected delivery');
                 return false;
             }

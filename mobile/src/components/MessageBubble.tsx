@@ -17,7 +17,7 @@ interface Props {
   /** A reaction was added — or removed. */
   onReact?: (msg: Message, emoji: string) => void;
   /** The message was edited. */
-  onEdit?: (msg: Message, content: string) => void;
+  onEdit?: (msg: Message, content: string) => void | Promise<boolean>;
   /** The message was deleted. */
   onDelete?: (msg: Message) => void;
   /** The message was pinned — or unpinned. */
@@ -33,10 +33,7 @@ interface Props {
   /**
    * The chat is end-to-end encrypted.
    *
-   * The backend's edit frame carries a **plaintext** body, so editing a
-   * sealed message would hand that body to the server and destroy the
-   * ciphertext the recipient still needs. The phone refuses that, and says
-   * why in the action menu.
+   * An encrypted edit needs the original ciphertext for version matching.
    */
   encrypted?: boolean;
   /**
@@ -294,7 +291,7 @@ export default function MessageBubble({
         visible={menuOpen}
         message={message}
         currentUserId={currentUserId ?? ''}
-        allowEdit={!encrypted}
+        allowEdit={message.type === 'TEXT' && (!encrypted || Boolean(message.ciphertext_payload))}
         canModerate={canModerate}
         onClose={() => setMenuOpen(false)}
         onReact={(emoji) => onReact?.(message, emoji)}

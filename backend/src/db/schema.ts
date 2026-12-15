@@ -554,10 +554,9 @@ CREATE TABLE IF NOT EXISTS blocked_users (
 /**
  * Migrations applied to databases created by an earlier version of SCHEMA_SQL.
  *
- * Each statement is allowed to fail: on a fresh database the column or table
- * already exists, and SQLite has no `ADD COLUMN IF NOT EXISTS`. This is a
- * deliberate, if blunt, migration convention — see TODO.md for the plan to
- * replace it with a versioned migration runner.
+ * Use IF NOT EXISTS for schema objects. SQLite has no ADD COLUMN IF NOT
+ * EXISTS, so startup tolerates duplicate columns only for those statements.
+ * All other failures must surface before the server accepts requests.
  */
 export const SCHEMA_MIGRATIONS: string[] = [
     'ALTER TABLE user_privacy ADD COLUMN show_photo INTEGER NOT NULL DEFAULT 1',

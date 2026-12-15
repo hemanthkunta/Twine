@@ -11,8 +11,11 @@ const logger = getLogger();
 
 // Ensure data directory exists
 logger.debug('config.dbPath: %s', config.dbPath);
+const engine = process.env.TWINE_DB_ENGINE ?? 'sqlite';
+if (!['sqlite','postgres'].includes(engine)) throw Error('Invalid TWINE_DB_ENGINE');
+export const postgresConfigured = engine === 'postgres';
 const dbDir = path.dirname(path.resolve(config.dbPath));
-if (!fs.existsSync(dbDir)) {
+if (!postgresConfigured && !fs.existsSync(dbDir)) {
     fs.mkdirSync(dbDir, { recursive: true });
 }
 
@@ -49,6 +52,10 @@ class PooledDatabase {
      * Lease a connection from the pool (round-robin).
      */
     private acquireConnection(): DatabaseSync {
+        if (!this.poolSize) {
+            sqliteAttempts++;
+            throw Error('SQLite unavailable in PostgreSQL mode');
+        }
         const conn = this.pool[this.acquireIndex];
         this.acquireIndex = (this.acquireIndex + 1) % this.poolSize;
         return conn;
@@ -201,7 +208,9 @@ class PooledStatement {
 /**
  * Initialize the database pool.
  */
-export const db = new PooledDatabase(config.dbPath, 5);
+export const postgresOnlyTest = process.env.NODE_ENV === 'test' && process.env.TWINE_TEST_NO_SQLITE === '1';
+export let sqliteAttempts = 0;
+export const db = new PooledDatabase(config.dbPath, postgresOnlyTest || postgresConfigured ? 0 : 5);
 
 /**
  * Check database health.
@@ -465,6 +474,7 @@ function ensureUserEmailSupport(conn: DatabaseSync): void {
 }
 
 export function initDatabase(): void {
+    if (postgresOnlyTest || postgresConfigured) throw Error('SQLite initialization disabled in PostgreSQL mode');
     // We'll use a direct connection for initialization to avoid pooling complexity
     const initDb = new DatabaseSync(config.dbPath);
     try {
@@ -485,6 +495,12 @@ export function initDatabase(): void {
         // the new columns, and `CREATE TABLE IF NOT EXISTS` never adds a
         // column to an existing table.
         ensureDeviceInstallIdColumn(initDb);
+        // idx_messages_expires is created by the base schema, before the
+        // historical ADD COLUMN migration runs on pre-expiry databases.
+        const messageColumns = initDb.prepare('PRAGMA table_info(messages)').all();
+        if (messageColumns.length && !messageColumns.some(column => column.name === 'expires_at')) {
+            initDb.exec('ALTER TABLE messages ADD COLUMN expires_at TEXT');
+        }
 
         // Create tables if not exist. SCHEMA_SQL (src/db/schema.ts) is the single
         // source of truth; src/db/schema.sql is a snapshot of it that
@@ -502,10 +518,16 @@ export function initDatabase(): void {
 
         // Run migrations on existing databases safely. Each statement is expected
         // to fail on a database that already has the column.
-        for (const migration of SCHEMA_MIGRATIONS) {
+        for (const [index, migration] of SCHEMA_MIGRATIONS.entries()) {
             try {
                 initDb.exec(migration);
-            } catch {}
+            } catch (error) {
+                // SQLite has no ADD COLUMN IF NOT EXISTS. Suppress only the
+                // expected replay, never a failed index, backfill or write.
+                if (/^ALTER TABLE \w+ ADD COLUMN /i.test(migration.trim()) &&
+                    error instanceof Error && /^duplicate column name:/i.test(error.message)) continue;
+                throw new Error(`SQLite migration ${index + 1} failed`, { cause: error });
+            }
         }
 
         seedInitialData(initDb);

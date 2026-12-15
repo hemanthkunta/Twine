@@ -10,6 +10,7 @@ import {
   Platform,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
+import Constants from 'expo-constants';
 import { File } from 'expo-file-system';
 import { useApp } from '../context/AppContext';
 import UserAvatar from '../components/UserAvatar';
@@ -20,7 +21,9 @@ import BlockedContactsSheet from '../components/BlockedContactsSheet';
 import HistoryTransferSheet from '../components/HistoryTransferSheet';
 import PushUnavailableNotice from '../components/PushUnavailableNotice';
 import { PushService } from '../services/push.service';
-import api from '../services/api';
+import { androidAlerts, requestAccess } from '../services/localNotification';
+import { registerAppleAlerts } from '../services/appleAlerts';
+import api, { API_BASE } from '../services/api';
 import { LockContext } from '../components/DeviceLock';
 
 interface Props {
@@ -54,24 +57,81 @@ export default function SettingsScreen({ onBack }: Props = {}) {
    * closed was silent.
    */
   const [showPushNotice, setShowPushNotice] = useState(false);
+  const [testingAlert, setTestingAlert] = useState(false);
+  const [liveAlerts, setLiveAlerts] = useState(false);
+  const [periodic, setPeriodic] = useState(false);
+  const [changing, setChanging] = useState(false);
+  const togglePeriodic = async () => {
+    if (!user || !androidAlerts || changing) return;
+    setChanging(true);
+    try {
+      if (periodic) {
+        await androidAlerts.stopChecks();
+        setPeriodic(false);
+        await api.call('PUT', '/push/periodic', { enabled: false });
+      } else {
+        if (!await requestAccess()) return Alert.alert('Allow notifications in Android settings');
+        const { key } = await api.call<{ key: string }>('PUT', '/push/periodic', { enabled: true });
+        try {
+          if (!await androidAlerts.startChecks(user.id, API_BASE, key)) throw new Error();
+          setPeriodic(true);
+        } catch (error) {
+          await api.call('PUT', '/push/periodic', { enabled: false });
+          throw error;
+        }
+      }
+    } catch {
+      Alert.alert('Could not finish updating unread checks', 'Check your connection and notification settings.');
+    } finally { setChanging(false); }
+  };
+  React.useEffect(() => {
+    let current = true;
+    if (user && androidAlerts) {
+      androidAlerts.periodic?.(user.id).then(value => { if (current) setPeriodic(value); }).catch(() => {});
+      androidAlerts.enabled(user.id).then(value => { if (current) setLiveAlerts(value); }).catch(() => {});
+    }
+    return () => { current = false; };
+  }, [user?.id]);
+  const toggleLive = async () => {
+    if (!androidAlerts || !user) return;
+    try {
+      const enabled = await androidAlerts.enable(user.id, !liveAlerts && await requestAccess());
+      if (!liveAlerts && !enabled) Alert.alert('Allow notifications in Android settings');
+      setLiveAlerts(enabled);
+    } catch {
+      Alert.alert('Could not change message alerts');
+    }
+  };
+  const scheduleTest = async () => {
+    setTestingAlert(true);
+    try {
+      const scheduled = androidAlerts && await requestAccess() && await androidAlerts.test();
+      if (scheduled) {
+        Alert.alert('Local test scheduled', 'Go to your home screen now. Expect one alert in about 10 seconds. This checks local alerts only.');
+      } else {
+        Alert.alert('Notifications disabled', 'Allow notifications and the Messages channel in Android settings.');
+      }
+    } catch {
+      Alert.alert('Could not schedule the test', 'Check Android notification settings and try again.');
+    } finally {
+      setTestingAlert(false);
+    }
+  };
   /** What this build can deliver. */
   const projectId = process.env.EXPO_PUBLIC_EAS_PROJECT_ID;
-  const pushCapability = PushService.capability({ nativeModuleAvailable: Boolean(projectId && Platform.OS !== 'web') });
+  const pushCapability = PushService.capability({
+    nativeModuleAvailable: Boolean(projectId && Constants.executionEnvironment !== 'storeClient' &&
+      Platform.OS === 'ios'),
+  });
   const registerPush = async (enable: boolean) => {
     try {
       let token: string | null = null;
       if (enable) {
-        const notifications = require('expo-notifications') as typeof import('expo-notifications');
-        if (Platform.OS === 'android') {
-          await notifications.setNotificationChannelAsync('default', {
-            name: 'Messages', importance: notifications.AndroidImportance.HIGH,
-          });
-        }
-        if (!(await notifications.requestPermissionsAsync()).granted) {
+        token = await registerAppleAlerts(projectId);
+        if (!token) {
           Alert.alert('Allow notifications in device settings to enable alerts.');
           return;
         }
-        token = (await notifications.getExpoPushTokenAsync({ projectId })).data;
       }
       await api.call('PUT', '/push/mobile', { token });
       Alert.alert(enable ? 'Registered for message alerts' : 'Message alerts disabled for this session');
@@ -297,6 +357,29 @@ export default function SettingsScreen({ onBack }: Props = {}) {
                 : 'Not available in this build — tap to see what this build can deliver'}
             </Text>
           </TouchableOpacity>
+          {androidAlerts && (
+            <TouchableOpacity style={styles.securityRow} onPress={toggleLive}
+              accessibilityRole="switch" accessibilityState={{ checked: liveAlerts }}
+              testID="toggle-live-alerts">
+              <Text style={styles.securityLabel}>Live message alerts · {liveAlerts ? 'On' : 'Off'}</Text>
+              <Text style={styles.securityHint}>Only while connected in the background. Android may pause the connection. No alerts after the app stops.</Text>
+            </TouchableOpacity>
+          )}
+          {androidAlerts && (
+            <TouchableOpacity style={styles.securityRow} disabled={changing} onPress={togglePeriodic}
+              accessibilityRole="switch" accessibilityState={{ checked: periodic }}
+              testID="toggle-periodic-alerts">
+              <Text style={styles.securityLabel}>Periodic unread checks · {periodic ? 'On' : 'Off'}</Text>
+              <Text style={styles.securityHint}>Android can check every 15 minutes or later, even after Twine closes. Battery Saver can delay alerts until it turns off. Re-enable after reboot or force stop. You may get duplicate alerts if live alerts are on.</Text>
+            </TouchableOpacity>
+          )}
+          {androidAlerts && (
+            <TouchableOpacity style={styles.securityRow} disabled={testingAlert}
+              accessibilityRole="button" testID="test-local-alert" onPress={scheduleTest}>
+              <Text style={styles.securityLabel}>Test local notification</Text>
+              <Text style={styles.securityHint}>Schedule one alert on this phone in 10 seconds</Text>
+            </TouchableOpacity>
+          )}
         </View>
 
         {/* Info */}

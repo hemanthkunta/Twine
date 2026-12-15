@@ -38,7 +38,7 @@ interface DeviceRow {
     last_seen_at: string | null;
 }
 
-function toDeviceInfo(row: DeviceRow): DeviceInfo {
+export function toDeviceInfo(row: DeviceRow): DeviceInfo {
     return {
         userId: row.user_id,
         deviceId: row.device_id,

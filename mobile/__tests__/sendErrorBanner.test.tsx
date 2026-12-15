@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
-import { fireEvent, render, waitFor } from '@testing-library/react-native';
+import { fireEvent, render, waitFor, within } from '@testing-library/react-native';
 import React from 'react';
 import api from '../src/services/api';
 import ChatScreen from '../src/screens/ChatScreen';
@@ -116,6 +116,16 @@ describe('the reason a refused send is shown', () => {
     uninstallFakeServer();
     jest.restoreAllMocks();
     jest.clearAllMocks();
+  });
+
+  it('keeps the message field inside the keyboard and bottom inset boundaries', async () => {
+    const screen = await render(<ChatScreen chat={DIRECT} onBack={jest.fn()} />);
+    const chat = screen.getByTestId('chat-keyboard');
+    const composer = within(chat).getByTestId('composer-safe-area');
+    expect(composer.props.edges).toEqual({
+      top: 'off', left: 'off', right: 'off', bottom: 'additive',
+    });
+    expect(within(composer).getByLabelText('Message')).toBeTruthy();
   });
 
   it('shows the refusal in the send banner', async () => {

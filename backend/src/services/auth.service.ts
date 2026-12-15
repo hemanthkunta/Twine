@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { db } from '../db/index.js';
+import { gatewayStore } from '../db/gatewayStore.js';
 import { BaseService } from './base.service.js';
 import { OTPService, OtpChannel } from './otp.service.js';
 import { classifyIdentifier, displayNameFor } from './identifier.service.js';
@@ -139,7 +140,7 @@ export class AuthService {
         ).run(sessionId, userId);
     }
 
-    static register(params: {
+    private static prepareAccount(params: {
         phoneNumber: string;
         username: string;
         displayName: string;
@@ -149,16 +150,11 @@ export class AuthService {
         deviceName?: string;
         deviceType?: string;
         ipAddress?: string;
-    }): {
-        user: User;
-        token: string;
-        sessionId: string;
-        refreshToken: string;
-    } {
+    }) {
         const normalizedUsername = params.username.trim().toLowerCase();
         const normalizedPhone = params.phoneNumber.trim();
 
-        const existing = db
+        const existing = gatewayStore ? undefined : db
             .prepare('SELECT * FROM users WHERE phone_number = ? OR username = ?')
             .get(normalizedPhone, normalizedUsername) as User | undefined;
 
@@ -184,6 +180,11 @@ export class AuthService {
                 normalizedUsername
             )}`;
 
+        return {id:userId,phone:normalizedPhone,username:normalizedUsername,display:params.displayName.trim(),
+            bio:params.bio || '',avatar:avatarUrl,passwordHash};
+    }
+
+    private static insertAccount(account: ReturnType<typeof AuthService.prepareAccount>): User {
         db.prepare(
             `
         INSERT INTO users (
@@ -198,23 +199,22 @@ export class AuthService {
         VALUES (?, ?, ?, ?, ?, ?, ?)
         `
         ).run(
-            userId,
-            normalizedPhone,
-            normalizedUsername,
-            params.displayName.trim(),
-            params.bio || '',
-            avatarUrl,
-            passwordHash
+            account.id,account.phone,account.username,account.display,account.bio,account.avatar,
+            account.passwordHash
         );
 
-        const user = this.getUserById(userId);
+        const user = this.getUserById(account.id);
 
         if (!user) {
             throw new Error('Failed to create user');
         }
+        return user;
+    }
 
+    static register(params: Parameters<typeof AuthService.prepareAccount>[0]) {
+        const user = this.insertAccount(this.prepareAccount(params));
         const session = this.createSession(
-            userId,
+            user.id,
             params.deviceName || 'Web Browser',
             params.deviceType || 'web',
             params.ipAddress
@@ -255,7 +255,7 @@ export class AuthService {
      * the caller receives a short-lived challenge that must be completed with
      * a TOTP code or a backup code before any credential is issued.
      */
-    static loginWithTwoFactor(
+    private static checkPassword(
         identifier: string,
         password: string,
         options?: {
@@ -263,7 +263,7 @@ export class AuthService {
             deviceType?: string;
             ipAddress?: string;
         }
-    ): SignInOutcome {
+    ): { kind: 'verified'; user: User } | { kind: 'challenge'; challenge: TwoFactorChallenge } {
         const normalized = identifier.trim().toLowerCase();
 
         const user = db
@@ -280,9 +280,15 @@ export class AuthService {
             | (User & { password_hash?: string | null })
             | undefined;
 
-        if (!user) {
-            throw new Error('Invalid credentials');
-        }
+        return this.verifyPasswordAccount(user,password,options);
+    }
+
+    private static verifyPasswordAccount(
+        user: {id:string;password_hash?:string|null} | undefined,
+        password:string, options?: {deviceName?:string;deviceType?:string;ipAddress?:string},
+        profile?: User | null
+    ): {kind:'verified';user:User} | {kind:'challenge';challenge:TwoFactorChallenge} {
+        if (!user) throw new Error('Invalid credentials');
 
         if (!user.password_hash) {
             throw new Error('Password authentication is not configured for this account');
@@ -294,13 +300,13 @@ export class AuthService {
             throw new Error('Invalid credentials');
         }
 
-        const cleanUser = this.getUserById(user.id);
+        const cleanUser = profile === undefined ? this.getUserById(user.id) : profile;
 
         if (!cleanUser) {
             throw new Error('User account no longer exists');
         }
 
-        if (this.is2FAEnabled(cleanUser.id)) {
+        if (cleanUser.is_2fa_enabled) {
             return {
                 kind: 'challenge',
                 challenge: this.createTwoFactorChallenge(cleanUser.id, 'password', {
@@ -311,6 +317,14 @@ export class AuthService {
             };
         }
 
+        return {kind:'verified',user:cleanUser};
+    }
+
+    static loginWithTwoFactor(identifier:string, password:string,
+        options?: Parameters<typeof AuthService.checkPassword>[2]): SignInOutcome {
+        const checked = this.checkPassword(identifier,password,options);
+        if (checked.kind === 'challenge') return checked;
+        const cleanUser = checked.user;
         const session = this.createSession(
             cleanUser.id,
             options?.deviceName || 'Web Browser',
@@ -370,6 +384,10 @@ export class AuthService {
             sessionId: session.sessionId,
             refreshToken: session.refreshToken,
         };
+    }
+
+    static async profile(id: string) {
+        return gatewayStore ? gatewayStore.profile(id) : this.getUserById(id);
     }
 
     static getUserById(id: string): User | null {
@@ -481,18 +499,11 @@ export class AuthService {
         }));
     }
 
-    static searchUsers(query: string, currentUserId: string): UserSummary[] {
+    static async searchUsers(query: string, currentUserId: string): Promise<UserSummary[]> {
         const q = `%${query.trim().toLowerCase()}%`;
 
-        const rows = BaseService.query<UserSummary>(
-            `
-                SELECT
-                    id,
-                    username,
-                    display_name,
-                    avatar_url,
-                    last_seen_at,
-                    is_bot
+        const sql = `
+                SELECT id, username, display_name, avatar_url, last_seen_at, is_bot
                 FROM visible_profiles
                 WHERE id != ?
                   AND (
@@ -502,9 +513,12 @@ export class AuthService {
                           WHERE u.phone_number LIKE ? AND COALESCE(p.phone_search,1)=1)
                   )
                 LIMIT 20
-            `,
-            [currentUserId, q, q, q]
-        );
+            `;
+        const args = [currentUserId,q,q,q];
+        let index=0;
+        const rows:UserSummary[] = gatewayStore
+            ? (await gatewayStore.query(sql.replaceAll('?',()=>'$'+ ++index),args)).rows
+            : BaseService.query<UserSummary>(sql,args);
 
         return rows.map((r) => ({
             ...r,
@@ -514,6 +528,37 @@ export class AuthService {
 
     static updateLastSeen(userId: string): void {
         BaseService.execute(`UPDATE users SET last_seen_at = datetime('now') WHERE id = ?`, [userId]);
+    }
+
+    static async issueSession(user: User, deviceName: string, deviceType: string, ipAddress?: string) {
+        if (!gatewayStore) return this.createSession(user.id,deviceName,deviceType,ipAddress);
+        const refreshToken = this.generateRefreshToken();
+        const sessionId = await gatewayStore.createSession(user,this.hashRefreshToken(refreshToken),
+            deviceName,deviceType,ipAddress);
+        return {sessionId,refreshToken};
+    }
+
+    static async registerHttp(params: Parameters<typeof AuthService.prepareAccount>[0]) {
+        if (!gatewayStore) return this.register(params);
+        const account = this.prepareAccount(params);
+        const refreshToken = this.generateRefreshToken();
+        const sessionId = await gatewayStore.register(account,this.hashRefreshToken(refreshToken),
+            params.deviceName || 'Web Browser',params.deviceType || 'web',params.ipAddress);
+        const user = await gatewayStore.profile(account.id);
+        if (!user) throw Error('Registered account unavailable');
+        return {user,sessionId,refreshToken,token:this.generateToken(user,sessionId)};
+    }
+
+    static async loginHttp(identifier:string,password:string,ipAddress?:string): Promise<SignInOutcome> {
+        if (!gatewayStore) return this.loginWithTwoFactor(identifier,password,{ipAddress});
+        const account = await gatewayStore.passwordAccount(identifier);
+        const checked = this.verifyPasswordAccount(account,password,{ipAddress},
+            account ? await gatewayStore.profile(account.id) : null);
+        if (checked.kind === 'challenge') return checked;
+        const user = checked.user;
+        const session = await this.issueSession(user,'Web Browser','web',ipAddress);
+        const token = this.generateToken(user,session.sessionId);
+        return {kind:'session',session:{user,...session,token,accessToken:token}};
     }
 
     static createSession(
@@ -759,7 +804,7 @@ export class AuthService {
             accessToken: session.accessToken,
             sessionId: session.sessionId,
             refreshToken: session.refreshToken,
-            twofa: session.twofa ?? this.get2FAStatus(session.user.id),
+            twofa: session.twofa ?? await this.get2FAStatus(session.user.id),
         };
     }
 
@@ -780,55 +825,60 @@ export class AuthService {
         }
 
         // Check if the account exists for this identifier.
-        let user = (
-            channel === 'email'
-                ? db.prepare('SELECT * FROM users WHERE email = ?').get(value)
-                : db.prepare('SELECT * FROM users WHERE phone_number = ?').get(value)
-        ) as User | null | undefined;
-
-        if (!user) {
-            // Create a new user with minimal info
-            const userId = `usr_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
-            // The identifier itself is the display name until the user changes it.
-            const displayName = displayNameFor({ channel, value });
-            db.prepare(
-                `
-            INSERT INTO users (
-                id,
-                phone_number,
-                email,
-                username,
-                display_name,
-                bio,
-                avatar_url,
-                password_hash
-            )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            `
-            ).run(
-                userId,
-                channel === 'sms' ? value : null, // no phone number for an email account
-                channel === 'email' ? value : null, // no email for a phone account
-                null, // username not set yet
-                displayName,
-                '', // bio empty
-                null, // avatar URL
-                null // password_hash null because no password set
-            );
-            user = this.getUserById(userId);
-            if (!user) {
-                throw new Error('Failed to create user');
-            }
+        let user: User | null | undefined;
+        if (gatewayStore) {
+            user = await gatewayStore.otpProfile(channel,value,displayNameFor({channel,value}));
         } else {
-            // Ensure user record is fresh
-            user = this.getUserById(user.id);
-            if (!user) {
-                throw new Error('User not found');
-            }
-        }
+            user = (
+                channel === 'email'
+                    ? db.prepare('SELECT * FROM users WHERE email = ?').get(value)
+                    : db.prepare('SELECT * FROM users WHERE phone_number = ?').get(value)
+            ) as User | null | undefined;
 
+            if (!user) {
+                // Create a new user with minimal info
+                const userId = `usr_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
+                // The identifier itself is the display name until the user changes it.
+                const displayName = displayNameFor({ channel, value });
+                db.prepare(
+                    `
+                INSERT INTO users (
+                    id,
+                    phone_number,
+                    email,
+                    username,
+                    display_name,
+                    bio,
+                    avatar_url,
+                    password_hash
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                `
+                ).run(
+                    userId,
+                    channel === 'sms' ? value : null, // no phone number for an email account
+                    channel === 'email' ? value : null, // no email for a phone account
+                    null, // username not set yet
+                    displayName,
+                    '', // bio empty
+                    null, // avatar URL
+                    null // password_hash null because no password set
+                );
+                user = this.getUserById(userId);
+                if (!user) {
+                    throw new Error('Failed to create user');
+                }
+            } else {
+                // Ensure user record is fresh
+                user = this.getUserById(user.id);
+                if (!user) {
+                    throw new Error('User not found');
+                }
+            }
+
+        }
         // Include 2FA status in response so client knows if challenge is needed
-        const twofaStatus = this.get2FAStatus(user.id);
+        const twofaStatus = await this.get2FAStatus(user.id);
 
         if (twofaStatus.enabled) {
             return {
@@ -841,8 +891,8 @@ export class AuthService {
         }
 
         // Create session
-        const session = this.createSession(
-            user.id,
+        const session = await this.issueSession(
+            user,
             'OTP Login', // device name
             'unknown',   // device type
             undefined    // IP address optional
@@ -865,6 +915,21 @@ export class AuthService {
 
     // ==================== 2FA Methods ====================
 
+    private static async factorState(id: string) {
+        const sql = 'SELECT is_2fa_enabled, twofa_enabled_at, totp_secret, totp_pending_secret, backup_codes FROM users WHERE id=';
+        const row = gatewayStore ? (await gatewayStore.query(sql+'$1',[id])).rows[0] :
+            db.prepare(sql+'?').get(id);
+        return row as {is_2fa_enabled:number;twofa_enabled_at:string|null;totp_secret:string|null;
+            totp_pending_secret:string|null;backup_codes:string|null} | undefined;
+    }
+
+    private static async factorUpdate(setAndWhere: string, values: string[]): Promise<boolean> {
+        const sql = 'UPDATE users SET ' + setAndWhere;
+        if (!gatewayStore) return Number(db.prepare(sql).run(...values).changes) === 1;
+        let position = 0;
+        return (await gatewayStore.query(sql.replaceAll('?', () => '$' + ++position), values)).rowCount === 1;
+    }
+
     /**
      * Start 2FA setup. Generates a TOTP secret, backup codes, and QR code.
      *
@@ -881,7 +946,7 @@ export class AuthService {
         qrCodeDataUrl: string;
         pending: true;
     }> {
-        const user = this.getUserById(userId);
+        const user = await this.profile(userId);
         if (!user) {
             throw new Error('User not found');
         }
@@ -911,10 +976,10 @@ export class AuthService {
             backupCodes.map((code) => bcrypt.hash(code, 10))
         );
 
-        // Store as pending. is_2fa_enabled stays 0 until a code is confirmed.
-        db.prepare(
-            `UPDATE users SET totp_pending_secret = ?, totp_pending_backup_codes = ? WHERE id = ?`
-        ).run(secret, JSON.stringify(backupCodeHashes), userId);
+        const staged = await this.factorUpdate(
+            'totp_pending_secret=?, totp_pending_backup_codes=? WHERE id=? AND is_2fa_enabled=0',
+            [secret, JSON.stringify(backupCodeHashes), userId]);
+        if (!staged) throw Error('Two-factor setup changed');
 
         // Generate QR code as data URL (for display in client)
         const qrCodeDataUrl = await QRCode.toDataURL(qrCodeUri);
@@ -955,19 +1020,8 @@ export class AuthService {
      *
      * A wrong token is a normal outcome: `valid` is false and nothing changes.
      */
-    static verifyTwoFactorToken(userId: string, token: string): { valid: boolean; activated: boolean } {
-        const user = db
-            .prepare(
-                'SELECT totp_secret, totp_pending_secret, totp_pending_backup_codes FROM users WHERE id = ?'
-            )
-            .get(userId) as
-            | {
-                totp_secret: string | null;
-                totp_pending_secret: string | null;
-                totp_pending_backup_codes: string | null;
-            }
-            | undefined;
-
+    static async verifyTwoFactorToken(userId: string, token: string) {
+        const user = await this.factorState(userId);
         if (!user) {
             return { valid: false, activated: false };
         }
@@ -977,18 +1031,12 @@ export class AuthService {
                 return { valid: false, activated: false };
             }
 
-            db.prepare(
-                `UPDATE users
-                 SET is_2fa_enabled = 1,
-                     totp_secret = ?,
-                     backup_codes = ?,
-                     totp_pending_secret = NULL,
-                     totp_pending_backup_codes = NULL,
-                     twofa_enabled_at = datetime('now')
-                 WHERE id = ?`
-            ).run(user.totp_pending_secret, user.totp_pending_backup_codes, userId);
-
-            return { valid: true, activated: true };
+            const activated = await this.factorUpdate(
+                'is_2fa_enabled=1, totp_secret=totp_pending_secret, backup_codes=totp_pending_backup_codes, ' +
+                'totp_pending_secret=NULL, totp_pending_backup_codes=NULL, twofa_enabled_at=? ' +
+                'WHERE id=? AND totp_pending_secret=? AND is_2fa_enabled=0',
+                [new Date().toISOString().slice(0,19).replace('T',' '),userId,user.totp_pending_secret]);
+            return {valid:activated,activated};
         }
 
         if (!user.totp_secret) {
@@ -1002,19 +1050,8 @@ export class AuthService {
      * Retrieve plaintext backup codes. Requires valid TOTP token for authorization.
      * Returns the codes only once per call; caller must store them securely.
      */
-    static async getBackupCodes(userId: string, token: string): Promise<string[] | null> {
-        if (!this.verify2FAToken(userId, token)) {
-            return null;
-        }
-
-        const user = db.prepare('SELECT backup_codes FROM users WHERE id = ?').get(userId) as { backup_codes: string } | undefined;
-        if (!user || !user.backup_codes) {
-            return null;
-        }
-
-        // We cannot retrieve plaintext from hashes. Return the hashes for reference,
-        // or generate new ones if user needs to see them.
-        // For security, we return null here and require regenerateBackupCodes for new ones.
+    static async getBackupCodes(_userId: string, _token: string): Promise<string[] | null> {
+        // Only hashes exist. Regeneration is the only way to obtain new codes.
         return null;
     }
 
@@ -1023,7 +1060,8 @@ export class AuthService {
      * Requires valid TOTP token. Old codes are invalidated.
      */
     static async regenerateBackupCodes(userId: string, token: string): Promise<string[] | null> {
-        if (!this.verify2FAToken(userId, token)) {
+        const current = await this.factorState(userId);
+        if (!current?.totp_secret || !this.verifyTotpSecret(current.totp_secret,token)) {
             return null;
         }
 
@@ -1035,54 +1073,35 @@ export class AuthService {
             backupCodes.map((code) => bcrypt.hash(code, 10))
         );
 
-        db.prepare(`UPDATE users SET backup_codes = ? WHERE id = ?`).run(JSON.stringify(backupCodeHashes), userId);
-
-        return backupCodes;
+        const stored = await this.factorUpdate('backup_codes=? WHERE id=? AND totp_secret=?',
+            [JSON.stringify(backupCodeHashes),userId,current.totp_secret]);
+        return stored ? backupCodes : null;
     }
 
     /**
      * Verify a TOTP token for 2FA login or enabling flow.
      * Allows ±1 time window (30 seconds) for clock drift.
      */
-    static verify2FAToken(userId: string, token: string): boolean {
-        const user = db.prepare('SELECT totp_secret FROM users WHERE id = ?').get(userId) as { totp_secret: string } | undefined;
-        if (!user || !user.totp_secret) {
-            return false;
-        }
-
-        return this.verifyTotpSecret(user.totp_secret, token);
+    static async verify2FAToken(userId: string, token: string): Promise<boolean> {
+        const user = await this.factorState(userId);
+        return this.verifyTotpSecret(user?.totp_secret,token);
     }
 
-    /**
-     * Disable 2FA for a user. Requires valid TOTP token or backup code
-     * against the ACTIVE secret. Any pending setup is discarded as well.
-     */
     static async disable2FA(userId: string, tokenOrBackupCode: string): Promise<boolean> {
-        const user = db.prepare('SELECT totp_secret, backup_codes FROM users WHERE id = ?').get(userId) as { totp_secret: string; backup_codes: string } | undefined;
-        if (!user || !user.totp_secret) {
-            return false;
-        }
-
-        // First try TOTP token
-        if (this.verify2FAToken(userId, tokenOrBackupCode)) {
-            db.prepare(`UPDATE users SET is_2fa_enabled = 0, totp_secret = NULL, backup_codes = NULL, totp_pending_secret = NULL, totp_pending_backup_codes = NULL, twofa_enabled_at = NULL WHERE id = ?`).run(userId);
-            return true;
-        }
-
-        // Then try backup code
-        if (await this.verifyBackupCode(userId, tokenOrBackupCode)) {
-            db.prepare(`UPDATE users SET is_2fa_enabled = 0, totp_secret = NULL, backup_codes = NULL, totp_pending_secret = NULL, totp_pending_backup_codes = NULL, twofa_enabled_at = NULL WHERE id = ?`).run(userId);
-            return true;
-        }
-
-        return false;
+        const user = await this.factorState(userId);
+        if (!user?.totp_secret) return false;
+        if (!this.verifyTotpSecret(user.totp_secret,tokenOrBackupCode) &&
+            !await this.verifyBackupCode(userId,tokenOrBackupCode)) return false;
+        return this.factorUpdate('is_2fa_enabled=0,totp_secret=NULL,backup_codes=NULL,' +
+            'totp_pending_secret=NULL,totp_pending_backup_codes=NULL,twofa_enabled_at=NULL ' +
+            'WHERE id=? AND totp_secret=?',[userId,user.totp_secret]);
     }
 
     /**
      * Verify and consume a backup code. Returns true if valid and unused.
      */
     static async verifyBackupCode(userId: string, code: string): Promise<boolean> {
-        const user = db.prepare('SELECT backup_codes FROM users WHERE id = ?').get(userId) as { backup_codes: string } | undefined;
+        const user = await this.factorState(userId);
         if (!user || !user.backup_codes) {
             return false;
         }
@@ -1100,8 +1119,8 @@ export class AuthService {
             if (matches) {
                 // Consume the backup code by removing it from the array
                 backupCodeHashes.splice(i, 1);
-                db.prepare(`UPDATE users SET backup_codes = ? WHERE id = ?`).run(JSON.stringify(backupCodeHashes), userId);
-                return true;
+                return this.factorUpdate('backup_codes=? WHERE id=? AND backup_codes=?',
+                    [JSON.stringify(backupCodeHashes),userId,user.backup_codes]);
             }
         }
 
@@ -1120,8 +1139,8 @@ export class AuthService {
      * Get 2FA status for a user (enabled, when enabled, backup codes remaining,
      * and whether a setup is waiting to be confirmed).
      */
-    static get2FAStatus(userId: string): TwoFactorStatus {
-        const user = db.prepare('SELECT is_2fa_enabled, twofa_enabled_at, backup_codes, totp_pending_secret FROM users WHERE id = ?').get(userId) as { is_2fa_enabled: number; twofa_enabled_at: string | null; backup_codes: string | null; totp_pending_secret: string | null } | undefined;
+    static async get2FAStatus(userId: string): Promise<TwoFactorStatus> {
+        const user = await this.factorState(userId);
         if (!user) {
             return { enabled: false, enabledAt: null, backupCodesRemaining: 0, pending: false };
         }
@@ -1228,7 +1247,7 @@ export class AuthService {
             throw new Error('Too many invalid attempts. Please sign in again.');
         }
 
-        const totpValid = this.verify2FAToken(challenge.userId, token);
+        const totpValid = await this.verify2FAToken(challenge.userId, token);
         const backupValid = totpValid ? false : await this.verifyBackupCode(challenge.userId, token);
 
         if (!totpValid && !backupValid) {
@@ -1240,16 +1259,18 @@ export class AuthService {
             throw new Error('Invalid two-factor code');
         }
 
-        // Single use: the challenge is consumed as soon as it succeeds.
-        this.challenges.delete(challengeId);
+        // Another request may have completed while the factor was being checked.
+        if (!this.challenges.delete(challengeId) || challenge.expiresAt <= Date.now()) {
+            throw new Error('Two-factor challenge expired or already used');
+        }
 
-        const user = this.getUserById(challenge.userId);
+        const user = await this.profile(challenge.userId);
         if (!user) {
             throw new Error('User not found');
         }
 
-        const session = this.createSession(
-            user.id,
+        const session = await this.issueSession(
+            user,
             challenge.deviceName,
             challenge.deviceType,
             challenge.ipAddress
@@ -1267,7 +1288,7 @@ export class AuthService {
 
         // The OTP sign-in response carries the 2FA status; mirror that shape.
         if (challenge.origin === 'otp') {
-            sessionSignIn.twofa = this.get2FAStatus(user.id);
+            sessionSignIn.twofa = await this.get2FAStatus(user.id);
         }
 
         return sessionSignIn;

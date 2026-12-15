@@ -268,6 +268,8 @@ export interface WebRTCHangupPayload {
 
 // Client -> Server Payloads
 export interface WSAuthHandshakePayload {
+    encrypted_edits?: boolean;
+    replay_acks?: boolean;
     token: string;
     device_id?: string;
     device_type?: string;
@@ -325,6 +327,7 @@ export interface MediaMetadata {
 }
 
 export interface WSSendMessagePayload {
+    request_id?: string;
     temp_id: string;
     chat_id: string;
     type?: MessageType;
@@ -355,7 +358,9 @@ export interface WSSendMessagePayload {
 export interface WSEditMessagePayload {
     message_id: string;
     chat_id: string;
-    content_text: string;
+    content_text?: string;
+    ciphertext_payload?: string;
+    previous_ciphertext_payload?: string;
 }
 
 export interface WSDeleteMessagePayload {
@@ -430,6 +435,8 @@ export interface WSPreKeyBundlePayload {
 
 // Server -> Client Broadcast Payloads
 export interface WSAuthAckPayload {
+    send_status?: boolean;
+    replay_acks?: boolean;
     user: User;
     device_id?: string;
     session_id?: string;

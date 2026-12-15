@@ -73,6 +73,11 @@ describe('mobile sealed history', () => {
     });
     server.reply('GET', `/keys/bundle/${ALICE}/${ALICE_DEVICE}`, 200, { bundle: alice });
     server.reply('GET', `/keys/bundle/${BOB}/${BOB_DEVICE}`, 200, { bundle: bob });
+    server.reply('GET', `/keys/devices/${BOB}`, 200, {
+      devices: [{ deviceId: BOB_DEVICE, deviceName: 'Phone', publicKey: bob.identityKey,
+        identityKey: bob.identityKey, registrationId: bob.registrationId, connected: true,
+        isRevoked: false, lastSeenAt: new Date().toISOString() }],
+    });
     server.reply('GET', `/keys/devices/${ALICE}`, 200, {
       devices: [
         {
@@ -95,6 +100,10 @@ describe('mobile sealed history', () => {
       true,
     );
 
+    return encryptVersion(body);
+  }
+
+  async function encryptVersion(body: string): Promise<string> {
     const libsignal = await loadLibsignal();
     const bobAddress = new libsignal.SignalProtocolAddress(BOB, BOB_DEVICE);
     const envelope = await SignalClientService.encrypt(
@@ -115,6 +124,30 @@ describe('mobile sealed history', () => {
       ),
     );
   }
+
+  it('opens a revised envelope with the same id and keeps the revision across restart', async () => {
+    const first = incomingMessage(await sealFromBrowser('before edit'));
+    await E2EEService.decryptIncoming(first, BOB, BOB_DEVICE, ALICE, chat());
+    expect(first.content_text).toBe('before edit');
+    const outgoing = {...chat(),peer_user:{...chat().peer_user!,id:BOB}};
+    const edit = await E2EEService.sealEdit(first,'after edit',outgoing,ALICE,ALICE_DEVICE);
+    expect(edit.previous_ciphertext_payload).toBe(first.ciphertext_payload);
+    expect(JSON.stringify(edit)).not.toContain('after edit');
+    const payload = edit.ciphertext_payload;
+    const echo = incomingMessage(payload);
+    await E2EEService.decryptIncoming(echo,ALICE,ALICE_DEVICE,BOB,outgoing);
+    expect(echo.content_text).toBe('after edit');
+    const revised = incomingMessage(payload);
+    expect(await OfflineStorageService.findKnownBody(BOB, revised)).toBeNull();
+    await E2EEService.decryptIncoming(revised, BOB, BOB_DEVICE, ALICE, chat());
+    expect(revised.content_text).toBe('after edit');
+    E2EEService.reset();
+    OfflineStorageService.dropMemoryCache();
+    const reopened = incomingMessage(payload);
+    await E2EEService.decryptIncoming(reopened, BOB, BOB_DEVICE, ALICE, chat());
+    expect(reopened.content_text).toBe('after edit');
+    expect(await OfflineStorageService.findKnownBody(BOB, first)).toBeNull();
+  });
 
   it('shows a body again after the app was restarted', async () => {
     const payload = await sealFromBrowser('reply from the browser');
