@@ -226,7 +226,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess, onClose }) => {
           </h2>
           <p className="text-xs text-[#7f91a4] mt-1 font-normal flex items-center justify-center space-x-1">
             <Sparkles className="w-3.5 h-3.5 text-pink-400" />
-            <span>Private Real-Time Messenger for Couples & Friends</span>
+                  <span>Real-time messaging for friends and groups</span>
           </p>
 
           {/* Navigation Tabs (Sign In & Register) */}
@@ -407,9 +407,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess, onClose }) => {
                     className="w-full pl-10 pr-4 py-2.5 bg-[#0f1822] border border-[rgba(255,255,255,0.1)] rounded-xl text-white text-sm focus:border-[#2f88ff] focus:ring-1 focus:ring-[#2f88ff] transition-all disabled:opacity-60"
                   />
                 </div>
-                <p className="text-[11px] text-[#7f91a4] mt-1.5 leading-relaxed">
-                  An email address is delivered by email — no paid SMS gateway
-                  involved. A phone number is delivered by SMS.
+                <p className="text-xs text-[#aabed1] mt-1.5 leading-relaxed">
+                  We’ll send a code by email or SMS, depending on what you enter.
                 </p>
               </div>
 
@@ -505,19 +504,16 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess, onClose }) => {
 
           {/* Install the web app on this device */}
           <div className="pt-2 border-t border-[rgba(255,255,255,0.08)]">
-            <div className="p-3 bg-gradient-to-r from-[#1a0a20] via-[#1b102b] to-[#0f111a] border border-[#ff007f]/30 rounded-2xl flex items-center justify-between shadow-md">
+            <div className="p-3 bg-gradient-to-r from-[#1a0a20] via-[#1b102b] to-[#0f111a] border border-[#ff007f]/30 rounded-2xl flex flex-col gap-3 sm:flex-row sm:items-center justify-between shadow-md">
               <div className="flex items-center space-x-2.5 min-w-0 mr-2">
                 <div className="p-2 rounded-xl bg-gradient-to-tr from-[#ff007f]/20 to-[#b829ea]/20 border border-[#ff007f]/30 text-[#ff758c] flex-shrink-0">
                   <Smartphone className="w-4 h-4" />
                 </div>
                 <div className="min-w-0">
                   <div className="text-xs font-bold text-white flex items-center space-x-1.5">
-                    <span className="truncate">Install Twine</span>
-                    <span className="px-1.5 py-0.2 bg-[#ff007f]/20 text-[#ff758c] text-[9px] font-mono rounded border border-[#ff007f]/30 font-semibold flex-shrink-0">
-                      Web app
-                    </span>
+                    <span>Install Twine</span>
                   </div>
-                  <p className="text-[11px] text-[#7f91a4] truncate">
+                  <p className="text-xs text-[#aabed1] leading-relaxed">
                     Add Twine to this device's home screen
                   </p>
                 </div>
@@ -526,7 +522,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess, onClose }) => {
               <button
                 type="button"
                 onClick={handleInstallApp}
-                className="px-3.5 py-1.5 bg-gradient-to-r from-[#2f88ff] to-[#3fc5f0] hover:opacity-95 text-white font-bold text-xs rounded-xl shadow-md shadow-[#2f88ff]/25 flex items-center space-x-1.5 flex-shrink-0 transition-all active:scale-95"
+                className="px-3.5 py-3 justify-center bg-gradient-to-r from-[#2f88ff] to-[#3fc5f0] hover:opacity-95 text-slate-950 font-bold text-xs rounded-xl shadow-md shadow-[#2f88ff]/25 flex items-center space-x-1.5 flex-shrink-0 transition-all active:scale-95"
               >
                 {appInstalled ? (
                   <>

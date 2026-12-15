@@ -87,7 +87,7 @@ export const AIAssistantBar: React.FC<AIAssistantBarProps> = ({
             ))}
 
             {smartReplies.length === 0 && (
-              <span className="text-[11px] text-[#7f91a4] italic whitespace-nowrap">
+              <span className="min-w-0 text-xs text-[#aabed1] italic whitespace-normal break-words">
                 {smartReplyEmptyReason(reason)}
               </span>
             )}

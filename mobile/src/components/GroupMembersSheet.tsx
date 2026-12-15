@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import UserAvatar from './UserAvatar';
 import api from '../services/api';
+import InviteControls from './InviteControls';
 import {
   GroupAdminService,
   type MemberRole,
@@ -317,6 +318,9 @@ export default function GroupMembersSheet({
               ) : (
                 <FlatList
                   data={members}
+                  ListHeaderComponent={visible && canAdminister ?
+                    <InviteControls key={chatId} admin={{ id: chatId, channel: chat?.type === 'CHANNEL', refresh: loadMembers }} />
+                    : null}
                   keyExtractor={(member) => member.id}
                   style={styles.list}
                   ListEmptyComponent={

@@ -1,4 +1,5 @@
 ﻿import React, { useCallback, useEffect, useState } from 'react';
+import InviteControls from './InviteControls';
 import {
   ActivityIndicator,
   FlatList,
@@ -163,7 +164,7 @@ export default function NewChatModal({
   const isChannel = mode === 'channel';
 
   return (
-    <Modal visible={visible} animationType="slide" transparent={false}>
+    <Modal visible={visible} animationType="slide" transparent={false} onRequestClose={onClose}>
       <View style={styles.container}>
         <View style={styles.header}>
           <TouchableOpacity onPress={onClose} style={styles.backButton}>
@@ -202,6 +203,7 @@ export default function NewChatModal({
 
         {mode === 'direct' ? (
           <>
+            {visible && <InviteControls />}
             <TextInput
               style={styles.searchInput}
               value={query}

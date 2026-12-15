@@ -257,7 +257,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-md animate-fade-in pointer-events-none">
-      <div className="w-full max-w-lg glass-modal rounded-3xl overflow-hidden shadow-2xl border border-[rgba(255,255,255,0.12)] flex flex-col pointer-events-auto">
+      <div className="w-full max-w-lg glass-modal rounded-3xl max-h-[94dvh] overflow-y-auto shadow-2xl border border-[rgba(255,255,255,0.12)] flex flex-col pointer-events-auto">
         {/* Header */}
         <div className="p-4 sm:p-5 border-b border-[rgba(255,255,255,0.06)] flex items-center justify-between">
           <div className="flex items-center space-x-2.5">
@@ -270,15 +270,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           </div>
           <button
+            aria-label="Close settings"
             onClick={onClose}
-            className="p-2 rounded-xl text-[#7f91a4] hover:text-white hover:bg-[#202b36] transition-colors"
+            className="p-2 rounded-xl text-[#aabed1] hover:text-white hover:bg-[#202b36] transition-colors"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Navigation Tabs */}
-        <div className="flex border-b border-[rgba(255,255,255,0.06)] bg-[#111922] px-3 sm:px-4 py-2 space-x-1.5 overflow-x-auto select-none">
+        <div className="flex border-b border-[rgba(255,255,255,0.06)] bg-[#111922] px-3 sm:px-4 py-2 flex-wrap gap-1.5 shrink-0 select-none">
           <button
             onClick={() => setTab('profile')}
             className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center space-x-1.5 transition-all flex-shrink-0 ${
@@ -353,7 +354,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         {/* Content Body */}
-        <div className="p-4 sm:p-6 max-h-[75vh] max-h-[75dvh] overflow-y-auto">
+        <div className="p-4 sm:p-6 min-h-32 overflow-y-auto">
           {successMsg && (
             <div className="mb-4 p-3 bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs rounded-xl flex items-center space-x-2">
               <Check className="w-4 h-4" />

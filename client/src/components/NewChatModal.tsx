@@ -13,22 +13,26 @@ export const NewChatModal: React.FC<NewChatModalProps> = ({ onClose, onSelectUse
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<UserSummary[]>([]);
   const [loading, setLoading] = useState(false);
+  const [invite, setInvite] = useState('');
+  const [joining, setJoining] = useState(false);
+  const [notice, setNotice] = useState('');
 
   useEffect(() => {
     setLoading(true);
+    let active = true;
     const timer = setTimeout(() => {
       ApiService.searchUsers(query)
-        .then((res) => setResults(res.users))
-        .catch((err) => console.error(err))
-        .finally(() => setLoading(false));
+        .then((res) => { if (active) setResults(res.users); })
+        .catch(() => { if (active) setResults([]); })
+        .finally(() => { if (active) setLoading(false); });
     }, 200);
 
-    return () => clearTimeout(timer);
+    return () => { active = false; clearTimeout(timer); };
   }, [query]);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm pointer-events-none">
-      <div className="w-full max-w-md glass-modal rounded-2xl overflow-hidden shadow-2xl border border-[rgba(255,255,255,0.1)] pointer-events-auto">
+      <div className="w-full max-w-md glass-modal rounded-2xl max-h-[92dvh] overflow-y-auto shadow-2xl border border-[rgba(255,255,255,0.1)] pointer-events-auto">
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-[rgba(255,255,255,0.06)] bg-[#17212b]">
           <div className="flex items-center space-x-2.5">
@@ -36,12 +40,45 @@ export const NewChatModal: React.FC<NewChatModalProps> = ({ onClose, onSelectUse
             <h3 className="text-base font-semibold text-white">Start New Conversation</h3>
           </div>
           <button
+            aria-label="Close new chat"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-[#7f91a4] hover:text-white hover:bg-[#242f3d] transition-colors"
+            className="p-2.5 rounded-lg text-[#aabed1] hover:text-white hover:bg-[#242f3d] transition-colors"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
+
+        <details className="px-4 py-3 text-sm text-[#80dfff]">
+          <summary className="cursor-pointer">Join by invitation</summary>
+          <form className="mt-3 space-y-2" onSubmit={async event => {
+            event.preventDefault();
+            if (joining) return;
+            const prefix = window.location.origin + '/#join=';
+            const value = invite.trim();
+            const code = value.startsWith(prefix) ? value.slice(prefix.length) : value;
+            if (!/^[\w-]{43}$/.test(code)) {
+              setNotice('Enter a valid invitation for this server.');
+              return;
+            }
+            setJoining(true);
+            setNotice('');
+            try {
+              await ApiService.requestMembership(code);
+              setInvite('');
+              setNotice('Request sent. An administrator must approve it.');
+            } catch {
+              setNotice('Could not request access. Check your connection or ask for a fresh invite.');
+            } finally { setJoining(false); }
+          }}>
+            <input aria-label="Invitation link or code" placeholder="Invitation link or code"
+              className="w-full rounded-lg bg-[#242f3d] p-3 text-white" autoComplete="off" spellCheck={false}
+              disabled={joining} value={invite} onChange={e => setInvite(e.target.value)} />
+            <button disabled={joining} className="rounded-lg bg-[#24689d] px-4 py-2 text-white">
+              {joining ? 'Requesting…' : 'Request to join'}
+            </button>
+            <p role="status" className="text-white">{notice}</p>
+          </form>
+        </details>
 
         {/* Search bar */}
         <div className="p-4 bg-[#17212b] border-b border-[rgba(255,255,255,0.06)]">

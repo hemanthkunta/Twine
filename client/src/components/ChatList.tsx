@@ -250,7 +250,7 @@ export const ChatList: React.FC<ChatListProps> = ({
                       <span className="text-[16px] font-bold text-white tracking-tight truncate leading-tight">
                         {peerName}
                       </span>
-                      {chat.is_e2ee && (
+                      {chat.is_e2ee && !isSaved && !isBot && (isGroup || (isDirect && chat.peer_user?.id)) && (
                         <span title="E2EE Encrypted">
                           <Shield className="w-3.5 h-3.5 text-[#3fc5f0] flex-shrink-0" />
                         </span>

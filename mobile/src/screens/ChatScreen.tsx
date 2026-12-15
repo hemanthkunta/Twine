@@ -3,6 +3,7 @@ import {
   AppState,
   View,
   FlatList,
+  ScrollView,
   Text,
   TouchableOpacity,
   StyleSheet,
@@ -179,6 +180,7 @@ export default function ChatScreen({ chat, onBack, onOpenAssistantChat }: Props)
     chat.type === 'DIRECT' &&
     !chat.is_saved_messages &&
     Boolean(chat.peer_user?.id) &&
+    !chat.peer_user?.is_bot &&
     state.e2eeDeviceId > 0;
   /**
    * The browser gates the send path on what it can *seal*, not on the
@@ -502,9 +504,9 @@ export default function ChatScreen({ chat, onBack, onOpenAssistantChat }: Props)
           deviceSearch={encrypted ? {userId:state.user?.id ?? ''} : undefined}
           scopeChatId={chat.id}
           onSelectResult={(message) => {
+            if (message.chat_id !== chat.id) return;
             setShowSearch(false);
-            // The result is already in the conversation; nothing to open.
-            void message;
+            setThreadParent(message);
           }}
         />
       </View>
@@ -515,7 +517,7 @@ export default function ChatScreen({ chat, onBack, onOpenAssistantChat }: Props)
     <KeyboardAvoidingView style={styles.container} behavior="padding" testID="chat-keyboard">
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity onPress={onBack} style={styles.backBtn}>
+        <TouchableOpacity onPress={onBack} style={styles.backBtn} accessibilityRole="button" accessibilityLabel="Back to chats">
           <Text style={styles.backIcon}>←</Text>
         </TouchableOpacity>
         <UserAvatar
@@ -523,14 +525,16 @@ export default function ChatScreen({ chat, onBack, onOpenAssistantChat }: Props)
           name={avatarName}
           size={36}
           isOnline={isOnline}
-          showStatus={true}
+          showStatus={!chat.peer_user?.is_bot}
         />
         <View style={styles.headerInfo}>
           <Text style={styles.headerTitle} numberOfLines={1}>
             {title}
           </Text>
-          {typingUsers.length > 0 ? (
-            <Text style={styles.typingText}>
+          {chat.peer_user?.is_bot ? (
+            <Text style={[styles.statusText, { color: '#aabed1' }]}>Bot can read messages</Text>
+          ) : typingUsers.length > 0 ? (
+            <Text style={styles.typingText} numberOfLines={1}>
               {typingUsers.map((u) => u.display_name).join(', ')} typing...
             </Text>
           ) : isOnline !== undefined ? (
@@ -539,6 +543,8 @@ export default function ChatScreen({ chat, onBack, onOpenAssistantChat }: Props)
             </Text>
           ) : null}
         </View>
+      </View>
+      <ScrollView horizontal style={styles.actions} contentContainerStyle={styles.actionRow}>
         <TouchableOpacity
           onPress={() => setShowSearch(true)}
           style={styles.headerBtn}
@@ -623,7 +629,7 @@ export default function ChatScreen({ chat, onBack, onOpenAssistantChat }: Props)
           testID="open-ai-moderation">
           <Text style={styles.headerIcon}>🧪</Text>
         </TouchableOpacity>
-        {chat.type === 'DIRECT' && !chat.peer_user?.is_bot ? (
+        {chat.type === 'DIRECT' && !chat.is_saved_messages && !chat.peer_user?.is_bot ? (
           <TouchableOpacity
             onPress={() => dial && chat.peer_user?.id
               ? dial(chat.peer_user.id, chat.peer_user.display_name || chat.peer_user.username)
@@ -651,7 +657,7 @@ export default function ChatScreen({ chat, onBack, onOpenAssistantChat }: Props)
             <Text style={styles.headerIcon}>🚫</Text>
           </TouchableOpacity>
         ) : null}
-      </View>
+      </ScrollView>
 
       {/* Encryption failure notice */}
       {state.e2eeError && (
@@ -1056,9 +1062,13 @@ const styles = StyleSheet.create({
     fontSize: 22,
     color: '#E8ECEF',
   },
+  actions: { flexGrow: 0, flexShrink: 0, backgroundColor: '#17212B' },
+  actionRow: { flexGrow: 1, justifyContent: 'space-evenly', alignItems: 'center' },
   headerBtn: {
-    paddingHorizontal: 6,
-    paddingVertical: 4,
+    minWidth: 44,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   headerIcon: {
     fontSize: 16,

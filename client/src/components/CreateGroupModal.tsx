@@ -74,8 +74,9 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({ onClose, onC
             </h3>
           </div>
           <button
+            aria-label="Close group creation"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-[#7f91a4] hover:text-white hover:bg-[#242f3d]"
+            className="p-2.5 rounded-lg text-[#aabed1] hover:text-white hover:bg-[#242f3d]"
           >
             <X className="w-5 h-5" />
           </button>

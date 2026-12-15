@@ -498,9 +498,10 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                                     ? 'Edit your message...'
                                     : isUploading
                                       ? 'Uploading media...'
-                                      : 'Write a message... (type @ai to query bot)'
+                                      : 'Write a message...'
                             }
-                            className="flex-1 px-3 py-2 bg-transparent text-white text-sm placeholder-[#5e6d7d] focus:outline-none resize-none max-h-40 overflow-y-auto"
+                            aria-label={editingMessage ? "Edit message" : "Write a message"}
+                            className="min-w-0 flex-1 px-1 sm:px-3 py-2 bg-transparent text-white text-sm placeholder-[#aabed1] focus:outline-none resize-none max-h-40 overflow-y-auto"
                         />
 
                         {/* Action button */}

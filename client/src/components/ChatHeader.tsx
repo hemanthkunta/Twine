@@ -132,6 +132,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
   const isChannel = chat.type === 'CHANNEL';
   const isGroup = (chat.type === 'GROUP' || chat.type === 'SUPERGROUP') && !isDirect && !isSaved;
   const isBot = Boolean(chat.peer_user?.is_bot);
+  const canVerify = chat.type === 'DIRECT' && !!chat.peer_user?.id && !isSaved && !isBot && !isBlocked;
 
   const peerName = isSaved
     ? 'Twine Vault (Saved Notes)'
@@ -199,7 +200,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
               </span>
             )}
 
-            {isDirect && !isBlocked && (
+            {canVerify && (
               <span className="hidden sm:inline-flex items-center space-x-1 px-1.5 py-0.2 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-[10px] font-semibold flex-shrink-0">
                 <ShieldCheck className="w-3 h-3" />
                 <span className="hidden md:inline">E2EE</span>
@@ -216,6 +217,8 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
           <div className="flex items-center space-x-2 text-xs min-w-0">
             {isBlocked ? (
               <span className="text-xs text-red-400 font-medium truncate">You blocked this contact</span>
+            ) : isBot ? (
+              <span className="text-xs text-amber-200">Bot can read messages</span>
             ) : isDirect ? (
               <UserStatusBadge
                 isOnline={Boolean(isOnline)}
@@ -244,8 +247,8 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
                   <>
                     <span>
                       {isChannel
-                        ? `${chat.member_count || 4} subscribers`
-                        : `${chat.member_count || 5} members`}
+                        ? (chat.member_count == null ? 'Channel' : `${chat.member_count} subscriber${chat.member_count === 1 ? '' : 's'}`)
+                        : (chat.member_count == null ? 'Group' : `${chat.member_count} member${chat.member_count === 1 ? '' : 's'}`)}
                     </span>
                     <span className="text-[10px] text-[#5e6d7d] hidden lg:inline">•</span>
                     <div className="hidden lg:flex items-center space-x-1">
@@ -333,7 +336,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
         </button>
 
         {/* Safety Number E2EE Trigger */}
-        {isDirect && !isBlocked && (
+        {canVerify && (
           <button
             onClick={onOpenSafetyNumber}
             className="hidden sm:flex p-2 rounded-xl hover:text-emerald-400 hover:bg-[#202b36] transition-all"
@@ -615,7 +618,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
               )}
 
               {/* 5. Safety Number (E2EE) */}
-              {isDirect && (
+              {canVerify && (
                 <button
                   onClick={() => { onOpenSafetyNumber(); setShowMoreMenu(false); }}
                   className="w-full flex items-center space-x-2.5 px-3 py-2 text-xs text-white hover:bg-[#2b5278] rounded-xl transition-colors text-left"
