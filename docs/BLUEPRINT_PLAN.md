@@ -202,6 +202,9 @@ The local artifact `mobile/dist/Twine-Local-QA.apk` is debug-signed and uses loo
 
 ## 2. Finish device and messaging flows
 
+- [x] Opt-in encrypted draft sync in an open web or mobile chat. Keep a private copy of the key before leaving the chat. Both devices need the same key. Changes wait 1.5 seconds, including clearing the composer. Leaving sooner can leave an earlier saved copy. Idle clients check every 10 seconds. A stale write, unreadable draft or remote removal pauses sync and preserves local edits. Copy edits before restoring a conflicting draft.
+- Local coverage includes the backend replay suite, mobile draft transfer and browser draft sync tests. Revert the sync commit to return to manual transfers using the same encrypted format. Background sync, settings and physical device verification remain open.
+
 - [ ] Build Android locally and verify QR pairing, session revocation, biometric lock, OTP delivery, offline push, per-chat mute, mentions and sounds. Test closed apps on physical Android and iOS and calls across separate networks including TURN. Record emulator and physical results separately.
 - [ ] Compare web and mobile for consent-based contacts, privacy, reporting, formatting, previews, video notes, location, forwarding options, threads and granular admin rights. Add missing flows and test denial, removal, slow mode and invite expiry or usage limits.
 - [x] Encrypted mobile search checks six pages of 50 recent messages by default. “Include older messages” extends the check to 30 pages. The device matches available opened messages from the current conversation and its local cache against ordinary authenticated history requests. Unavailable bodies cannot be searched. Tests cover a seventh-page match, query privacy, changed ciphertext, deleted and expired messages, and lost access.

@@ -324,9 +324,14 @@ export default function MessageInput({
       }}><Text style={{color:'#88dafa',padding:10}}>Finding location… Cancel</Text></TouchableOpacity>}
       {!!draftScope?.user && <View style={{ paddingHorizontal: 12 }}>
         <TouchableOpacity accessibilityRole="button" onPress={() => draft.toggle(!draft.open)}>
-          <Text style={{ color: '#88dafa', paddingVertical: 7 }}>Transfer draft</Text>
+          <Text style={{ color: '#88dafa', paddingVertical: 7 }}>Transfer draft{draft.automatic ? ' · Sync on' : ''}</Text>
         </TouchableOpacity>
+        {!draft.open && !!draft.notice && <Text style={{color:'white'}}>{draft.notice}</Text>}
         {draft.open && <>
+          <TouchableOpacity accessibilityRole="button" disabled={draft.busy} onPress={draft.sync}>
+            <Text style={{color:'#88dafa', paddingVertical:8}}>{draft.automatic ? 'Stop draft sync' : 'Sync while this chat is open'}</Text>
+          </TouchableOpacity>
+          <Text style={{color:'white'}}>Use the same private key on both devices. Clearing or sending removes the synced copy after a short delay.</Text>
           <Text style={{color:'#ddd'}}>Keep the key private. Enter it on your other device. Sending does not remove the saved copy.</Text>
           <TextInput accessibilityLabel="Private draft key" placeholder="Private draft key" placeholderTextColor="#aaa"
             style={{color:'white', paddingVertical:8}} editable={!draft.busy} autoCorrect={false} autoCapitalize="none"

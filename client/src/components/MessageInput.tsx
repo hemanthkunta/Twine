@@ -71,7 +71,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     onTyping,
 }) => {
     const [text, setText] = useState('');
-    const draft = useDraft(draftUser ?? '', chatId, text, setText);
+    const draft = useDraft(editingMessage ? '' : draftUser ?? '', chatId, text, setText);
     const [savingEdit, setSavingEdit] = useState(false);
     const currentEditor = useRef(editingMessage);
     currentEditor.current = editingMessage;
@@ -395,7 +395,8 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                 {uploadNotice && <p role="status" className="text-sm text-sky-100">{uploadNotice}</p>}
                 {draftUser && !editingMessage && <div className="text-xs text-sky-200">
                     <button type="button" className="py-2" aria-expanded={draft.open}
-                      onClick={() => draft.toggle(!draft.open)}>Transfer draft</button>
+                      onClick={() => draft.toggle(!draft.open)}>Transfer draft{draft.automatic ? ' · Sync on' : ''}</button>
+                    {!draft.open && draft.notice && <p role="status">{draft.notice}</p>}
                     {draft.open && <fieldset disabled={draft.busy} className="space-y-2 pb-2">
                       <p>Save an encrypted copy. Keep the key private and enter it on your other device. Sending does not remove the copy.</p>
                       <input className="w-full rounded bg-slate-800 p-2 font-mono select-text" aria-label="Private draft key"
@@ -406,6 +407,10 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                         {(['Save','Restore','Remove'] as const).map(a =>
                           <button type="button" key={a} onClick={() => draft.run(a)}>{a} draft</button>)}
                       </div>
+                      <button type="button" aria-pressed={draft.automatic} onClick={draft.sync}>
+                        {draft.automatic ? 'Stop draft sync' : 'Sync while this chat is open'}
+                      </button>
+                      <p>Use the same private key on both devices. Clearing or sending removes the synced copy after a short delay.</p>
                       <p role="status">{draft.notice}</p>
                     </fieldset>}
                 </div>}
