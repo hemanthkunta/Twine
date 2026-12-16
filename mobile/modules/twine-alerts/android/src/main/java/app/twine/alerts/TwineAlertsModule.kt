@@ -5,6 +5,10 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
+import expo.modules.kotlin.Promise
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -60,6 +64,44 @@ class TwineAlertsModule : Module() {
   private fun post(test: Boolean, count: Int) = Alerts(ctx).post(test, count)
   override fun definition() = ModuleDefinition {
     Name("TwineAlerts")
+    AsyncFunction("currentLocation") { promise: Promise ->
+      val service = ctx.getSystemService(LocationManager::class.java)
+      val handler = Handler(Looper.getMainLooper())
+      handler.post {
+        val listener = object : LocationListener, Runnable {
+          private var done = false
+          override fun run() = finish(null)
+          override fun onLocationChanged(location: Location) = finish(location)
+          override fun onProviderDisabled(provider: String) = finish(null)
+          override fun onProviderEnabled(provider: String) {}
+          @Deprecated("Legacy location callback")
+          override fun onStatusChanged(provider: String?, status: Int, extras: android.os.Bundle?) {}
+          fun finish(location: Location?) {
+            if (done) return
+            done = true
+            handler.removeCallbacks(this)
+            runCatching { service.removeUpdates(this) }
+            if (location == null) promise.reject("ERR_LOCATION", "Location unavailable", null)
+            else promise.resolve(mapOf("latitude" to location.latitude, "longitude" to location.longitude))
+          }
+        }
+        try {
+          val precise = ctx.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+          val provider = when {
+            service.isProviderEnabled(LocationManager.NETWORK_PROVIDER) -> LocationManager.NETWORK_PROVIDER
+            precise && service.isProviderEnabled(LocationManager.GPS_PROVIDER) -> LocationManager.GPS_PROVIDER
+            else -> null
+          }
+          if (provider == null) listener.run() else {
+            handler.postDelayed(listener, 20000L)
+            @Suppress("DEPRECATION", "MissingPermission")
+            service.requestSingleUpdate(provider, listener, Looper.getMainLooper())
+          }
+        } catch (_: RuntimeException) { listener.run() }
+      }
+      Unit
+    }
     AsyncFunction("periodic") { user: String -> TwineCheckJob.enabled(ctx, user) }
     AsyncFunction("startChecks") { user: String, base: String, key: String ->
       allowed() && TwineCheckJob.start(ctx, user, base, key)

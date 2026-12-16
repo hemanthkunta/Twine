@@ -1,9 +1,30 @@
 import React from 'react';
 import {afterEach, expect, it, jest} from '@jest/globals';
-import {Platform} from 'react-native';
+import {Alert,PermissionsAndroid,Platform} from 'react-native';
 afterEach(() => { jest.restoreAllMocks(); });
 import {act, fireEvent, render, waitFor} from '@testing-library/react-native';
 import MessageInput from '../src/components/MessageInput';
+
+jest.mock('expo',()=>({...jest.requireActual<typeof import('expo')>('expo'),
+  requireOptionalNativeModule:jest.fn(()=>null)}));
+
+it('keeps native Android coordinates private when foreground access is refused',async()=>{
+  jest.replaceProperty(Platform,'OS','android');
+  const read=jest.fn(async()=>({latitude:17,longitude:78}));
+  const expo=require('expo');
+  expo.requireOptionalNativeModule.mockReturnValueOnce({currentLocation:read});
+  const alert=jest.spyOn(Alert,'alert').mockImplementation(()=>{});
+  jest.spyOn(PermissionsAndroid,'requestMultiple').mockResolvedValueOnce({
+    [PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION]:'denied',
+    [PermissionsAndroid.PERMISSIONS.ACCESS_COARSE_LOCATION]:'denied',
+  } as Awaited<ReturnType<typeof PermissionsAndroid.requestMultiple>>);
+  const view=await render(<MessageInput onSend={async()=>true} draftScope={{user:'test',chat:'one'}}
+    onSendMedia={async()=>{}} onCreatePoll={()=>{}} />);
+  await fireEvent.press(view.getByTestId('open-attach-menu'));
+  await fireEvent.press(view.getByTestId('attach-menu-option-location'));
+  await waitFor(()=>expect(alert).toHaveBeenCalledWith('Location access denied',expect.any(String)));
+  expect(read).not.toHaveBeenCalled();
+});
 
 jest.mock('expo-location', () => ({
   Accuracy:{Balanced:3},

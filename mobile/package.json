@@ -6,7 +6,8 @@
     "autolinking": {
       "android": {
         "exclude": [
-          "expo-notifications"
+          "expo-notifications",
+          "expo-location"
         ]
       }
     }

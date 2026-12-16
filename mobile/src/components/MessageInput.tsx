@@ -8,6 +8,7 @@ import {
   StyleSheet,
   ActivityIndicator,
   ActionSheetIOS,
+  PermissionsAndroid,
   Image, Modal, ScrollView,
   Alert,
   Platform,
@@ -126,14 +127,28 @@ export default function MessageInput({
     const id = ++locationRequest.current;
     setLocating(true);
     try {
-      const location = require('expo-location') as typeof import('expo-location');
-      const permission = await location.requestForegroundPermissionsAsync();
+      const {requireOptionalNativeModule} = require('expo') as typeof import('expo');
+      const native = Platform.OS === 'android' ?
+        requireOptionalNativeModule<{currentLocation?():Promise<{latitude:number;longitude:number}>}>('TwineAlerts') : null;
+      const location = native?.currentLocation ? {
+        async request() {
+          const {ACCESS_COARSE_LOCATION: coarse, ACCESS_FINE_LOCATION: fine} = PermissionsAndroid.PERMISSIONS;
+          const grants = await PermissionsAndroid.requestMultiple([coarse, fine]);
+          return {granted: [grants[coarse], grants[fine]].includes(PermissionsAndroid.RESULTS.GRANTED)};
+        },
+        read: () => native.currentLocation!(),
+      } : (() => {
+        const expo = require('expo-location') as typeof import('expo-location');
+        return {request: () => expo.requestForegroundPermissionsAsync(),
+          read: async () => (await expo.getCurrentPositionAsync({accuracy:expo.Accuracy.Balanced})).coords};
+      })();
+      const permission = await location.request();
       if (id !== locationRequest.current) return;
       if (!permission.granted) {
         Alert.alert('Location access denied', 'You can still type a meeting place in your message.');
         return;
       }
-      const {coords} = await location.getCurrentPositionAsync({accuracy:location.Accuracy.Balanced});
+      const coords = await location.read();
       if (id !== locationRequest.current) return;
       const pin = locationPin(coords.latitude,coords.longitude);
       setText(previous => previous ? previous + '\n' + pin : pin);
