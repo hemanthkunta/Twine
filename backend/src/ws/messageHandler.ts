@@ -16,6 +16,7 @@ import { handleDeleteMessage } from './handlers/deleteHandler.js';
 import { handleReaction } from './handlers/reactionHandler.js';
 import { handlePinMessage } from './handlers/pinHandler.js';
 import { handleTyping } from './handlers/typingHandler.js';
+import {noteCursor} from './handlers/noteCursor.js';
 import { handleReadReceipt } from './handlers/readReceiptHandler.js';
 import {
     handleWebRtcCallUser,
@@ -175,6 +176,9 @@ export async function handleMessage(
                     correlation_id
                 );
 
+            case 'chat:note_cursor':
+                if (clientSession && registeredClient) await noteCursor(socket,clientSession.userId,payload);
+                return {clientSession,registeredClient};
             case 'chat:typing':
                 return handleTyping(
                     socket,

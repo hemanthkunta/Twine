@@ -6,7 +6,7 @@ const colors = ['#15324a','#057964','#b52e47','#6445c7'];
 
 // Match the browser's 360 × 200 canvas at half scale. Limit native views
 // per bubble even for highly compressed sketches with many tiny marks.
-export function sketchPreview(text?: string | null) {
+export function sketchPreview(text?: string | null, transparent=false) {
   if (!text?.startsWith(prefix) || text.length > 3800) return null;
   const segments: React.ReactElement[] = [];
   for (const stroke of text.slice(prefix.length).split(';')) {
@@ -31,7 +31,7 @@ export function sketchPreview(text?: string | null) {
     }
   }
   return <View accessible accessibilityRole="image" accessibilityLabel="Shared sketch"
-    style={{width:180,height:100,overflow:'hidden',backgroundColor:'#fff',borderRadius:6}}>
+    style={{width:180,height:100,overflow:'hidden',backgroundColor:transparent?'transparent':'#fff',borderRadius:6}}>
     {segments}
   </View>;
 }

@@ -1,6 +1,8 @@
+import {Board} from './Board';
 import React, {useCallback,useState} from 'react';
 import {Modal,ScrollView,Text,TextInput,TouchableOpacity,View,StyleSheet,KeyboardAvoidingView,Platform} from 'react-native';
 import {useLiveDoc} from '../services/useLiveDoc';
+import {useNoteCursor} from '../services/useNoteCursor';
 import type {Message} from '../types';
 
 const labels = {
@@ -10,10 +12,12 @@ const labels = {
   incomplete:'Missing or invalid revisions. Close this panel and load older messages.',
 };
 
-export default function LiveNote({chatId,messages,sendMessage}:{
+export default function LiveNote({chatId,messages,sendMessage,wire}:{
+  wire?:Parameters<typeof useNoteCursor>[2];
   chatId:string; messages:Message[]; sendMessage:(id:string,text:string)=>Promise<boolean>;
 }) {
   const [open,setOpen]=useState(false);
+  const cursor=useNoteCursor(chatId,open,wire);
   const send=useCallback((body:string)=>sendMessage(chatId,body),[chatId,sendMessage]);
   const {text,edit,status,versions,resolve,flush}=useLiveDoc(chatId,messages,send);
   const close=()=>setOpen(false);
@@ -31,7 +35,14 @@ export default function LiveNote({chatId,messages,sendMessage}:{
         <ScrollView keyboardShouldPersistTaps="handled">
           <Text style={s.body}>Edits automatically send as chat messages after a pause, even when hidden. Everyone in the chat can read them. Only loaded history is included. Send changes before leaving this chat.</Text>
           <Text accessibilityLiveRegion="polite" style={s.link}>{labels[status]}</Text>
+          <TouchableOpacity accessibilityRole="switch" accessibilityState={{checked:cursor.enabled}} onPress={cursor.toggle}>
+            <Text style={s.link}>{cursor.enabled?'Stop sharing cursor':'Share cursor position with server and chat until closed'}</Text>
+          </TouchableOpacity>
+          {cursor.peers.map(p=><Text key={p.user_id} style={s.link}>{p.name} · character {p.offset}
+            {p.offset<=text.length && <Text style={s.body}>  {text.slice(Math.max(0,p.offset-12),p.offset)}<Text style={s.link}>┃</Text>{text.slice(p.offset,p.offset+12)}</Text>}
+          </Text>)}
           <TextInput multiline textAlignVertical="top" maxLength={1000} accessibilityLabel="Shared note"
+            onSelectionChange={e=>cursor.move(e.nativeEvent.selection.end)}
             editable={status!=='incomplete' && status!=='sending'} style={s.editor} value={text} onChangeText={edit}/>
           <Text style={s.body}>{text.length}/1000</Text>
           {conflict && versions.map((version,i)=><View key={i} style={s.version}>
@@ -42,6 +53,7 @@ export default function LiveNote({chatId,messages,sendMessage}:{
             <TouchableOpacity accessibilityRole="button" style={s.action} onPress={()=>conflict?resolve(text):flush()}>
               <Text style={s.link}>{conflict?'Share merged version':status==='failed'?'Retry':'Send now'}</Text>
             </TouchableOpacity>}
+          <Board chatId={chatId} messages={messages} send={send}/>
         </ScrollView>
       </KeyboardAvoidingView>
     </Modal>}

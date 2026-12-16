@@ -25,7 +25,7 @@ export function decodeSketch(text?: string): Stroke[] | null {
     return lines;
 }
 
-function marks(lines: Stroke[]) {
+export function marks(lines: Stroke[]) {
     return lines.map(({color,points},i) => <polyline key={i}
         points={points.includes(' ') ? points : points+' '+points}
         stroke={colors[color]} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" fill="none"/>);

@@ -1,4 +1,5 @@
 import {useEffect, useMemo, useRef, useState} from 'react';
+import {mergeHeads,rebaseDraft} from './docMerge';
 import {fillRandomBytes} from './cryptoPolyfill';
 const randomBytes = () => fillRandomBytes(new Uint8Array(16));
 
@@ -23,6 +24,7 @@ function parse(text?:string|null):Revision|null {
     } catch { return null; }
 }
 export function docLabel(text?:string|null) {
+    if (text?.startsWith('[Twine board v1] ')) return 'Shared board · drawing';
     const r = parse(text);
     return r ? 'Live note · '+(r.text.slice(0,80) || 'Cleared') : null;
 }
@@ -42,7 +44,7 @@ export function collectDoc(chat:string, rows:readonly Row[]) {
     }
     const ids = [...revisions.keys()].filter(id=>!replaced.has(id)).sort();
     const versions = ids.map(id=>revisions.get(id)!.text);
-    return {ids,versions,revisions,invalid:invalid || ids.length>32 || (!!revisions.size && !ids.length)};
+    return {ids,versions,revisions,merged:mergeHeads(revisions,ids),invalid:invalid || ids.length>32 || (!!revisions.size && !ids.length)};
 }
 
 // Mount once per account/chat. Never infer causality from arrival order or device clocks.
@@ -65,16 +67,23 @@ export function useLiveDoc(chat:string, rows:readonly Row[], send:(body:string)=
     const latest = useRef(send);
     latest.current = send;
     const {ids,versions} = remote;
-    const text = draft?.text ?? versions[0] ?? '';
+    const text = draft?.text ?? remote.merged ?? versions[0] ?? '';
     const changed = draft && draft.parents.join()!==ids.join();
-    const conflict = changed || (!draft && ids.length>1);
+    const conflict = changed || (!draft && remote.merged===null);
+    useEffect(()=>{
+        if (!changed || !draft || sending || remote.invalid) return;
+        const merged = rebaseDraft(remote.revisions,ids,remote.merged,draft.parents,draft.text);
+        if (merged===null) return;
+        setDraft(prev=>prev!==draft ? prev : merged===remote.merged ? null : {text:merged,parents:ids});
+        if (merged===remote.merged) setFailed(false);
+    },[remote,draft,changed,sending]);
     const status:Status = remote.invalid || ids.length>32 ? 'incomplete' : sending ? 'sending' :
         conflict ? 'conflict' : failed ? 'failed' : draft ? 'waiting' : 'idle';
     const signature = ids.join();
     function edit(value:string) {
         if (value.length>1000 || busy.current || status==='incomplete') return;
         setFailed(false);
-        setDraft(prev=>({text:value, parents:prev?.parents ?? (ids.length>1 ? [] : ids)}));
+        setDraft(prev=>({text:value, parents:conflict ? [] : prev?.parents ?? ids}));
     }
     function resolve(value:string) {
         if (busy.current || value.length>1000 || status!=='conflict') return;

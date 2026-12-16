@@ -76,7 +76,7 @@ export default function ChatScreen({ chat, onBack, onOpenAssistantChat }: Props)
     routeAssistantQuestion,
     sendMediaMessage,
     sendVoiceNote,
-    sendTyping,
+    sendTyping, ws,
     markRead,
     clearE2eeError,
     clearSendError,
@@ -674,7 +674,7 @@ export default function ChatScreen({ chat, onBack, onOpenAssistantChat }: Props)
         {currentUserId && !chat.peer_user?.is_bot && !chat.disappearing_ttl_seconds &&
           chat.type !== 'CHANNEL' && state.chats.some(row=>row.id===chat.id && !row.disappearing_ttl_seconds) &&
           <LiveNote key={JSON.stringify([currentUserId,chat.id])} chatId={chat.id}
-            messages={messages} sendMessage={sendMessage}/>}
+            messages={messages} sendMessage={sendMessage} wire={ws}/>}
       </ScrollView>
 
       {/* Encryption failure notice */}

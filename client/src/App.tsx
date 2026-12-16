@@ -1960,7 +1960,7 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
                                 />
 
                                 {noteAllowed && <LiveNote key={JSON.stringify([currentUser?.id,activeChat.id])}
-                                    open={noteOpen} close={()=>setNoteOpen(false)}
+                                    wire={wsClient} open={noteOpen} close={()=>setNoteOpen(false)}
                                     chatId={activeChat.id} messages={messages}
                                     send={body=>sendMessageIntoChat(activeChat,activeChat.id,body)} />}
                                 <MessageArea

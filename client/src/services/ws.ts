@@ -334,6 +334,7 @@ class RealtimeSocketClient {
     if (this.isConnected && (type === 'auth:handshake' || this.isAuthenticated)) {
       this.rawSend(frame);
     } else {
+      if (type === 'chat:note_cursor') return;
       if (this.pendingQueue.length >= this.MAX_QUEUE_SIZE) {
         this.pendingQueue.shift(); // Evict oldest frame
       }

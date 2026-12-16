@@ -5,6 +5,7 @@ import { ApiService } from '../services/api';
 import { AppInstallerService } from '../services/appInstaller.service';
 import { TwineGlowingLogo } from './TwineGlowingLogo';
 import { TwoFactorModal } from './TwoFactorModal';
+import { AndroidDownload } from './AndroidDownload';
 import QRCode from 'qrcode';
 
 interface AuthModalProps {
@@ -512,9 +513,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess, onClose }) => {
                 <div className="min-w-0">
                   <div className="text-xs font-bold text-white flex items-center space-x-1.5">
                     <span>Install Twine</span>
+                    <span className="rounded bg-pink-500/15 px-1.5 py-0.5 text-[10px] text-pink-300">Web app</span>
                   </div>
                   <p className="text-xs text-[#aabed1] leading-relaxed">
-                    Add Twine to this device's home screen
+                    Add Twine to your home screen
                   </p>
                 </div>
               </div>
@@ -537,6 +539,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess, onClose }) => {
                 )}
               </button>
             </div>
+            <AndroidDownload />
           </div>
         </div>
       </div>
