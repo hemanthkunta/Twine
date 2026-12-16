@@ -1,5 +1,13 @@
 import { it, expect } from '@jest/globals';
-import { topicMatches } from '../src/services/topicMatches';
+import { contextMatches, topicMatches } from '../src/services/topicMatches';
+
+it('context requires repeated evidence and keeps direct hits first', () => {
+  const rows = ['blue badge', 'Orion blue badge', 'Orion blue badge tomorrow', 'blue', 'elsewhere']
+    .map(content_text => ({content_text}));
+  expect(contextMatches(rows, 'Orion')).toEqual([rows[1], rows[2], rows[0]]);
+  expect(contextMatches(rows.slice(2), 'Orion')).toEqual([rows[2]]);
+  expect(contextMatches(rows, '')).toEqual([]);
+});
 it('ranks literal matches first and requires every significant concept', () => {
   const rows = ['appointment tomorrow','meeting today','meeting tomorrow','समय बैठक రేపు','payment receipt'].map(content_text=>({content_text}));
   expect(topicMatches(rows,'meeting tomorrow')).toEqual([rows[2],rows[0],rows[3]]);

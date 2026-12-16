@@ -20,8 +20,7 @@ import { useDraft } from '../services/useDraft';
 import { VideoNoteRecorder } from './VideoNoteRecorder';
 import { locationPin } from '../services/locationPin';
 import { preparePhoto, readQuality } from '../services/photoQuality';
-import { reactions } from '../services/reactionPack';
-import { matchesReaction } from '../services/reactionSearch';
+import { reactionShelf, type Shelf } from '../services/reactionShelf';
 
 interface MessageInputProps {
     draftUser?: string;
@@ -75,6 +74,10 @@ export const MessageInput: React.FC<MessageInputProps> = ({
 }) => {
     const [text, setText] = useState('');
     const [searchPack, setSearchPack] = useState<string|null>(null);
+    const [shelf, setShelf] = useState<Shelf>('All');
+    const [, refreshShelf] = useState(0);
+    const library = searchPack === null ? null : reactionShelf(draftUser);
+    const results = library?.list(shelf, searchPack ?? '') ?? [];
     useEffect(() => { setSearchPack(null); }, [chatId, draftUser, editingMessage]);
     const draft = useDraft(editingMessage ? '' : draftUser ?? '', chatId, text, setText);
     const [savingEdit, setSavingEdit] = useState(false);
@@ -536,7 +539,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                     setVideoNote(false);
                     void uploadAttachment(file,true);
                 }} />}
-                {searchPack !== null && !editingMessage && <section aria-label="Stickers and GIFs"
+                {searchPack !== null && library && !editingMessage && <section aria-label="Stickers and GIFs"
                     className="absolute bottom-full left-0 z-50 w-80 max-w-full rounded-xl bg-[#17243e] text-white p-3 shadow-xl">
                     <div className="flex gap-2 mb-2">
                         <input autoFocus aria-label="Search stickers and GIFs" placeholder="Try love, cool or GIF"
@@ -545,19 +548,32 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                             onChange={e=>setSearchPack(e.target.value)}/>
                         <button type="button" onClick={()=>setSearchPack(null)}>Close</button>
                     </div>
+                    {draftUser && <div className="flex gap-2 mb-2 text-xs" title="Kept until page reload">
+                        {(['All','Favorites','Recent'] as const).map(name=>
+                            <button key={name} type="button" aria-pressed={shelf===name}
+                                className="rounded px-2 py-1 aria-pressed:bg-sky-700"
+                                onClick={()=>setShelf(name)}>{name}</button>)}
+                    </div>}
                     <div className="grid grid-cols-3 gap-1 max-h-[40vh] overflow-auto">
-                        {reactions.filter(r=>matchesReaction(r,searchPack)).map(r=>
-                            <button type="button" key={r.id} className="rounded-lg hover:bg-white/10 p-1 text-xs"
+                        {results.map(r=><div key={r.id} className="relative">
+                            <button type="button" className="rounded-lg hover:bg-white/10 p-1 text-xs"
                                 onClick={()=>{
                                     if (!window.confirm('Send '+r.label+'? This image will be uploaded without end-to-end encryption.')) return;
                                     const bytes = Uint8Array.from(atob(r.data), c=>c.charCodeAt(0));
+                                    library.select(r.id);
                                     setSearchPack(null);
                                     void uploadAttachment(new File([bytes],r.id,{type:r.mime}));
                                 }}>
                                 <img src={'data:'+r.mime+';base64,'+r.data} alt="" width={80} height={80}/>{r.label}
-                            </button>)}
+                            </button>
+                            {draftUser && <button type="button" aria-label={'Favorite '+r.label}
+                                aria-pressed={library.saved(r.id)} className="absolute right-0 top-0 bg-slate-900 rounded-full w-7 h-7 text-yellow-300"
+                                onClick={()=>{library.toggle(r.id); refreshShelf(n=>n+1);}}>
+                                {library.saved(r.id) ? '★' : '☆'}
+                            </button>}
+                        </div>)}
                     </div>
-                    {!reactions.some(r=>matchesReaction(r,searchPack)) && <p>No matching stickers or GIFs</p>}
+                    {!results.length && <p>No matching stickers or GIFs</p>}
                 </section>}
                 {showAttachMenu && (
                     <div className="absolute bottom-16 left-10 z-20 p-2 bg-[#1e2a38] border border-[rgba(255,255,255,0.1)] rounded-2xl shadow-2xl space-y-1 w-48">
@@ -569,7 +585,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                             <span>Photo or Video</span>
                         </button>
                         {!editingMessage && <button type="button" disabled={isUploading || isVoiceRecording}
-                            onClick={()=>{setShowAttachMenu(false); setSearchPack('');}}
+                            onClick={()=>{setShowAttachMenu(false); setShelf('All'); setSearchPack('');}}
                             className="w-full px-3 py-2 text-left text-xs text-white hover:bg-[#2b5278] rounded-xl">
                             Stickers and GIFs
                         </button>}

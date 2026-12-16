@@ -28,6 +28,11 @@ it('includes older conversation pages in a confirmed device export', async () =>
         expect(downloadHistory).not.toHaveBeenCalled();
         click('Export loaded text');
         expect(downloadHistory).toHaveBeenCalledWith(rows,'room');
+        confirm.mockReturnValueOnce(false).mockReturnValueOnce(true);
+        click('Export masked text');
+        expect(downloadHistory).toHaveBeenCalledTimes(1);
+        click('Export masked text');
+        expect(downloadHistory).toHaveBeenLastCalledWith(rows,'room',true);
     } finally {
         confirm.mockRestore();
         await act(async () => {root.unmount();});

@@ -218,6 +218,10 @@ Test durations are observations from synthetic data. Keep the SQLite production 
 
 ### Local client and recovery changes
 
+- [x] In web device search, choose **Export masked text** to replace sender IDs with per-file aliases, omit timestamps and mask common contact details. Review the unencrypted JSON before sharing. Free text can identify people, and the filter can miss or over-mask details. This is a voluntary export option. It does not enforce organization policy.
+- [x] In the web sticker and GIF picker, search Favorites or Recent. The last six confirmed selections and favorites are scoped to the account in page memory. Reloading clears them. A confirmed selection can appear even if the upload fails.
+- [x] In mobile device search, enable related words and then contextual suggestions. Ranking uses shared terms in accessible messages, locally. History authorization still requires a connection. Physical device behavior remains unverified.
+
 - Administrators can review and revoke single-use invitations on both clients. Revocation cancels the linked request. The server still checks group permissions.
 - Photo quality transfers use an account-bound encrypted record. Generate a key, save on one device, then enter the same key and check the preview before applying on another device. A conflicting save requires checking again. Other preferences remain local. Losing the key prevents decryption.
 - The browser can compress JPEG photos. Use Document / File for original bytes. Mobile file export uses a temporary copy after confirmation and requires a native build containing Expo Sharing. A chosen receiving application can retain a copy.

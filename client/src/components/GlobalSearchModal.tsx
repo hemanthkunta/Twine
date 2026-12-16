@@ -186,6 +186,11 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
                                 downloadHistory(loadedMessages ?? [], scopeChatId);
                             }
                         }}>Export loaded text</button>
+                        <button disabled={loadingOlder} className="ml-2 underline text-[#3fc5f0]" onClick={() => {
+                            if (window.confirm('Save an unencrypted JSON copy of loaded text without timestamps or sender IDs? Common emails and phone numbers are masked. Names and other identifying details may remain. Review the file before sharing.')) {
+                                downloadHistory(loadedMessages ?? [], scopeChatId, true);
+                            }
+                        }}>Export masked text</button>
                     </> : 'Server search covers unencrypted messages only.'}
                 </p>
                 {/* Results Stream */}

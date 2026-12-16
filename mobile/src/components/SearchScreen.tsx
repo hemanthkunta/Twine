@@ -11,7 +11,7 @@ import {
 import { SearchService, SEARCH_MAX_RESULTS } from '../services/search.service';
 import AIService from '../services/ai.service';
 import { searchableHistory } from '../services/deviceSearch';
-import { topicMatches } from '../services/topicMatches';
+import { contextMatches, topicMatches } from '../services/topicMatches';
 import { messageHasExpired, parseServerTimestamp } from '../services/messageExpiry';
 import type { Message } from '../types';
 
@@ -82,6 +82,7 @@ export default function SearchScreen({ scopeChatId, onSelectResult, deviceSearch
   const local = deviceSearch !== undefined;
   const [extended, setExtended] = useState(false);
   const [related, setRelated] = useState(false);
+  const [context, setContext] = useState(false);
   const opened = useRef(deviceSearch?.opened);
   opened.current = deviceSearch?.opened;
   const [expanded, setExpanded] = useState<string | null>(null);
@@ -131,7 +132,7 @@ export default function SearchScreen({ scopeChatId, onSelectResult, deviceSearch
           if (id !== requestId.current) return;
           const term = trimmed.normalize().toLowerCase();
           const readable = messages.filter(message => !messageHasExpired(message));
-          const matches = related ? topicMatches(readable, term) :
+          const matches = related ? (context ? contextMatches : topicMatches)(readable, term) :
             readable.filter(message => message.content_text?.normalize().toLowerCase().includes(term));
           setResults(matches.map(message => ({message})));
         } else if (mode === 'semantic') {
@@ -169,7 +170,7 @@ export default function SearchScreen({ scopeChatId, onSelectResult, deviceSearch
       // must not land on top of the newer one.
       requestId.current++;
     };
-  }, [trimmed, scopeChatId, mode, retryToken, local, deviceUser, extended, related]);
+  }, [trimmed, scopeChatId, mode, retryToken, local, deviceUser, extended, related, context]);
 
   const renderResult = ({ item }: { item: SearchHit }) => (
     <TouchableOpacity
@@ -275,6 +276,9 @@ export default function SearchScreen({ scopeChatId, onSelectResult, deviceSearch
         <TouchableOpacity accessibilityRole="checkbox" accessibilityState={{checked:related}} onPress={() => setRelated(value => !value)}>
           <Text style={{color:'#79d4ff',padding:12}}>{related ? '✓ ' : ''}Include related words and common phrases</Text>
         </TouchableOpacity>
+        {related && <TouchableOpacity accessibilityRole="checkbox" accessibilityState={{checked:context}} onPress={() => setContext(value => !value)}>
+          <Text style={{color:'#79d4ff',padding:12}}>{context ? '✓ ' : ''}Suggest similar messages from repeated context</Text>
+        </TouchableOpacity>}
         <TouchableOpacity accessibilityRole="button" onPress={() => setExtended(previous => !previous)}>
         <Text style={{color:'#79d4ff',padding:12}}>{extended ? 'Search recent messages only' : 'Include older messages'}</Text>
         </TouchableOpacity>
