@@ -87,7 +87,13 @@ import {
     VERIFY_OTP_BODY,
 } from './bodySchemas.js';
 
+import { localBot } from './localBot.js';
 export const router = Router();
+const botPort = Number(process.env.TWINE_LOCAL_BOT_PORT);
+if (['development', 'test'].includes(process.env.NODE_ENV ?? '') &&
+    Number.isInteger(botPort) && botPort >= 1024 && botPort <= 65535) {
+    router.use('/bots/local', authMiddleware, localBot(botPort));
+}
 
 const authRateLimiter = RateLimiter.createMiddleware(100, 5.0); // 100 burst
 const apiRateLimiter = RateLimiter.createMiddleware(500, 50.0); // 500 burst

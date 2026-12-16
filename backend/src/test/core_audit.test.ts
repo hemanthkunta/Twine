@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -177,6 +178,33 @@ try {
         db.prepare('UPDATE messages SET is_deleted=1 WHERE id=?').run(deleted.id);
         await drainPushQueue();
         check('deleted message produces no alert',Number(dispatched)===2 && !queued().length);
+        const first = await enqueue();
+        const second = await enqueue();
+        // A fresh worker dies after taking a lease, before provider acceptance.
+        const extension = import.meta.url.endsWith('.ts') ? 'ts' : 'js';
+        const service = (name:string) => new URL('../services/'+name+'.'+extension,import.meta.url).href;
+        const crashed = spawnSync(process.execPath, [
+            ...(extension==='ts' ? ['--import','tsx'] : []), '--input-type=module','-e', `
+                import { PushNotificationService } from '${service('push.service')}';
+                import { drainPushQueue } from '${service('pushQueue')}';
+                PushNotificationService.sendPush = async () => process.exit(73);
+                await drainPushQueue();
+                process.exit(1);
+            `], {timeout:20000,encoding:'utf8',cwd:new URL('../../',import.meta.url)});
+        assert.equal(crashed.status,73,crashed.stderr);
+        const order:string[] = [];
+        webPush.sendNotification = (async (_sub:unknown,payload:string) => {
+            order.push(JSON.parse(payload).data.messageId);
+            return {statusCode:201};
+        }) as any;
+        await drainPushQueue();
+        check('a crashed worker blocks later alerts only on its lane', order.length===0 &&
+            queued().find(q=>q.message_id===first.id)?.attempts===1 &&
+            queued().find(q=>q.message_id===second.id)?.attempts===0);
+        db.prepare("UPDATE outbox_queue SET next_attempt_at='2000-01-01' WHERE status='PUSH_WEB'").run();
+        await Promise.all([drainPushQueue(),drainPushQueue()]);
+        check('competing workers recover both alerts in insertion order exactly once before acceptance',
+            order.join(',')===[first.id,second.id].join(',') && queued().length===0);
     } finally {
         delete process.env.TWINE_DURABLE_PUSH;
     }

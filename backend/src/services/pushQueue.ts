@@ -53,8 +53,25 @@ export async function drainPushQueue() {
     await rows(`DELETE FROM outbox_queue WHERE ${kinds} AND
         (message_id IS NULL OR created_at<=? OR (attempts>=max_attempts AND next_attempt_at<=?)) RETURNING id`,
         [stamp(now-3600000),stamp(now)]);
-    const ready = await rows(`SELECT id,attempts FROM outbox_queue WHERE ${kinds}
-        AND attempts<max_attempts AND next_attempt_at<=? ORDER BY created_at,id LIMIT 64`,[stamp(now)]);
+    // Rank before filtering leases. Otherwise a competing worker can overtake
+    // the in-flight notification, including during crash recovery.
+    let remaining = 64;
+    while (remaining > 0) {
+        const claimed = await drainHeads(remaining);
+        if (!claimed) break;
+        remaining -= claimed;
+    }
+}
+
+async function drainHeads(limit:number) {
+    const ready = await rows(`SELECT id,attempts FROM (
+        SELECT q.id,q.attempts,q.max_attempts,q.next_attempt_at,q.created_at,
+            ROW_NUMBER() OVER (PARTITION BY q.recipient_user_id,q.chat_id,q.status
+                               ORDER BY m.rowid,q.id) AS position_in_chat
+        FROM outbox_queue q JOIN messages m ON m.id=q.message_id WHERE q.${kinds}
+    ) ranked WHERE position_in_chat=1 AND attempts<max_attempts AND next_attempt_at<=?
+        ORDER BY created_at,id LIMIT ?`,[stamp(Date.now()),limit]);
+    let claimed = 0;
     let next = 0;
     async function worker() {
         while (next<ready.length) {
@@ -64,6 +81,7 @@ export async function drainPushQueue() {
                 RETURNING id,attempts,status,recipient_user_id,message_id,chat_id`,
                 [stamp(Date.now()+120000),candidate.id,candidate.attempts,stamp(Date.now())]);
             if (!job) continue;
+            claimed++;
             try {
                 await deliver(job);
             } catch {
@@ -75,5 +93,6 @@ export async function drainPushQueue() {
             await rows('DELETE FROM outbox_queue WHERE id=? AND attempts=? RETURNING id',[job.id,job.attempts]);
         }
     }
-    await Promise.all(Array.from({length:4},worker));
+    await Promise.all(Array.from({length:Math.min(4,ready.length)},worker));
+    return claimed;
 }
