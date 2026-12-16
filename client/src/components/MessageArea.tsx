@@ -98,6 +98,7 @@ const renderFormattedText = (text: string) => {
     });
 };
 
+import { LocalTranslation } from './LocalTranslation';
 export const MessageArea: React.FC<MessageAreaProps> = ({
     messages,
     currentUser,
@@ -129,7 +130,7 @@ export const MessageArea: React.FC<MessageAreaProps> = ({
     const [playbackSpeed, setPlaybackSpeed] = useState<number>(1);
     const [audioProgress, setAudioProgress] = useState<Record<string, number>>({});
     const [audioDuration, setAudioDuration] = useState<Record<string, number>>({});
-    const [translations, setTranslations] = useState<Record<string, string>>({});
+    const [translationId, setTranslationId] = useState<string>();
     const [mediaUrls, setMediaUrls] = useState<Record<string, string>>({});
     const audioRefs = useRef<Record<string, HTMLAudioElement>>({});
 
@@ -372,14 +373,6 @@ export const MessageArea: React.FC<MessageAreaProps> = ({
         };
     }, []);
 
-    const handleTranslate = async (msgId: string, text: string) => {
-        try {
-            const res = await ApiService.translateMessage(text, 'es');
-            setTranslations((prev) => ({ ...prev, [msgId]: res.translated }));
-        } catch (e) {
-            console.error(e);
-        }
-    };
 
     const toggleAudio = async (msgId: string, audioUrl: string) => {
         const existing = audioRefs.current[msgId];
@@ -773,12 +766,7 @@ export const MessageArea: React.FC<MessageAreaProps> = ({
                                                     )}
 
                                                     <button
-                                                        onClick={() =>
-                                                            handleTranslate(
-                                                                msg.id,
-                                                                msg.content_text
-                                                            )
-                                                        }
+                                                        onClick={() => setTranslationId(id => id === msg.id ? undefined : msg.id)}
                                                         className="p-1 text-[#7f91a4] hover:text-[#3fc5f0] rounded hover:bg-[#28384b]"
                                                         title="Translate message"
                                                     >
@@ -1184,11 +1172,7 @@ export const MessageArea: React.FC<MessageAreaProps> = ({
                                                 )}
 
                                                 {/* Translated text banner */}
-                                                {translations[msg.id] && (
-                                                    <div className="mt-1.5 pt-1.5 border-t border-white/10 text-xs text-[#3fc5f0] italic">
-                                                        🌐 {translations[msg.id]}
-                                                    </div>
-                                                )}
+                                                {translationId === msg.id && <LocalTranslation key={msg.content_text} text={msg.content_text} />}
 
                                                 {/* Thread Replies Button & Spacing */}
                                                 {onOpenThread && (

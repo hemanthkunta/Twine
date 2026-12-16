@@ -63,3 +63,36 @@ export function topicMatches<T extends {content_text?: string | null}>(rows:T[],
   }
   return [...exact,...paraphrases,...related];
 }
+
+// Relevance feedback from this chat only. Rank other messages by cosine
+// similarity to the context of the query, discounting ubiquitous words.
+export function contextMatches<T extends {content_text?: string | null}>(rows:T[], query:string) {
+  const hits = topicMatches(rows,query);
+  if (hits.length < 2) return hits;
+  const seeds = new Set(hits);
+  const excluded = words(query.normalize().toLowerCase());
+  const frequency = new Map<string,number>();
+  const support = new Map<string,number>();
+  const docs = rows.map(row=>{
+    const terms = [...words((row.content_text ?? '').normalize().toLowerCase().slice(0,2048))]
+      .filter(term => !excluded.has(term) && term.length >= 3 && !/\p{N}/u.test(term)).slice(0,64);
+    for (const term of terms) {
+      frequency.set(term,(frequency.get(term) ?? 0)+1);
+      if (seeds.has(row)) support.set(term,(support.get(term) ?? 0)+1);
+    }
+    return {row,terms};
+  });
+  const ranked = [];
+  for (const {row,terms} of docs) {
+    if (seeds.has(row)) continue;
+    let norm=0, dot=0, shared=0;
+    for (const term of terms) {
+      const w2 = Math.log((1+rows.length)/(1+frequency.get(term)!)) ** 2;
+      norm += w2;
+      const count = support.get(term) ?? 0;
+      if (count>=2 && w2>0) { dot += count*w2; shared++; }
+    }
+    if (shared>=2) ranked.push({row,score:dot/Math.sqrt(norm)});
+  }
+  return [...hits,...ranked.sort((a,b)=>b.score-a.score).slice(0,20).map(r=>r.row)];
+}

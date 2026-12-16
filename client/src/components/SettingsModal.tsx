@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { OutboxReview } from './OutboxReview';
+import { LocalBotPanel } from './LocalBotPanel';
 import { QualityTransfer } from './QualityTransfer';
 import { qualities, readQuality, saveQuality, type Quality } from '../services/photoQuality';
 import {
@@ -728,6 +729,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {tab === 'sessions' && (
             <div className="space-y-3">
               <OutboxReview key={currentUser.id} owner={currentUser.id} />
+              {import.meta.env.DEV && import.meta.env.VITE_LOCAL_BOT === 'true' &&
+                <LocalBotPanel key={'bot-' + currentUser.id} />}
               <div className="flex items-center justify-between mb-2">
                 <span className="text-xs font-bold text-[#7f91a4] uppercase tracking-wider">
                   Active Devices & Web Sessions

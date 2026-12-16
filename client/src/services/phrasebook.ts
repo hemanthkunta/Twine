@@ -25,6 +25,11 @@ const languages = ['English', 'हिन्दी', 'తెలుగు'];
 const normalize = (s:string) => s.normalize('NFC').trim().toLowerCase().replace(/\s+/g,' ').replace(/[.!?।]+$/u,'');
 const index = new Map(phrases.flatMap(row => row.map(text => [normalize(text),row] as const)));
 
+export function phraseTranslation(text:string, target:string) {
+  const row = index.get(normalize(text));
+  return row?.[['en','hi','te'].indexOf(target)];
+}
+
 export function translatedHighlights(digest:DeviceDigest) {
   const lines = [digest.summary.replace(/^Latest · /,''), ...digest.keyPoints, ...digest.actionItems];
   const found = new Set<string[]>();

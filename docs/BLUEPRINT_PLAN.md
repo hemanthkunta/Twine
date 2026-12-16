@@ -265,6 +265,14 @@ The web and mobile attachment menus search six original stickers and six looping
 
 ## 4. Scale and resilience
 
+### Local verification boundaries
+
+- [x] Run `node backend/dist/test/group_load.test.js` after the backend build. The temporary SQLite test creates a 5,000-member group and channel, samples 20 roster and recipient reads per fixture, and checks posting and removal rules. A laptop run measured p95 of 96 ms and 109 ms respectively. This excludes network delivery and concurrent sends.
+
+- [x] Run `npm run test:regions` to create three disposable loopback gateways, check readiness, switch synthetic reads after a failure and return to the home region after recovery. A pinned account cannot fail over. Stale replicas, expired health samples, redirects and denied requests fail closed. The test checks per-region counters. Live routing, replicated writes and infrastructure monitoring remain separate.
+- [x] Run `npm run test:renditions` with FFmpeg and FFprobe on PATH. A bounded local worker produces 180p and 360p HLS variants and verifies permission again before publication. The test decodes both variants with and without audio and checks withdrawal. Keep this helper off live uploads. It assumes trusted local MP4 fixtures and has no production storage, playback or segment authorization integration.
+- [x] Run `npm --prefix backend run test:core` to verify notification ordering per recipient, chat and transport. A crashed worker's lease delays later jobs until the earlier job is reclaimed. Provider acceptance followed by a crash can still duplicate an alert.
+
 ### Notification queue rehearsal
 
 Set TWINE_DURABLE_PUSH=1 on an isolated gateway to enqueue notification references in the message transaction. Leave it unset for the existing direct dispatch path. Use the same setting for all writers and sweep workers. The server checks eligible records during its regular sweep, with separate web and mobile jobs. Workers claim jobs for two minutes and retry failures up to five total attempts. After an hour a pending alert is discarded. A recipient who has since muted the chat, left it, blocked the sender, read the message or come online locally is skipped. The queue holds no message body.
@@ -278,6 +286,11 @@ SQLite search triggers now remove soft-deleted and encrypted rows from the live 
 - [ ] Automate infrastructure and monitoring. Rehearse regional failover, home-region routing and data residency before enabling multiple regions.
 
 ## 5. Extensions and advanced options
+
+In a web development build set `VITE_LOCAL_BOT=true` to expose the local command panel in Settings → Sessions. Enable the matching backend pilot below. The panel stays hidden in production.
+
+- [x] Local command webhook pilot. Set `NODE_ENV=development` and `TWINE_LOCAL_BOT_PORT` (1024–65535) for a trusted loopback receiver. Explicit consent lasts one hour or until revocation or restart. Only the command and event ID reach the receiver. Deduplicate retries by event ID. The gateway allows ten commands per minute per account. Run `node backend/dist/test/localBot.test.js` after building the backend. Public bots and plugin isolation remain open.
+- [x] Web translation first checks the bundled phrasebook and then an already available browser translation model. No language pack download or server fallback is requested. Local search can rank text by shared vocabulary from matching history. Tests simulate the browser model. Quality with real language packs and mobile parity remain open.
 
 The poll composers offer a task sign-up mode on web and mobile. Each participant can choose one task and change their selection. Several people may volunteer for the same task. This uses public polls that the server can read. Older clients can participate through the ordinary poll interface. Independent task assignment, completion and collaborative document editing remain open.
 

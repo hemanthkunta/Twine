@@ -114,6 +114,13 @@ export interface ScheduledMessage {
 type RefreshOutcome = 'refreshed' | 'rejected' | 'unreachable' | 'no-token';
 
 export class ApiService {
+    static localBot(method:'GET'|'PUT'|'DELETE'|'POST', command?:string) {
+        const payload = method === 'PUT' ? {scope:'commands:receive',allow:true}
+            : method === 'POST' ? {command} : undefined;
+        return this.request<{expires?:number|null;eventId?:string}|null>(
+            '/bots/local/' + (method === 'POST' ? 'commands' : 'consent'),
+            {method,body:JSON.stringify(payload)});
+    }
     private static token: string | null = localStorage.getItem('auth_token');
     private static refreshToken: string | null = localStorage.getItem('refresh_token');
     private static refreshPromise: Promise<RefreshOutcome> | null = null;

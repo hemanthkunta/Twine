@@ -3,7 +3,7 @@ import { Search, X, MessageSquare, Sparkles, Zap, BrainCircuit, Check } from 'lu
 import { Message } from '../types/index';
 import { ApiService } from '../services/api';
 import { localHistory, downloadHistory } from '../services/localHistory';
-import { topicMatches } from '../services/topicMatches';
+import { contextMatches, topicMatches } from '../services/topicMatches';
 
 interface GlobalSearchModalProps {
     onClose: () => void;
@@ -33,13 +33,14 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
     const [loading, setLoading] = useState(false);
     const [failure, setFailure] = useState('');
     const [related, setRelated] = useState(false);
+    const [context, setContext] = useState(false);
 
     useEffect(() => {
         setFailure('');
         if (mode === 'device') {
             setLoading(false);
             setResults(query.trim() && scopeChatId
-                ? (related ? topicMatches(localHistory(loadedMessages ?? [], scopeChatId),query)
+                ? (related ? (context ? contextMatches : topicMatches)(localHistory(loadedMessages ?? [], scopeChatId),query)
                     : localHistory(loadedMessages ?? [], scopeChatId, query)).map(message => ({ message }))
                 : []);
             return;
@@ -68,7 +69,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
         }, 250);
 
         return () => { active = false; clearTimeout(timer); };
-    }, [query, mode, scopeChatId, loadedMessages, related]);
+    }, [query, mode, scopeChatId, loadedMessages, related, context]);
 
     function changeMode(next: typeof mode) {
         if (mode === next) return;
@@ -171,6 +172,10 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
                             <input type="checkbox" checked={related} onChange={e => setRelated(e.target.checked)} />
                             Include related words and common phrases
                         </label>
+                        {related && <label className="ml-2 inline-flex items-center gap-1 text-sky-200">
+                            <input type="checkbox" checked={context} onChange={e=>setContext(e.target.checked)} />
+                            Suggest similar messages from repeated context
+                        </label>}
                         {loadOlder && <button className="ml-2 underline text-[#3fc5f0]" disabled={loadingOlder} onClick={async () => {
                             setFailure('');
                             try { await loadOlder(); }
