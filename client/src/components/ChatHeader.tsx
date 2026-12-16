@@ -4,6 +4,7 @@ import {
   Video,
   Search,
   MoreVertical,
+  FileText,
   ShieldCheck,
   ArrowLeft,
   Radio,
@@ -56,6 +57,7 @@ interface ChatHeaderProps {
   onOpenDisappearingTimer: () => void;
   onOpenScheduled?: () => void;
   onOpenHistoryTransfer: () => void;
+  onLiveNote?: () => void;
   onOpenMembers?: () => void;
   onOpenAIModeration?: () => void;
   onOpenCreatePoll?: () => void;
@@ -87,6 +89,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
   onBackMobile,
   onStartCall,
   onOpenSearch,
+  onLiveNote,
   onOpenMeshRadar,
   onOpenSafetyNumber,
   onOpenDisappearingTimer,
@@ -553,6 +556,11 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
                 <span>Search in Conversation</span>
               </button>
 
+              {onLiveNote && <button onClick={() => { onLiveNote(); setShowMoreMenu(false); }}
+                className="w-full flex items-center space-x-2.5 px-3 py-2 text-xs text-white hover:bg-[#2b5278] rounded-xl">
+                <FileText className="w-4 h-4 text-cyan-400" />
+                <span>Live note</span>
+              </button>}
               {/* 2. Block / Unblock Contact (For Direct Chats) */}
               {isDirect && chat.peer_user && onToggleBlock && (
                 <button

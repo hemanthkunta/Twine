@@ -128,7 +128,7 @@ export default function MessageBubble({
 
   const renderText = () => (
     <Text style={[styles.text, isOwn ? styles.textOwn : styles.textOther]}>
-      {message.content_text}
+      {docLabel(message.content_text) ?? message.content_text}
     </Text>
   );
 
@@ -540,3 +540,4 @@ const styles = StyleSheet.create({
   },
 });
 import {sketchPreview} from './SketchPreview';
+import {docLabel} from '../services/useLiveDoc';

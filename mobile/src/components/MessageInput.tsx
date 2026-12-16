@@ -19,6 +19,7 @@ import { locationPin } from '../services/locationPin';
 import { reactionShelf, type Shelf } from '../services/reactionShelf';
 import VoiceRecorder from './VoiceRecorder';
 import AttachMenuSheet, { type AttachMenuOption } from './AttachMenuSheet';
+import {SketchEditor} from './SketchEditor';
 import type { VoiceRecording } from '../services/voiceNote.service';
 
 interface Props {
@@ -51,7 +52,7 @@ interface Props {
   /** Sends a finished recording as a voice note. */
   onSendVoiceNote?: (recording: VoiceRecording) => Promise<void>;
   /** The message the composer replies to. */
-  replyTo?: { id: string; senderName?: string; preview?: string } | null;
+  replyTo?: { id: string; senderName?: string; preview?: string; expires_at?: string|null; is_deleted?: boolean|number } | null;
   /** The reply was abandoned. */
   onCancelReply?: () => void;
   /** Opens the poll composer. */
@@ -149,6 +150,8 @@ export default function MessageInput({
   const lastInsertNonce = useRef(0);
   /** Whether the attach menu is on screen (Android). */
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
+  const [sketch,setSketch] = useState(false);
+  useEffect(()=>setSketch(false), [draftScope?.chat,draftScope?.user,replyTo?.id]);
 
   // Text the parent asked for goes into the composer.
   useEffect(() => {
@@ -266,10 +269,12 @@ export default function MessageInput({
     attachOptions.push({ key: 'scheduled', label: 'Scheduled', icon: '🗓' });
   }
   if (onAskAI) attachOptions.push({ key: 'ai', label: 'Ask Aether AI', icon: '🤖' });
+  if (draftScope) attachOptions.push({key:'sketch',label:'Sketch',icon:'✏️'});
 
   /** Carries out one entry of the menu. */
   const runAttachOption = (key: string) => {
     setAttachMenuOpen(false);
+    if (key==='sketch') { setSketch(true); return; }
     if (key === 'pack') { setShelf('All'); setSearchPack(''); return; }
     if (key === 'location') { void addLocation(); return; }
     if (key === 'poll') {
@@ -339,6 +344,9 @@ export default function MessageInput({
 
   return (
     <SafeAreaView edges={['bottom']} style={styles.wrapper} testID="composer-safe-area">
+      {sketch && <SketchEditor key={JSON.stringify([draftScope,replyTo?.id,replyTo?.is_deleted,replyTo?.expires_at])}
+        base={replyTo?.is_deleted || replyTo?.expires_at ? undefined : replyTo?.preview}
+        send={body=>onSend(body,replyTo?.id)} close={()=>setSketch(false)} />}
       {!!transferLabel && <TouchableOpacity accessibilityRole="button" onPress={()=>transfer.current?.abort()}>
         <Text style={{color:'#88dafa',padding:10}}>{transferLabel} · Cancel</Text>
       </TouchableOpacity>}

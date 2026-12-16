@@ -14,6 +14,7 @@ import { useApp } from '../context/AppContext';
 import { createReadBatch } from '../services/readReceipts';
 import MessageBubble from '../components/MessageBubble';
 import MessageInput from '../components/MessageInput';
+import LiveNote from '../components/LiveNote';
 import TypingIndicator from '../components/TypingIndicator';
 import UserAvatar from '../components/UserAvatar';
 import SafetyNumberModal from '../components/SafetyNumberModal';
@@ -670,6 +671,10 @@ export default function ChatScreen({ chat, onBack, onOpenAssistantChat }: Props)
             <Text style={styles.headerIcon}>🚫</Text>
           </TouchableOpacity>
         ) : null}
+        {currentUserId && !chat.peer_user?.is_bot && !chat.disappearing_ttl_seconds &&
+          chat.type !== 'CHANNEL' && state.chats.some(row=>row.id===chat.id && !row.disappearing_ttl_seconds) &&
+          <LiveNote key={JSON.stringify([currentUserId,chat.id])} chatId={chat.id}
+            messages={messages} sendMessage={sendMessage}/>}
       </ScrollView>
 
       {/* Encryption failure notice */}
@@ -879,6 +884,8 @@ export default function ChatScreen({ chat, onBack, onOpenAssistantChat }: Props)
                 id: replyTo.id,
                 senderName: replyTo.sender?.display_name,
                 preview: replyTo.content_text,
+                expires_at: replyTo.expires_at,
+                is_deleted: replyTo.is_deleted,
               }
             : null
         }

@@ -41,6 +41,7 @@ import { AI_BOT_USER_ID, planAssistantRoute } from './services/assistantChannel'
 import { AuthModal } from './components/AuthModal';
 import { ChatList } from './components/ChatList';
 import { ChatHeader } from './components/ChatHeader';
+import { LiveNote } from './components/LiveNote';
 import { MessageArea } from './components/MessageArea';
 import { MessageInput } from './components/MessageInput';
 import { NewChatModal } from './components/NewChatModal';
@@ -199,6 +200,8 @@ export function App() {
     const [hasOlderMessages, setHasOlderMessages] = useState(false);
     const [loadingOlderMessages, setLoadingOlderMessages] = useState(false);
     const [replyToMessage, setReplyToMessage] = useState<Message | null>(null);
+    const [noteOpen,setNoteOpen] = useState(false);
+    useEffect(()=>setNoteOpen(false),[activeChatId,currentUser?.id]);
     const [editingMessage, setEditingMessage] = useState<Message | null>(null);
     /**
      * The quick replies the server suggested, and **why** the list is what it
@@ -1751,6 +1754,10 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
      * The server checks the role again on every frame, so this only decides
      * whether the button is offered.
      */
+    const noteAllowed = currentUser && activeChat && activeChat.id===activeChatId &&
+        !currentDisappearingTimer && !activeChat.disappearing_ttl_seconds && !activeChat.peer_user?.is_bot &&
+        !(activeChat.peer_user && blockedUserIds.has(activeChat.peer_user.id)) &&
+        (activeChat.type==='DIRECT' || activeChat.type==='GROUP' || activeChat.type==='SUPERGROUP');
     const canModerateChat =
         activeChat?.viewer_role === 'OWNER' || activeChat?.viewer_role === 'ADMIN';
 
@@ -1884,6 +1891,7 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
                                 className={`flex-1 flex flex-col h-full min-h-0 min-w-0 bg-theme-primary relative ${!mobileChatOpen ? 'hidden md:flex' : 'flex'}`}
                             >
                                 <ChatHeader
+                                    onLiveNote={noteAllowed ? ()=>setNoteOpen(true) : undefined}
                                     chat={activeChat}
                                     isOnline={
                                         activeChat.peer_user
@@ -1951,6 +1959,10 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
                                     }}
                                 />
 
+                                {noteAllowed && <LiveNote key={JSON.stringify([currentUser?.id,activeChat.id])}
+                                    open={noteOpen} close={()=>setNoteOpen(false)}
+                                    chatId={activeChat.id} messages={messages}
+                                    send={body=>sendMessageIntoChat(activeChat,activeChat.id,body)} />}
                                 <MessageArea
                                     messages={messages}
                                     currentUser={currentUser}
