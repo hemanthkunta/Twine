@@ -9,14 +9,14 @@ export function deviceUI(phone,pkg) {
       throw Error('Device QA must be unlocked and in front');
     }
   }
-  async function find(label) {
+  async function find(label,exact=false) {
     const deadline=Date.now()+30000;
     while (Date.now()<deadline) {
       const xml=phone('exec-out','uiautomator','dump','/dev/tty');
       for (const [tag] of xml.matchAll(/<node [^>]*>/g)) {
         if (!tag.includes('package="'+pkg+'"')) continue;
         const fields=[...tag.matchAll(/(?:text|content-desc|resource-id)="([^"]*)"/g)].map(m=>m[1]);
-        if (!fields.some(f=>f.toLowerCase().includes(label.toLowerCase()))) continue;
+        if (!fields.some(f=>exact ? f===label : f.toLowerCase().includes(label.toLowerCase()))) continue;
         const bounds=tag.match(/bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/);
         if (!bounds) continue;
         const [,x,y,r,b]=bounds.map(Number);
@@ -26,14 +26,32 @@ export function deviceUI(phone,pkg) {
     }
     throw Error('QA control not found: '+label);
   }
-  async function tap(label) {
-    const point=await find(label);
+  async function tap(label,exact=false) {
+    const point=await find(label,exact);
     foreground();
     shell('input','tap',...point);
     await pause(450);
   }
   async function login() {
     shell('am','start','-W','-n',pkg+'/app.twine.messaging.MainActivity');
+    if (process.env.TWINE_QA_FORM==='1') {
+      await tap('Username or phone number',true);
+      foreground();
+      shell('input','text','bob');
+      shell('input','keyevent','ENTER');
+      await pause(900);
+      foreground();
+      const xml=phone('exec-out','uiautomator','dump','/dev/tty');
+      if (![...xml.matchAll(/<node [^>]*>/g)].some(([node])=>
+        node.includes('package="'+pkg+'"') && node.includes('password="true"') && node.includes('focused="true"'))) {
+        throw Error('Next did not focus the password');
+      }
+      foreground();
+      shell('input','text','password123');
+      await tap('login-submit');
+      console.log('Submitted local password form');
+      return;
+    }
     await tap('Bob');
     console.log('Selected Bob demo account');
   }
@@ -65,9 +83,23 @@ export function deviceUI(phone,pkg) {
           return live && (!video || (player?.videoWidth>0 && player.readyState>=2));
         },mode==='Video',{timeout:25000});
         console.log('PASS '+mode+' call received live browser media');
+        const route=await page.evaluate(async()=>{
+          const stats=await window.qaPeer.getStats();
+          const transport=[...stats.values()].find(s=>s.type==='transport'&&s.selectedCandidatePairId);
+          const pair=stats.get(transport?.selectedCandidatePairId);
+          if (!pair || pair.state!=='succeeded') throw Error('No active ICE pair');
+          return [stats.get(pair.localCandidateId)?.candidateType,stats.get(pair.remoteCandidateId)?.candidateType];
+        });
+        console.log('Selected ICE route',...route);
         await tap('Mute');
-        await find('Unmute');
+        await tap('Unmute');
         console.log('PASS mute toggle');
+        if (mode==='Video') {
+          await tap('Turn camera off');
+          await tap('Turn camera on');
+          await find('Turn camera off');
+          console.log('PASS camera toggle');
+        }
       } finally {
         await page.getByTitle('End Call',{exact:true}).click({timeout:5000}).catch(()=>{});
       }

@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import React from 'react';
+import { DeviceEventEmitter } from 'react-native';
+import { act } from '@testing-library/react-native';
 import LoginScreen from '../src/screens/LoginScreen';
 import { useApp } from '../src/context/AppContext';
 import { FakeServer, uninstallFakeServer } from '../test/helpers/fakeServer';
@@ -53,6 +55,21 @@ describe('mobile sign-in challenge', () => {
   afterEach(() => {
     uninstallFakeServer();
     jest.clearAllMocks();
+  });
+
+  it('makes room for sign-in fields and restores the header when the keyboard closes', async () => {
+    const screen = await render(<LoginScreen />);
+    const tagline = 'Your conversations, wherever you go.';
+    expect(screen.getByText(tagline)).toBeTruthy();
+    await act(async () => {
+      DeviceEventEmitter.emit('keyboardDidShow', {endCoordinates:{screenY:400,height:400}});
+    });
+    expect(screen.queryByText(tagline)).toBeNull();
+    expect(screen.getByPlaceholderText('Username or phone number').props.returnKeyType).toBe('next');
+    expect(screen.getByPlaceholderText('Password')).toBeTruthy();
+    expect(screen.getByTestId('login-submit')).toBeTruthy();
+    await act(async () => { DeviceEventEmitter.emit('keyboardDidHide', {}); });
+    expect(screen.getByText(tagline)).toBeTruthy();
   });
 
   it('shows the challenge when the account has a second factor', async () => {

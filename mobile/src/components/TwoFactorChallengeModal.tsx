@@ -2,6 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Modal,
+  KeyboardAvoidingView,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -135,7 +137,8 @@ export default function TwoFactorChallengeModal({
       onRequestClose={onClose}
       testID="twofactor-challenge-modal"
     >
-      <View style={styles.backdrop}>
+      <KeyboardAvoidingView behavior="padding" style={{flex: 1}}>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.backdrop}>
         <View style={styles.card}>
           <View style={styles.header}>
             <Text style={styles.title}>Two-factor authentication</Text>
@@ -209,14 +212,15 @@ export default function TwoFactorChallengeModal({
             </Text>
           </TouchableOpacity>
         </View>
-      </View>
+      </ScrollView>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
 
 const styles = StyleSheet.create({
   backdrop: {
-    flex: 1,
+    flexGrow: 1,
     backgroundColor: 'rgba(0,0,0,0.65)',
     alignItems: 'center',
     justifyContent: 'center',

@@ -1,5 +1,5 @@
 ﻿import React, { useEffect, useState } from 'react';
-import { View, Text, Image, TouchableOpacity, TextInput, StyleSheet, ActivityIndicator, ScrollView } from 'react-native';
+import { View, Text, Image, TouchableOpacity, TextInput, StyleSheet, ActivityIndicator, ScrollView, Keyboard, KeyboardAvoidingView } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useApp } from '../context/AppContext';
 import { StatusBar } from 'expo-status-bar';
@@ -14,6 +14,13 @@ const DEMO_ACCOUNTS = ['alice', 'bob', 'charlie', 'diana'];
 type SignInMode = 'password' | 'code';
 
 export default function LoginScreen() {
+  const [typing, setTyping] = useState(false);
+  const passwordField = React.useRef<TextInput>(null);
+  useEffect(() => {
+    const show = Keyboard.addListener('keyboardDidShow', () => setTyping(true));
+    const hide = Keyboard.addListener('keyboardDidHide', () => setTyping(false));
+    return () => { show.remove(); hide.remove(); };
+  }, []);
   const { loginDemo, login, adoptSession, state } = useApp();
   const [loading, setLoading] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -158,14 +165,15 @@ export default function LoginScreen() {
 
   return (
     <SafeAreaView style={styles.container}>
-    <ScrollView keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets
-      style={styles.container} contentContainerStyle={styles.content}>
+    <KeyboardAvoidingView style={styles.container} behavior="padding" testID="login-keyboard">
+    <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
+      style={styles.container} contentContainerStyle={[styles.content, typing && styles.compact]}>
       <StatusBar style="light" />
-      <View style={styles.header}>
+      {!typing && <View style={styles.header}>
         <Image accessible={false} style={styles.logo} source={require('../../assets/twine-logo.png')} />
         <Text style={styles.appName}>Twine</Text>
         <Text style={styles.tagline}>Your conversations, wherever you go.</Text>
-      </View>
+      </View>}
 
       {challengeId ? (
         <View style={styles.demoSection}>
@@ -228,6 +236,9 @@ export default function LoginScreen() {
                 accessibilityLabel="Username or phone number"
                 placeholderTextColor="#A8BDCF"
                 value={identifier}
+                returnKeyType="next"
+                submitBehavior="submit"
+                onSubmitEditing={() => passwordField.current?.focus()}
                 onChangeText={setIdentifier}
                 autoCapitalize="none"
                 autoCorrect={false}
@@ -235,6 +246,8 @@ export default function LoginScreen() {
               <TextInput
                 style={styles.input}
                 placeholder="Password"
+                ref={passwordField}
+                returnKeyType="done"
                 accessibilityLabel="Password"
                 placeholderTextColor="#A8BDCF"
                 value={password}
@@ -392,6 +405,7 @@ export default function LoginScreen() {
         onRestart={handleTwoFactorRestart}
       />
     </ScrollView>
+    </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }
@@ -415,6 +429,10 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
     paddingHorizontal: 20,
     paddingVertical: 24,
+  },
+  compact: {
+    justifyContent: 'flex-start',
+    paddingVertical: 8,
   },
   header: {
     alignItems: 'center',

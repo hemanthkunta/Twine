@@ -1,6 +1,6 @@
 import {Board} from './Board';
 import React, {useCallback,useState} from 'react';
-import {Modal,ScrollView,Text,TextInput,TouchableOpacity,View,StyleSheet,KeyboardAvoidingView,Platform} from 'react-native';
+import {Modal,ScrollView,Text,TextInput,TouchableOpacity,View,StyleSheet,KeyboardAvoidingView} from 'react-native';
 import {useLiveDoc} from '../services/useLiveDoc';
 import {useNoteCursor} from '../services/useNoteCursor';
 import type {Message} from '../types';
@@ -27,7 +27,7 @@ export default function LiveNote({chatId,messages,sendMessage,wire}:{
       <Text style={s.link}>Note{conflict || status==='failed'?' !':''}</Text>
     </TouchableOpacity>
     {open && <Modal visible onRequestClose={close} animationType="slide" presentationStyle="pageSheet">
-      <KeyboardAvoidingView style={s.page} behavior={Platform.OS==='ios'?'padding':undefined}>
+      <KeyboardAvoidingView style={s.page} behavior="padding">
         <View style={s.row}>
           <Text style={s.title}>Live note</Text>
           <TouchableOpacity accessibilityRole="button" style={s.action} onPress={close}><Text style={s.link}>Close</Text></TouchableOpacity>

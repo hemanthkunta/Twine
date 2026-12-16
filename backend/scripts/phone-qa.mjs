@@ -183,6 +183,7 @@ async function runEditPeer() {
       window.RTCPeerConnection=class extends RTC {
         constructor(...args) {
           super({...args[0],iceServers:localRelay?[localRelay]:[],iceTransportPolicy:localRelay?'relay':'all'});
+          window.qaPeer = this;
           for (const type of ['connectionstatechange','iceconnectionstatechange','signalingstatechange','track'])
             this.addEventListener(type,()=>console.log('QA RTC',type,this.connectionState,this.iceConnectionState,this.signalingState));
         }
@@ -256,6 +257,10 @@ async function runEditPeer() {
   if (!first?.ciphertext_payload || first.content_text) throw Error('Expected encrypted reply');
   if (device) {
     console.log('PASS mobile encrypted reply decrypted in browser');
+    if (process.env.TWINE_QA_EXTRA==='1') {
+      const {extra}=await import('./phone-extra.mjs');
+      await extra(device,phone);
+    }
     if (process.env.TWINE_QA_NOTE==='1') {
       await device.note();
       await page.locator('.msg-bubble').filter({hasText:'DeviceNoteTest'}).waitFor({timeout:15000});

@@ -10,10 +10,13 @@ root run `node backend/scripts/phone-qa.mjs --device-smoke SERIAL` with the
 explicit ADB serial. The test uses disposable demo data, signs in as Bob, reads
 an encrypted message and its edit, then sends an encrypted reply to the browser.
 Set `TWINE_QA_NOTE=1` to include a shared note and whiteboard stroke.
+Use `TWINE_QA_FORM=1` to exercise keyboard Next and password login with the
+local demo account. Set `TWINE_QA_EXTRA=1` for on-device message search.
 
 Only with the device owner's consent, set `TWINE_QA_CALLS=1` for voice and
 video. The phone uses its actual microphone and camera. Chromium uses synthetic
-media. The test revokes both QA permissions on exit. Check Android permissions
+media. The test reports selected ICE candidate types and exercises the microphone
+and camera separately. It revokes both QA permissions on exit. Check Android permissions
 and `adb reverse --list` after any interrupted run.
 
 For an isolated USB relay test, run a loopback-only TCP TURN server on 14602

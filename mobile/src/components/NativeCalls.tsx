@@ -32,6 +32,7 @@ function Phone({ children, socket }: React.PropsWithChildren<{ socket: NonNullab
   const [status, setStatus] = React.useState('');
   const [video, setVideo] = React.useState('');
   const [muted, setMuted] = React.useState(false);
+  const [cameraOff, setCameraOff] = React.useState(false);
   const send = (call: Call, event: string, extra: object) =>
     socket.send('webrtc:' + event, { call_id: call.id, target_user_id: call.peer, ...extra });
 
@@ -46,6 +47,7 @@ function Phone({ children, socket }: React.PropsWithChildren<{ socket: NonNullab
     setVideo('');
     setStatus('');
     setMuted(false);
+    setCameraOff(false);
   }
 
   async function flush(call: Call) {
@@ -170,6 +172,11 @@ function Phone({ children, socket }: React.PropsWithChildren<{ socket: NonNullab
           call.local?.getAudioTracks().forEach(track => { track.enabled = muted; });
           setMuted(!muted);
         }} />}
+        {call.mode === 'video' && (status === 'Connected' || status === 'Reconnecting') &&
+          <Button title={cameraOff ? 'Turn camera on' : 'Turn camera off'} onPress={() => {
+            call.local?.getVideoTracks().forEach(track => { track.enabled = cameraOff; });
+            setCameraOff(!cameraOff);
+          }} />}
         <Button color="#ce3646" title={status === 'Incoming' ? 'Decline' : 'End call'} onPress={() => end()} />
       </View>
     </Modal>}
