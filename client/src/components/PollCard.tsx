@@ -11,6 +11,8 @@ interface PollCardProps {
 export const PollCard: React.FC<PollCardProps> = ({ poll: initialPoll, currentUserId }) => {
   const [poll, setPoll] = useState<Poll>(initialPoll);
   const [voting, setVoting] = useState(false);
+  const [failed,setFailed] = useState(false);
+  React.useEffect(()=>{setPoll(initialPoll); setFailed(false);},[initialPoll]);
 
   const hasVoted = poll.options.some((opt) => opt.voter_ids.includes(currentUserId));
   const userVotedOptionId = poll.options.find((opt) => opt.voter_ids.includes(currentUserId))?.id;
@@ -18,18 +20,35 @@ export const PollCard: React.FC<PollCardProps> = ({ poll: initialPoll, currentUs
   const handleVote = async (optionId: string) => {
     if (voting || poll.closed) return;
     setVoting(true);
+    setFailed(false);
     try {
       const res = await ApiService.votePoll(poll.id, optionId);
       if (res.poll) {
         setPoll(res.poll);
       }
     } catch (err) {
+      setFailed(true);
       console.error('Failed to vote on poll:', err);
     } finally {
       setVoting(false);
     }
   };
 
+  const prefix = '[Task signup] ';
+  if (!poll.is_quiz && !poll.is_anonymous && poll.question.startsWith(prefix)) {
+    const open = poll.options.filter(o=>!o.vote_count).length;
+    return <section className="my-2 rounded-xl p-3 bg-[#0f1822] text-white space-y-2 max-w-md">
+      <p className="text-xs text-sky-300">Task sign-up · {poll.closed ? 'Closed' : open+' unclaimed'}</p>
+      <h4 className="font-bold">{poll.question.slice(prefix.length)}</h4>
+      {!poll.closed && <p className="text-xs text-slate-300">Choose one task. Selecting another moves your sign-up. Others can join you.</p>}
+      {poll.options.map(o=><button type="button" key={o.id} aria-pressed={o.id===userVotedOptionId}
+        disabled={voting || !!poll.closed || o.id===userVotedOptionId} onClick={()=>handleVote(o.id)}
+        className="block w-full text-left rounded-lg bg-slate-800 aria-pressed:bg-sky-800 p-2">
+        {o.text}<span className="block text-xs text-sky-200">{o.id===userVotedOptionId && 'Your task · '}Volunteers: {o.vote_count}</span>
+      </button>)}
+      {failed && <p role="alert">Could not sign up. Check the latest list before trying again.</p>}
+    </section>;
+  }
   return (
     <div className="my-2 p-3.5 rounded-2xl bg-[#0f1822] border border-[rgba(255,255,255,0.08)] max-w-md w-full space-y-3 shadow-md">
       {/* Header */}

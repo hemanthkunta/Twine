@@ -66,6 +66,17 @@ try {
         members.forEach((user, i) => db.prepare('INSERT INTO chat_members(id,chat_id,user_id,role) VALUES(?,?,?,?)').run(id + user, id, user, i ? 'MEMBER' : 'OWNER'));
     }
     const original = await MessageService.createMessage({ chatId: 'core_source', senderId: alice, contentText: 'audit keyword' });
+    const indexed = () => db.prepare('SELECT count(*) AS n FROM messages_fts WHERE message_id=?').get(original.id) as {n:number};
+    check('plain message indexed once',indexed().n===1);
+    db.prepare("UPDATE messages SET ciphertext_payload='sealed' WHERE id=?").run(original.id);
+    check('ciphertext transition removes the text index entry',indexed().n===0);
+    db.prepare('UPDATE messages SET ciphertext_payload=NULL,is_deleted=1 WHERE id=?').run(original.id);
+    db.prepare("INSERT INTO messages_fts(message_id,chat_id,content) VALUES(?,'core_source','legacy text')").run(original.id);
+    const {SCHEMA_MIGRATIONS} = await import('../db/schema.js');
+    for (const sql of SCHEMA_MIGRATIONS.filter(s=>s.includes('SAVEPOINT refresh_search') || s.startsWith('INSERT INTO messages_fts'))) db.exec(sql);
+    check('migration clears stale deleted text and backfill skips it',indexed().n===0);
+    db.prepare('UPDATE messages SET is_deleted=0 WHERE id=?').run(original.id);
+    check('restored plaintext reindexed exactly once',indexed().n===1);
     const submission = {
         chatId: 'core_source', senderId: alice, contentText: 'original submission',
         offlineDelivery: { recipients: new Set([bob]), tempId: 'stable-temp',
@@ -139,6 +150,36 @@ try {
     check('push success requires provider acknowledgement', (await Push.sendPush(charlie, 'Twine', 'New message')).sent);
     await Push.notifyOfflineMessage('core_target', bob, original.id);
     check('offline recipient dispatched', calls >= 2);
+    const {drainPushQueue} = await import('../services/pushQueue.js');
+    process.env.TWINE_DURABLE_PUSH = '1';
+    const queued = () => db.prepare("SELECT * FROM outbox_queue WHERE status='PUSH_WEB'").all() as any[];
+    const enqueue = () => MessageService.createMessage({chatId:'core_target',senderId:bob,contentText:'private queue test'});
+    let dispatched = 0;
+    try {
+        webPush.sendNotification = (async () => { dispatched++; throw {statusCode:503}; }) as any;
+        const item = await enqueue();
+        check('push is committed without dispatch or plaintext', queued().length===1 &&
+            queued()[0].message_id===item.id && !JSON.stringify(queued()).includes('private queue test') && !dispatched);
+        await Promise.all([drainPushQueue(),drainPushQueue()]);
+        check('one claim and bounded retry after provider failure', dispatched===1 && queued()[0]?.attempts===1);
+        await drainPushQueue();
+        check('active lease is respected',dispatched===1);
+        db.prepare("UPDATE outbox_queue SET next_attempt_at='2000-01-01' WHERE status='PUSH_WEB'").run();
+        webPush.sendNotification = (async () => { dispatched++; return {statusCode:201}; }) as any;
+        await Promise.all([drainPushQueue(),drainPushQueue()]);
+        check('retry after lease expiry drains once', Number(dispatched)===2 && !queued().length);
+        await enqueue();
+        db.prepare("UPDATE chat_members SET is_muted=1 WHERE chat_id='core_target' AND user_id=?").run(charlie);
+        await drainPushQueue();
+        check('late mute suppresses queued notification',Number(dispatched)===2 && !queued().length);
+        db.prepare("UPDATE chat_members SET is_muted=0 WHERE chat_id='core_target' AND user_id=?").run(charlie);
+        const deleted = await enqueue();
+        db.prepare('UPDATE messages SET is_deleted=1 WHERE id=?').run(deleted.id);
+        await drainPushQueue();
+        check('deleted message produces no alert',Number(dispatched)===2 && !queued().length);
+    } finally {
+        delete process.env.TWINE_DURABLE_PUSH;
+    }
     webPush.sendNotification = (async () => { throw { statusCode: 503 }; }) as any;
     check('provider failure reported', !(await Push.sendPush(charlie, 'Test', 'Body')).sent);
     webPush.sendNotification = (async () => { throw { statusCode: 410 }; }) as any;
@@ -168,6 +209,22 @@ try {
     finally { globalThis.fetch = realFetch; }
     check('only a generic mobile alert is sent', mobileAlerts.length === 1 &&
         mobileAlerts[0].body === 'You have a new message' && !mobileAlerts[0].data);
+    process.env.TWINE_DURABLE_PUSH = '1';
+    try {
+        await enqueue();
+        const mobileJobs = () => db.prepare("SELECT attempts FROM outbox_queue WHERE status='PUSH_MOBILE'").all();
+        check('registered mobile device receives a durable job',mobileJobs().length===1);
+        globalThis.fetch = async () => Response.json({data:[{status:'error',details:{error:'MessageRateExceeded'}}]});
+        await drainPushQueue();
+        check('mobile HTTP success with failed ticket remains queued',mobileJobs().length===1);
+        db.prepare("UPDATE outbox_queue SET next_attempt_at='2000-01-01' WHERE status='PUSH_MOBILE'").run();
+        globalThis.fetch = async () => Response.json({data:[{status:'ok'}]});
+        await drainPushQueue();
+        check('mobile provider acceptance completes work',!mobileJobs().length);
+    } finally {
+        globalThis.fetch = realFetch;
+        delete process.env.TWINE_DURABLE_PUSH;
+    }
     check('mobile registration removed', (await call('/push/mobile', tokens[charlie], { token: null }, 'PUT')).status === 200);
     const { key } = (await periodic(true)).body;
     const countNew = () => call('/push/periodic/check', undefined, { key });

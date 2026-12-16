@@ -12,6 +12,7 @@ import { dirname, resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DashboardEventService } from './services/dashboardEventService.js';
 import { ScheduledMessageService } from './services/scheduledMessage.service.js';
+import { drainPushQueue } from './services/pushQueue.js';
 import { PresenceService } from './services/presence.service.js';
 import { clusterBroker } from './services/cluster.service.js';
 import { ChatService } from './services/chat.service.js';
@@ -177,8 +178,14 @@ function runWsCleanup(): void {
     wsCleanupTimeout.unref();
 }
 
+let drainingPush = false;
 async function runSweep(): Promise<void> {
     const start = Date.now();
+    if (!drainingPush) {
+        drainingPush = true;
+        void drainPushQueue().catch(()=>console.error('Notification queue sweep failed'))
+            .finally(()=>{drainingPush=false;});
+    }
     ScheduledMessageService.dispatchDue().catch((err) =>
         console.error('[Scheduled Sweep]', err)
     );

@@ -1003,6 +1003,46 @@ try {
         console.log('PASS PostgreSQL profile and privacy settings without SQLite account copies');
     }
     console.log('PASS profile reads, 2FA settings, backup regeneration and OTP-only account reuse');
+    if (postgresOnlyTest && gatewayStore) {
+        const {pushWrites} = await import('../db/messageWrites.js');
+        const {drainPushQueue} = await import('../services/pushQueue.js');
+        const {PushNotificationService} = await import('../services/push.service.js');
+        const originalWeb = PushNotificationService.sendPush;
+        const originalMobile = PushNotificationService.notifyMobile;
+        const originalOnline = PresenceService.isUserOnline;
+        const target = 'usr_bob_002';
+        let delivered = 0;
+        try {
+            process.env.TWINE_DURABLE_PUSH='1';
+            PresenceService.isUserOnline = () => false;
+            PushNotificationService.sendPush = async () => {
+                delivered++;
+                return {sent:true,subscriptionCount:1,delivered:1,failed:0};
+            };
+            PushNotificationService.notifyMobile = async () => {};
+            await gatewayStore.query(`INSERT INTO push_subscriptions(id,user_id,endpoint,p256dh,auth)
+                VALUES ('test-job',$1,'https://local.invalid/job','dummy','dummy')`,[target]);
+            const result = await gatewayStore.query(`SELECT m.id FROM messages m JOIN chat_members cm ON cm.chat_id=m.chat_id
+                WHERE cm.user_id=$1 AND m.sender_id<>$1 AND cm.is_muted=0 AND m.is_deleted=0
+                AND m.created_at>COALESCE(cm.cleared_at,'') AND m.expires_at IS NULL
+                ORDER BY m.rowid DESC LIMIT 1`,[target]);
+            assert.ok(result.rows.length);
+            for (const job of pushWrites('postgres',result.rows[0].id)) await gatewayStore.query(job.sql,job.values);
+            const outstanding = async () => (await gatewayStore!.query(
+                "SELECT id FROM outbox_queue WHERE status='PUSH_WEB' AND recipient_user_id=$1",[target])).rowCount;
+            assert.equal(await outstanding(),1);
+            await Promise.all([drainPushQueue(),drainPushQueue()]);
+            assert.equal(await outstanding(),0);
+            assert.ok(delivered<=1);
+            console.log('PASS PostgreSQL concurrent push claims and dispatch cleanup');
+        } finally {
+            delete process.env.TWINE_DURABLE_PUSH;
+            PresenceService.isUserOnline = originalOnline;
+            PushNotificationService.sendPush = originalWeb;
+            PushNotificationService.notifyMobile = originalMobile;
+            await gatewayStore.query("DELETE FROM push_subscriptions WHERE id='test-job'",[]);
+        }
+    }
 } catch (error) {
     failed = true;
     console.error(error);

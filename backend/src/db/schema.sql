@@ -507,14 +507,17 @@ CREATE TABLE IF NOT EXISTS blocked_users (
           content
         );
 
-        CREATE TRIGGER IF NOT EXISTS messages_fts_ai AFTER INSERT ON messages BEGIN
+        CREATE TRIGGER IF NOT EXISTS messages_fts_ai AFTER INSERT ON messages
+        WHEN new.is_deleted=0 AND new.ciphertext_payload IS NULL BEGIN
           INSERT INTO messages_fts(message_id, chat_id, content)
           VALUES (new.id, new.chat_id, COALESCE(new.content_text, ''));
         END;
 
-        CREATE TRIGGER IF NOT EXISTS messages_fts_au AFTER UPDATE OF content_text ON messages BEGIN
-          UPDATE messages_fts SET content = COALESCE(new.content_text, '')
-          WHERE message_id = new.id;
+        CREATE TRIGGER IF NOT EXISTS messages_fts_au AFTER UPDATE OF content_text, ciphertext_payload, is_deleted, chat_id ON messages BEGIN
+          DELETE FROM messages_fts WHERE message_id=old.id;
+          INSERT INTO messages_fts(message_id, chat_id, content)
+          SELECT new.id, new.chat_id, COALESCE(new.content_text, '')
+          WHERE new.is_deleted=0 AND new.ciphertext_payload IS NULL;
         END;
 
         CREATE TRIGGER IF NOT EXISTS messages_fts_ad AFTER DELETE ON messages BEGIN

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ApiService } from '../services/api';
 import { wsClient } from '../services/ws';
+import { watchRoomPeer } from '../services/roomRecovery';
 
 function Tile({ stream, label, local = false }: { stream: MediaStream; label: string; local?: boolean }) {
     return <figure className="relative overflow-hidden rounded-xl bg-slate-900">
@@ -27,6 +28,7 @@ export function GroupRoom({ chat, close }: { chat: string; close: () => void }) 
         let media: MediaStream | undefined;
         let configuration: RTCConfiguration;
         const peers = new Map<string, RTCPeerConnection>();
+        const watchers = new Map<string, () => void>();
         let screen: MediaStream | undefined;
         let changing = false;
         async function replaceVideo(track: MediaStreamTrack) {
@@ -71,6 +73,8 @@ export function GroupRoom({ chat, close }: { chat: string; close: () => void }) 
             if (wsClient.getIsReady()) wsClient.send('room:signal', { chat, ...fields });
         };
         const remove = (id: string) => {
+            watchers.get(id)?.();
+            watchers.delete(id);
             peers.get(id)?.close();
             peers.delete(id);
             queue.delete(id);
@@ -80,13 +84,17 @@ export function GroupRoom({ chat, close }: { chat: string; close: () => void }) 
             if (stopped) return;
             stopped = true;
             if (joined) signal({ action: 'leave' });
+            watchers.forEach(dispose => dispose());
             peers.forEach(pc => pc.close());
+            peers.clear();
+            watchers.clear();
+            queue.clear();
             screen?.getTracks().forEach(track => track.stop());
             media?.getTracks().forEach(track => track.stop());
         };
         const fail = (reason: string) => { if (!stopped) { stop(); setError(reason); } };
         const offline = () => fail('Connection lost. Close and rejoin the room.');
-        function peer(target: string) {
+        function peer(target: string, offerer = false) {
             const existing = peers.get(target);
             if (existing) return existing;
             const pc = new RTCPeerConnection(configuration);
@@ -94,14 +102,17 @@ export function GroupRoom({ chat, close }: { chat: string; close: () => void }) 
             media!.getTracks().forEach(track => pc.addTrack(
                 track.kind === 'video' && screen ? screen.getVideoTracks()[0] : track, media!));
             pc.onicecandidate = ({ candidate }) => {
-                if (candidate && !stopped) signal({ target, candidate });
+                if (candidate && peers.get(target) === pc) signal({ target, candidate });
             };
             pc.ontrack = e => {
-                if (!stopped && e.streams[0]) setRemote(old => ({ ...old, [target]: e.streams[0] }));
+                if (peers.get(target) === pc && e.streams[0]) setRemote(old => ({ ...old, [target]: e.streams[0] }));
             };
-            pc.onconnectionstatechange = () => {
-                if (pc.connectionState === 'failed') remove(target);
-            };
+            watchers.set(target,watchRoomPeer(pc,offerer,
+                () => signal({target,description:pc.localDescription}),
+                () => {
+                    remove(target);
+                    setShareNotice('A participant disconnected. They may need to rejoin.');
+                }));
             return pc;
         }
         const unsubscribe = wsClient.on('room:event', async event => {
@@ -112,13 +123,14 @@ export function GroupRoom({ chat, close }: { chat: string; close: () => void }) 
                 // Only the newcomer offers. Existing peers answer independently.
                 if (event.peers) {
                     for (const target of event.peers) {
-                        const pc = peer(target);
+                        const pc = peer(target,true);
                         await pc.setLocalDescription(await pc.createOffer());
-                        if (!stopped) signal({ target, description: pc.localDescription });
+                        if (peers.get(target) === pc) signal({ target, description: pc.localDescription });
                     }
                     return;
                 }
                 const target = event.from;
+                if (event.description?.type === 'answer' && !peers.has(target)) return;
                 const pc = peer(target);
                 if (event.candidate) {
                     if (pc.remoteDescription) await pc.addIceCandidate(event.candidate);
@@ -130,7 +142,7 @@ export function GroupRoom({ chat, close }: { chat: string; close: () => void }) 
                 queue.delete(target);
                 if (event.description.type === 'offer') {
                     await pc.setLocalDescription(await pc.createAnswer());
-                    if (!stopped) signal({ target, description: pc.localDescription });
+                    if (peers.get(target) === pc) signal({ target, description: pc.localDescription });
                 }
             } catch { fail('Media negotiation failed. Close and rejoin the room.'); }
         });

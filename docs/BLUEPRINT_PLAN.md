@@ -238,6 +238,8 @@ Browser Settings → Sessions lists this account's offline queue. Delivery check
 
 ## 3. Media and calls
 
+The [2 GiB filesystem rehearsal](../tools/large-transfer/README.md) recovered 63 valid parts, replaced one corrupt part and verified the full SHA-256 digest after interruption. This does not change the HTTP upload limit. Web and native group rooms now give the original offerer two bounded ICE restart attempts and cancel pending recovery on departure. Tests use simulated connections. A media server for larger groups and real packet-loss testing remain open.
+
 The web and mobile attachment menus search six original stickers and six looping GIFs locally. Regenerate the bundled assets with Pillow using scripts/build-reactions.py. Confirmed sends are ordinary image attachments visible to the server. Test actual GIF playback on installed builds before release. Reverting the picker leaves existing images readable.
 
 - [x] Keep confirmed gateway chunks until media storage and ownership registration succeed. Retry by selecting the same file within 30 minutes. Corrupt checksums discard the transfer. The gateway still stores one partial transfer per account locally.
@@ -260,11 +262,21 @@ The web and mobile attachment menus search six original stickers and six looping
 
 ## 4. Scale and resilience
 
+### Notification queue rehearsal
+
+Set TWINE_DURABLE_PUSH=1 on an isolated gateway to enqueue notification references in the message transaction. Leave it unset for the existing direct dispatch path. Use the same setting for all writers and sweep workers. The server checks eligible records during its regular sweep, with separate web and mobile jobs. Workers claim jobs for two minutes and retry failures up to five total attempts. After an hour a pending alert is discarded. A recipient who has since muted the chat, left it, blocked the sender, read the message or come online locally is skipped. The queue holds no message body.
+
+The SQLite core tests simulate failed and successful providers. The PostgreSQL gateway test uses competing consumers and mocked delivery. External acceptance followed by worker loss can duplicate an alert. One transport job covers all devices of its kind, so mixed outcomes can cause missed or repeated notifications. Presence checks are gateway-local. Validate provider behavior, stale alerts and multi-worker operation before rollout. Drain queued work before disabling. Switching the flag off pauses outstanding jobs.
+
+SQLite search triggers now remove soft-deleted and encrypted rows from the live text index. The startup migration cleans older entries. This does not erase the underlying message row or backups.
+
 - [ ] Add a transactional outbox and durable event consumers for delivery, push and permitted indexing. Test restart, duplicate delivery, ordering and offline catch-up.
 - [ ] Move presence, pairing, uploads and room coordination off individual workers. Exercise two gateways and worker loss. Load-test large groups and channels against agreed latency and throughput targets before partitioning.
 - [ ] Automate infrastructure and monitoring. Rehearse regional failover, home-region routing and data residency before enabling multiple regions.
 
 ## 5. Extensions and advanced options
+
+The poll composers offer a task sign-up mode on web and mobile. Each participant can choose one task and change their selection. Several people may volunteer for the same task. This uses public polls that the server can read. Older clients can participate through the ordinary poll interface. Independent task assignment, completion and collaborative document editing remain open.
 
 - [x] Pilot on-device highlights and reply suggestions in chats containing encrypted messages. The two clients extract short excerpts and possible requests from the most recent 100 loaded messages. The rules skip disappearing, deleted and unreadable bodies. The local summary does not call a model or send text for summarization. The existing server summary remains available for readable chats.
 - [x] Add optional related-word matching to device search. A small bundled vocabulary covers selected English, Hindi and Telugu terms. This is dictionary matching, with no general translation or embedding model. Mobile still needs the ordinary history checks for authorization.

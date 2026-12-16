@@ -1,4 +1,22 @@
 import type { OutboxFrame } from '../types/outbox.js';
+
+// Store references only. Each transport has its own retry and completion state.
+export function pushWrites(engine:'sqlite'|'postgres', id:string) {
+    const pg = engine === 'postgres';
+    const jobs = [
+        ['PUSH_WEB','EXISTS (SELECT 1 FROM push_subscriptions s WHERE s.user_id=c.user_id)'],
+        ['PUSH_MOBILE',`EXISTS (SELECT 1 FROM user_sessions s WHERE s.user_id=c.user_id AND s.is_revoked=0
+            AND (s.push_token LIKE 'ExpoPushToken[%' OR s.push_token LIKE 'ExponentPushToken[%'))`],
+    ];
+    return jobs.map(([kind, subscribed]) => ({
+        sql:`INSERT INTO outbox_queue
+            (id,chat_id,sender_id,recipient_user_id,message_id,temp_id,payload_json,status)
+            SELECT '${kind}_' || m.id || '_' || c.id,m.chat_id,m.sender_id,c.user_id,m.id,c.id,'{}','${kind}'
+            FROM messages m JOIN chat_members c ON c.chat_id=m.chat_id
+            WHERE m.id=${pg?'$1':'?'} AND c.user_id<>m.sender_id AND c.is_muted=0 AND ${subscribed}`,
+        values:[id],
+    }));
+}
 import { createHash } from 'node:crypto';
 
 // Persistence only. The caller performs membership, encryption and TTL checks.
@@ -155,6 +173,9 @@ export async function writePostgresMessage(
         }
         for (const { sql, values } of writes) {
             await client.query(sql, values);
+        }
+        if (process.env.TWINE_DURABLE_PUSH === '1') {
+            for (const job of pushWrites('postgres',message.id)) await client.query(job.sql,job.values);
         }
         for (const values of frames) {
             const result = await client.query(`

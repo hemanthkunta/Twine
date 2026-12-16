@@ -1,4 +1,4 @@
-import { messageWrites, submissionId } from '../db/messageWrites.js';
+import { messageWrites, submissionId, pushWrites } from '../db/messageWrites.js';
 import { gatewayStore } from '../db/gatewayStore.js';
 import { readMessagePage } from '../db/messagePage.js';
 import crypto from 'node:crypto';
@@ -261,12 +261,16 @@ export class MessageService {
                 params.offlineDelivery?.tempId ?? msgId,params.scheduleId);
             const saved = await gatewayStore.load(msgId);
             if (!saved) throw new Error('Committed message unavailable');
-            void PushNotificationService.notifyOfflineMessage(params.chatId,params.senderId,msgId);
+            if (process.env.TWINE_DURABLE_PUSH !== '1')
+                void PushNotificationService.notifyOfflineMessage(params.chatId,params.senderId,msgId);
             return this.formatMessageRow(saved, await this.buildFormatContext([saved], gatewayStore));
         }
         const writes = messageWrites('sqlite', write);
         db.transaction(conn => {
             for (const { sql, values } of writes) conn.prepare(sql).run(...values);
+            if (process.env.TWINE_DURABLE_PUSH === '1') {
+                for (const job of pushWrites('sqlite',msgId)) conn.prepare(job.sql).run(...job.values);
+            }
             if (params.scheduleId) {
                 const result = conn.prepare(`UPDATE scheduled_messages SET sent_message_id=?
                     WHERE id=? AND chat_id=? AND sender_id=? AND sent_message_id IS NULL`)
@@ -294,7 +298,8 @@ export class MessageService {
         });
 
         const message = (await this.getMessageById(msgId))!;
-        void PushNotificationService.notifyOfflineMessage(message.chat_id, message.sender_id, message.id);
+        if (process.env.TWINE_DURABLE_PUSH !== '1')
+            void PushNotificationService.notifyOfflineMessage(message.chat_id, message.sender_id, message.id);
         return message;
     }
 

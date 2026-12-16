@@ -15,12 +15,14 @@ export default function NativeRoom({ socket, chat, leave }: Props) {
   const [mute, setMute] = useState(false);
   const [camera, setCamera] = useState(true);
   const [connected, setConnected] = useState(false);
+  const [lost, setLost] = useState(false);
   useEffect(() => {
     if (!started) return;
     let stopped = false, joined = false;
     let media: MediaStream | undefined;
     let turn: { urls: string[]; username: string; credential: string };
     const peers = new Map<string, RTCPeerConnection>();
+    const cancelRecovery = new Map<string, () => void>();
     const pending = new Map<string, InstanceType<typeof rtc.RTCIceCandidate>[]>();
     const send = (fields: object) => socket.send('room:signal', { chat, ...fields });
     function stop(reason?: string) {
@@ -28,13 +30,27 @@ export default function NativeRoom({ socket, chat, leave }: Props) {
       stopped = true;
       clearTimeout(timer);
       if (joined) send({ action: 'leave' });
-      peers.forEach(pc => pc.close());
+      cancelRecovery.forEach(cancel => cancel());
+      cancelRecovery.clear();
+      const closing = [...peers.values()];
+      peers.clear();
+      pending.clear();
+      closing.forEach(pc => pc.close());
       media?.getTracks().forEach(track => track.stop());
       media?.release();
       if (reason) setError(reason);
     }
     const timer = setTimeout(() => stop('Room entry timed out. Please try again.'), 30000);
-    function peer(target: string) {
+    function remove(target:string) {
+      cancelRecovery.get(target)?.();
+      cancelRecovery.delete(target);
+      const pc = peers.get(target);
+      peers.delete(target);
+      pending.delete(target);
+      pc?.close();
+      setRemote(old => { const copy = { ...old }; delete copy[target]; return copy; });
+    }
+    function peer(target: string, offerer = false) {
       const previous = peers.get(target);
       if (previous) return previous;
       const pc = new rtc.RTCPeerConnection({ iceServers: [turn] });
@@ -47,8 +63,39 @@ export default function NativeRoom({ socket, chat, leave }: Props) {
         const url = e.streams[0]?.toURL();
         if (url && !stopped && peers.get(target) === pc) setRemote(old => ({ ...old, [target]: url }));
       });
+      let retry: ReturnType<typeof setTimeout> | undefined;
+      let attempts = 0, generation = 0;
+      const reset = () => {
+        generation++;
+        clearTimeout(retry);
+        retry = undefined;
+        attempts = 0;
+      };
+      cancelRecovery.set(target,reset);
+      const recover = async () => {
+        if (stopped || peers.get(target) !== pc) return;
+        if (pc.connectionState === 'connected') return reset();
+        if (!offerer || attempts++ >= 2) {
+          remove(target);
+          setLost(true);
+          return;
+        }
+        retry = setTimeout(recover,10000);
+        // Only the original offerer can restart. Never replace an unanswered offer.
+        if (pc.signalingState !== 'stable') return;
+        const current = generation;
+        try {
+          const offer = await pc.createOffer({iceRestart:true});
+          if (current !== generation || pc.signalingState !== 'stable') return;
+          await pc.setLocalDescription(offer);
+          if (!stopped && peers.get(target) === pc) send({target,description:pc.localDescription});
+        } catch { /* bounded retry timer remains armed */ }
+      };
       pc.addEventListener('connectionstatechange', () => {
-        if (pc.connectionState === 'failed' && peers.get(target) === pc) stop('Media connection failed. Rejoin the room.');
+        if (stopped || peers.get(target) !== pc) return;
+        if (pc.connectionState === 'connected') return reset();
+        if (retry === undefined && ['failed','disconnected'].includes(pc.connectionState))
+          retry = setTimeout(recover,offerer ? 4000 : 32000);
       });
       return pc;
     }
@@ -56,11 +103,7 @@ export default function NativeRoom({ socket, chat, leave }: Props) {
       if (stopped || !joined || event?.chat !== chat) return;
       if (event.error) return stop(event.error);
       if (event.left) {
-        const pc = peers.get(event.left);
-        peers.delete(event.left);
-        pending.delete(event.left);
-        pc?.close();
-        setRemote(old => { const copy = { ...old }; delete copy[event.left]; return copy; });
+        remove(event.left);
         return;
       }
       if (event.peers) {
@@ -68,14 +111,14 @@ export default function NativeRoom({ socket, chat, leave }: Props) {
         setConnected(true);
         for (const target of event.peers) {
           if (stopped) return;
-          const pc = peer(target);
+          const pc = peer(target,true);
           await pc.setLocalDescription(await pc.createOffer({}));
           if (!stopped) send({ target, description: pc.localDescription });
         }
         return;
       }
       const target = event.from;
-      if (!target) return;
+      if (!target || (event.description?.type === 'answer' && !peers.has(target))) return;
       const pc = peer(target);
       if (event.candidate) {
         const candidate = new rtc.RTCIceCandidate(event.candidate);
@@ -118,6 +161,7 @@ export default function NativeRoom({ socket, chat, leave }: Props) {
         : connected ? 'Group video · ' + (Object.keys(remote).length + 1) + '/4' : 'Connecting…')}</Text>
       {!started && <Button title="Join video room" onPress={() => start(true)} />}
       {!error && local && <>
+        {lost && <Text style={{color:'white'}} onPress={()=>setLost(false)}>A participant disconnected. They may need to rejoin. Dismiss</Text>}
         {camera && <rtc.RTCView mirror streamURL={local.toURL()} style={{ flex: 1 }} />}
         {Object.entries(remote).map(([id, url]) => <rtc.RTCView key={id} streamURL={url} style={{ flex: 1 }} />)}
         <Button title={mute ? 'Unmute' : 'Mute'} onPress={() => {

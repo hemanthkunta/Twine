@@ -78,7 +78,7 @@ export default function PollCard({
     setPoll(initialPoll);
     setClosed(Boolean(initialPoll.closed));
     setError(null);
-  }, [initialPoll.id]);
+  }, [initialPoll]);
 
   const total = totalVotes(poll);
   const votedOptionId = poll.options.find((option) =>
@@ -112,6 +112,22 @@ export default function PollCard({
     }
   };
 
+  const prefix = '[Task signup] ';
+  if (!poll.is_quiz && !poll.is_anonymous && poll.question.startsWith(prefix)) {
+    const open = poll.options.filter(o=>!o.vote_count).length;
+    return <View style={styles.card}>
+      <Text style={styles.badge}>Task sign-up · {closed ? 'Closed' : open+' unclaimed'}</Text>
+      <Text style={styles.question}>{poll.question.slice(prefix.length)}</Text>
+      {!closed && <Text style={styles.badgeMuted}>Choose one task. Selecting another moves your sign-up. Others can join you.</Text>}
+      {poll.options.map(o=><TouchableOpacity key={o.id} accessibilityRole="button"
+        accessibilityState={{selected:o.id===votedOptionId}} disabled={voting || closed || o.id===votedOptionId}
+        onPress={()=>handleVote(o.id)} style={[styles.option,o.id===votedOptionId && styles.optionSelected]}>
+        <Text style={styles.optionText}>{o.text}</Text>
+        <Text style={styles.badge}>{o.id===votedOptionId && 'Your task · '}Volunteers: {o.vote_count}</Text>
+      </TouchableOpacity>)}
+      {!!error && <Text style={styles.badge}>{error}</Text>}
+    </View>;
+  }
   return (
     <View style={styles.card} testID="poll-card">
       <View style={styles.header}>

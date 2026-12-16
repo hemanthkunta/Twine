@@ -36,6 +36,7 @@ const MIN_OPTIONS = 2;
  */
 export default function PollComposer({ chatId, onClose, onCreated }: Props) {
   const [question, setQuestion] = useState('');
+  const [tasks,setTasks] = useState(false);
   const [options, setOptions] = useState<string[]>(['', '']);
   const [isAnonymous, setIsAnonymous] = useState(true);
   const [creating, setCreating] = useState(false);
@@ -71,9 +72,9 @@ export default function PollComposer({ chatId, onClose, onCreated }: Props) {
     try {
       const message = await PollService.createPoll({
         chatId,
-        question: question.trim(),
+        question: (tasks ? '[Task signup] ' : '') + question.trim(),
         options: filledOptions,
-        isAnonymous,
+        isAnonymous: tasks ? false : isAnonymous,
       });
       onCreated?.(message);
       onClose();
@@ -101,24 +102,29 @@ export default function PollComposer({ chatId, onClose, onCreated }: Props) {
         </TouchableOpacity>
       </View>
 
-      <Text style={styles.label}>Question</Text>
+      <View style={styles.toggleRow}>
+        <Text style={styles.toggleTitle}>Task sign-up</Text>
+        <Switch accessibilityLabel="Task sign-up" value={tasks} onValueChange={setTasks} disabled={creating}/>
+      </View>
+      {tasks && <Text style={styles.toggleHint}>Enter at least two tasks. One choice per member, multiple volunteers per task. Sign-ups are visible and stored as a poll without end-to-end encryption.</Text>}
+      <Text style={styles.label}>{tasks ? 'List title' : 'Question'}</Text>
       <TextInput
         style={styles.input}
         value={question}
         onChangeText={setQuestion}
-        placeholder="Ask a question…"
+        placeholder={tasks ? 'Plan a team lunch' : 'Ask a question…'}
         placeholderTextColor="#5C7183"
         testID="poll-composer-question"
       />
 
-      <Text style={styles.label}>Options</Text>
+      <Text style={styles.label}>{tasks ? 'Tasks' : 'Options'}</Text>
       {options.map((option, index) => (
         <View key={index} style={styles.optionRow}>
           <TextInput
             style={[styles.input, styles.optionInput]}
             value={option}
             onChangeText={(value) => setOption(index, value)}
-            placeholder={`Option ${index + 1}`}
+            placeholder={`${tasks ? 'Task':'Option'} ${index + 1}`}
             placeholderTextColor="#5C7183"
             testID={`poll-composer-option-${index}`}
           />
@@ -139,10 +145,10 @@ export default function PollComposer({ chatId, onClose, onCreated }: Props) {
         style={styles.addButton}
         testID="poll-composer-add-option"
       >
-        <Text style={styles.addButtonText}>+ Add an option</Text>
+        <Text style={styles.addButtonText}>{tasks ? '+ Add a task' : '+ Add an option'}</Text>
       </TouchableOpacity>
 
-      <View style={styles.toggleRow}>
+      {!tasks && <View style={styles.toggleRow}>
         <View style={styles.toggleText}>
           <Text style={styles.toggleTitle}>Anonymous voting</Text>
           <Text style={styles.toggleHint}>Hide who voted for what</Text>
@@ -154,7 +160,7 @@ export default function PollComposer({ chatId, onClose, onCreated }: Props) {
           thumbColor="#E8ECEF"
           testID="poll-composer-anonymous"
         />
-      </View>
+      </View>}
 
       {error ? (
         <Text style={styles.error} testID="poll-composer-error">
@@ -169,7 +175,7 @@ export default function PollComposer({ chatId, onClose, onCreated }: Props) {
         testID="poll-composer-create"
       >
         <Text style={styles.createButtonText}>
-          {creating ? 'Publishing…' : 'Create Poll'}
+          {creating ? 'Publishing…' : tasks ? 'Create task list' : 'Create Poll'}
         </Text>
       </TouchableOpacity>
     </View>

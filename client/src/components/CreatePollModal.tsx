@@ -11,6 +11,7 @@ interface CreatePollModalProps {
 
 export const CreatePollModal: React.FC<CreatePollModalProps> = ({ chatId, onClose, onPollCreated }) => {
   const [question, setQuestion] = useState('');
+  const [tasks, setTasks] = useState(false);
   const [options, setOptions] = useState<string[]>(['', '']);
   const [isAnonymous, setIsAnonymous] = useState(true);
   const [isQuiz, setIsQuiz] = useState(false);
@@ -70,9 +71,9 @@ export const CreatePollModal: React.FC<CreatePollModalProps> = ({ chatId, onClos
     try {
       const res = await ApiService.createPoll({
         chatId,
-        question: question.trim(),
+        question: (tasks ? '[Task signup] ' : '') + question.trim(),
         options: validOptions,
-        isAnonymous,
+        isAnonymous: tasks ? false : isAnonymous,
         isQuiz,
         correctOptionIndex: isQuiz ? payloadIndex : undefined,
         explanation: isQuiz ? explanation.trim() : undefined,
@@ -112,17 +113,24 @@ export const CreatePollModal: React.FC<CreatePollModalProps> = ({ chatId, onClos
 
         {/* Body */}
         <form onSubmit={handleSubmit} className="p-6 space-y-4 max-h-[80vh] overflow-y-auto">
+          <label className="flex items-center gap-2 text-sm text-white">
+            <input type="checkbox" checked={tasks} disabled={loading} onChange={e=>{
+              setTasks(e.target.checked);
+              if(e.target.checked) setIsQuiz(false);
+            }}/>Task sign-up
+          </label>
+          {tasks && <p className="text-xs text-sky-200">Enter at least two tasks. Each member can volunteer for one task at a time. Multiple volunteers can help. Sign-ups are visible and stored as a poll without end-to-end encryption.</p>}
           {/* Question */}
           <div>
             <label className="block text-xs font-bold text-[#7f91a4] uppercase tracking-wider mb-1.5">
-              Question
+              {tasks ? 'List title' : 'Question'}
             </label>
             <input
               type="text"
               required
               value={question}
               onChange={(e) => setQuestion(e.target.value)}
-              placeholder="Ask a question..."
+              placeholder={tasks ? 'Plan a team lunch' : 'Ask a question...'}
               className="w-full px-3.5 py-2.5 bg-[#0f1822] border border-[rgba(255,255,255,0.08)] rounded-xl text-white text-xs focus:border-[#2f88ff]"
             />
           </div>
@@ -130,7 +138,7 @@ export const CreatePollModal: React.FC<CreatePollModalProps> = ({ chatId, onClos
           {/* Options */}
           <div>
             <label className="block text-xs font-bold text-[#7f91a4] uppercase tracking-wider mb-1.5">
-              Poll Options
+              {tasks ? 'Tasks' : 'Poll Options'}
             </label>
             <div className="space-y-2">
               {options.map((opt, idx) => (
@@ -155,7 +163,7 @@ export const CreatePollModal: React.FC<CreatePollModalProps> = ({ chatId, onClos
                     required
                     value={opt}
                     onChange={(e) => handleOptionChange(idx, e.target.value)}
-                    placeholder={`Option ${idx + 1}`}
+                    placeholder={`${tasks ? 'Task' : 'Option'} ${idx + 1}`}
                     className="flex-1 px-3 py-2 bg-[#0f1822] border border-[rgba(255,255,255,0.08)] rounded-xl text-white text-xs focus:border-[#2f88ff]"
                   />
 
@@ -179,13 +187,13 @@ export const CreatePollModal: React.FC<CreatePollModalProps> = ({ chatId, onClos
                 className="mt-2 text-xs font-semibold text-[#3fc5f0] hover:underline flex items-center space-x-1"
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span>Add an Option</span>
+                <span>{tasks ? 'Add a task' : 'Add an Option'}</span>
               </button>
             )}
           </div>
 
           {/* Settings / Toggles */}
-          <div className="space-y-2 pt-2 border-t border-[rgba(255,255,255,0.06)]">
+          <div hidden={tasks} className="space-y-2 pt-2 border-t border-[rgba(255,255,255,0.06)]">
             <div className="p-3 rounded-2xl bg-[#0f1822] border border-[rgba(255,255,255,0.06)] flex items-center justify-between">
               <div>
                 <div className="text-xs font-semibold text-white">Anonymous Voting</div>
@@ -231,7 +239,7 @@ export const CreatePollModal: React.FC<CreatePollModalProps> = ({ chatId, onClos
             disabled={loading}
             className="w-full py-2.5 bg-gradient-to-r from-[#2f88ff] to-[#3fc5f0] hover:opacity-95 text-white font-bold text-xs rounded-xl shadow-lg shadow-[#2f88ff]/25 transition-all"
           >
-            {loading ? 'Publishing...' : 'Create Poll'}
+            {loading ? 'Publishing...' : tasks ? 'Create task list' : 'Create Poll'}
           </button>
         </form>
       </div>

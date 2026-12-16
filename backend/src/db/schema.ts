@@ -48,6 +48,21 @@ export const USERS_TABLE_SQL = `        CREATE TABLE IF NOT EXISTS users (
         );
 `;
 
+const SEARCH_TRIGGERS = `
+        CREATE TRIGGER IF NOT EXISTS messages_fts_ai AFTER INSERT ON messages
+        WHEN new.is_deleted=0 AND new.ciphertext_payload IS NULL BEGIN
+          INSERT INTO messages_fts(message_id, chat_id, content)
+          VALUES (new.id, new.chat_id, COALESCE(new.content_text, ''));
+        END;
+
+        CREATE TRIGGER IF NOT EXISTS messages_fts_au AFTER UPDATE OF content_text, ciphertext_payload, is_deleted, chat_id ON messages BEGIN
+          DELETE FROM messages_fts WHERE message_id=old.id;
+          INSERT INTO messages_fts(message_id, chat_id, content)
+          SELECT new.id, new.chat_id, COALESCE(new.content_text, '')
+          WHERE new.is_deleted=0 AND new.ciphertext_payload IS NULL;
+        END;
+`;
+
 export const SCHEMA_SQL = `
         CREATE TABLE IF NOT EXISTS media_upload_owners (
           media_url TEXT PRIMARY KEY,
@@ -524,15 +539,7 @@ CREATE TABLE IF NOT EXISTS blocked_users (
           content
         );
 
-        CREATE TRIGGER IF NOT EXISTS messages_fts_ai AFTER INSERT ON messages BEGIN
-          INSERT INTO messages_fts(message_id, chat_id, content)
-          VALUES (new.id, new.chat_id, COALESCE(new.content_text, ''));
-        END;
-
-        CREATE TRIGGER IF NOT EXISTS messages_fts_au AFTER UPDATE OF content_text ON messages BEGIN
-          UPDATE messages_fts SET content = COALESCE(new.content_text, '')
-          WHERE message_id = new.id;
-        END;
+${SEARCH_TRIGGERS}
 
         CREATE TRIGGER IF NOT EXISTS messages_fts_ad AFTER DELETE ON messages BEGIN
           DELETE FROM messages_fts WHERE message_id = old.id;
@@ -649,21 +656,24 @@ export const SCHEMA_MIGRATIONS: string[] = [
       chat_id UNINDEXED,
       content
     )`,
-    `CREATE TRIGGER IF NOT EXISTS messages_fts_ai AFTER INSERT ON messages BEGIN
-      INSERT INTO messages_fts(message_id, chat_id, content)
-      VALUES (new.id, new.chat_id, COALESCE(new.content_text, ''));
-    END`,
-    `CREATE TRIGGER IF NOT EXISTS messages_fts_au AFTER UPDATE OF content_text ON messages BEGIN
-      UPDATE messages_fts SET content = COALESCE(new.content_text, '')
-      WHERE message_id = new.id;
-    END`,
+    // Install the same definitions on older databases, atomically.
+    `SAVEPOINT refresh_search;
+     DROP TRIGGER IF EXISTS messages_fts_ai;
+     DROP TRIGGER IF EXISTS messages_fts_au;
+     ${SEARCH_TRIGGERS}
+     DELETE FROM messages_fts WHERE NOT EXISTS (
+       SELECT 1 FROM messages m WHERE m.id=messages_fts.message_id
+       AND m.is_deleted=0 AND m.ciphertext_payload IS NULL
+     );
+     RELEASE refresh_search;`,
     `CREATE TRIGGER IF NOT EXISTS messages_fts_ad AFTER DELETE ON messages BEGIN
       DELETE FROM messages_fts WHERE message_id = old.id;
     END`,
     `INSERT INTO messages_fts(message_id, chat_id, content)
      SELECT m.id, m.chat_id, COALESCE(m.content_text, '')
      FROM messages m
-     WHERE NOT EXISTS (SELECT 1 FROM messages_fts f WHERE f.message_id = m.id)`,
+     WHERE m.is_deleted=0 AND m.ciphertext_payload IS NULL
+       AND NOT EXISTS (SELECT 1 FROM messages_fts f WHERE f.message_id = m.id)`,
 
     // Cross-device unsent drafts. CREATE IF NOT EXISTS is a no-op on fresh DBs.
     `CREATE TABLE IF NOT EXISTS chat_drafts (

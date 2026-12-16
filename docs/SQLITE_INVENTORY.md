@@ -724,7 +724,8 @@ CREATE TRIGGER messages_fts_ad AFTER DELETE ON messages BEGIN
 ### messages_fts_ai
 
 ```sql
-CREATE TRIGGER messages_fts_ai AFTER INSERT ON messages BEGIN
+CREATE TRIGGER messages_fts_ai AFTER INSERT ON messages
+        WHEN new.is_deleted=0 AND new.ciphertext_payload IS NULL BEGIN
           INSERT INTO messages_fts(message_id, chat_id, content)
           VALUES (new.id, new.chat_id, COALESCE(new.content_text, ''));
         END;
@@ -733,9 +734,11 @@ CREATE TRIGGER messages_fts_ai AFTER INSERT ON messages BEGIN
 ### messages_fts_au
 
 ```sql
-CREATE TRIGGER messages_fts_au AFTER UPDATE OF content_text ON messages BEGIN
-          UPDATE messages_fts SET content = COALESCE(new.content_text, '')
-          WHERE message_id = new.id;
+CREATE TRIGGER messages_fts_au AFTER UPDATE OF content_text, ciphertext_payload, is_deleted, chat_id ON messages BEGIN
+          DELETE FROM messages_fts WHERE message_id=old.id;
+          INSERT INTO messages_fts(message_id, chat_id, content)
+          SELECT new.id, new.chat_id, COALESCE(new.content_text, '')
+          WHERE new.is_deleted=0 AND new.ciphertext_payload IS NULL;
         END;
 ```
 
@@ -847,29 +850,42 @@ CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
     );
 
 -- 19
-CREATE TRIGGER IF NOT EXISTS messages_fts_ai AFTER INSERT ON messages BEGIN
-      INSERT INTO messages_fts(message_id, chat_id, content)
-      VALUES (new.id, new.chat_id, COALESCE(new.content_text, ''));
-    END;
+SAVEPOINT refresh_search;
+     DROP TRIGGER IF EXISTS messages_fts_ai;
+     DROP TRIGGER IF EXISTS messages_fts_au;
+
+        CREATE TRIGGER IF NOT EXISTS messages_fts_ai AFTER INSERT ON messages
+        WHEN new.is_deleted=0 AND new.ciphertext_payload IS NULL BEGIN
+          INSERT INTO messages_fts(message_id, chat_id, content)
+          VALUES (new.id, new.chat_id, COALESCE(new.content_text, ''));
+        END;
+
+        CREATE TRIGGER IF NOT EXISTS messages_fts_au AFTER UPDATE OF content_text, ciphertext_payload, is_deleted, chat_id ON messages BEGIN
+          DELETE FROM messages_fts WHERE message_id=old.id;
+          INSERT INTO messages_fts(message_id, chat_id, content)
+          SELECT new.id, new.chat_id, COALESCE(new.content_text, '')
+          WHERE new.is_deleted=0 AND new.ciphertext_payload IS NULL;
+        END;
+
+     DELETE FROM messages_fts WHERE NOT EXISTS (
+       SELECT 1 FROM messages m WHERE m.id=messages_fts.message_id
+       AND m.is_deleted=0 AND m.ciphertext_payload IS NULL
+     );
+     RELEASE refresh_search;
 
 -- 20
-CREATE TRIGGER IF NOT EXISTS messages_fts_au AFTER UPDATE OF content_text ON messages BEGIN
-      UPDATE messages_fts SET content = COALESCE(new.content_text, '')
-      WHERE message_id = new.id;
-    END;
-
--- 21
 CREATE TRIGGER IF NOT EXISTS messages_fts_ad AFTER DELETE ON messages BEGIN
       DELETE FROM messages_fts WHERE message_id = old.id;
     END;
 
--- 22
+-- 21
 INSERT INTO messages_fts(message_id, chat_id, content)
      SELECT m.id, m.chat_id, COALESCE(m.content_text, '')
      FROM messages m
-     WHERE NOT EXISTS (SELECT 1 FROM messages_fts f WHERE f.message_id = m.id);
+     WHERE m.is_deleted=0 AND m.ciphertext_payload IS NULL
+       AND NOT EXISTS (SELECT 1 FROM messages_fts f WHERE f.message_id = m.id);
 
--- 23
+-- 22
 CREATE TABLE IF NOT EXISTS chat_drafts (
       user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
@@ -878,7 +894,7 @@ CREATE TABLE IF NOT EXISTS chat_drafts (
       PRIMARY KEY (user_id, chat_id)
     );
 
--- 24
+-- 23
 CREATE TABLE IF NOT EXISTS outbox_queue (
       id TEXT PRIMARY KEY,
       chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
@@ -896,16 +912,16 @@ CREATE TABLE IF NOT EXISTS outbox_queue (
       updated_at TEXT DEFAULT (datetime('now'))
     );
 
--- 25
+-- 24
 CREATE INDEX IF NOT EXISTS idx_outbox_status_next ON outbox_queue(status, next_attempt_at);
 
--- 26
+-- 25
 CREATE INDEX IF NOT EXISTS idx_outbox_recipient_status ON outbox_queue(recipient_user_id, status);
 
--- 27
+-- 26
 CREATE INDEX IF NOT EXISTS idx_outbox_chat_status ON outbox_queue(chat_id, status);
 
--- 28
+-- 27
 CREATE TABLE IF NOT EXISTS device_sync_state (
       id TEXT PRIMARY KEY,
       user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -916,20 +932,20 @@ CREATE TABLE IF NOT EXISTS device_sync_state (
       UNIQUE(user_id, device_id)
     );
 
--- 29
+-- 28
 CREATE INDEX IF NOT EXISTS idx_device_sync_user_device ON device_sync_state(user_id, device_id);
 
--- 30
+-- 29
 UPDATE chats
         SET is_e2ee = 0
       WHERE type = 'DIRECT'
         AND is_e2ee = 1
         AND id IN (SELECT chat_id FROM chat_members WHERE user_id = 'usr_ai_bot');
 
--- 31
+-- 30
 ALTER TABLE group_sender_keys ADD COLUMN sender_device_id INTEGER;
 
--- 32
+-- 31
 ALTER TABLE group_sender_keys ADD COLUMN signature TEXT;
 
 ```

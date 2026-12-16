@@ -62,15 +62,19 @@ export class PushNotificationService {
                 body: JSON.stringify(batch.map(to => ({ to, title: 'Twine', body: 'You have a new message', sound: 'default' }))),
             });
             if (!result.ok) throw Error('Mobile notification provider returned ' + result.status);
-            const tickets = await result.json() as { data?: { details?: { error?: string } }[] };
+            const tickets = await result.json() as { data?: { status?: string; details?: { error?: string } }[] };
+            if (!Array.isArray(tickets.data) || tickets.data.length !== batch.length)
+                throw Error('Incomplete mobile notification acknowledgement');
+            let retry = false;
             for (const [index,ticket] of (tickets.data ?? []).entries()) {
                 if (ticket.details?.error === 'DeviceNotRegistered' && batch[index]) {
                     if (gatewayStore) await gatewayStore.query(
                         'UPDATE user_sessions SET push_token=NULL WHERE user_id=$1 AND push_token=$2',[userId,batch[index]]);
                     else db.prepare('UPDATE user_sessions SET push_token=NULL WHERE user_id=? AND push_token=?')
                         .run(userId, batch[index]);
-                }
+                } else if (ticket.status !== 'ok') retry = true;
             }
+            if (retry) throw Error('Mobile notification was not accepted');
         }
     }
 
