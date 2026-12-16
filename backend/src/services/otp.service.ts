@@ -335,10 +335,10 @@ export class OTPService {
         if (channel === 'email') {
             try {
                 await sendEmail(identifier, 'Your Twine verification code', message);
-                logger.info({ identifier }, 'OTP sent by email');
+                logger.info('OTP sent by email');
             } catch (error) {
                 if (this.store.get(identifier)?.otp === otp) this.store.delete(identifier);
-                logger.error({ err: error, identifier }, 'Failed to send OTP by email');
+                logger.error('Failed to send OTP by email');
                 throw new Error(`Failed to send OTP: ${error instanceof Error ? error.message : 'Unknown error'}`);
             }
             return;
@@ -350,14 +350,14 @@ export class OTPService {
                 throw new Error('SMS provider is not configured');
             }
             await provider.send(identifier, message);
-            logger.info({ identifier }, 'OTP sent via SMS provider');
+            logger.info('OTP sent via SMS provider');
         } catch (error) {
             // A failed provider request must not leave a usable code or cooldown.
             // This covers a provider that cannot even be *built* (a missing or
             // refused configuration) as well as one that refuses the message:
             // in both cases no code arrived, so none may be kept.
             if (this.store.get(identifier)?.otp === otp) this.store.delete(identifier);
-            logger.error({ err: error, identifier }, 'Failed to send OTP via SMS provider');
+            logger.error('Failed to send OTP via SMS provider');
             throw new Error(`Failed to send OTP: ${error instanceof Error ? error.message : 'Unknown error'}`);
         }
     }

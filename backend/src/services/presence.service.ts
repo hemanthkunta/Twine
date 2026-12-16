@@ -82,10 +82,7 @@ export class PresenceService extends BaseService {
             else KeyDirectoryService.updateDeviceLastSeen(userId, e2eeDeviceId);
         }
 
-        logger.info(
-            `[PresenceService] REGISTERED user=${userId} device=${deviceId || 'unknown'} ` +
-                `connections=${userClients.size} socketState=${socket.readyState}`
-        );
+        logger.debug({socketState:socket.readyState}, 'Presence registered');
 
         if (isFirstConnection) {
             this.recordPresence(userId, true);
@@ -144,11 +141,7 @@ export class PresenceService extends BaseService {
 
         userClients.delete(client);
 
-        logger.info(
-            `[PresenceService] REMOVED user=${client.userId} ` +
-                `device=${client.deviceId || 'unknown'} ` +
-                `remaining=${userClients.size} socketState=${client.socket.readyState}`
-        );
+        logger.debug({socketState:client.socket.readyState}, 'Presence removed');
 
         if (userClients.size === 0) {
             this.connections.delete(client.userId);
@@ -200,9 +193,7 @@ export class PresenceService extends BaseService {
         clusterBroker.publish('delivery', 'frame', { userIds: [userId], frame });
         const clients = this.connections.get(userId);
         if (!clients || clients.size === 0) {
-            console.warn(
-                `[PresenceService] sendToUser: No active client connections for user ${userId}`
-            );
+            logger.debug('No active client connections');
             return;
         }
 
@@ -222,10 +213,7 @@ export class PresenceService extends BaseService {
                     sentCount++;
                 } catch (err) {
                     // Socket closed between readyState check and send
-                    console.warn(
-                        `[PresenceService] sendToUser: Failed to send to user ${userId} (socket closed):`,
-                        err instanceof Error ? err.message : String(err)
-                    );
+                    logger.warn('Socket closed during delivery');
                     clients.delete(client);
                 }
             } else {
@@ -235,9 +223,7 @@ export class PresenceService extends BaseService {
         if (clients.size === 0) {
             this.connections.delete(userId);
         }
-        console.log(
-            `[PresenceService] sendToUser: Sent frame "${frame.type}" to ${sentCount} active sockets of user ${userId}`
-        );
+        logger.debug({sentCount}, 'Presence delivery complete');
     }
 
     static broadcastToUsers(userIds: string[], frame: WSFrame, exclude?: string | WebSocket) {
@@ -350,10 +336,7 @@ export class PresenceService extends BaseService {
                         sent++;
                     } catch (err) {
                         // Socket closed between readyState check and send
-                        console.warn(
-                            `[PresenceService] broadcastToUsers: Failed to send to user ${userId} (socket closed):`,
-                            err instanceof Error ? err.message : String(err)
-                        );
+                        logger.warn('Socket closed during group broadcast');
                         clients.delete(client);
                     }
                 }
@@ -377,10 +360,7 @@ export class PresenceService extends BaseService {
                     try {
                         client.socket.send(data);
                     } catch (err) {
-                        console.warn(
-                            `[PresenceService] broadcastToAll: Failed to send to user ${userId} (socket closed):`,
-                            err instanceof Error ? err.message : String(err)
-                        );
+                        logger.warn('Socket closed during broadcast');
                         clients.delete(client);
                     }
                 }

@@ -233,7 +233,6 @@ class RealtimeSocketClient {
       this.isAuthenticated = true;
       if (this.owner && this.sendStatus) this.recoverSends();
       this.reconnectAttempts = 0;
-      console.log('✅ WebSocket Authenticated successfully:', frame.payload?.user?.display_name);
       
       // Publish identity key for E2EE. Normally `connect()` already did this
       // before the handshake; repeating it is idempotent and covers reconnects.
@@ -241,7 +240,6 @@ class RealtimeSocketClient {
         const userId = frame.payload?.user?.id;
         if (userId) {
           await E2EEService.ensureIdentityPublished(userId, this.identityDeviceId);
-          console.log('🔐 E2EE identity key published for user:', userId, 'device', this.identityDeviceId);
         }
       } catch (err) {
         console.warn('E2EE: could not publish identity key', err);

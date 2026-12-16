@@ -157,7 +157,7 @@ export class PushNotificationService {
             ).run(id, sub.userId, sub.endpoint, sub.keys.p256dh, sub.keys.auth);
         }
 
-        logger.info(`[Push Notification] Persisted subscription for user ${sub.userId}`);
+        logger.debug('Push subscription saved');
 
         return { success: true };
     }
@@ -194,9 +194,7 @@ export class PushNotificationService {
         const subscriptions = await this.getSubscriptions(userId);
 
         if (subscriptions.length === 0) {
-            logger.info(
-                `[Push Notification] No push subscription for user ${userId}; message remains in chat history.`
-            );
+            logger.debug('No push subscription');
 
             return {
                 sent: false,

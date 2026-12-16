@@ -63,11 +63,8 @@ export function handleConnection(socket: WebSocket) {
         }
     });
 
-    socket.on('close', (code: number, reason: Buffer) => {
-        console.warn(
-            `[WebSocket] CLOSED user=${clientSession?.userId || 'unauthenticated'} ` +
-                `code=${code} reason=${reason.toString()}`
-        );
+    socket.on('close', (code: number) => {
+        if (code !== 1000 && code !== 1005) console.warn('[WebSocket] Closed', {code});
 
         MetricsService.decrementWsConnections();
 
