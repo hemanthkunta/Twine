@@ -204,6 +204,11 @@ describe('mobile file attachments', () => {
 
   // ── the server's own limits, before the upload ─────────────────────
 
+  it('defers a 2 GiB document to the bounded reader without base64 materialization', async () => {
+    filePickedDocument({size:2**31});
+    expect(await FileAttachmentService.pick()).toMatchObject({size:2**31,base64Data:''});
+  });
+
   it('refuses a file that is too big before it leaves the device', async () => {
     filePickedDocument({ size: MAX_ATTACHMENT_SIZE_BYTES + 1 });
 
@@ -256,7 +261,8 @@ describe('mobile file attachments', () => {
     expect(sizeMatch).not.toBeNull();
     const serverBytes =
       Number(sizeMatch![1]) * Number(sizeMatch![2]) * Number(sizeMatch![3]);
-    expect(MAX_ATTACHMENT_SIZE_BYTES).toBe(serverBytes);
+    expect(serverBytes).toBe(50*1024*1024);
+    expect(MAX_ATTACHMENT_SIZE_BYTES).toBe(2**31);
 
     const listMatch = source.match(/ALLOWED_MIME_TYPES\s*=\s*new Set\(\[([\s\S]*?)\]\)/);
     expect(listMatch).not.toBeNull();

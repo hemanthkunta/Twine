@@ -295,8 +295,9 @@ export const MessageInput: React.FC<MessageInputProps> = ({
 
     const uploadAttachment = async (file: File, note = false, photo = false) => {
         if (!file || upload.current) return;
-        if (file.size > 50 * 1024 * 1024) {
-            setUploadNotice('Choose a file of 50 MB or less.');
+        const large = file.size > 50 * 1024 * 1024;
+        if (file.size > 2 ** 31 || (large && (!file.type || file.type==='application/json' || note))) {
+            setUploadNotice('Choose a supported file up to 2 GiB. JSON and video notes are limited to 50 MiB.');
             return;
         }
         const controller = new AbortController();
@@ -311,6 +312,20 @@ export const MessageInput: React.FC<MessageInputProps> = ({
 
         setIsUploading(true);
         setShowAttachMenu(false);
+
+        if (large) {
+            try {
+                const media = await ApiService.uploadLarge(file,controller.signal,setProgress);
+                if (controller.signal.aborted) return;
+                setProgress(100);
+                const sent = await onSendMessage('📎 Shared file: '+file.name,replyToMessage?.id,
+                    media.url,'FILE',{file_name:file.name,size:file.size,mime_type:file.type});
+                if (sent===false) setUploadNotice('File uploaded. Message delivery was not accepted.');
+            } catch {
+                if (!controller.signal.aborted) setUploadNotice('Large file upload interrupted. Check server support and select the same file to resume.');
+            } finally { finish(); }
+            return;
+        }
 
         try {
             if (photo && draftUser) {
@@ -573,7 +588,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                             className="w-full flex items-center space-x-2.5 px-3 py-2 text-xs text-white hover:bg-[#2b5278] rounded-xl transition-colors text-left"
                         >
                             <FileText className="w-4 h-4 text-amber-400" />
-                            <span>Document / File</span>
+                            <span>Document / File · up to 2 GiB</span>
                         </button>
                         <button
                             onClick={() => {

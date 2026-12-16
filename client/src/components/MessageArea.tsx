@@ -210,7 +210,8 @@ export const MessageArea: React.FC<MessageAreaProps> = ({
         let cancelled = false;
 
         const loadProtectedMedia = async () => {
-            const mediaMessages = messages.filter((msg) => msg.media_url && msg.type !== 'POLL');
+            const mediaMessages = messages.filter((msg) => msg.media_url && msg.type !== 'POLL' &&
+                msg.type !== 'FILE' && (msg.media_metadata?.size ?? 0) <= 50 * 1024 * 1024);
 
             for (const msg of mediaMessages) {
                 if (!msg.media_url) {
@@ -558,6 +559,14 @@ export const MessageArea: React.FC<MessageAreaProps> = ({
         if (!msg.media_url) return;
 
         try {
+            const large = (msg.media_metadata?.size ?? 0) > 50 * 1024 * 1024;
+            const picker = (window as Window & {
+                showSaveFilePicker?:(options:{suggestedName:string})=>Promise<{createWritable():Promise<WritableStream<Uint8Array>>}>
+            }).showSaveFilePicker;
+            if (large && !picker) return window.alert('Open Twine in a browser supporting direct file saving over HTTPS to download this large attachment.');
+            const destination = large ? await picker!.call(window,{
+                suggestedName:(msg.media_metadata?.file_name || 'attachment').replace(/[\\/:*?"<>|]/g,'_')
+            }) : null;
             const mediaUrl = ApiService.getMediaUrl(msg.media_url);
             const token = ApiService.getToken();
 
@@ -573,6 +582,14 @@ export const MessageArea: React.FC<MessageAreaProps> = ({
                 throw new Error(`Download failed: ${response.status}`);
             }
 
+            if (destination && response.body) {
+                await response.body.pipeTo(await destination.createWritable());
+                return;
+            }
+            if (destination || Number(response.headers.get('content-length'))>50*1024*1024) {
+                await response.body?.cancel();
+                throw Error('Streaming download unavailable');
+            }
             const blob = await response.blob();
             const blobUrl = URL.createObjectURL(blob);
 
@@ -586,7 +603,7 @@ export const MessageArea: React.FC<MessageAreaProps> = ({
 
             URL.revokeObjectURL(blobUrl);
         } catch (error) {
-            console.error('Media download failed:', error);
+            if ((error as Error)?.name !== 'AbortError') window.alert('Download failed. Please try again.');
         }
     };
 

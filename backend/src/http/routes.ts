@@ -5,6 +5,7 @@ import { gatewayStore } from '../db/gatewayStore.js';
 import fs from 'node:fs';
 import { createHash, randomBytes, randomInt } from 'node:crypto';
 import { acceptPart } from '../services/uploadParts.js';
+import { largeUpload, LargeUploadError } from '../services/largeUpload.js';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { privateMediaUrl } from '../services/mediaCdn.js';
@@ -1565,6 +1566,20 @@ async function recordUploadOwner(url:string, user:string) {
         db.prepare('INSERT INTO media_upload_owners (media_url, user_id) VALUES (?, ?)').run(url,user);
     }
 }
+router.post('/media/large', authMiddleware, uploadRateLimiter, async (req,res) => {
+    const user = (req as any).user.id;
+    try {
+        const result = await largeUpload(user,req.body,async url=>{
+            const sql='INSERT INTO media_upload_owners(media_url,user_id) VALUES ($1,$2) ON CONFLICT(media_url) DO NOTHING';
+            if (gatewayStore) await gatewayStore.query(sql,[url,user]);
+            else db.prepare(sql.replace('$1','?').replace('$2','?')).run(url,user);
+        });
+        res.json(result);
+    } catch(error) {
+        if (error instanceof LargeUploadError) return res.status(error.status).json({error:error.message});
+        res.status(503).json({error:'Upload interrupted. Select the same file to resume.'});
+    }
+});
 router.post('/media/part', authMiddleware, uploadRateLimiter, async (req, res) => {
     const user = (req as any).user.id;
     try {

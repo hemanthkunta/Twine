@@ -7,6 +7,9 @@
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "build": "tsc",
+    "test:large-http": "npm run build && node dist/test/large_http.test.js",
+    "test:large-2g": "npm run build && node dist/test/large_http.test.js --full",
+    "test:room-capacity": "tsx src/test/room_capacity.test.ts",
     "start": "node dist/server.js",
     "test": "npm run test:schema && npm run test:security && npm run test:comprehensive && npm run test:2fa && npm run test:core && npm run test:forward && npm run test:analytics && npm run test:poll && npm run test:chat-admin && npm run test:chat-removed && npm run test:paging && npm run test:chat-list && npm run test:moderation && npm run test:route-contract && npm run test:ai && npm run test:history-transfer && npm run test:ws-heartbeat && npm run test:ws-replay && npm run test:media && npm run test:free-providers && npm run test:validation && npm run test:assistant && npm run test:turn && npm run test:rotation",
     "test:schema": "tsx src/test/schema_consistency.test.ts && tsx scripts/schema-inventory.mjs",

@@ -22,6 +22,18 @@ export default function NativeRoom({ socket, chat, leave }: Props) {
     let media: MediaStream | undefined;
     let turn: { urls: string[]; username: string; credential: string };
     const peers = new Map<string, RTCPeerConnection>();
+    let reduced = false;
+    let adjustment = Promise.resolve();
+    function balanceCamera() {
+      if (reduced === (peers.size >= 4)) return;
+      reduced = peers.size >= 4;
+      adjustment = adjustment.then(async () => {
+        if (stopped) return;
+        const track = media?.getVideoTracks()[0];
+        if (track?.applyConstraints) await track.applyConstraints(reduced
+          ? {width:320,height:180,frameRate:12} : {width:640,height:360,frameRate:24});
+      }).catch(() => { /* Keep the current capture settings on unsupported devices. */ });
+    }
     const cancelRecovery = new Map<string, () => void>();
     const pending = new Map<string, InstanceType<typeof rtc.RTCIceCandidate>[]>();
     const send = (fields: object) => socket.send('room:signal', { chat, ...fields });
@@ -46,6 +58,7 @@ export default function NativeRoom({ socket, chat, leave }: Props) {
       cancelRecovery.delete(target);
       const pc = peers.get(target);
       peers.delete(target);
+      balanceCamera();
       pending.delete(target);
       pc?.close();
       setRemote(old => { const copy = { ...old }; delete copy[target]; return copy; });
@@ -55,6 +68,7 @@ export default function NativeRoom({ socket, chat, leave }: Props) {
       if (previous) return previous;
       const pc = new rtc.RTCPeerConnection({ iceServers: [turn] });
       peers.set(target, pc);
+      balanceCamera();
       media!.getTracks().forEach(track => pc.addTrack(track, media!));
       pc.addEventListener('icecandidate', e => {
         if (e.candidate && !stopped && peers.get(target) === pc) send({ target, candidate: e.candidate });
@@ -145,7 +159,7 @@ export default function NativeRoom({ socket, chat, leave }: Props) {
     void (async () => {
       turn = await api.call<typeof turn>('GET', '/turn-credentials');
       if (stopped) return;
-      const stream = await rtc.mediaDevices.getUserMedia({ audio: true, video: true });
+      const stream = await rtc.mediaDevices.getUserMedia({ audio: true, video: {width:640,height:360,frameRate:24} });
       if (stopped) { stream.release(); return; }
       media = stream;
       setLocal(stream);
@@ -157,13 +171,15 @@ export default function NativeRoom({ socket, chat, leave }: Props) {
   return <Modal visible onRequestClose={leave}>
     <View style={{ flex: 1, backgroundColor: '#101924', padding: 24, gap: 12, justifyContent: 'center' }}>
       <Text style={{ color: 'white', fontSize: 18 }}>{error || (!started
-        ? 'Join with your camera and microphone on? Up to four group members can join.'
-        : connected ? 'Group video · ' + (Object.keys(remote).length + 1) + '/4' : 'Connecting…')}</Text>
+        ? 'Join with your camera and microphone on? Up to eight group members can join.'
+        : connected ? 'Group video · ' + (Object.keys(remote).length + 1) + '/8' : 'Connecting…')}</Text>
       {!started && <Button title="Join video room" onPress={() => start(true)} />}
       {!error && local && <>
         {lost && <Text style={{color:'white'}} onPress={()=>setLost(false)}>A participant disconnected. They may need to rejoin. Dismiss</Text>}
-        {camera && <rtc.RTCView mirror streamURL={local.toURL()} style={{ flex: 1 }} />}
-        {Object.entries(remote).map(([id, url]) => <rtc.RTCView key={id} streamURL={url} style={{ flex: 1 }} />)}
+        <View style={{flex:1,flexDirection:'row',flexWrap:'wrap'}}>
+          {camera && <rtc.RTCView mirror streamURL={local.toURL()} style={{width:'50%',height:Object.keys(remote).length>3?'25%':'50%'}} />}
+          {Object.entries(remote).map(([id, url]) => <rtc.RTCView key={id} streamURL={url} style={{width:'50%',height:Object.keys(remote).length>3?'25%':'50%'}} />)}
+        </View>
         <Button title={mute ? 'Unmute' : 'Mute'} onPress={() => {
           local.getAudioTracks().forEach(t => { t.enabled = mute; }); setMute(!mute);
         }} />

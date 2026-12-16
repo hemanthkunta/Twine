@@ -13,6 +13,7 @@ import {
   Platform,
 } from 'react-native';
 import { MediaKind } from '../types';
+import type {TransferControls} from '../services/largeDocument';
 import { useDraft } from '../services/useDraft';
 import { locationPin } from '../services/locationPin';
 import { reactions } from '../services/reactionPack';
@@ -47,7 +48,7 @@ interface Props {
    * `expo-document-picker` and uploads it. A handler that fails says why
    * instead of the menu closing on nothing.
    */
-  onSendFile?: () => Promise<void>;
+  onSendFile?: (controls?:TransferControls) => Promise<void>;
   /** Sends a finished recording as a voice note. */
   onSendVoiceNote?: (recording: VoiceRecording) => Promise<void>;
   /** The message the composer replies to. */
@@ -203,6 +204,9 @@ export default function MessageInput({
    * handler simply does nothing, and the menu closes on nothing because
    * nothing happened.
    */
+  const transfer = useRef<AbortController|null>(null);
+  const [transferLabel,setTransferLabel]=useState('');
+  useEffect(()=>()=>{transfer.current?.abort();},[draftScope?.chat,draftScope?.user]);
   const pickFile = async () => {
     if (!onSendFile) {
       Alert.alert(
@@ -211,15 +215,21 @@ export default function MessageInput({
       );
       return;
     }
+    if(transfer.current) return;
+    const controller = new AbortController();
+    transfer.current=controller;
     setUploading(true);
     try {
-      await onSendFile();
+      await onSendFile({signal:controller.signal,progress:setTransferLabel});
     } catch (e) {
+      if(controller.signal.aborted) return;
       Alert.alert(
         'Attachment failed',
         e instanceof Error ? e.message : 'Could not attach the selected file.',
       );
     } finally {
+      transfer.current=null;
+      setTransferLabel('');
       setUploading(false);
     }
   };
@@ -326,6 +336,9 @@ export default function MessageInput({
 
   return (
     <SafeAreaView edges={['bottom']} style={styles.wrapper} testID="composer-safe-area">
+      {!!transferLabel && <TouchableOpacity accessibilityRole="button" onPress={()=>transfer.current?.abort()}>
+        <Text style={{color:'#88dafa',padding:10}}>{transferLabel} · Cancel</Text>
+      </TouchableOpacity>}
       {searchPack !== null && <Modal visible animationType="slide" onRequestClose={()=>setSearchPack(null)}>
         <SafeAreaView style={{flex:1,padding:16,backgroundColor:'#17243e'}}>
           <TouchableOpacity onPress={()=>setSearchPack(null)}><Text style={{color:'#88dafa',padding:12}}>Close stickers and GIFs</Text></TouchableOpacity>

@@ -2,6 +2,7 @@
 import { Alert, AppState as NativeAppState } from 'react-native';
 import { androidAlerts, liveAlertCount } from '../services/localNotification';
 import { User, Chat, Message, MessageType, MediaKind, WsFrame, ReceiptStatus, WsMessageAck, WsReceiptUpdate, WsNewMessagePayload, LoginSession, Reaction } from '../types';
+import type {TransferControls} from '../services/largeDocument';
 import { reactions as reactionPack } from '../services/reactionPack';
 import WebSocketService from '../services/ws';
 import api, {
@@ -475,7 +476,7 @@ interface AppContextType {
     prompt: string,
   ) => Promise<Chat | null>;
   sendImageMessage: (chatId: string) => Promise<void>;
-  sendMediaMessage: (chatId: string, kind: MediaKind) => Promise<void>;
+  sendMediaMessage: (chatId: string, kind: MediaKind, controls?:TransferControls) => Promise<void>;
   /**
    * Upload a recording and send it as a voice note.
    *
@@ -1673,7 +1674,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
    *     upload therefore leaves **no bubble**: the user is told why, and
    *     the conversation does not carry a message that was never sent.
    */
-  const sendFileMessage = useCallback(async (chatId: string) => {
+  const sendFileMessage = useCallback(async (chatId: string, controls?:TransferControls) => {
     // The socket is the only way a message leaves the phone. A file that is
     // uploaded while the socket is closed would be stored on the server and
     // never delivered, so the pick is refused before it starts.
@@ -1682,12 +1683,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
       return;
     }
 
+    const account = stateRef.current.user?.id;
+    const current = () => !!account && stateRef.current.user?.id===account;
     const picked = await FileAttachmentService.pick();
-    if (!picked) return;
+    if (!picked || !current() || controls?.signal?.aborted) return;
 
     // A refusal here throws with the server's own words, before anything
     // has been added to the conversation.
-    const uploaded = await FileAttachmentService.upload(picked);
+    const uploaded = await FileAttachmentService.upload(picked,{...controls,current});
+    if (!current() || controls?.signal?.aborted) return;
+    if (!wsRef.current?.connected) throw Error(OFFLINE_SEND_ERROR);
     const payload = FileAttachmentService.buildMessage(uploaded);
 
     const user = stateRef.current.user;
@@ -1730,9 +1735,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const sendMediaMessage = useCallback(
-    async (chatId: string, kind: MediaKind) => {
+    async (chatId: string, kind: MediaKind, controls?:TransferControls) => {
       if (kind === 'file') {
-        await sendFileMessage(chatId);
+        await sendFileMessage(chatId,controls);
         return;
       }
 

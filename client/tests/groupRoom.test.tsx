@@ -11,9 +11,9 @@ vi.mock('../src/services/api', () => ({ ApiService: {
 } }));
 
 it('shares only on request, restores camera on browser stop and releases capture on exit', async () => {
-    const camera = {kind:'video',stop:vi.fn()};
+    const camera = {kind:'video',stop:vi.fn(),applyConstraints:vi.fn()};
     const screen = {kind:'video',stop:vi.fn(),onended:undefined as undefined | (() => void)};
-    const stream = (track: typeof camera) => ({getTracks:()=>[track],getVideoTracks:()=>[track]});
+    const stream = (track: {kind:string;stop:()=>void}) => ({getTracks:()=>[track],getVideoTracks:()=>[track]});
     const getDisplayMedia = vi.fn(async () => stream(screen));
     const replaceTrack = vi.fn();
     vi.stubGlobal('navigator', {mediaDevices:{getUserMedia:async () => stream(camera),getDisplayMedia}});
@@ -30,7 +30,10 @@ it('shares only on request, restores camera on browser stop and releases capture
     const share = () => Array.from(node.querySelectorAll('button')).find(b => b.textContent === 'Share screen')!.click();
     try {
         await act(async () => { root.render(<GroupRoom chat="group" close={() => {}} />); });
-        await act(async () => { await socket.on.mock.calls[0][1]({chat:'group',peers:['peer']}); });
+        await act(async () => { await socket.on.mock.calls[0][1]({chat:'group',peers:['peer','b','c','d','e','f','g']}); });
+        expect(camera.applyConstraints).toHaveBeenCalledWith({width:320,height:180,frameRate:12});
+        for (const left of ['g','f','e','d']) await act(async()=>{await socket.on.mock.calls[0][1]({chat:'group',left});});
+        expect(camera.applyConstraints).toHaveBeenLastCalledWith({width:640,height:360,frameRate:24});
         expect(getDisplayMedia).not.toHaveBeenCalled();
         await act(async () => { share(); });
         expect(replaceTrack).toHaveBeenCalledWith(screen);

@@ -28,6 +28,18 @@ export function GroupRoom({ chat, close }: { chat: string; close: () => void }) 
         let media: MediaStream | undefined;
         let configuration: RTCConfiguration;
         const peers = new Map<string, RTCPeerConnection>();
+        let reduced = false;
+        let adjustment = Promise.resolve();
+        function balanceCamera() {
+            if (reduced === (peers.size >= 4)) return;
+            reduced = peers.size >= 4;
+            adjustment = adjustment.then(async () => {
+                if (stopped) return;
+                const track = media?.getVideoTracks()[0];
+                if (track?.applyConstraints) await track.applyConstraints(reduced
+                    ? {width:320,height:180,frameRate:12} : {width:640,height:360,frameRate:24});
+            }).catch(() => { if (!stopped) setShareNotice('Could not adjust video quality. Turn off your camera if audio breaks up.'); });
+        }
         const watchers = new Map<string, () => void>();
         let screen: MediaStream | undefined;
         let changing = false;
@@ -77,6 +89,7 @@ export function GroupRoom({ chat, close }: { chat: string; close: () => void }) 
             watchers.delete(id);
             peers.get(id)?.close();
             peers.delete(id);
+            balanceCamera();
             queue.delete(id);
             setRemote(old => { const copy = { ...old }; delete copy[id]; return copy; });
         };
@@ -99,6 +112,7 @@ export function GroupRoom({ chat, close }: { chat: string; close: () => void }) 
             if (existing) return existing;
             const pc = new RTCPeerConnection(configuration);
             peers.set(target, pc);
+            balanceCamera();
             media!.getTracks().forEach(track => pc.addTrack(
                 track.kind === 'video' && screen ? screen.getVideoTracks()[0] : track, media!));
             pc.onicecandidate = ({ candidate }) => {
@@ -153,7 +167,7 @@ export function GroupRoom({ chat, close }: { chat: string; close: () => void }) 
                 if (stopped) return;
                 setNames(Object.fromEntries(members.members.map(m => [m.user_id, m.user?.display_name || m.user?.username || m.user_id])));
                 configuration = { iceServers: [{ urls: turn.urls, username: turn.username, credential: turn.credential }] };
-                media = await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
+                media = await navigator.mediaDevices.getUserMedia({ audio: true, video: {width:640,height:360,frameRate:24} });
                 if (stopped) { media.getTracks().forEach(t => t.stop()); return; }
                 setLocal(media);
                 if (!wsClient.getIsReady()) return offline();
@@ -164,11 +178,11 @@ export function GroupRoom({ chat, close }: { chat: string; close: () => void }) 
         return () => { unsubscribe(); window.removeEventListener('ws:not-ready', offline); stop(); };
     }, [chat]);
     return <div role="dialog" aria-label="Group video room" className="fixed inset-0 z-[100] flex flex-col items-center justify-center gap-4 bg-[#101924] p-4 text-white">
-        <h2>Group video · {1 + Object.keys(remote).length}/4</h2>
+        <h2>Group video · {1 + Object.keys(remote).length}/8</h2>
         {error ? <p role="alert">{error}</p> : <>
             {!local ? <p>Opening camera and microphone…</p> : !Object.keys(remote).length &&
                 <p>Waiting for others to join from the group header.</p>}
-            <div className="grid max-h-[65vh] w-full max-w-4xl grid-cols-2 auto-rows-fr gap-2">
+            <div className="grid h-[56vh] w-full max-w-4xl grid-cols-2 md:grid-cols-[repeat(auto-fit,minmax(220px,1fr))] auto-rows-fr gap-2">
                 {local && <Tile stream={display ?? local} label={display ? 'Your screen' : 'You'} local />}
                 {Object.entries(remote).map(([id, stream]) => <Tile key={id} stream={stream} label={names[id] || id} />)}
             </div>

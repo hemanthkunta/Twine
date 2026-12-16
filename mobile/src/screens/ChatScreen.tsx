@@ -866,7 +866,7 @@ export default function ChatScreen({ chat, onBack, onOpenAssistantChat }: Props)
         // A **file** is a document the user picks from the device. The
         // phone owns the picker (`expo-document-picker`), so the entry is
         // offered here: the app can carry it out.
-        onSendFile={() => sendMediaMessage(chat.id, 'file')}
+        onSendFile={controls => sendMediaMessage(chat.id, 'file',controls)}
         onSendVoiceNote={(recording) => sendVoiceNote(chat.id, recording)}
         onCreatePoll={() => setShowPollComposer(true)}
         onScheduleMessage={() => setShowSchedule(true)}

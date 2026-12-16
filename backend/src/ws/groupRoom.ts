@@ -62,7 +62,7 @@ export async function signalRoom(socket: WebSocket, user: string, payload: any) 
     const room = rooms.get(chat) ?? new Map<string, WebSocket>();
     if (payload.action === 'join') {
         if (room.has(user) || joined.has(socket)) return send(socket, chat, { error: 'Already in a room' });
-        if (room.size >= 4) return send(socket, chat, { error: 'All four places are taken' });
+        if (room.size >= 8) return send(socket, chat, { error: 'All eight places are taken' });
         const peers = [...room.keys()];
         if (peers.some(unavailable)) return send(socket, chat, { error: 'Room unavailable' });
         room.set(user, socket);

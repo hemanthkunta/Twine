@@ -1,13 +1,14 @@
 import * as DocumentPicker from 'expo-document-picker';
 import { File } from 'expo-file-system';
 import api, { ApiError } from './api';
+import {documentLimit,inlineLimit,uploadLargeDocument,type TransferControls} from './largeDocument';
 
 /**
  * The file-attachment rules.
  *
  * A **file** on the phone is a document the user picks from the device
  * (`expo-document-picker`), not a photo or a video (`expo-image-picker`).
- * The phone reads the picked file as base64 (`expo-file-system`), uploads it
+ * The phone reads small files as base64 and streams larger documents in parts, uploads them
  * to the backend and sends a `FILE` message that carries the media URL and
  * the metadata — the same shape the browser client sends and renders
  * (`client/src/components/MessageInput.tsx` →
@@ -45,8 +46,8 @@ import api, { ApiError } from './api';
  * The backend refuses a file that is too big or whose type it does not
  * accept (`backend/src/services/media.service.ts`). The phone checks the
  * same two rules **before** the upload, with the server's own words, so the
- * user is not made to wait for a 50 MB upload only to be told "File exceeds
- * the 50 MB upload limit" afterwards.
+ * user does not wait for an unsupported upload. Above 50 MiB the gateway
+ * requires its large-document route and a seekable source.
  *
  * The two lists are a copy, so they can drift. The copy is checked against
  * the server's source by `mobile/__tests__/fileAttachments.test.tsx` — if the
@@ -65,7 +66,7 @@ export const FILE_ATTACHMENT_ERROR_CODES = {
 } as const;
 
 /** The server's upload limit in megabytes — `backend/src/services/media.service.ts`. */
-export const MAX_ATTACHMENT_SIZE_MB = 50;
+export const MAX_ATTACHMENT_SIZE_MB = documentLimit / (1024 * 1024);
 
 /** The server's upload limit in bytes. */
 export const MAX_ATTACHMENT_SIZE_BYTES = MAX_ATTACHMENT_SIZE_MB * 1024 * 1024;
@@ -274,6 +275,7 @@ export class FileAttachmentService {
     // A size the picker reported is checked **before** the read, so a file
     // the server would refuse never travels across the JS bridge.
     const reportedSize = typeof asset.size === 'number' ? asset.size : null;
+    const sourceSize = reportedSize ?? new File(asset.uri).size;
 
     if (reportedSize === 0) {
       throw new ApiError(
@@ -283,7 +285,7 @@ export class FileAttachmentService {
       );
     }
 
-    if (reportedSize !== null && reportedSize > MAX_ATTACHMENT_SIZE_BYTES) {
+    if (!Number.isSafeInteger(sourceSize) || sourceSize < 0 || sourceSize > MAX_ATTACHMENT_SIZE_BYTES) {
       throw new ApiError(
         `File exceeds the ${MAX_ATTACHMENT_SIZE_MB} MB upload limit`,
         undefined,
@@ -291,6 +293,10 @@ export class FileAttachmentService {
       );
     }
 
+    if (sourceSize > inlineLimit) {
+      if (mimeType === 'application/json') throw new ApiError('JSON files must be 50 MiB or smaller');
+      return {uri:asset.uri,fileName,mimeType,size:sourceSize,base64Data:''};
+    }
     let base64Data: string;
     try {
       // The SDK 54+ `File` class opens a `content://` URI through the
@@ -338,17 +344,19 @@ export class FileAttachmentService {
    * A refusal is re-thrown **as it came**: the server's own words (the
    * message and the status) are what the user is shown.
    */
-  static async upload(picked: PickedFile): Promise<UploadedFile> {
+  static async upload(picked: PickedFile, controls?:TransferControls): Promise<UploadedFile> {
     let response: {
       media?: { url?: string; fileName?: string; fileSize?: number; mimeType?: string };
     };
     try {
-      response = await api.uploadMedia(picked.base64Data, picked.fileName, picked.mimeType);
+      response = picked.size > inlineLimit ? await uploadLargeDocument(picked,controls)
+        : await api.uploadMedia(picked.base64Data, picked.fileName, picked.mimeType);
     } catch (err) {
       // The server's refusal — "File content does not match declared MIME
       // type: …" and friends — is the answer the user needs. It is passed
       // on untouched.
       if (err instanceof ApiError) throw err;
+      if (picked.size>inlineLimit && err instanceof Error) throw err;
       throw new ApiError(
         'The file could not be uploaded',
         undefined,

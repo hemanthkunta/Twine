@@ -50,6 +50,11 @@ export interface UploadedMedia {
 }
 
 export class MediaService {
+    static largeExtension(mime:string, prefix?:Buffer) {
+        if (!ALLOWED_MIME_TYPES.has(mime) || mime==='application/json' ||
+            (prefix && !this.validateFileSignature(prefix,mime))) return null;
+        return this.getExtensionFromMime(mime);
+    }
     /**
      * Validate an upload and store it.
      *

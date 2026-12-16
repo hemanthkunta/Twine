@@ -1214,6 +1214,14 @@ export class ApiService {
         return this.request(`/messages/search?${queryParams.toString()}`);
     }
 
+    static async uploadLarge(file:File, signal:AbortSignal, progress:(percent:number)=>void) {
+        const {largeUpload} = await import('./largeUpload');
+        return largeUpload(file,signal,progress,(part,requestSignal)=>
+            this.request<import('./largeUpload').LargeReply>('/media/large',{
+                method:'POST',body:JSON.stringify(part),signal:requestSignal,
+            }));
+    }
+
     static async uploadMedia(params: {
         base64Data: string;
         fileName: string;
