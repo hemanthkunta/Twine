@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
+  Share,
   FlatList,
   StyleSheet,
   Text,
@@ -11,6 +13,7 @@ import {
 import { SearchService, SEARCH_MAX_RESULTS } from '../services/search.service';
 import AIService from '../services/ai.service';
 import { searchableHistory } from '../services/deviceSearch';
+import { maskedHistory } from '../services/maskedHistory';
 import { contextMatches, topicMatches } from '../services/topicMatches';
 import { messageHasExpired, parseServerTimestamp } from '../services/messageExpiry';
 import type { Message } from '../types';
@@ -99,6 +102,36 @@ export default function SearchScreen({ scopeChatId, onSelectResult, deviceSearch
   const [retryToken, setRetryToken] = useState(0);
 
   const trimmed = query.trim();
+  const [exporting,setExporting] = useState(false);
+  const exportVersion = useRef(0);
+  useEffect(()=>{
+    setExporting(false);
+    return ()=>{ exportVersion.current++; };
+  }, [deviceUser,scopeChatId,extended]);
+
+  function confirmMaskedExport() {
+    if (!deviceUser || !scopeChatId || exporting) return;
+    const version = exportVersion.current;
+    const current = ()=>version===exportVersion.current;
+    Alert.alert('Share masked history?',
+      'Share available chat text from up to '+(extended?1500:300)+' recent messages, regardless of search terms. Sender IDs, timestamps and disappearing messages are excluded. Common emails and numbers are masked. Names and other details may remain. Other apps can keep this unencrypted text.',
+      [{text:'Cancel',style:'cancel'}, {text:'Continue',onPress:async ()=>{
+        if (!current()) return;
+        setExporting(true);
+        try {
+          const rows = await searchableHistory(deviceUser,scopeChatId,current,opened.current,extended);
+          if (!current()) return;
+          const message = maskedHistory(rows,scopeChatId);
+          if (!message) return Alert.alert('No available text to share');
+          if (message.length>200000) return Alert.alert('Too much text to share','Try recent messages only or export on the web.');
+          await Share.share({message});
+        } catch {
+          if (current()) Alert.alert('Export unavailable','Check your connection and try again.');
+        } finally {
+          if (current()) setExporting(false);
+        }
+      }}]);
+  }
 
   useEffect(() => {
     if (!local) return;
@@ -282,6 +315,9 @@ export default function SearchScreen({ scopeChatId, onSelectResult, deviceSearch
         <TouchableOpacity accessibilityRole="button" onPress={() => setExtended(previous => !previous)}>
         <Text style={{color:'#79d4ff',padding:12}}>{extended ? 'Search recent messages only' : 'Include older messages'}</Text>
         </TouchableOpacity>
+        {deviceUser && scopeChatId && <TouchableOpacity accessibilityRole="button" disabled={exporting} onPress={confirmMaskedExport}>
+          <Text style={{color:'#79d4ff',padding:12}}>{exporting?'Preparing…':'Share masked history'}</Text>
+        </TouchableOpacity>}
       </View>}
       {loading ? (
         <View style={styles.stateBox} testID="search-loading">

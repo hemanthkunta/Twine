@@ -138,6 +138,8 @@ export default function MessageBubble({
     }
 
     switch (message.type) {
+      case 'TEXT':
+        return sketchPreview(message.content_text) ?? renderText();
       case 'IMAGE':
         if (!message.media_url) return renderText();
         return (
@@ -537,3 +539,4 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
 });
+import {sketchPreview} from './SketchPreview';

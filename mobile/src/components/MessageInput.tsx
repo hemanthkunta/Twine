@@ -16,8 +16,7 @@ import { MediaKind } from '../types';
 import type {TransferControls} from '../services/largeDocument';
 import { useDraft } from '../services/useDraft';
 import { locationPin } from '../services/locationPin';
-import { reactions } from '../services/reactionPack';
-import { matchesReaction } from '../services/reactionSearch';
+import { reactionShelf, type Shelf } from '../services/reactionShelf';
 import VoiceRecorder from './VoiceRecorder';
 import AttachMenuSheet, { type AttachMenuOption } from './AttachMenuSheet';
 import type { VoiceRecording } from '../services/voiceNote.service';
@@ -112,6 +111,10 @@ export default function MessageInput({
   const [text, setText] = useState('');
   const [locating, setLocating] = useState(false);
   const [searchPack, setSearchPack] = useState<string|null>(null);
+  const [shelf, setShelf] = useState<Shelf>('All');
+  const [,refreshShelf] = useState(0);
+  const library = reactionShelf(draftScope?.user);
+  const choices = searchPack === null ? [] : library.list(shelf,searchPack);
   useEffect(() => {setSearchPack(null);}, [draftScope?.chat, draftScope?.user]);
   const locationRequest = useRef(0);
   useEffect(() => {
@@ -267,7 +270,7 @@ export default function MessageInput({
   /** Carries out one entry of the menu. */
   const runAttachOption = (key: string) => {
     setAttachMenuOpen(false);
-    if (key === 'pack') { setSearchPack(''); return; }
+    if (key === 'pack') { setShelf('All'); setSearchPack(''); return; }
     if (key === 'location') { void addLocation(); return; }
     if (key === 'poll') {
       onCreatePoll?.();
@@ -344,17 +347,29 @@ export default function MessageInput({
           <TouchableOpacity onPress={()=>setSearchPack(null)}><Text style={{color:'#88dafa',padding:12}}>Close stickers and GIFs</Text></TouchableOpacity>
           <TextInput accessibilityLabel="Search stickers and GIFs" placeholder="Try love, cool or GIF" placeholderTextColor="#afc6dd"
             style={{color:'white',padding:12}} value={searchPack} onChangeText={setSearchPack}/>
+          {!!draftScope?.user && <View style={{flexDirection:'row',flexWrap:'wrap'}}>
+            {(['All','Favorites','Recent'] as const).map(name=>
+              <TouchableOpacity key={name} accessibilityRole="button" accessibilityState={{selected:shelf===name}}
+                onPress={()=>setShelf(name)}>
+                <Text style={{padding:14,color:shelf===name?'#88dafa':'white'}}>{name}</Text>
+              </TouchableOpacity>)}
+          </View>}
           <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{flexDirection:'row',flexWrap:'wrap'}}>
-            {reactions.filter(r=>matchesReaction(r,searchPack)).map(r=>
-              <TouchableOpacity key={r.id} accessibilityRole="button" accessibilityLabel={r.label}
-                style={{width:'50%',alignItems:'center',paddingVertical:10}}
+            {choices.map(r=><View key={r.id} style={{width:'50%',alignItems:'center'}}>
+              <TouchableOpacity accessibilityRole="button" accessibilityLabel={r.label}
+                style={{alignItems:'center',paddingVertical:10}}
                 onPress={()=>Alert.alert('Send '+r.label+'?', 'This image will be uploaded without end-to-end encryption.', [
-                  {text:'Cancel',style:'cancel'}, {text:'Send',onPress:()=>{setSearchPack(null); void pickMedia(`reaction:${r.id}`);}},
+                  {text:'Cancel',style:'cancel'}, {text:'Send',onPress:()=>{library.select(r.id); setSearchPack(null); void pickMedia(`reaction:${r.id}`);}},
                 ])}>
                 <Image style={{width:96,height:96}} source={{uri:'data:'+r.mime+';base64,'+r.data}}/>
                 <Text style={{color:'white'}}>{r.label}</Text>
-              </TouchableOpacity>)}
-            {!reactions.some(r=>matchesReaction(r,searchPack)) && <Text style={{color:'white'}}>No matching stickers or GIFs</Text>}
+              </TouchableOpacity>
+              {!!draftScope?.user && <TouchableOpacity accessibilityRole="button" accessibilityLabel={'Favorite '+r.label}
+                accessibilityState={{selected:library.saved(r.id)}} onPress={()=>{library.toggle(r.id); refreshShelf(n=>n+1);}}>
+                <Text style={{color:'#ffd670',padding:12,fontSize:20}}>{library.saved(r.id)?'★':'☆'}</Text>
+              </TouchableOpacity>}
+            </View>)}
+            {!choices.length && <Text style={{color:'white'}}>No matching stickers or GIFs</Text>}
           </ScrollView>
         </SafeAreaView>
       </Modal>}

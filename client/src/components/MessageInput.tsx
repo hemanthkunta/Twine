@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
+import {SketchEditor, decodeSketch} from './Sketch';
 import {
     Send,
     Smile,
@@ -115,6 +116,8 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     }
     const [showEmojiPicker, setShowEmojiPicker] = useState(false);
     const [showAttachMenu, setShowAttachMenu] = useState(false);
+    const [sketch,setSketch] = useState(false);
+    useEffect(()=>setSketch(false), [chatId,draftUser,replyToMessage?.id,editingMessage?.id]);
     const [showSchedulePicker, setShowSchedulePicker] = useState(false);
     const [scheduleAt, setScheduleAt] = useState('');
     const [isUploading, setIsUploading] = useState(false);
@@ -461,7 +464,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                                 Replying to {replyToMessage.sender?.display_name || 'User'}
                             </div>
                             <div className="text-[#7f91a4] truncate">
-                                {replyToMessage.content_text}
+                                {decodeSketch(replyToMessage.content_text) ? 'Shared sketch' : replyToMessage.content_text}
                             </div>
                         </div>
                         <button
@@ -575,8 +578,13 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                     </div>
                     {!results.length && <p>No matching stickers or GIFs</p>}
                 </section>}
+                {sketch && !editingMessage && <SketchEditor key={JSON.stringify([draftUser,chatId,replyToMessage?.id])}
+                    base={replyToMessage?.expires_at ? undefined : replyToMessage?.content_text}
+                    send={async body=>onSendMessage(body,replyToMessage?.id)} close={()=>setSketch(false)} />}
                 {showAttachMenu && (
                     <div className="absolute bottom-16 left-10 z-20 p-2 bg-[#1e2a38] border border-[rgba(255,255,255,0.1)] rounded-2xl shadow-2xl space-y-1 w-48">
+                        {!editingMessage && <button type="button" className="w-full p-2 text-xs text-left hover:bg-white/10 rounded-xl"
+                            onClick={()=>{setShowAttachMenu(false);setSketch(true);}}>Sketch</button>}
                         <button
                             onClick={() => photoInputRef.current?.click()}
                             className="w-full flex items-center space-x-2.5 px-3 py-2 text-xs text-white hover:bg-[#2b5278] rounded-xl transition-colors text-left"

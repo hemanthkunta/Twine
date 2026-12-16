@@ -218,6 +218,9 @@ Test durations are observations from synthetic data. Keep the SQLite production 
 
 ### Local client and recovery changes
 
+- [x] Mobile device search can share masked history through the system share sheet after confirmation and a fresh history check. The output is readable text with a 200,000-character limit. Review before sharing. Mobile sticker favorites and recent selections stay in memory per account until the app process exits.
+- [x] Web sketch pilot. Choose Sketch from attachments and draw with a pointer. To build on an existing non-disappearing sketch, reply to it and choose Sketch. Each reply sends a separate text snapshot through the ordinary chat send path. Concurrent revisions branch without merging. Deleting the original leaves previously shared copies intact. Mobile supports read-only previews up to 384 segments. Older clients show encoded text. Live co-editing, offline merge and physical touch testing remain open.
+
 - [x] In web device search, choose **Export masked text** to replace sender IDs with per-file aliases, omit timestamps and mask common contact details. Review the unencrypted JSON before sharing. Free text can identify people, and the filter can miss or over-mask details. This is a voluntary export option. It does not enforce organization policy.
 - [x] In the web sticker and GIF picker, search Favorites or Recent. The last six confirmed selections and favorites are scoped to the account in page memory. Reloading clears them. A confirmed selection can appear even if the upload fails.
 - [x] In mobile device search, enable related words and then contextual suggestions. Ranking uses shared terms in accessible messages, locally. History authorization still requires a connection. Physical device behavior remains unverified.

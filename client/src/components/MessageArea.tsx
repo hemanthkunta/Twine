@@ -99,6 +99,7 @@ const renderFormattedText = (text: string) => {
 };
 
 import { LocalTranslation } from './LocalTranslation';
+import { sketchPreview } from './Sketch';
 export const MessageArea: React.FC<MessageAreaProps> = ({
     messages,
     currentUser,
@@ -1167,7 +1168,7 @@ export const MessageArea: React.FC<MessageAreaProps> = ({
                                                         data-testid="message-text"
                                                         className="text-sm font-normal leading-relaxed break-words pr-14 pb-0.5"
                                                     >
-                                                        {renderFormattedText(msg.content_text)}
+                                                        {sketchPreview(msg.content_text) ?? renderFormattedText(msg.content_text)}
                                                     </div>
                                                 )}
 
