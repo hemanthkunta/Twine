@@ -16,8 +16,16 @@ const adb = (...args) => execFileSync(existsSync(tool) ? tool : 'adb', args,
 const args = process.argv.slice(2);
 const unplugged = args.includes('--check-unplugged');
 const restart = args.includes('--restart-send');
+const deviceSmoke = args.includes('--device-smoke');
+const deviceApp = 'app.twine.messaging.deviceqa';
+const relay = deviceSmoke && process.env.TWINE_QA_CALLS==='1' && process.env.TWINE_QA_PASSWORD
+  ? {urls:['turn:127.0.0.1:14602?transport=tcp'],username:'qa',credential:process.env.TWINE_QA_PASSWORD} : null;
+let relayMapped=false;
+if (deviceSmoke && (args.length!==2 || !args.some(a=>!a.startsWith('--')))) {
+  throw Error('Use --device-smoke with an explicit serial only');
+}
 const editGroup = args.includes('--edit-group');
-const editPeer = args.includes('--edit-peer') || editGroup;
+const editPeer = args.includes('--edit-peer') || editGroup || deviceSmoke;
 if (editPeer && (args.length !== 2 || !args.some(a=>!a.startsWith('--')))) {
   throw Error('Use --edit-peer or --edit-group with an explicit device serial only');
 }
@@ -46,7 +54,16 @@ let db;
 let server;
 let gateway;
 let browser;
+const granted = [];
 function close(code = 0) {
+  if (relayMapped) {
+    try { phone('reverse','--remove','tcp:14602'); relayMapped=false; }
+    catch { console.error('Remove QA relay mapping on the test device'); code=1; }
+  }
+  for (const permission of granted.splice(0)) {
+    try { phone('shell','pm','revoke',deviceApp,permission); }
+    catch { console.error('Check QA permission manually',permission); code=1; }
+  }
   if (browser) {
     const current = browser;
     browser = undefined;
@@ -144,8 +161,34 @@ async function runEditPeer() {
   }
   const {chromium} = await import('playwright');
   const origin = 'http://127.0.0.1:' + port;
-  browser = await chromium.launch();
+  browser = await chromium.launch(deviceSmoke ? {args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream','--mute-audio',
+    '--disable-features=WebRtcHideLocalIpsWithMdns']} : {});
   const page = await browser.newPage({serviceWorkers:'block'});
+  if (deviceSmoke) {
+    gateway.on('connection',socket=>socket.on('message',raw=>{
+      try {
+        const {type,payload}=JSON.parse(raw.toString());
+        if (type==='webrtc:ice_candidate') {
+          const parts=String(payload.candidate?.candidate).split(' ');
+          console.log('QA ICE',payload.target_user_id===senderId?'phone':'browser',
+            parts[2],parts[4]?.endsWith('.local')?'mDNS':'address',parts[7]);
+        } else if (/^webrtc:\w+$/.test(type)) console.log('QA signaling',type);
+      } catch {}
+    }));
+    page.on('console',msg=>{
+      if (msg.text().startsWith('QA RTC ')) console.log(msg.text().slice(0,90));
+    });
+    await page.addInitScript(localRelay=>{
+      const RTC=window.RTCPeerConnection;
+      window.RTCPeerConnection=class extends RTC {
+        constructor(...args) {
+          super({...args[0],iceServers:localRelay?[localRelay]:[],iceTransportPolicy:localRelay?'relay':'all'});
+          for (const type of ['connectionstatechange','iceconnectionstatechange','signalingstatechange','track'])
+            this.addEventListener(type,()=>console.log('QA RTC',type,this.connectionState,this.iceConnectionState,this.signalingState));
+        }
+      };
+    },relay);
+  }
   await page.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
   await page.routeWebSocket(/.*/,ws=>new URL(ws.url()).host===new URL(origin).host?ws.connectToServer():ws.close());
   await page.goto(origin);
@@ -164,7 +207,10 @@ async function runEditPeer() {
       await page.waitForTimeout(500);
     }
   };
+  const device = deviceSmoke ? (await import('./phone-ui.mjs')).deviceUI(phone,deviceApp) : null;
+  if (device) await device.login();
   await waitFor(()=>db.prepare("SELECT 1 FROM pre_key_bundles WHERE user_id='usr_bob_002'").get(),240000);
+  if (device) await device.tap('QA browser '+marker);
   if (editGroup) {
     await page.locator('button[title="New Group / Channel"]').click();
     const modal=page.locator('div.fixed.inset-0:has-text("Create")');
@@ -199,11 +245,27 @@ async function runEditPeer() {
   if (!after.is_edited || after.id!==before.id || after.content_text || !after.ciphertext_payload ||
       before.ciphertext_payload===after.ciphertext_payload) throw Error('Invalid encrypted revision');
   console.log('PASS browser edit persisted. Verify on phone:',revised);
-  console.log('Send TwineReply from Bob, then edit to TwineReplyUpdated');
+  if (device) {
+    await device.find(revised);
+    await device.reply();
+  }
+  if (!device) console.log('Send TwineReply from Bob, then edit to TwineReplyUpdated');
   await page.locator('.msg-bubble').filter({hasText:'TwineReply'}).waitFor({timeout:240000});
   const reply = () => latest.get(chatId,'usr_bob_002');
   const first = reply();
   if (!first?.ciphertext_payload || first.content_text) throw Error('Expected encrypted reply');
+  if (device) {
+    console.log('PASS mobile encrypted reply decrypted in browser');
+    if (process.env.TWINE_QA_NOTE==='1') {
+      await device.note();
+      await page.locator('.msg-bubble').filter({hasText:'DeviceNoteTest'}).waitFor({timeout:15000});
+      console.log('PASS mobile live note decrypted on web');
+      await page.locator('.msg-bubble').filter({hasText:'Shared board'}).waitFor({timeout:15000});
+      console.log('PASS mobile whiteboard stroke received on web');
+    }
+    await device.calls(page,granted);
+    return close();
+  }
   await page.locator('.msg-bubble').filter({hasText:'TwineReplyUpdated'}).waitFor({timeout:240000});
   const last = reply();
   if (!last.is_edited || first.id!==last.id || last.content_text || !last.ciphertext_payload ||
@@ -220,9 +282,14 @@ try {
   const database = await import('../dist/db/index.js');
   db = database.db;
   database.initDatabase();
-  const { router } = await import('../dist/http/routes.js');
+  const { router,authMiddleware } = await import('../dist/http/routes.js');
   const { setupWebSocketGateway } = await import('../dist/ws/gateway.js');
   const app = express();
+  if (relay) {
+    phone('reverse','--no-rebind','tcp:14602','tcp:14602');
+    relayMapped=true;
+    app.get('/api/turn-credentials',authMiddleware,(_req,res)=>res.json(relay));
+  }
   if (editPeer) app.use(express.static('client/dist'));
   app.use(express.json());
   app.use('/api', router);

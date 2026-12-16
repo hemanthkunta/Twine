@@ -1,9 +1,11 @@
 ﻿import React, { useEffect, useState } from 'react';
-import { View, Text, TouchableOpacity, TextInput, StyleSheet, ActivityIndicator, ScrollView } from 'react-native';
+import { View, Text, Image, TouchableOpacity, TextInput, StyleSheet, ActivityIndicator, ScrollView } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useApp } from '../context/AppContext';
 import { StatusBar } from 'expo-status-bar';
 import TwoFactorChallengeModal from '../components/TwoFactorChallengeModal';
 import OtpService from '../services/otp.service';
+import { API_BASE } from '../services/api';
 import type { LoginSession } from '../types';
 
 const DEMO_ACCOUNTS = ['alice', 'bob', 'charlie', 'diana'];
@@ -155,12 +157,14 @@ export default function LoginScreen() {
   };
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+    <SafeAreaView style={styles.container}>
+    <ScrollView keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets
+      style={styles.container} contentContainerStyle={styles.content}>
       <StatusBar style="light" />
       <View style={styles.header}>
-        <Text style={styles.logo}>✈</Text>
-        <Text style={styles.appName}>Telegram Clone</Text>
-        <Text style={styles.tagline}>Real-time messaging platform</Text>
+        <Image accessible={false} style={styles.logo} source={require('../../assets/twine-logo.png')} />
+        <Text style={styles.appName}>Twine</Text>
+        <Text style={styles.tagline}>Your conversations, wherever you go.</Text>
       </View>
 
       {challengeId ? (
@@ -178,37 +182,7 @@ export default function LoginScreen() {
             <Text style={styles.primaryBtnText}>Use a different account</Text>
           </TouchableOpacity>
         </View>
-      ) : (
-        <View style={styles.demoSection}>
-          <Text style={styles.sectionTitle}>Quick Demo Login</Text>
-          <Text style={styles.sectionSubtitle}>
-            Select a demo account to get started instantly
-          </Text>
-          <View style={styles.accountGrid}>
-            {DEMO_ACCOUNTS.map((name) => (
-              <TouchableOpacity
-                key={name}
-                style={styles.accountBtn}
-                onPress={() => handleDemoLogin(name)}
-                disabled={loading !== null}>
-                {loading === name ? (
-                  <ActivityIndicator color="#fff" size="small" />
-                ) : (
-                  <>
-                    <View style={[styles.avatar, { backgroundColor: getColor(name) }]}>
-                      <Text style={styles.avatarText}>{name[0].toUpperCase()}</Text>
-                    </View>
-                    <Text style={styles.accountName}>
-                      {name.charAt(0).toUpperCase() + name.slice(1)}
-                    </Text>
-                  </>
-                )}
-              </TouchableOpacity>
-            ))}
-          </View>
-        </View>
-      )}
-
+      ) : null}
       {!challengeId && (
         <View style={styles.demoSection}>
           <Text style={styles.sectionTitle}>Sign in</Text>
@@ -251,7 +225,8 @@ export default function LoginScreen() {
               <TextInput
                 style={styles.input}
                 placeholder="Username or phone number"
-                placeholderTextColor="#5A7388"
+                accessibilityLabel="Username or phone number"
+                placeholderTextColor="#A8BDCF"
                 value={identifier}
                 onChangeText={setIdentifier}
                 autoCapitalize="none"
@@ -260,7 +235,8 @@ export default function LoginScreen() {
               <TextInput
                 style={styles.input}
                 placeholder="Password"
-                placeholderTextColor="#5A7388"
+                accessibilityLabel="Password"
+                placeholderTextColor="#A8BDCF"
                 value={password}
                 onChangeText={setPassword}
                 secureTextEntry
@@ -287,7 +263,7 @@ export default function LoginScreen() {
               <TextInput
                 style={styles.input}
                 placeholder="Phone number or email address"
-                placeholderTextColor="#5A7388"
+                placeholderTextColor="#A8BDCF"
                 value={otpIdentifier}
                 onChangeText={(text) => setOtpIdentifier(text)}
                 autoCapitalize="none"
@@ -318,7 +294,7 @@ export default function LoginScreen() {
                   <TextInput
                     style={[styles.input, styles.otpCodeInput]}
                     placeholder="123456"
-                    placeholderTextColor="#5A7388"
+                    placeholderTextColor="#A8BDCF"
                     value={otpCode}
                     onChangeText={(text) => setOtpCode(text.replace(/\D/g, '').slice(0, 6))}
                     keyboardType="number-pad"
@@ -374,6 +350,37 @@ export default function LoginScreen() {
         </View>
       )}
 
+      {!challengeId && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/api\/?$/.test(API_BASE) ? (
+        <View style={styles.demoSection}>
+          <Text style={styles.sectionTitle}>Quick Demo Login</Text>
+          <Text style={styles.sectionSubtitle}>
+            Select a demo account to get started instantly
+          </Text>
+          <View style={styles.accountGrid}>
+            {DEMO_ACCOUNTS.map((name) => (
+              <TouchableOpacity
+                key={name}
+                style={styles.accountBtn}
+                onPress={() => handleDemoLogin(name)}
+                disabled={loading !== null}>
+                {loading === name ? (
+                  <ActivityIndicator color="#fff" size="small" />
+                ) : (
+                  <>
+                    <View style={[styles.avatar, { backgroundColor: getColor(name) }]}>
+                      <Text style={styles.avatarText}>{name[0].toUpperCase()}</Text>
+                    </View>
+                    <Text style={styles.accountName}>
+                      {name.charAt(0).toUpperCase() + name.slice(1)}
+                    </Text>
+                  </>
+                )}
+              </TouchableOpacity>
+            ))}
+          </View>
+        </View>
+      ) : null}
+
       {/* The challenge is answered in a modal: it is a step of its own, not
           another form on the sign-in screen. It offers a backup code, says
           when the challenge is over, and hands the session to the shell. */}
@@ -385,6 +392,7 @@ export default function LoginScreen() {
         onRestart={handleTwoFactorRestart}
       />
     </ScrollView>
+    </SafeAreaView>
   );
 }
 
@@ -402,14 +410,20 @@ const styles = StyleSheet.create({
   content: {
     flexGrow: 1,
     justifyContent: 'center',
-    paddingHorizontal: 32,
+    width: '100%',
+    maxWidth: 500,
+    alignSelf: 'center',
+    paddingHorizontal: 20,
+    paddingVertical: 24,
   },
   header: {
     alignItems: 'center',
-    marginBottom: 48,
+    marginBottom: 24,
   },
   logo: {
-    fontSize: 64,
+    width: 76,
+    height: 76,
+    borderRadius: 21,
     marginBottom: 12,
   },
   appName: {
@@ -420,12 +434,14 @@ const styles = StyleSheet.create({
   },
   tagline: {
     fontSize: 15,
-    color: '#7E93A0',
+    color: '#A8BDCF',
   },
   demoSection: {
     backgroundColor: '#17212B',
     borderRadius: 16,
-    padding: 24,
+    padding: 18,
+    borderWidth: 1,
+    borderColor: '#293D50',
     marginBottom: 24,
   },
   sectionTitle: {
@@ -437,20 +453,22 @@ const styles = StyleSheet.create({
   },
   sectionSubtitle: {
     fontSize: 13,
-    color: '#7E93A0',
+    color: '#A8BDCF',
     marginBottom: 20,
     textAlign: 'center',
   },
   accountGrid: {
     flexDirection: 'row',
-    justifyContent: 'space-around',
+    flexWrap: 'wrap',
+    gap: 6,
   },
   accountBtn: {
     alignItems: 'center',
-    padding: 12,
+    paddingVertical: 10,
     borderRadius: 12,
     backgroundColor: '#1E2C3A',
-    width: 72,
+    minWidth: 62,
+    flexGrow: 1,
   },
   avatar: {
     width: 44,
@@ -480,6 +498,8 @@ const styles = StyleSheet.create({
   },
   modeBtn: {
     flex: 1,
+    minHeight: 44,
+    justifyContent: 'center',
     paddingVertical: 9,
     borderRadius: 8,
     alignItems: 'center',
@@ -488,7 +508,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#2B5278',
   },
   modeBtnText: {
-    color: '#7E93A0',
+    color: '#A8BDCF',
     fontSize: 13,
     fontWeight: '600',
   },
@@ -496,6 +516,7 @@ const styles = StyleSheet.create({
     color: '#fff',
   },
   input: {
+    minHeight: 50,
     backgroundColor: '#1E2C3A',
     borderRadius: 10,
     color: '#E8ECEF',
@@ -510,7 +531,7 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   otpHint: {
-    color: '#7E93A0',
+    color: '#A8BDCF',
     fontSize: 13,
     marginBottom: 12,
     textAlign: 'center',
@@ -522,7 +543,9 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   primaryBtn: {
-    backgroundColor: '#2B5278',
+    minHeight: 50,
+    justifyContent: 'center',
+    backgroundColor: '#1668B3',
     borderRadius: 10,
     paddingVertical: 12,
     alignItems: 'center',

@@ -59,6 +59,17 @@ describe('mobile session storage', () => {
     expect(peekSecureStore('session.v1')).toBeNull();
   });
 
+  it('rejects invalid account IDs and blank access tokens on restart', async () => {
+    const service = await loadService();
+    const { setItemAsync } = require('expo-secure-store') as typeof import('expo-secure-store');
+    for (const [id,token] of [[42,'token'],['   ','token'],[USER.id,''],[USER.id,'   ']]) {
+      await setItemAsync('session.v1', JSON.stringify({user:{id},token}));
+      expect(await service.load()).toBeNull();
+    }
+    await service.save({user:USER,token:'access-token',refreshToken:'  '});
+    expect((await service.load())?.refreshToken).toBeNull();
+  });
+
   it('ignores a stored session it cannot read', async () => {
     const SessionService = await loadService();
 

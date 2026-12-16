@@ -73,6 +73,7 @@ function Phone({ children, socket }: React.PropsWithChildren<{ socket: NonNullab
       pc.addEventListener('connectionstatechange', () => {
         if (active.current !== call) return;
         if (pc.connectionState === 'connected') setStatus('Connected');
+        if (pc.connectionState === 'disconnected') setStatus('Reconnecting');
         if (pc.connectionState === 'failed') fail(call);
       });
       pc.addEventListener('track', event => {
@@ -103,7 +104,10 @@ function Phone({ children, socket }: React.PropsWithChildren<{ socket: NonNullab
 
   React.useEffect(() => {
     if (!status || status === 'Connected') return;
-    const timer = setTimeout(() => end(), 60000);
+    const current = active.current;
+    const timer = setTimeout(() => {
+      if (current && active.current === current) end();
+    }, status === 'Reconnecting' ? 30000 : 60000);
     return () => clearTimeout(timer);
   }, [status]);
   React.useEffect(() => {
@@ -117,7 +121,12 @@ function Phone({ children, socket }: React.PropsWithChildren<{ socket: NonNullab
         return;
       }
       if (!call || call.id !== p.call_id) return;
-      if (type === 'webrtc:call_ended' && p.user_id === call.peer) end(false);
+      if (type === 'webrtc:call_ended' && p.user_id === call.peer) {
+        end(false);
+        if (!call.offer && (p.reason === 'blocked' || p.reason === 'offline')) {
+          Alert.alert('Call unavailable', 'This person cannot receive a call right now.');
+        }
+      }
       if (type === 'webrtc:call_accepted' && p.responder_id === call.peer && !call.offer) {
         void call.connection?.setRemoteDescription(new rtc.RTCSessionDescription(p.answer))
           .then(() => flush(call)).catch(() => fail(call));
@@ -157,7 +166,7 @@ function Phone({ children, socket }: React.PropsWithChildren<{ socket: NonNullab
         <Text style={{ color: 'white', fontSize: 20 }}>{call.name} · {call.mode} · {status}</Text>
         {!!video && <rtc.RTCView streamURL={video} style={{ flex: 1 }} />}
         {status === 'Incoming' && <Button title="Accept" onPress={() => start(call)} />}
-        {status === 'Connected' && <Button title={muted ? 'Unmute' : 'Mute'} onPress={() => {
+        {(status === 'Connected' || status === 'Reconnecting') && <Button title={muted ? 'Unmute' : 'Mute'} onPress={() => {
           call.local?.getAudioTracks().forEach(track => { track.enabled = muted; });
           setMuted(!muted);
         }} />}

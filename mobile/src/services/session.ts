@@ -53,13 +53,14 @@ export class SessionService {
 
       const parsed = JSON.parse(raw);
       if (!parsed || typeof parsed !== 'object') return null;
-      if (!parsed.user?.id || typeof parsed.token !== 'string') return null;
+      if (typeof parsed.user?.id !== 'string' || !parsed.user.id.trim() ||
+          typeof parsed.token !== 'string' || !parsed.token.trim()) return null;
 
       return {
         user: parsed.user as User,
         token: parsed.token,
         refreshToken:
-          typeof parsed.refreshToken === 'string' ? parsed.refreshToken : null,
+          typeof parsed.refreshToken === 'string' && parsed.refreshToken.trim() ? parsed.refreshToken : null,
       };
     } catch (err) {
       console.warn('Could not read the stored session:', err);

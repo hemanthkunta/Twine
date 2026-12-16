@@ -163,6 +163,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   settingsIcon: {
+    color: '#C5E9FF',
     fontSize: 18,
   },
   emptyContainer: {

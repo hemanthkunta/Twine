@@ -115,7 +115,7 @@ test.describe('WebRTC call media', () => {
           (e as HTMLVideoElement).videoWidth > 0).length), { timeout: 30000 }).toBe(3);
       }
       await charlie['page'].getByRole('button', { name: 'Leave room' }).click();
-      await expect(alice['page'].getByText('Group video · 2/4')).toBeVisible();
+      await expect(alice['page'].getByText('Group video · 2/8')).toBeVisible();
     } finally {
       await Promise.all(agents.map(agent => agent.close()));
     }

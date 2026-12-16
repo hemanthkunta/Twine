@@ -552,11 +552,11 @@ export default function ChatScreen({ chat, onBack, onOpenAssistantChat }: Props)
           ) : null}
         </View>
       </View>
-      <ScrollView horizontal style={styles.actions} contentContainerStyle={styles.actionRow}>
+      <ScrollView horizontal keyboardShouldPersistTaps="handled" style={styles.actions} contentContainerStyle={styles.actionRow}>
         {joinRoom && (chat.type === 'GROUP' || chat.type === 'SUPERGROUP') && (
           <TouchableOpacity accessibilityRole="button" accessibilityLabel="Join group video call"
             style={styles.headerBtn} onPress={() => joinRoom(chat.id)}>
-            <Text style={styles.headerIcon}>📹</Text>
+            <Text style={styles.headerIcon}>Group call</Text>
           </TouchableOpacity>
         )}
         <TouchableOpacity
@@ -565,8 +565,12 @@ export default function ChatScreen({ chat, onBack, onOpenAssistantChat }: Props)
           accessibilityRole="button"
           accessibilityLabel="Search this conversation"
           testID="open-chat-search">
-          <Text style={styles.headerIcon}>🔍</Text>
+          <Text style={styles.headerIcon}>Search</Text>
         </TouchableOpacity>
+        {currentUserId && !chat.peer_user?.is_bot && !chat.disappearing_ttl_seconds &&
+          chat.type !== 'CHANNEL' && state.chats?.some(row=>row.id===chat.id && !row.disappearing_ttl_seconds) &&
+          <LiveNote key={JSON.stringify([currentUserId,chat.id])} chatId={chat.id}
+            messages={messages} sendMessage={sendMessage} wire={ws}/>}
         {isGroupLike(chat) ? (
           <TouchableOpacity
             onPress={() => setShowMembers(true)}
@@ -574,7 +578,7 @@ export default function ChatScreen({ chat, onBack, onOpenAssistantChat }: Props)
             accessibilityRole="button"
             accessibilityLabel="Members"
             testID="open-chat-members">
-            <Text style={styles.headerIcon}>👥</Text>
+            <Text style={styles.headerIcon}>Members</Text>
           </TouchableOpacity>
         ) : null}
         {/*
@@ -592,7 +596,7 @@ export default function ChatScreen({ chat, onBack, onOpenAssistantChat }: Props)
             accessibilityRole="button"
             accessibilityLabel="Channel analytics"
             testID="open-channel-analytics">
-            <Text style={styles.headerIcon}>📡</Text>
+            <Text style={styles.headerIcon}>Analytics</Text>
           </TouchableOpacity>
         ) : null}
         {/*
@@ -609,7 +613,7 @@ export default function ChatScreen({ chat, onBack, onOpenAssistantChat }: Props)
             accessibilityRole="button"
             accessibilityLabel="Federation bridge status"
             testID="open-federation-status">
-            <Text style={styles.headerIcon}>🌐</Text>
+            <Text style={styles.headerIcon}>Bridge</Text>
           </TouchableOpacity>
         ) : null}
         <TouchableOpacity
@@ -618,7 +622,7 @@ export default function ChatScreen({ chat, onBack, onOpenAssistantChat }: Props)
           accessibilityRole="button"
           accessibilityLabel="Chat settings"
           testID="open-chat-settings">
-          <Text style={styles.headerIcon}>⚙</Text>
+          <Text style={styles.headerIcon}>Settings</Text>
         </TouchableOpacity>
         {canVerifySafetyNumber && (
           <TouchableOpacity
@@ -627,7 +631,7 @@ export default function ChatScreen({ chat, onBack, onOpenAssistantChat }: Props)
             accessibilityRole="button"
             accessibilityLabel="Verify Safety Number"
             testID="open-safety-number">
-            <Text style={styles.safetyIcon}>🛡</Text>
+            <Text style={styles.headerIcon}>Verify</Text>
           </TouchableOpacity>
         )}
         {/*
@@ -641,7 +645,7 @@ export default function ChatScreen({ chat, onBack, onOpenAssistantChat }: Props)
           accessibilityRole="button"
           accessibilityLabel="Content moderation check"
           testID="open-ai-moderation">
-          <Text style={styles.headerIcon}>🧪</Text>
+          <Text style={styles.headerIcon}>Check text</Text>
         </TouchableOpacity>
         {chat.type === 'DIRECT' && !chat.is_saved_messages && !chat.peer_user?.is_bot ? (
           <TouchableOpacity
@@ -652,7 +656,7 @@ export default function ChatScreen({ chat, onBack, onOpenAssistantChat }: Props)
             accessibilityRole="button"
             accessibilityLabel="Call"
             testID="open-call-notice">
-            <Text style={styles.headerIcon}>📞</Text>
+            <Text style={styles.headerIcon}>Call</Text>
           </TouchableOpacity>
         ) : null}
         {/*
@@ -668,13 +672,9 @@ export default function ChatScreen({ chat, onBack, onOpenAssistantChat }: Props)
             accessibilityRole="button"
             accessibilityLabel="Block contact"
             testID="open-block-contact">
-            <Text style={styles.headerIcon}>🚫</Text>
+            <Text style={[styles.headerIcon,{color:'#FFADB6'}]}>Block</Text>
           </TouchableOpacity>
         ) : null}
-        {currentUserId && !chat.peer_user?.is_bot && !chat.disappearing_ttl_seconds &&
-          chat.type !== 'CHANNEL' && state.chats?.some(row=>row.id===chat.id && !row.disappearing_ttl_seconds) &&
-          <LiveNote key={JSON.stringify([currentUserId,chat.id])} chatId={chat.id}
-            messages={messages} sendMessage={sendMessage} wire={ws}/>}
       </ScrollView>
 
       {/* Encryption failure notice */}
@@ -1089,13 +1089,16 @@ const styles = StyleSheet.create({
   actions: { flexGrow: 0, flexShrink: 0, backgroundColor: '#17212B' },
   actionRow: { flexGrow: 1, justifyContent: 'space-evenly', alignItems: 'center' },
   headerBtn: {
+    paddingHorizontal: 9,
     minWidth: 44,
     minHeight: 44,
     alignItems: 'center',
     justifyContent: 'center',
   },
   headerIcon: {
-    fontSize: 16,
+    color: '#A8DEFF',
+    fontSize: 14,
+    fontWeight: '600',
   },
   headerInfo: {
     flex: 1,
@@ -1115,11 +1118,10 @@ const styles = StyleSheet.create({
     fontSize: 12,
   },
   safetyBtn: {
+    minHeight: 44,
+    justifyContent: 'center',
     paddingHorizontal: 8,
     paddingVertical: 4,
-  },
-  safetyIcon: {
-    fontSize: 18,
   },
   messageList: {
     flexGrow: 1,
