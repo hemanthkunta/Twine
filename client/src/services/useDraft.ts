@@ -14,6 +14,22 @@ import { useEffect, useRef, useState } from 'react';
 const hex = (data: Uint8Array) => Array.from(data, b => b.toString(16).padStart(2, '0')).join('');
 const bytes = (s: string) => Uint8Array.from(s.match(/../g)!, pair => parseInt(pair, 16));
 
+// Domain separation prevents a draft envelope being accepted as a setting.
+export const createSettingsKey = () => hex(random(16));
+export async function sealQuality(user:string, key:string, value:number) {
+  if (!user || !/^[a-f0-9]{32}$/.test(key) || ![0,1,2].includes(value)) throw Error('Invalid setting');
+  const iv = random(12);
+  const data = await encrypt(bytes(key), iv, encode(JSON.stringify(['twine-quality-v1',user])), Uint8Array.of(value));
+  return 'p1:' + hex(iv) + hex(data);
+}
+export async function openQuality(user:string, key:string, value:string) {
+  if (!user || !/^[a-f0-9]{32}$/.test(key) || !/^p1:[a-f0-9]{58}$/.test(value)) throw Error('Invalid setting');
+  const plain = await decrypt(bytes(key), bytes(value.slice(3,27)),
+    encode(JSON.stringify(['twine-quality-v1',user])), bytes(value.slice(27)));
+  if (plain.length !== 1 || plain[0] > 2) throw Error('Unknown quality');
+  return plain[0];
+}
+
 export function useDraft(user: string, chat: string, text: string, restore: (value: string) => void) {
   const [key, setKey] = useState('');
   const [notice, report] = useState('');

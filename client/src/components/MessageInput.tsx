@@ -19,6 +19,7 @@ import { ApiService } from '../services/api';
 import { useDraft } from '../services/useDraft';
 import { VideoNoteRecorder } from './VideoNoteRecorder';
 import { locationPin } from '../services/locationPin';
+import { preparePhoto, readQuality } from '../services/photoQuality';
 import { reactions } from '../services/reactionPack';
 import { matchesReaction } from '../services/reactionSearch';
 
@@ -117,11 +118,12 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     const upload = useRef<AbortController | null>(null);
     const [progress, setProgress] = useState(0);
     const [uploadNotice, setUploadNotice] = useState('');
-    useEffect(() => () => upload.current?.abort(), []);
+    useEffect(() => () => upload.current?.abort(), [chatId, draftUser]);
 
     const typingTimeoutRef = useRef<any>(null);
     const inputRef = useRef<HTMLTextAreaElement | null>(null);
     const fileInputRef = useRef<HTMLInputElement | null>(null);
+    const photoInputRef = useRef<HTMLInputElement | null>(null);
 
     useEffect(() => {
         if (editingMessage) {
@@ -288,10 +290,10 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     const handleFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
         e.target.value = '';
-        if (file) await uploadAttachment(file);
+        if (file) await uploadAttachment(file, false, e.target === photoInputRef.current);
     };
 
-    const uploadAttachment = async (file: File, note = false) => {
+    const uploadAttachment = async (file: File, note = false, photo = false) => {
         if (!file || upload.current) return;
         if (file.size > 50 * 1024 * 1024) {
             setUploadNotice('Choose a file of 50 MB or less.');
@@ -311,6 +313,10 @@ export const MessageInput: React.FC<MessageInputProps> = ({
         setShowAttachMenu(false);
 
         try {
+            if (photo && draftUser) {
+                file = await preparePhoto(file, readQuality(draftUser));
+                if (controller.signal.aborted) return finish();
+            }
             const reader = new FileReader();
 
             reader.onload = async () => {
@@ -380,7 +386,9 @@ export const MessageInput: React.FC<MessageInputProps> = ({
 
             reader.readAsDataURL(file);
         } catch (err) {
-            setUploadNotice('Unable to open this file. Select it again.');
+            if (!controller.signal.aborted) setUploadNotice(photo
+                ? 'Unable to prepare this photo. Choose Document / File to send the original.'
+                : 'Unable to open this file. Select it again.');
             finish();
         }
     };
@@ -419,6 +427,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                     </fieldset>}
                 </div>}
                 {/* Hidden File Picker Input */}
+                <input type="file" ref={photoInputRef} accept="image/*,video/*" onChange={handleFileSelected} className="hidden" />
                 <input
                     type="file"
                     ref={fileInputRef}
@@ -538,7 +547,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                 {showAttachMenu && (
                     <div className="absolute bottom-16 left-10 z-20 p-2 bg-[#1e2a38] border border-[rgba(255,255,255,0.1)] rounded-2xl shadow-2xl space-y-1 w-48">
                         <button
-                            onClick={() => fileInputRef.current?.click()}
+                            onClick={() => photoInputRef.current?.click()}
                             className="w-full flex items-center space-x-2.5 px-3 py-2 text-xs text-white hover:bg-[#2b5278] rounded-xl transition-colors text-left"
                         >
                             <Image className="w-4 h-4 text-[#3fc5f0]" />

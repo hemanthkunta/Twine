@@ -230,6 +230,8 @@ class PostgresGatewayStore {
     }
 
     async deleteExpired(): Promise<{id:string;chat_id:string}[]> {
+        await this.pool.query(`DELETE FROM submission_tombstones WHERE expires_at <=
+            to_char(statement_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS')`, []);
         const result = await this.pool.query(`WITH batch AS (
             SELECT id FROM messages WHERE expires_at IS NOT NULL AND expires_at <=
                 to_char(statement_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS')

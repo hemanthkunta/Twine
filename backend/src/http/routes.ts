@@ -830,6 +830,39 @@ router.post('/group-invites/request', authMiddleware, async (req, res, next) => 
     res.status(201).json({ requested: true });
 });
 
+// One account-scoped encrypted settings record. Compare and write in one
+// statement so two clients starting from the same revision cannot both win.
+router.get('/me/encrypted-preferences', authMiddleware, async (req,res,next) => {
+    res.set('Cache-Control','no-store');
+    try {
+        const id = (req as any).user.id;
+        const sql = 'SELECT envelope FROM encrypted_preferences WHERE user_id=$1';
+        const row = gatewayStore ? (await gatewayStore.query(sql,[id])).rows[0] :
+            db.prepare(sql.replace('$1','?')).get(id) as {envelope:string}|undefined;
+        res.json({envelope:row?.envelope ?? null});
+    } catch (error) { next(error); }
+});
+router.put('/me/encrypted-preferences', authMiddleware, async (req,res,next) => {
+    const {previous,envelope} = req.body ?? {};
+    const valid = (value:unknown) => value === null ||
+        (typeof value === 'string' && /^p1:[a-f0-9]{58}$/.test(value));
+    if (!valid(previous) || !valid(envelope) || previous === envelope)
+        return res.status(400).json({error:'Invalid settings revision'});
+    try {
+        const sql = previous === null
+            ? 'INSERT INTO encrypted_preferences(user_id,envelope) VALUES ($1,$2) ON CONFLICT(user_id) DO NOTHING'
+            : envelope === null
+                ? 'DELETE FROM encrypted_preferences WHERE user_id=$1 AND envelope=$2'
+                : 'UPDATE encrypted_preferences SET envelope=$3 WHERE user_id=$1 AND envelope=$2';
+        const values = [(req as any).user.id, previous ?? envelope];
+        if (previous && envelope) values.push(envelope);
+        const changed = gatewayStore ? (await gatewayStore.query(sql,values)).rowCount :
+            db.prepare(sql).run(Object.fromEntries(values.map((v,i)=>[String(i+1),v]))).changes;
+        if (!changed) return res.status(409).json({error:'Settings changed. Check the latest copy.'});
+        res.json({ok:true});
+    } catch (error) { next(error); }
+});
+
 // Explicit, encrypted draft handoff. Compare the previous ciphertext in the
 // write itself so that two devices cannot silently replace one another's work.
 router.get('/chats/:id/draft', authMiddleware, async (req, res, next) => {
@@ -882,24 +915,39 @@ router.post('/chats/:id/invites', authMiddleware, inviteAdmin, async (req, res) 
         if (gatewayStore) {
             try {
                 await postgresAdmin(req.params.id,(req as any).user.id,{kind:'issue',digest,lifetime});
-                return res.status(201).json({code});
+                return res.status(201).json({code,digest});
             } catch (error) { return answerChatAdminError(res,error); }
         }
         db.prepare('DELETE FROM group_invites WHERE expires<=unixepoch()').run();
         db.prepare('INSERT INTO group_invites VALUES (?, ?, unixepoch()+?)').run(digest, req.params.id, lifetime);
-        res.status(201).json({ code });
+        res.status(201).json({ code, digest });
+});
+router.delete('/chats/:id/invites/:digest', authMiddleware, inviteAdmin, async (req,res) => {
+    const {id,digest} = req.params;
+    if (!/^[a-f0-9]{64}$/.test(digest)) return res.status(400).json({error:'Invalid invite reference'});
+    try {
+        // The foreign key atomically removes the associated pending request.
+        const rows = gatewayStore ? await postgresAdmin(id,(req as any).user.id,{kind:'revoke',digest}) :
+            db.prepare('DELETE FROM group_invites WHERE chat_id=? AND digest=? AND expires>unixepoch() RETURNING digest')
+                .all(id,digest);
+        if (!rows.length) return res.status(404).json({error:'Invite expired or unavailable'});
+        res.json({revoked:true});
+    } catch (error) { return answerChatAdminError(res,error); }
 });
 router.get('/chats/:id/invites', authMiddleware, inviteAdmin, async (req, res) => {
+        res.set('Cache-Control','no-store');
         if (gatewayStore) {
             try {
                 const requests = await postgresAdmin(req.params.id,(req as any).user.id,{kind:'requests'});
-                return res.json({requests});
+                const links = await postgresAdmin(req.params.id,(req as any).user.id,{kind:'links'});
+                return res.json({requests,links});
             } catch (error) { return answerChatAdminError(res,error); }
         }
         const requests = db.prepare(`SELECT r.digest, u.username, u.display_name FROM join_requests r
             JOIN group_invites i ON i.digest=r.digest JOIN users u ON u.id=r.applicant
             WHERE i.chat_id=? AND i.expires>unixepoch()`).all(req.params.id);
-        res.json({ requests });
+        const links = db.prepare('SELECT digest,expires FROM group_invites WHERE chat_id=? AND expires>unixepoch() ORDER BY expires,digest').all(req.params.id);
+        res.json({ requests,links });
 });
 router.put('/chats/:id/invites', authMiddleware, inviteAdmin, async (req, res) => {
         const { digest, approve } = req.body ?? {};

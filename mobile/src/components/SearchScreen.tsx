@@ -273,7 +273,7 @@ export default function SearchScreen({ scopeChatId, onSelectResult, deviceSearch
 
       {local && <View style={{flexDirection:'row',flexWrap:'wrap'}}>
         <TouchableOpacity accessibilityRole="checkbox" accessibilityState={{checked:related}} onPress={() => setRelated(value => !value)}>
-          <Text style={{color:'#79d4ff',padding:12}}>{related ? '✓ ' : ''}Include related words</Text>
+          <Text style={{color:'#79d4ff',padding:12}}>{related ? '✓ ' : ''}Include related words and common phrases</Text>
         </TouchableOpacity>
         <TouchableOpacity accessibilityRole="button" onPress={() => setExtended(previous => !previous)}>
         <Text style={{color:'#79d4ff',padding:12}}>{extended ? 'Search recent messages only' : 'Include older messages'}</Text>

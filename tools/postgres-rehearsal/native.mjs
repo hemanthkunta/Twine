@@ -84,6 +84,8 @@ async function rehearse() {
     INSERT INTO messages(id,chat_id,sender_id,ciphertext_payload) VALUES ('m','c','u','AQ==');
     INSERT INTO message_receipts(id,message_id,user_id) VALUES ('r','m','u');
     INSERT INTO chat_drafts(user_id,chat_id,content_text) VALUES ('u','c','test draft');
+    INSERT INTO encrypted_preferences(user_id,envelope) VALUES ('u','v1:' || lower(hex(randomblob(48))));
+    INSERT INTO submission_tombstones(id,expires_at) VALUES ('msg_0123456789abcdef0123456789abcdef','2099-01-01 00:00:00');
     UPDATE users SET avatar_url='private.jpg',last_seen_at='2026-01-01' WHERE id='u';
     INSERT INTO user_privacy(user_id,show_photo,show_last_seen) VALUES ('u',0,0);
     INSERT INTO devices(user_id,device_id,public_key,install_id) VALUES ('u',1,'AQ==','test');

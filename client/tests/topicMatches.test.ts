@@ -7,3 +7,10 @@ it('ranks literal matches first and requires every significant concept', () => {
   expect(topicMatches(rows,'payment today')).toEqual([]);
   expect(topicMatches(rows,'')).toEqual([]);
 });
+it('matches local phrase intents across languages and preserves qualifiers',()=>{
+  const rows = ['Hi! Drop a pin.', 'where are you?', 'మీరు ఎక్కడ ఉన్నారు?', 'आप कहाँ हैं?', 'are you', 'do not drop a pin', 'drop a pineapple'].map(content_text=>({content_text}));
+  expect(topicMatches(rows,'Where are you')).toEqual([rows[1],rows[0],rows[2],rows[3]]);
+  expect(topicMatches(rows,'आप कहाँ हैं?')).toEqual([rows[3],rows[0],rows[1],rows[2]]);
+  expect(topicMatches(rows,'share your location tomorrow')).toEqual([]);
+  expect(topicMatches(rows,'please call me')).toEqual([]);
+});

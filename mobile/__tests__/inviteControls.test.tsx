@@ -1,11 +1,26 @@
 import React from 'react';
 import { afterEach, expect, it, jest } from '@jest/globals';
-import { render, fireEvent } from '@testing-library/react-native';
+import { act, render, fireEvent } from '@testing-library/react-native';
+import { Alert } from 'react-native';
 import InviteControls, { inviteCode } from '../src/components/InviteControls';
 import api from '../src/services/api';
 
 const code = 'a'.repeat(43);
 afterEach(() => { jest.restoreAllMocks(); });
+
+it('requires confirmation to revoke an active invite',async()=>{
+  const digest = 'b'.repeat(64);
+  const prompt = jest.spyOn(Alert,'alert').mockImplementation(()=>{});
+  const call = jest.spyOn(api,'call').mockResolvedValue({requests:[],links:[{digest,expires:4102444800}]});
+  const view = await render(<InviteControls admin={{id:'group',channel:false,refresh:async()=>{}}}/>);
+  await fireEvent.press(view.getByText('Manage group access'));
+  await fireEvent.press(view.getByText('Review join requests'));
+  await fireEvent.press(view.getByText('Revoke link'));
+  expect(call).toHaveBeenCalledTimes(1);
+  await act(async()=>{prompt.mock.calls[0][2]?.[1].onPress?.();});
+  expect(call).toHaveBeenLastCalledWith('DELETE','/chats/group/invites/'+digest);
+  expect(view.queryByText('Revoke link')).toBeNull();
+});
 
 it('requests the selected invite lifetime', async () => {
   const call = jest.spyOn(api, 'call').mockResolvedValue({code});

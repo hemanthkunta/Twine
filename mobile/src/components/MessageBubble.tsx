@@ -4,6 +4,7 @@ import { Message, Poll } from '../types';
 import StatusTicks from './StatusTicks';
 import VoiceNotePlayer from './VoiceNotePlayer';
 import ChatVideo from './ChatVideo';
+import FileExport from './FileExport';
 import { mediaSource } from '../services/mediaSource';
 
 function ChatImage({url}: {url:string}) {
@@ -203,6 +204,8 @@ export default function MessageBubble({
               <Text style={styles.fileName} numberOfLines={1}>
                 {meta?.file_name || 'Attachment'}
               </Text>
+              {message.media_url && !message.is_deleted && !message.expires_at &&
+                <FileExport key={message.media_url} url={message.media_url}/>}
               {formatFileSize(meta?.size) ? (
                 <Text style={styles.fileSize}>{formatFileSize(meta?.size)}</Text>
               ) : null}

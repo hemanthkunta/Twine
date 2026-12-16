@@ -43,6 +43,25 @@ try {
   const result = await target.query('SELECT id, ciphertext_payload FROM messages ORDER BY created_at DESC, ordinal DESC')
   assert.deepEqual(result.rows, [{id:'a',ciphertext_payload:'AQ=='},{id:'z',ciphertext_payload:'AA=='}])
   console.log('Passed rollback, repeat import, ciphertext preservation and same-second ordering')
+  await target.exec(`
+    ALTER TABLE messages ADD COLUMN content_text text, ADD COLUMN is_deleted integer DEFAULT 0;
+    CREATE TABLE submission_tombstones(id text PRIMARY KEY, expires_at text NOT NULL);
+    CREATE TABLE group_slow_mode(chat_id text, seconds integer);
+    CREATE TABLE chat_members(chat_id text, user_id text, role text);
+  `)
+  await target.exec(readFileSync(new URL('./compat.sql',import.meta.url),'utf8'))
+  const id = 'msg_' + 'a'.repeat(32)
+  const insert = () => target.query("INSERT INTO messages(id,chat_id,sender_id) VALUES ($1,'c','u')",[id])
+  await insert()
+  await target.query('DELETE FROM messages WHERE id=$1',[id])
+  await assert.rejects(insert(), /Submission retired/)
+  assert.equal((await target.query('SELECT * FROM messages WHERE id=$1',[id])).rows.length,0)
+  await target.exec("UPDATE submission_tombstones SET expires_at='2000-01-01 00:00:00'")
+  await insert()
+  await target.exec('DELETE FROM messages')
+  assert.deepEqual((await target.query('SELECT id FROM submission_tombstones')).rows,[{id}])
+  await assert.rejects(insert(), /Submission retired/)
+  console.log('Passed PostgreSQL retirement, expiry and renewed suppression after deletion')
 } finally {
   source.close()
   await target.close()

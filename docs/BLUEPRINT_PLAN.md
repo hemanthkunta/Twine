@@ -216,6 +216,14 @@ Test durations are observations from synthetic data. Keep the SQLite production 
 
 ## 2. Finish device and messaging flows
 
+### Local client and recovery changes
+
+- Administrators can review and revoke single-use invitations on both clients. Revocation cancels the linked request. The server still checks group permissions.
+- Photo quality transfers use an account-bound encrypted record. Generate a key, save on one device, then enter the same key and check the preview before applying on another device. A conflicting save requires checking again. Other preferences remain local. Losing the key prevents decryption.
+- The browser can compress JPEG photos. Use Document / File for original bytes. Mobile file export uses a temporary copy after confirmation and requires a native build containing Expo Sharing. A chosen receiving application can retain a copy.
+- Local phrase translation covers 18 common English, Hindi and Telugu phrases. Local search includes eight intent groups. Neither feature translates arbitrary text.
+- A new seven-day retirement record protects matching submission IDs after hard deletion. It applies to new deletions only. Keep ambiguous retries status-only. Run the [local recovery checks](LOCAL_RECOVERY_CHECK.md) on synthetic data before a database change. Keep the new tables on rollback to preserve retirement records.
+
 Browser Settings → Sessions lists this account's offline queue. Delivery checks use references only. An older owned entry without a reference can be discarded with confirmation. Rows with no known owner remain hidden. Disconnecting before transmission releases the claim. A possible transmission keeps the claim to prevent duplicates. Local tests cover the queue UI and mocked disconnects. Review actual legacy entries with their owners before closing the release item.
 
 - [x] Opt-in encrypted draft sync in an open web or mobile chat. Keep a private copy of the key before leaving the chat. Both devices need the same key. Changes wait 1.5 seconds, including clearing the composer. Leaving sooner can leave an earlier saved copy. Idle clients check every 10 seconds. A stale write, unreadable draft or remote removal pauses sync and preserves local edits. Copy edits before restoring a conflicting draft.

@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import AIService, { type AISummary } from '../services/ai.service';
 import type { DeviceDigest } from '../services/deviceDigest';
+import { translatedHighlights } from '../services/phrasebook';
 
 interface Props {
   local?: DeviceDigest;
@@ -128,6 +129,7 @@ export default function AISummarySheet({ visible, chatId, chatTitle, onClose, lo
                   </Text>
                 </View>
 
+                {local && <PhraseTranslations digest={local} />}
                 <Text style={styles.sectionLabel}>Key takeaways</Text>
                 {summary.keyPoints.length === 0 ? (
                   <Text style={styles.emptyText} testID="ai-summary-no-key-points">
@@ -168,6 +170,19 @@ export default function AISummarySheet({ visible, chatId, chatTitle, onClose, lo
       </View>
     </Modal>
   );
+}
+
+function PhraseTranslations({digest}:{digest:DeviceDigest}) {
+  const [open,setOpen] = useState(false);
+  return <View>
+    <TouchableOpacity accessibilityRole="button" accessibilityState={{expanded:open}} onPress={()=>setOpen(!open)}>
+      <Text style={{color:'#80dfff',paddingVertical:12}}>Offline phrase translations {open ? '−' : '+'}</Text>
+    </TouchableOpacity>
+    {open && <>
+      <Text style={styles.note}>Common phrases only · English, Hindi and Telugu</Text>
+      <Text style={styles.summaryText}>{translatedHighlights(digest)}</Text>
+    </>}
+  </View>;
 }
 
 const styles = StyleSheet.create({

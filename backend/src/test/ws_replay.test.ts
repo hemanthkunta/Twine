@@ -366,6 +366,23 @@ try {
         });
     }
     {
+        const prefs = (auth:string, body?:object) => fetch('http://'+host+'/api/me/encrypted-preferences',{
+            headers:{Authorization:'Bearer '+auth,'Content-Type':'application/json'},
+            method:body?'PUT':'GET', body:JSON.stringify(body),
+        });
+        const a = 'p1:'+'01'.repeat(29), b = 'p1:'+'02'.repeat(29), c = 'p1:'+'03'.repeat(29);
+        assert.equal((await prefs(aliceToken,{previous:null,envelope:'Compact'})).status,400);
+        assert.equal((await prefs(aliceToken,{previous:null,envelope:a})).status,200);
+        assert.deepEqual(await (await prefs(token)).json(),{envelope:null});
+        const race = await Promise.all([b,c].map(envelope=>prefs(aliceToken,{previous:a,envelope})));
+        assert.deepEqual(race.map(r=>r.status).sort(),[200,409]);
+        const winner = race[0].ok ? b : c;
+        assert.deepEqual(await (await prefs(aliceToken)).json(),{envelope:winner});
+        assert.equal((await prefs(aliceToken,{previous:a,envelope:null})).status,409);
+        assert.equal((await prefs(aliceToken,{previous:winner,envelope:null})).status,200);
+        console.log('PASS encrypted settings account isolation, concurrent writes and stale deletion');
+    }
+    {
         const path = 'mod-test/draft';
         const save = (previous:string|null, envelope:string|null) => api(path,aliceToken,'PUT',{previous,envelope});
         const first = 'v1:' + 'ab'.repeat(35), second = 'v1:' + 'cd'.repeat(38);
@@ -691,6 +708,24 @@ try {
             (await gatewayStore.query('SELECT expires-extract(epoch FROM clock_timestamp()) AS ttl FROM group_invites WHERE digest=$1',[digest])).rows[0].ttl :
             (database.db.prepare('SELECT expires-unixepoch() AS ttl FROM group_invites WHERE digest=?').get(digest) as {ttl:number}).ttl;
         assert.ok(Number(remaining) > 870 && Number(remaining) <= 900);
+        const other = await (await issue(3600)).json() as {digest:string};
+        const revoke = (auth:string) => api('mod-test/invites/'+digest,auth,'DELETE');
+        const request = () => fetch('http://'+host+'/api/group-invites/request',{
+            method:'POST',headers:{Authorization:'Bearer '+registered.token,'Content-Type':'application/json'},
+            body:JSON.stringify({code}),
+        });
+        assert.equal((await request()).status,201);
+        assert.equal((await revoke(registered.token)).status,403);
+        assert.equal((await revoke(owner)).status,200);
+        assert.equal((await revoke(owner)).status,404);
+        assert.equal((await request()).status,409);
+        const access = await (await api('mod-test/invites',owner)).json() as {
+            links:{digest:string}[];requests:{digest:string}[]};
+        assert.ok(access.links.some(link=>link.digest===other.digest));
+        assert.ok(!access.links.some(link=>link.digest===digest));
+        assert.ok(!access.requests.some(person=>person.digest===digest));
+        assert.equal((await api('mod-test/invites',owner,'PUT',{digest,approve:true})).status,404);
+        console.log('PASS scoped invite revocation cancels pending approval and retains unrelated links');
         console.log('PASS bounded single-use invite lifetime');
     }
     const join = {chat:'mod-test',action:'join'};

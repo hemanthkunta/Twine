@@ -17,6 +17,21 @@ const concepts = [
   'today आज ఈరోజు',
   'tomorrow రేపు',
 ];
+// Common intents are phrase-level paraphrases, separate from word synonyms.
+// Only complete queries activate these rules. Keep names, dates and numbers
+// meaningful by falling back to normal search for longer queries.
+const intents = [
+  ['where are you', 'share your location', 'send me your location', 'drop a pin', 'आप कहाँ हैं', 'अपनी लोकेशन भेजें', 'మీరు ఎక్కడ ఉన్నారు', 'మీ లొకేషన్ పంపండి'],
+  ['call me', 'please call me', 'give me a ring', 'give me a call', 'मुझे फ़ोन करें', 'मुझे कॉल करो', 'నాకు కాల్ చేయండి'],
+  ['running late', 'i am delayed', 'behind schedule', 'i will be late', 'मुझे देर हो रही है', 'నాకు ఆలస్యం అవుతోంది'],
+  ['are you free', 'do you have a minute', 'can we talk', 'क्या आप खाली हैं', 'మీరు ఖాళీగా ఉన్నారా'],
+  ['meeting cancelled', 'meeting called off', 'meeting is cancelled', 'बैठक रद्द', 'సమావేశం రద్దు'],
+  ['on my way', 'heading there now', 'leaving now', 'रास्ते में हूँ', 'దారిలో ఉన్నాను'],
+  ['thank you', 'many thanks', 'much appreciated', 'धन्यवाद', 'ధన్యవాదాలు'],
+  ['payment sent', 'money transferred', 'i have paid', 'भुगतान कर दिया', 'డబ్బు పంపాను'],
+];
+const phrase = (s:string) => s.normalize().replace(/[.,?!।]+$/u,'').replace(/\s+/g,' ').trim();
+const intent = new Map(intents.flatMap((group,i)=>group.map(s=>[phrase(s),i] as const)));
 const lookup = new Map<string,string>();
 for (const group of concepts) {
   const terms = group.normalize().split(' ');
@@ -31,14 +46,20 @@ export function topicMatches<T extends {content_text?: string | null}>(rows:T[],
   const needle = query.trim().normalize().toLowerCase();
   if (!needle) return [];
   const required = words(needle);
-  const exact:T[] = [], related:T[] = [];
+  const target = intent.get(phrase(needle));
+  const exact:T[] = [], paraphrases:T[] = [], related:T[] = [];
   for (const row of rows) {
     const body = row.content_text?.normalize().toLowerCase();
     if (!body) continue;
     if (body.includes(needle)) { exact.push(row); continue; }
+    if (target !== undefined) {
+      if (body.split(/[.!?।\n]+/u).some(sentence => intent.get(phrase(sentence)) === target))
+        paraphrases.push(row);
+      continue;
+    }
     if (!required.size) continue;
     const available = words(body);
     if ([...required].every(term => available.has(term))) related.push(row);
   }
-  return [...exact,...related];
+  return [...exact,...paraphrases,...related];
 }

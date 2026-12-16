@@ -66,6 +66,39 @@ try {
         members.forEach((user, i) => db.prepare('INSERT INTO chat_members(id,chat_id,user_id,role) VALUES(?,?,?,?)').run(id + user, id, user, i ? 'MEMBER' : 'OWNER'));
     }
     const original = await MessageService.createMessage({ chatId: 'core_source', senderId: alice, contentText: 'audit keyword' });
+    const submission = {
+        chatId: 'core_source', senderId: alice, contentText: 'original submission',
+        offlineDelivery: { recipients: new Set([bob]), tempId: 'stable-temp',
+            requestId: '259bfceb-0071-4fc2-a453-66e757961f0b' },
+    };
+    const submitted = await MessageService.createMessage(submission);
+    MessageService.deleteMessage(submitted.id, alice);
+    // Model the replay sweep removing the stale queue entry. The soft-deleted
+    // message itself must still prevent both duplicate and modified retries.
+    db.prepare('DELETE FROM outbox_queue WHERE message_id=?').run(submitted.id);
+    for (const contentText of [submission.contentText, 'changed submission']) {
+        await assert.rejects(MessageService.createMessage({...submission, contentText}));
+    }
+    check('same submission cannot resurrect a deleted message',
+        !!db.prepare('SELECT 1 FROM messages WHERE id=? AND is_deleted=1').get(submitted.id));
+    check('rejected retries cannot requeue delivery',
+        !db.prepare('SELECT 1 FROM outbox_queue WHERE message_id=?').get(submitted.id));
+    const { ScheduledMessageService } = await import('../services/scheduledMessage.service.js');
+    db.prepare("UPDATE messages SET expires_at=datetime('now','-1 minute') WHERE id=?").run(submitted.id);
+    await ScheduledMessageService.deleteExpiredMessages();
+    check('expiry removes content but retains seven-day submission guard',
+        !db.prepare('SELECT 1 FROM messages WHERE id=?').get(submitted.id) &&
+        !!db.prepare(`SELECT 1 FROM submission_tombstones WHERE id=?
+            AND expires_at BETWEEN datetime('now','+7 days','-1 minute') AND datetime('now','+7 days')`).get(submitted.id));
+    for (const contentText of [submission.contentText, 'changed submission']) {
+        await assert.rejects(MessageService.createMessage({...submission, contentText}), /Submission retired/);
+    }
+    check('expired submission retries cannot requeue delivery',
+        !db.prepare('SELECT 1 FROM outbox_queue WHERE message_id=?').get(submitted.id));
+    db.prepare("UPDATE submission_tombstones SET expires_at=datetime('now') WHERE id=?").run(submitted.id);
+    await ScheduledMessageService.deleteExpiredMessages();
+    check('idle sweep prunes expired submission guards',
+        !db.prepare('SELECT 1 FROM submission_tombstones WHERE id=?').get(submitted.id));
     const forward = (user: string, messageId: string, target: string, payload?: string) => call('/messages/forward', tokens[user], {
         messageId, targetChatIds: [target], ...(payload ? { destinationPayloads: { [target]: payload } } : {}),
     });

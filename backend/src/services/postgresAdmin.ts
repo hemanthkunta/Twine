@@ -5,6 +5,8 @@ import { ChatAdminError } from './chatAdmin.service.js';
 type Action =
     | { kind: 'issue'; digest: string; lifetime: number }
     | { kind: 'requests' }
+    | { kind: 'links' }
+    | { kind: 'revoke'; digest:string }
     | { kind: 'decide'; digest: string; approve: boolean }
     | { kind: 'check' | 'leave' | 'list' }
     | { kind: 'add'; users: string[] }
@@ -36,6 +38,12 @@ export async function postgresAdmin(chat: string, actor: string, action: Action)
                 await query('DELETE FROM group_invites WHERE chat_id=$1 AND expires<=extract(epoch FROM clock_timestamp())',[chat]);
                 await query('INSERT INTO group_invites(digest,chat_id,expires) VALUES ($1,$2,floor(extract(epoch FROM clock_timestamp()))::bigint+$3::bigint)',[action.digest,chat,String(action.lifetime)]);
                 return [];
+            case 'links':
+                return query('SELECT digest,expires FROM group_invites WHERE chat_id=$1 ' +
+                    'AND expires>extract(epoch FROM clock_timestamp()) ORDER BY expires,digest',[chat]);
+            case 'revoke':
+                return query('DELETE FROM group_invites WHERE chat_id=$1 AND digest=$2 ' +
+                    'AND expires>extract(epoch FROM clock_timestamp()) RETURNING digest',[chat,action.digest]);
             case 'requests':
                 return query('SELECT r.digest,u.username,u.display_name FROM join_requests r ' +
                     'JOIN group_invites i ON i.digest=r.digest JOIN users u ON u.id=r.applicant ' +

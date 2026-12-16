@@ -38,6 +38,10 @@ try {
     ALTER TABLE user_privacy DROP COLUMN show_photo;
     ALTER TABLE user_privacy DROP COLUMN show_last_seen;
     DROP TABLE group_sender_keys;
+    DROP TABLE encrypted_preferences;
+    DROP TRIGGER IF EXISTS retire_submission;
+    DROP TRIGGER IF EXISTS reject_retired_submission;
+    DROP TABLE submission_tombstones;
     CREATE TABLE group_sender_keys(chain_key_hex TEXT);
     DROP TABLE history_transfer_batches;
     INSERT INTO users(id,display_name) VALUES ('u','Old user');
@@ -55,6 +59,8 @@ try {
   const read=()=>readFileSnapshot(path,catalog,tables).snapshot
   const before=read()
   const rows=name=>before.find(t=>t.name===name).rows
+  assert.deepEqual(rows('encrypted_preferences'),[])
+  assert.deepEqual(rows('submission_tombstones'),[])
   assert.deepEqual(rows('messages').map(row=>row.rowid).sort(),['9007199254740992','9007199254740993'])
   assert.ok(rows('messages').every(row=>row.expires_at===null && row.is_pinned===0))
   assert.equal(rows('devices')[0].install_id,null)

@@ -820,21 +820,30 @@ export class ApiService {
         );
     }
 
+    static preferences(update?: { envelope: string | null; previous: string | null }) {
+        return this.request<{ envelope: string | null }>('/me/encrypted-preferences',
+            update ? { method: 'PUT', body: JSON.stringify(update) } : {});
+    }
+
     static draft(chatId: string, update?: { envelope: string | null; previous: string | null }) {
         return this.request<{ envelope: string | null }>(`/chats/${encodeURIComponent(chatId)}/draft`,
             update ? { method: 'PUT', body: JSON.stringify(update) } : {});
     }
 
     static createInvite(chatId: string, lifetime = 86400) {
-        return this.request<{ code: string }>(`/chats/${encodeURIComponent(chatId)}/invites`, { method: 'POST', body: JSON.stringify({ lifetime }) });
+        return this.request<{ code: string; digest?:string }>(`/chats/${encodeURIComponent(chatId)}/invites`, { method: 'POST', body: JSON.stringify({ lifetime }) });
     }
 
     static requestMembership(code: string) {
         return this.request('/group-invites/request', { method: 'POST', body: JSON.stringify({ code }) });
     }
 
+    static revokeInvite(chatId: string, digest:string) {
+        return this.request(`/chats/${encodeURIComponent(chatId)}/invites/${encodeURIComponent(digest)}`, { method:'DELETE' });
+    }
+
     static listJoinRequests(chatId: string) {
-        return this.request<{ requests: { digest: string; username: string; display_name: string }[] }>(
+        return this.request<{ links?: {digest:string; expires:number}[]; requests: { digest: string; username: string; display_name: string }[] }>(
             `/chats/${encodeURIComponent(chatId)}/invites`
         );
     }

@@ -168,12 +168,18 @@ export const GroupMembersModal: React.FC<GroupMembersModalProps> = ({
   const [slowMode, setSlowMode] = useState<number | null>(null);
   const [savingMode, setSavingMode] = useState(false);
   const [invite, setInvite] = useState('');
+  const [issued,setIssued] = useState('');
   const [lifetime, setLifetime] = useState(86400);
   const [issuing, setIssuing] = useState(false);
   const [pending, setPending] = useState<Awaited<ReturnType<typeof ApiService.listJoinRequests>>['requests'] | null>(null);
-  useEffect(() => { setInvite(''); setPending(null); }, [chatId]);
+  const [links,setLinks] = useState<{digest:string;expires:number}[]>([]);
+  useEffect(() => { setInvite(''); setPending(null); setLinks([]); }, [chatId]);
   const showRequests = async () => {
-    try { setPending((await ApiService.listJoinRequests(chatId)).requests); }
+    try {
+      const result = await ApiService.listJoinRequests(chatId);
+      setPending(result.requests);
+      setLinks(result.links ?? []);
+    }
     catch (err: any) { setError(err.message); }
   };
   useEffect(() => {
@@ -443,7 +449,8 @@ export const GroupMembersModal: React.FC<GroupMembersModalProps> = ({
                 <button onClick={async () => {
                   try {
                     setIssuing(true);
-                    const { code } = await ApiService.createInvite(chatId, lifetime);
+                    const { code, digest } = await ApiService.createInvite(chatId, lifetime);
+                    setIssued(digest?.slice(0,8) ?? '');
                     setInvite(window.location.origin + '/#join=' + code);
                   } catch (err: any) { setError(err.message); } finally { setIssuing(false); }
                 }} disabled={issuing}>Create single-use invite</button>
@@ -454,11 +461,23 @@ export const GroupMembersModal: React.FC<GroupMembersModalProps> = ({
                   <option value={86400}>24 hours</option>
                 </select>
                 <button onClick={showRequests}>Review join requests</button>
+                <button onClick={showRequests}>Manage active links</button>
               </div>
-              {invite && <label>Single use · Requires approval before expiry
+              {invite && <label>{issued && 'Link '+issued+' · '}Single use · Requires approval before expiry
                 <input aria-label="Invite link" readOnly value={invite} onFocus={e => e.target.select()}
                   className="w-full rounded bg-[#242f3d] p-2" />
               </label>}
+              {links.map(({digest,expires})=><div key={digest} className="flex flex-wrap gap-2 items-center">
+                <span>Link {digest.slice(0,8)} · expires {new Date(expires*1000).toLocaleString()}</span>
+                <button className="text-red-300" onClick={async()=>{
+                  if (!window.confirm('Revoke link '+digest.slice(0,8)+' and cancel its pending request?')) return;
+                  try {
+                    await ApiService.revokeInvite(chatId,digest);
+                    setInvite('');
+                    await showRequests();
+                  } catch(err:any) { setError(err.message); }
+                }}>Revoke link</button>
+              </div>)}
               {pending?.length === 0 && <p>No pending requests</p>}
               {pending?.map(person => (
                 <div className="flex items-center gap-2" key={person.digest}>

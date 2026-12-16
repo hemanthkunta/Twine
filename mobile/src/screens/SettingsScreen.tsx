@@ -2,6 +2,7 @@
 import {
   View,
   Text,
+  TextInput,
   TouchableOpacity,
   StyleSheet,
   ScrollView,
@@ -26,9 +27,15 @@ import { registerAppleAlerts } from '../services/appleAlerts';
 import api, { API_BASE } from '../services/api';
 import { LockContext } from '../components/DeviceLock';
 import { qualities, readQuality, saveQuality, type Quality } from '../services/photoQuality';
+import {useQualityTransfer} from '../services/useQualityTransfer';
 
 function PhotoQuality({user}: {user:string}) {
   const [selected, select] = useState<Quality>();
+  const [open,setOpen] = useState(false);
+  const transfer = useQualityTransfer({user,quality:selected ?? 'Balanced',apply:async value=>{
+    await saveQuality(user,value);
+    select(value);
+  }});
   const [saving, setSaving] = useState(false);
   React.useEffect(() => {
     let active = true;
@@ -40,7 +47,7 @@ function PhotoQuality({user}: {user:string}) {
     <View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>
       {(Object.keys(qualities) as Quality[]).map(label => (
         <TouchableOpacity key={label} accessibilityRole="radio" accessibilityState={{checked:selected === label}}
-          disabled={!selected || saving} style={{padding:12,borderRadius:12,backgroundColor:selected === label ? '#236495' : '#243546'}}
+          disabled={!selected || saving || transfer.busy} style={{padding:12,borderRadius:12,backgroundColor:selected === label ? '#236495' : '#243546'}}
           onPress={async () => {
             setSaving(true);
             try { await saveQuality(user,label); select(label); }
@@ -52,6 +59,24 @@ function PhotoQuality({user}: {user:string}) {
       ))}
     </View>
     <Text style={{color:'#afc5d6',marginTop:8}}>Compact can reduce data use. Send a file to preserve the original.</Text>
+    <TouchableOpacity onPress={()=>setOpen(!open)}><Text style={{color:'#88dafa',paddingVertical:10}}>Transfer photo quality between devices</Text></TouchableOpacity>
+    {open && selected && <>
+      <Text style={{color:'#afc5d6'}}>Use the same private key on both devices. Keep it separately before closing settings.</Text>
+      <TextInput accessibilityLabel="Private settings key" placeholder="Private settings key" placeholderTextColor="#aaa"
+        style={{color:'white',paddingVertical:10}} editable={!transfer.busy} autoComplete="off" autoCorrect={false}
+        autoCapitalize="none" value={transfer.key} onChangeText={transfer.change}/>
+      <View style={{flexDirection:'row',flexWrap:'wrap',gap:12}}>
+        {!transfer.key && <TouchableOpacity onPress={transfer.generate}><Text style={{color:'#88dafa',paddingVertical:10}}>Generate key</Text></TouchableOpacity>}
+        {(['Check','Save','Apply','Remove'] as const).map(action=>
+          (!transfer.remote && (action==='Apply'||action==='Remove')) ? null :
+          <TouchableOpacity key={action} disabled={transfer.busy || saving} onPress={()=>{
+            if (action==='Remove') Alert.alert('Remove saved photo quality?', 'Local settings will stay unchanged.',[
+              {text:'Cancel',style:'cancel'},{text:'Remove',style:'destructive',onPress:()=>void transfer.run(action)}]);
+            else void transfer.run(action);
+          }}><Text style={{color:'#88dafa',paddingVertical:10}}>{action}</Text></TouchableOpacity>)}
+      </View>
+      <Text accessibilityLiveRegion="polite" style={{color:'white'}}>{transfer.notice}</Text>
+    </>}
   </View>;
 }
 

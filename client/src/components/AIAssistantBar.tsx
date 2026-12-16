@@ -3,6 +3,7 @@ import { Sparkles, FileText, X, Check, Globe, HelpCircle } from 'lucide-react';
 import { ApiService } from '../services/api';
 import { SmartReplyReason } from '../types/index';
 import type { DeviceDigest } from '../services/deviceDigest';
+import { translatedHighlights } from '../services/phrasebook';
 
 interface AIAssistantBarProps {
   local?: DeviceDigest;
@@ -142,6 +143,11 @@ export const AIAssistantBar: React.FC<AIAssistantBarProps> = ({
                   <div className="p-3.5 rounded-2xl bg-[#0f1822] border border-[rgba(255,255,255,0.06)] text-xs text-white/90 leading-relaxed">
                     {summaryData.summary}
                   </div>
+                  {local && <details className="text-xs text-white">
+                    <summary className="cursor-pointer text-sky-300">Offline phrase translations</summary>
+                    <p className="mt-2 text-slate-300">Common phrases only · English, Hindi and Telugu</p>
+                    <p className="mt-2 whitespace-pre-line leading-relaxed">{translatedHighlights(local)}</p>
+                  </details>}
 
                   <div>
                     <h4 className="text-xs font-bold text-[#3fc5f0] uppercase tracking-wider mb-2">

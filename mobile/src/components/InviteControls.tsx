@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { Button, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, Button, StyleSheet, Text, TextInput, View } from 'react-native';
 import api from '../services/api';
 
 type Applicant = { digest: string; username: string; display_name: string };
@@ -18,6 +18,8 @@ export default function InviteControls({ admin }: {
   const [link, setLink] = useState('');
   const [lifetime, setLifetime] = useState(86400);
   const [people, setPeople] = useState<Applicant[] | null>(null);
+  const [issued,setIssued] = useState('');
+  const [links,setLinks] = useState<{digest:string;expires:number}[]>([]);
   const [seconds, setSeconds] = useState<number | null>(null);
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
@@ -44,7 +46,7 @@ export default function InviteControls({ admin }: {
   return <View style={styles.panel}>
     <Button color="#24689d" disabled={busy}
       title={open ? 'Hide options' : admin ? 'Manage group access' : 'Join by invitation'}
-      onPress={() => { setOpen(!open); setNotice(''); setLink(''); setPeople(null); setSeconds(null); }} />
+      onPress={() => { setOpen(!open); setNotice(''); setLink(''); setPeople(null); setLinks([]); setSeconds(null); }} />
     {open && (admin ? <>
       <Text style={styles.text}>Invite lifetime</Text>
       <View style={styles.row}>
@@ -55,16 +57,33 @@ export default function InviteControls({ admin }: {
             onPress={() => { setLifetime(value); setLink(''); }} />)}
       </View>
       {action('Create single-use invite', async () => {
-        const { code } = await api.call<{ code: string }>('POST', path + '/invites', {lifetime});
+        const { code,digest } = await api.call<{ code: string;digest?:string }>('POST', path + '/invites', {lifetime});
+        setIssued(digest?.slice(0,8) ?? '');
         setLink(api.getApiOrigin() + '/#join=' + code);
       })}
       {!!link && <>
-        <Text style={styles.text}>Single use · Requires approval before expiry</Text>
+        <Text style={styles.text}>{issued && 'Link '+issued+' · '}Single use · Requires approval before expiry</Text>
         <Text selectable style={styles.text}>{link}</Text>
       </>}
       {action('Review join requests', async () => {
-        setPeople((await api.call<{ requests: Applicant[] }>('GET', path + '/invites')).requests);
+        const result = await api.call<{requests:Applicant[];links?:typeof links}>('GET',path+'/invites');
+        setPeople(result.requests);
+        setLinks(result.links ?? []);
       })}
+      <Text style={styles.text}>Review requests to manage active links.</Text>
+      {links.map(({digest,expires})=><View key={digest}>
+        <Text style={styles.text}>Link {digest.slice(0,8)} · expires {new Date(expires*1000).toLocaleString()}</Text>
+        <Button disabled={busy} title="Revoke link" color="#a44545" onPress={()=>Alert.alert(
+          'Revoke link '+digest.slice(0,8)+'?', 'This also cancels its pending request.',[
+            {text:'Cancel',style:'cancel'},
+            {text:'Revoke',style:'destructive',onPress:()=>void run(async()=>{
+              await api.call('DELETE',path+'/invites/'+encodeURIComponent(digest));
+              setLink('');
+              setLinks(items=>items.filter(item=>item.digest!==digest));
+              setPeople(items=>items?.filter(item=>item.digest!==digest) ?? null);
+            })},
+          ])}/>
+      </View>)}
       {people?.length === 0 && <Text style={styles.text}>No pending requests</Text>}
       {people?.map(person => <View key={person.digest}>
         <Text style={styles.text}>{person.display_name} (@{person.username})</Text>
@@ -73,6 +92,7 @@ export default function InviteControls({ admin }: {
             {action(approve ? 'Approve' : 'Decline', async () => {
               await api.call('PUT', path + '/invites', { digest: person.digest, approve });
               setPeople(list => list?.filter(p => p.digest !== person.digest) ?? null);
+              setLinks(items=>items.filter(item=>item.digest!==person.digest));
               if (approve) await admin.refresh();
             })}
           </View>)}

@@ -28,3 +28,24 @@ END;
 $$;
 CREATE TRIGGER enforce_group_slow_mode BEFORE INSERT ON messages
   FOR EACH ROW EXECUTE FUNCTION check_group_interval();
+
+-- The unique messages key serializes a replacement with an in-flight
+-- deletion. Check AFTER INSERT so the trigger sees the committed retirement
+-- under READ COMMITTED even if the original INSERT had to wait.
+CREATE FUNCTION guard_submission_reuse() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP='DELETE' THEN
+    INSERT INTO submission_tombstones(id,expires_at)
+      VALUES (OLD.id,to_char((clock_timestamp() AT TIME ZONE 'UTC') + interval '7 days','YYYY-MM-DD HH24:MI:SS'))
+      ON CONFLICT(id) DO UPDATE SET expires_at=excluded.expires_at;
+  ELSIF EXISTS (SELECT FROM submission_tombstones WHERE id=NEW.id
+      AND expires_at::timestamp > (clock_timestamp() AT TIME ZONE 'UTC')) THEN
+    RAISE EXCEPTION 'Submission retired';
+  END IF;
+  RETURN NULL;
+END;
+$$;
+CREATE TRIGGER retire_submission AFTER DELETE ON messages
+  FOR EACH ROW WHEN (OLD.id ~ '^msg_[0-9a-f]{32}$') EXECUTE FUNCTION guard_submission_reuse();
+CREATE TRIGGER reject_retired_submission AFTER INSERT ON messages
+  FOR EACH ROW WHEN (NEW.id ~ '^msg_[0-9a-f]{32}$') EXECUTE FUNCTION guard_submission_reuse();

@@ -169,7 +169,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
                         Search and export on this device. {loadedMessages?.length ?? 0} messages loaded.
                         <label className="ml-2 inline-flex items-center gap-1 text-sky-200">
                             <input type="checkbox" checked={related} onChange={e => setRelated(e.target.checked)} />
-                            Include related words
+                            Include related words and common phrases
                         </label>
                         {loadOlder && <button className="ml-2 underline text-[#3fc5f0]" disabled={loadingOlder} onClick={async () => {
                             setFailure('');

@@ -15,7 +15,7 @@ Treat SQLite UTC text without an offset as UTC. Normalize explicit offsets to UT
 
 Copy message rowid as a decimal string into the PostgreSQL bigint identity. Resume above the maximum imported value, or at 1 for an empty table. Page by created_at and rowid together. Never round through JavaScript Number. SQLite rowids can be reused after deletion, so this rule covers a frozen import and subsequent PostgreSQL writes only.
 
-## 33 tables
+## 35 tables
 
 ### blocked_users
 
@@ -119,6 +119,15 @@ CREATE TABLE devices (
             created_at TEXT DEFAULT (datetime('now')),
             last_seen_at TEXT,
             PRIMARY KEY (user_id, device_id)
+        );
+```
+
+### encrypted_preferences
+
+```sql
+CREATE TABLE encrypted_preferences (
+          user_id TEXT NOT NULL PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+          envelope TEXT NOT NULL
         );
 ```
 
@@ -462,6 +471,15 @@ CREATE TABLE signed_prekeys (
         );
 ```
 
+### submission_tombstones
+
+```sql
+CREATE TABLE submission_tombstones (
+          id TEXT PRIMARY KEY,
+          expires_at TEXT NOT NULL
+        );
+```
+
 ### user_privacy
 
 ```sql
@@ -518,7 +536,7 @@ CREATE TABLE users (
         );
 ```
 
-## 25 indexes
+## 26 indexes
 
 ### idx_blocked_users_lookup
 
@@ -670,7 +688,13 @@ CREATE INDEX idx_receipts_lookup ON message_receipts(message_id, user_id);
 CREATE INDEX idx_scheduled_due ON scheduled_messages(scheduled_at) WHERE sent_message_id IS NULL;
 ```
 
-## 4 triggers
+### idx_submission_tombstones_expiry
+
+```sql
+CREATE INDEX idx_submission_tombstones_expiry ON submission_tombstones(expires_at);
+```
+
+## 6 triggers
 
 ### enforce_group_slow_mode
 
@@ -712,6 +736,28 @@ CREATE TRIGGER messages_fts_ai AFTER INSERT ON messages BEGIN
 CREATE TRIGGER messages_fts_au AFTER UPDATE OF content_text ON messages BEGIN
           UPDATE messages_fts SET content = COALESCE(new.content_text, '')
           WHERE message_id = new.id;
+        END;
+```
+
+### reject_retired_submission
+
+```sql
+CREATE TRIGGER reject_retired_submission BEFORE INSERT ON messages
+        WHEN EXISTS (SELECT 1 FROM submission_tombstones WHERE id=new.id AND expires_at>datetime('now'))
+        BEGIN
+          SELECT RAISE(ABORT, 'Submission retired');
+        END;
+```
+
+### retire_submission
+
+```sql
+CREATE TRIGGER retire_submission AFTER DELETE ON messages
+        WHEN length(old.id)=36 AND substr(old.id,1,4)='msg_'
+          AND substr(old.id,5) NOT GLOB '*[^0-9a-f]*'
+        BEGIN
+          INSERT INTO submission_tombstones(id,expires_at) VALUES(old.id,datetime('now','+7 days'))
+          ON CONFLICT(id) DO UPDATE SET expires_at=excluded.expires_at;
         END;
 ```
 

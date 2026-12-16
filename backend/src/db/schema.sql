@@ -521,6 +521,32 @@ CREATE TABLE IF NOT EXISTS blocked_users (
           DELETE FROM messages_fts WHERE message_id = old.id;
         END;
 
+        CREATE TABLE IF NOT EXISTS submission_tombstones (
+          id TEXT PRIMARY KEY,
+          expires_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_submission_tombstones_expiry ON submission_tombstones(expires_at);
+
+        -- Keep only opaque submission IDs through the seven-day replay window.
+        CREATE TRIGGER IF NOT EXISTS retire_submission AFTER DELETE ON messages
+        WHEN length(old.id)=36 AND substr(old.id,1,4)='msg_'
+          AND substr(old.id,5) NOT GLOB '*[^0-9a-f]*'
+        BEGIN
+          INSERT INTO submission_tombstones(id,expires_at) VALUES(old.id,datetime('now','+7 days'))
+          ON CONFLICT(id) DO UPDATE SET expires_at=excluded.expires_at;
+        END;
+
+        CREATE TRIGGER IF NOT EXISTS reject_retired_submission BEFORE INSERT ON messages
+        WHEN EXISTS (SELECT 1 FROM submission_tombstones WHERE id=new.id AND expires_at>datetime('now'))
+        BEGIN
+          SELECT RAISE(ABORT, 'Submission retired');
+        END;
+
+        CREATE TABLE IF NOT EXISTS encrypted_preferences (
+          user_id TEXT NOT NULL PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+          envelope TEXT NOT NULL
+        );
+
         -- Unsent draft text, one row per (user, chat). Written by
         -- PUT /chats/:id/draft so a draft follows the user across devices.
         -- A draft with empty content_text is deleted rather than stored.

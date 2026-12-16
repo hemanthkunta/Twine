@@ -225,6 +225,8 @@ export class ScheduledMessageService {
      * and pins; the messages_fts delete trigger keeps search consistent.
      */
     static async deleteExpiredMessages(): Promise<number> {
+        if (!gatewayStore) BaseService.execute(
+            "DELETE FROM submission_tombstones WHERE expires_at <= datetime('now')", []);
         const expired = gatewayStore ? await gatewayStore.deleteExpired() : BaseService.query<{ id: string; chat_id: string }>(
             `SELECT id, chat_id FROM messages
              WHERE expires_at IS NOT NULL AND expires_at <= datetime('now')

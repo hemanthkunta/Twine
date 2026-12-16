@@ -1,5 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { OutboxReview } from './OutboxReview';
+import { QualityTransfer } from './QualityTransfer';
+import { qualities, readQuality, saveQuality, type Quality } from '../services/photoQuality';
 import {
   User as UserIcon,
   Shield,
@@ -50,6 +52,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 }) => {
   const [tab, setTab] = useState<'profile' | 'notifications' | 'sessions' | 'appearance' | 'blocked' | 'security'>('profile');
   const [displayName, setDisplayName] = useState(currentUser.display_name);
+  const [selected, selectQuality] = useState<Quality>(() => readQuality(currentUser.id));
+  useEffect(() => { selectQuality(readQuality(currentUser.id)); }, [currentUser.id]);
+  function applyQuality(value: Quality) {
+    saveQuality(currentUser.id, value);
+    selectQuality(value);
+  }
   const [username, setUsername] = useState(currentUser.username);
   const [bio, setBio] = useState(currentUser.bio || '');
   const [avatarUrl, setAvatarUrl] = useState(currentUser.avatar_url || '');
@@ -779,6 +787,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
           {tab === 'appearance' && (
             <div className="space-y-4">
+              <fieldset className="space-y-2 text-sm text-white">
+                <legend>Photo quality on this browser</legend>
+                <div className="flex flex-wrap gap-2">
+                  {qualities.map(value => <button key={value} type="button" aria-pressed={selected === value}
+                    className={`rounded-lg px-3 py-2 ${selected === value ? 'bg-sky-700' : 'bg-slate-700'}`}
+                    onClick={() => {
+                      try { applyQuality(value); }
+                      catch { window.alert('Unable to save photo quality on this browser.'); }
+                    }}>{value}</button>)}
+                </div>
+                <p className="text-xs text-slate-300">Compact and Balanced can shrink JPEG photos before upload. Choose High or Document / File to keep the original.</p>
+                <QualityTransfer key={currentUser.id} user={currentUser.id} quality={selected} apply={applyQuality} />
+              </fieldset>
               <div>
                 <label className="block text-xs font-bold text-[#7f91a4] uppercase tracking-wider mb-2.5">
                   Select Visual Theme
