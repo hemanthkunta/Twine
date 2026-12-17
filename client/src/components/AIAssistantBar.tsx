@@ -76,9 +76,9 @@ export const AIAssistantBar: React.FC<AIAssistantBarProps> = ({
   return (
     <>
       <div className="w-full bg-[#0e1621] px-4 py-1.5 flex justify-center select-none">
-        <div className="w-full max-w-3xl flex items-center justify-between overflow-x-auto space-x-2">
+        <div className="w-full min-w-0 max-w-3xl flex flex-col sm:flex-row items-end sm:items-center justify-between gap-1 sm:gap-2">
           {/* Smart reply pills */}
-          <div className="flex items-center space-x-1.5 min-w-0 overflow-x-auto py-0.5">
+          <div className="flex items-center gap-2 w-full sm:w-auto min-w-0 overflow-x-auto py-1 [&>button]:min-h-9">
             <div className="flex items-center space-x-1 text-[11px] font-semibold text-[#3fc5f0] flex-shrink-0 pr-1">
               <Sparkles className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">{local ? 'On device' : 'AI Replies'}</span>

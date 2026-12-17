@@ -1,3 +1,4 @@
+import { messageDate } from '../services/messageTime';
 import React, { useState, useEffect } from 'react';
 import { OutboxReview } from './OutboxReview';
 import { LocalBotPanel } from './LocalBotPanel';
@@ -12,7 +13,6 @@ import {
   Check,
   Smartphone,
   Laptop,
-  Trash2,
   Settings,
   Sparkles,
   CheckCircle2,
@@ -86,6 +86,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   );
   const [isSubscribingPush, setIsSubscribingPush] = useState(false);
   const [pushRegistered, setPushRegistered] = useState(false);
+  const pushAvailable = typeof window !== 'undefined' && 'Notification' in window &&
+    'serviceWorker' in navigator && 'PushManager' in window;
+  useEffect(() => {
+    if (!pushAvailable) return;
+    const sync = () => {
+      setPushPermission(Notification.permission);
+      if (Notification.permission !== 'granted') setPushRegistered(false);
+    };
+    window.addEventListener('focus', sync);
+    return () => window.removeEventListener('focus', sync);
+  }, [pushAvailable]);
   const [twoFactorStatus, setTwoFactorStatus] = useState<TwoFactorStatus | null>(null);
   const [twoFactorModal, setTwoFactorModal] = useState<'setup' | 'disable' | 'backup-codes' | null>(null);
 
@@ -123,6 +134,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     } catch (err: any) {
       setErrorMsg(err.message || 'Failed to enable notifications');
     } finally {
+      if (pushAvailable) setPushPermission(Notification.permission);
       setIsSubscribingPush(false);
     }
   };
@@ -149,7 +161,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     if (tab === 'sessions') {
       ApiService.getSessions()
         .then((res) => setSessions(res.sessions))
-        .catch((err) => console.error('Failed to load sessions', err));
+        .catch(() => setErrorMsg('Could not load sessions. Reopen Sessions to retry.'));
     } else if (tab === 'blocked') {
       ApiService.getBlockedUsers()
         .then((res) => setBlockedUserIds(res.blockedUserIds || []))
@@ -227,7 +239,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       await ApiService.revokeSession(sessionId);
       setSessions((prev) => prev.filter((s) => s.id !== sessionId));
     } catch (err) {
-      console.error(err);
+      setErrorMsg('Could not sign out that session. Please try again.');
     }
   };
 
@@ -460,9 +472,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {tab === 'notifications' && (
             <div className="space-y-4">
               <div className="p-3.5 rounded-2xl bg-[#0f1822] border border-[rgba(255,255,255,0.06)] text-xs text-[#7f91a4] leading-relaxed">
-                A push is sent when a message arrives for you while you are offline. The server
-                needs its VAPID keys configured for delivery to work, and nothing else is pushed
-                today — calls and mentions are not.
+                Get alerts for new messages while offline. Calls and mentions have no separate push alerts.
               </div>
 
               <div className="p-4 bg-[#0f1822] border border-[rgba(255,255,255,0.06)] rounded-2xl flex items-center justify-between">
@@ -473,30 +483,32 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <div className="min-w-0">
                     <p className="text-xs font-bold text-white">Browser Push Notifications</p>
                     <p className="text-[11px] text-[#7f91a4]">
-                      {pushRegistered
-                        ? 'Subscription registered for this browser. Delivery needs push credentials on the server.'
+                      {!pushAvailable ? 'Push is unavailable in this browser.'
                         : pushPermission === 'denied'
-                        ? 'Blocked in browser settings.'
-                        : 'Not enabled — click to grant permission.'}
+                        ? 'Allow notifications in your browser’s site settings, then return here.'
+                        : pushRegistered ? 'Subscription registered for this browser.'
+                        : pushPermission === 'granted' ? 'Permission granted. Register or refresh this browser.'
+                        : 'Enable push to request permission.'}
                     </p>
                   </div>
                 </div>
 
                 <button
                   type="button"
-                  disabled={isSubscribingPush}
+                  disabled={isSubscribingPush || !pushAvailable || pushPermission === 'denied' || pushRegistered}
                   onClick={handleRequestPushPermission}
                   className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all flex-shrink-0 ${
-                    pushPermission === 'granted'
+                    !pushAvailable || pushPermission === 'denied' ? 'bg-slate-800 text-slate-300 cursor-not-allowed'
+                    : pushRegistered
                       ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 cursor-default'
                       : 'bg-gradient-to-r from-[#2f88ff] to-[#3fc5f0] hover:opacity-95 text-white shadow-md'
                   }`}
                 >
-                  {isSubscribingPush
+                  {!pushAvailable ? 'Unavailable' : pushPermission === 'denied' ? 'Blocked' : isSubscribingPush
                     ? 'Enabling...'
                     : pushRegistered
                     ? 'Enabled ✓'
-                    : 'Enable Push'}
+                    : pushPermission === 'granted' ? 'Register push' : 'Enable Push'}
                 </button>
               </div>
 
@@ -696,14 +708,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
 
               <div className="space-y-2">
-                <button
+                {!twoFactorStatus?.enabled ? <button
                   type="button"
                   onClick={() => setTwoFactorModal('setup')}
                   disabled={!!twoFactorStatus?.enabled}
                   className="w-full py-2.5 bg-gradient-to-r from-[#2f88ff] to-[#3fc5f0] hover:opacity-95 font-bold text-white rounded-xl text-xs shadow-md transition-all disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   Enable Two-Factor Authentication
-                </button>
+                </button> : <>
 
                 <button
                   type="button"
@@ -722,6 +734,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 >
                   Regenerate Backup Codes
                 </button>
+                </>}
               </div>
             </div>
           )}
@@ -741,7 +754,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     className="px-3 py-1 bg-[#2b5278] hover:bg-[#356391] text-white text-xs font-semibold rounded-lg transition-colors flex items-center space-x-1"
                   >
                     <Smartphone className="w-3.5 h-3.5" />
-                    <span>Link New Device</span>
+                    <span>Linked devices</span>
                   </button>
                 )}
               </div>
@@ -751,12 +764,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   key={s.id}
                   className="p-3.5 bg-[#0f1822] border border-[rgba(255,255,255,0.06)] rounded-2xl flex items-center justify-between"
                 >
-                  <div className="flex items-center space-x-3">
+                  <div className="flex min-w-0 items-center gap-2 mr-1">
                     <div className="p-2 rounded-xl bg-[#1c2836] text-[#3fc5f0]">
                       <Laptop className="w-4 h-4" />
                     </div>
-                    <div>
-                      <div className="flex items-center space-x-2">
+                    <div className="min-w-0 [overflow-wrap:anywhere]">
+                      <div className="flex flex-wrap items-center gap-1">
                         <span className="text-xs font-bold text-white">
                           {s.device_name || 'Browser Web Client'}
                         </span>
@@ -766,10 +779,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           </span>
                         )}
                       </div>
-                      <div className="text-[11px] text-[#7f91a4] flex items-center space-x-1.5 mt-0.5">
-                        <span>{s.ip_address || '127.0.0.1'}</span>
+                      <div className="text-[11px] text-[#7f91a4] flex flex-wrap items-center gap-1 mt-0.5">
+                        <span>{s.ip_address || 'IP unavailable'}</span>
                         <span>•</span>
-                        <span>{new Date(s.created_at).toLocaleDateString()}</span>
+                        <span>{messageDate(s.created_at).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'medium' })}</span>
                       </div>
                     </div>
                   </div>
@@ -780,7 +793,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       className="p-2 text-[#7f91a4] hover:text-[#ff3b30] hover:bg-[#ff3b30]/10 rounded-xl transition-all"
                       title="Terminate Session"
                     >
-                      <Trash2 className="w-4 h-4" />
+                      <span className="text-xs text-red-300">Sign out</span>
                     </button>
                   )}
                 </div>

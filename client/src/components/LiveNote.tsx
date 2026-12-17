@@ -17,11 +17,29 @@ export function LiveNote({chatId,messages,send,open,close,wire}:{
 }) {
     const {text,edit,status,versions,resolve,flush}=useLiveDoc(chatId,messages,send);
     const cursor=useNoteCursor(chatId,open,wire);
+    const panel=React.useRef<HTMLDialogElement>(null);
+    React.useLayoutEffect(()=>{
+        const dialog=panel.current;
+        if (!open || !dialog || !window.matchMedia || !dialog.showModal) return;
+        const compact=window.matchMedia('(max-width: 640px), (max-height: 700px)');
+        const show=()=>{
+            dialog.close();
+            if (compact.matches) dialog.showModal();
+            else dialog.show();
+        };
+        show();
+        compact.addEventListener('change',show);
+        return ()=>{
+            compact.removeEventListener('change',show);
+            dialog.close();
+        };
+    },[open]);
     if (!open) return null;
-    return <section aria-label="Live note" className="bg-slate-900 p-3 text-xs text-slate-200 max-h-[50vh] overflow-y-auto shrink-0">
-        <div className="flex items-center justify-between mb-1">
+    return <dialog ref={panel} aria-label="Live note" onCancel={event=>{event.preventDefault();close();}}
+        className="live-note bg-slate-900 px-3 pb-3 text-xs text-slate-200 overflow-y-auto shrink-0 backdrop:bg-black/80">
+        <div className="sticky top-0 z-10 bg-slate-900 flex items-center justify-between py-1">
             <strong className="text-sm">Live note</strong>
-            <button onClick={close} className="text-sky-300 p-1">Hide</button>
+            <button onClick={close} className="text-sky-300 px-3 py-2">Hide</button>
         </div>
         <p>Everyone in this chat can read revisions. Pausing for 1.2 seconds sends a chat message, even when hidden. Only loaded history is included. Send changes before leaving this chat.</p>
         <p role="status" className="my-2 text-amber-200">{labels[status]}</p>
@@ -49,5 +67,5 @@ export function LiveNote({chatId,messages,send,open,close,wire}:{
                 </button>}
         </div>
         <Board chatId={chatId} messages={messages} send={send}/>
-    </section>;
+    </dialog>;
 }

@@ -43,6 +43,10 @@ interface MessageInputProps {
     onTyping: (isTyping: boolean) => void;
 }
 
+export function localMinute(date:Date) {
+    return new Date(date.getTime()-date.getTimezoneOffset()*60000).toISOString().slice(0,16);
+}
+
 const COMMON_EMOJIS = [
     '👍',
     '❤️',
@@ -123,6 +127,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     const [isUploading, setIsUploading] = useState(false);
     const upload = useRef<AbortController | null>(null);
     const [progress, setProgress] = useState(0);
+    const [retryNote, setRetryNote] = useState<{ file: File; replyId?: string }>();
     const [uploadNotice, setUploadNotice] = useState('');
     useEffect(() => () => upload.current?.abort(), [chatId, draftUser]);
 
@@ -231,7 +236,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
         const trimmed = text.trim();
         if (!trimmed || !scheduleAt || !onScheduleMessage) return;
         const when = new Date(scheduleAt);
-        if (isNaN(when.getTime()) || when.getTime() <= Date.now()) return;
+        if (isNaN(when.getTime()) || when.getTime() <= Date.now() || localMinute(when)!==scheduleAt) return;
         onScheduleMessage(trimmed, when.toISOString(), replyToMessage?.id);
         setText('');
         onTyping(false);
@@ -299,13 +304,14 @@ export const MessageInput: React.FC<MessageInputProps> = ({
         if (file) await uploadAttachment(file, false, e.target === photoInputRef.current);
     };
 
-    const uploadAttachment = async (file: File, note = false, photo = false) => {
+    const uploadAttachment = async (file: File, note = false, photo = false, replyId: string | null = replyToMessage?.id ?? null) => {
         if (!file || upload.current) return;
         const large = file.size > 50 * 1024 * 1024;
         if (file.size > 2 ** 31 || (large && (!file.type || file.type==='application/json' || note))) {
             setUploadNotice('Choose a supported file up to 2 GiB. JSON and video notes are limited to 50 MiB.');
             return;
         }
+        if (note) setRetryNote(undefined);
         const controller = new AbortController();
         upload.current = controller;
         setProgress(0);
@@ -341,6 +347,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
             const reader = new FileReader();
 
             reader.onload = async () => {
+                let uploaded = false;
                 try {
                     if (controller.signal.aborted) return;
                     const base64Data = reader.result as string;
@@ -367,6 +374,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                     if (controller.signal.aborted) return;
                     setProgress(100);
 
+                    uploaded = true;
                     const contentText =
                         mediaType === 'IMAGE' || mediaType === 'VIDEO' || mediaType === 'AUDIO'
                             ? ''
@@ -376,7 +384,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                     // rejected send must not become an unhandled rejection.
                     const accepted = await onSendMessage(
                         contentText,
-                        replyToMessage?.id,
+                        replyId ?? undefined,
                         res.media.url,
                         mediaType,
                         {
@@ -392,7 +400,14 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                     }
 
                 } catch {
-                    if (!controller.signal.aborted) setUploadNotice('Upload interrupted. Select the same file to retry.');
+                    if (controller.signal.aborted) return;
+                    if (uploaded) {
+                        setUploadNotice('Delivery could not be confirmed. Check the conversation before sending again.');
+                    } else if (note) {
+                        setRetryNote({ file, replyId: replyId ?? undefined });
+                    } else {
+                        setUploadNotice('Upload interrupted. Select the same file to retry.');
+                    }
                 } finally { finish(); }
             };
 
@@ -415,7 +430,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     };
 
     return (
-        <div className="w-full bg-[#0e1621] px-4 pb-4 pt-1 flex justify-center select-none">
+        <div className="w-full bg-[#0e1621] px-2 sm:px-4 pb-4 pt-1 flex justify-center select-none">
             <div className="w-full max-w-3xl relative">
                 {isUploading && <div className="flex items-center gap-3 py-2 text-sm text-sky-100">
                     <span role="status">{progress === 100 ? 'Sending attachment…' : 'Uploading ' + progress + '%'}</span>
@@ -424,6 +439,14 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                         upload.current?.abort();
                         setUploadNotice('Attachment cancelled.');
                     }}>Cancel</button>}
+                </div>}
+                {retryNote && <div role="status" className="flex flex-wrap items-center gap-3 text-sm text-sky-100">
+                    <span>Video upload interrupted. Your clip is available until you leave this chat.</span>
+                    <button type="button" disabled={isUploading} className="py-2 underline"
+                        onClick={() => void uploadAttachment(retryNote.file, true, false, retryNote.replyId ?? null)}>
+                        Retry upload
+                    </button>
+                    <button type="button" className="py-2 text-red-300" onClick={() => setRetryNote(undefined)}>Discard clip</button>
                 </div>}
                 {uploadNotice && <p role="status" className="text-sm text-sky-100">{uploadNotice}</p>}
                 {draftUser && !editingMessage && <div className="text-xs text-sky-200">
@@ -519,18 +542,22 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                         </p>
                         <input
                             type="datetime-local"
+                            aria-label="Schedule in local time"
                             value={scheduleAt}
-                            min={new Date(Date.now() + 60000).toISOString().slice(0, 16)}
+                            min={localMinute(new Date(Date.now()+60000))}
                             onChange={(e) => setScheduleAt(e.target.value)}
                             className="w-full px-2.5 py-1.5 text-xs rounded-lg bg-[#0e1621] border border-[rgba(255,255,255,0.1)] text-white [color-scheme:dark]"
                         />
                         <button
                             onClick={handleSchedule}
-                            disabled={!text.trim() || !scheduleAt}
+                            disabled={!text.trim() || !scheduleAt || !(Date.parse(scheduleAt)>Date.now()) || localMinute(new Date(scheduleAt))!==scheduleAt}
                             className="w-full py-2 bg-[#2f88ff] hover:bg-[#2575dc] disabled:opacity-40 text-white text-xs font-bold rounded-xl transition-colors"
                         >
                             Schedule Send
                         </button>
+                        <p className="text-xs text-sky-200">Local time · {Intl.DateTimeFormat().resolvedOptions().timeZone}</p>
+                        {scheduleAt && (!(Date.parse(scheduleAt)>Date.now()) || localMinute(new Date(scheduleAt))!==scheduleAt) &&
+                            <p role="alert" className="text-xs text-amber-200">Choose a valid future time.</p>}
                     </div>
                 )}
 
@@ -602,7 +629,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                             Add current location to draft
                         </button>}
                         {typeof MediaRecorder !== 'undefined' && !editingMessage && <button
-                            disabled={isUploading || isVoiceRecording}
+                            disabled={!!retryNote || isUploading || isVoiceRecording}
                             onClick={() => {setShowAttachMenu(false); setVideoNote(true);}}
                             className="w-full px-3 py-2 text-left text-xs text-white hover:bg-[#2b5278] rounded-xl">
                             Record video note
@@ -640,7 +667,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                         onRecordingComplete={handleSendVoiceNote}
                     />
                 ) : (
-                    <div className="flex items-center space-x-2 bg-[#17212b] border border-[rgba(255,255,255,0.08)] rounded-2xl p-1.5 shadow-lg">
+                    <div className="flex items-center gap-0.5 sm:gap-2 bg-[#17212b] border border-[rgba(255,255,255,0.08)] rounded-2xl p-1.5 shadow-lg">
                         <button
                             onClick={() => {
                                 setShowEmojiPicker(!showEmojiPicker);

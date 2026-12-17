@@ -1,4 +1,6 @@
 import React from 'react';
+import { messagePreview } from '../services/messagePreview';
+import {messageDate} from '../services/messageTime';
 import { Search, Plus, Shield, LogOut, Users, Radio, Settings, Bot, Sparkles, Download, Heart, Loader2 } from 'lucide-react';
 import { Chat, ChatListFilter, User } from '../types/index';
 import { UserAvatar } from './UserAvatar';
@@ -64,7 +66,8 @@ export const ChatList: React.FC<ChatListProps> = ({
   const formatMessageTime = (dateStr?: string) => {
     if (!dateStr) return '';
     try {
-      const date = new Date(dateStr);
+      const date = messageDate(dateStr);
+      if (!Number.isFinite(date.getTime())) return '';
       const now = new Date();
       if (date.toDateString() === now.toDateString()) {
         return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -274,7 +277,7 @@ export const ChatList: React.FC<ChatListProps> = ({
                             <StatusTicks status={lastMsg.status} className="mr-0.5 flex-shrink-0" />
                           )}
                           <span className="truncate">
-                            {lastMsg?.content_text || (lastMsg?.type === 'VOICE' ? '🎙️ Voice message' : lastMsg?.type === 'IMAGE' ? '📷 Photo' : 'No messages yet')}
+                            {messagePreview(lastMsg)}
                           </span>
                         </>
                       )}

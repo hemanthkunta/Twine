@@ -549,3 +549,39 @@ html.glass-bubbles .msg-bubble-in {
 .voice-wave-bar[data-played='false'] {
     background-color: rgba(255, 255, 255, 0.2);
 }
+
+/* Keep the active form reachable with a short viewport or enlarged type. */
+@media (max-height: 600px) {
+    .auth-brand { padding-block: 0.5rem; }
+    .auth-brand > :is(div:first-child, p) { display: none; }
+    .auth-brand > div:last-child { margin-top: 0.35rem; }
+    .auth-brand h2 { font-size: 1rem; line-height: 1.2; }
+}
+@media (max-height: 380px) {
+    .auth-brand h2 { display: none; }
+}
+
+.live-note {
+  position: static;
+  margin: 0;
+  width: 100%;
+  max-width: none;
+  max-height: 50dvh;
+}
+.live-note:modal {
+  position: fixed;
+  margin: auto;
+  max-width: 36rem;
+  max-height: 96dvh;
+  border-radius: 1rem;
+  overscroll-behavior: contain;
+}
+
+@media (max-height: 620px) {
+  .call-overlay { padding: 0; }
+  .call-overlay .call-active {
+    height: 100dvh;
+    min-height: 0;
+    max-height: 100dvh;
+  }
+}

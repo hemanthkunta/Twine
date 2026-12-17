@@ -81,8 +81,7 @@ export const ScheduledMessagesModal: React.FC<ScheduledMessagesModalProps> = ({
             <p className="py-10 text-center text-xs text-red-400">{error}</p>
           ) : items.length === 0 ? (
             <p className="py-10 text-center text-xs text-[#7f91a4]">
-              No scheduled messages in this chat yet. Long-press the send button (or use the clock)
-              to schedule one.
+              No scheduled messages yet. Type a message and choose the clock beside Send to schedule it.
             </p>
           ) : (
             items.map((m) => (

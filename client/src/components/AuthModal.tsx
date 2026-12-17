@@ -1,3 +1,4 @@
+import { AccountDialog } from './AccountDialog';
 import React, { useState, useEffect } from 'react';
 import { UserCheck, Smartphone, Lock, User as UserIcon, X, Sparkles, Download, Check, KeyRound } from 'lucide-react';
 import { User } from '../types/index';
@@ -16,7 +17,12 @@ interface AuthModalProps {
 export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess, onClose }) => {
   const [tab, setTab] = useState<'login' | 'register' | 'phone'>('login');
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, updateError] = useState<string | null>(null);
+  const setError = (message: string | null) => updateError(
+    message && /failed to fetch|networkerror|network request failed|load failed/i.test(message)
+      ? 'Could not reach Twine. Check your connection and try again.'
+      : message
+  );
   const [linking, setLinking] = useState(false);
   const [qr, setQr] = useState<{ image: string; number: string } | null>(null);
   useEffect(() => {
@@ -147,6 +153,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess, onClose }) => {
     try {
       const res = await ApiService.requestOTP(value);
       setOtpSent(true);
+      requestAnimationFrame(() => body.current?.querySelector<HTMLInputElement>('#auth-code')?.focus());
       setOtpCode('');
       setOtpChannel(res.channel ?? null);
       setDevOtpCode(res.devCode ?? null);
@@ -191,17 +198,48 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess, onClose }) => {
     }
   };
 
-  const [appInstalled, setAppInstalled] = useState(false);
+  const body = React.useRef<HTMLDivElement>(null);
+  const destination = React.useRef<HTMLInputElement>(null);
+  const [showPassword, setShowPassword] = useState(false);
+  const [appInstalled, setAppInstalled] = useState(() => AppInstallerService.installed());
+  const [installing, setInstalling] = useState(false);
+  const [installHint, setInstallHint] = useState('');
+
+  React.useLayoutEffect(() => {
+    if (body.current) body.current.scrollTop = 0;
+    setShowPassword(false);
+  }, [tab]);
+
+  React.useLayoutEffect(() => {
+    if (error) body.current?.querySelector<HTMLElement>('[role="alert"]')?.focus();
+  }, [error]);
+
+  useEffect(() => {
+    const installed = () => { setAppInstalled(true); setInstallHint(''); };
+    window.addEventListener('appinstalled', installed);
+    return () => window.removeEventListener('appinstalled', installed);
+  }, []);
 
   const handleInstallApp = async () => {
-    setAppInstalled(true);
-    await AppInstallerService.promptInstall();
-    setTimeout(() => setAppInstalled(false), 3000);
+    if (!AppInstallerService.canInstall()) {
+      setInstallHint('If available, choose Install app or Add to Home Screen in your browser menu.');
+      return;
+    }
+    setInstalling(true);
+    setInstallHint('');
+    try {
+      const accepted = await AppInstallerService.promptInstall();
+      setInstallHint(accepted ? 'Waiting for your browser to confirm installation.' : 'Installation canceled.');
+    } catch {
+      setInstallHint('Could not open the install prompt. Try your browser menu.');
+    } finally {
+      setInstalling(false);
+    }
   };
 
   return (
     <>
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-md overflow-y-auto pointer-events-none">
+      <AccountDialog title="Twine sign in" onClose={onClose}>
       {/* Modal Container */}
       <div className="w-full max-w-md max-h-[94vh] max-h-[94dvh] flex flex-col glass-modal rounded-3xl overflow-hidden shadow-2xl border border-[rgba(255,255,255,0.12)] relative my-auto pointer-events-auto">
         
@@ -213,19 +251,19 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess, onClose }) => {
             className="absolute top-3.5 right-3.5 z-30 p-2 rounded-xl bg-[#17212b] hover:bg-[#243242] text-white border border-white/15 transition-all shadow-lg"
             title="Close"
           >
-            <X className="w-5 h-5 text-[#7f91a4] hover:text-white" />
+            <X className="w-5 h-5 text-[#adc2d5] hover:text-white" />
           </button>
         )}
 
         {/* Header Branding */}
-        <div className="flex-shrink-0 relative px-6 pt-6 pb-3 text-center bg-gradient-to-b from-[#1b102b] to-[#17212b] border-b border-[rgba(255,255,255,0.06)]">
+        <div className="auth-brand flex-shrink-0 relative px-3 sm:px-6 pt-5 pb-3 text-center bg-gradient-to-b from-[#1b102b] to-[#17212b] border-b border-[rgba(255,255,255,0.06)]">
           <div className="flex justify-center mb-1.5">
             <TwineGlowingLogo size="md" />
           </div>
           <h2 className="text-xl sm:text-2xl font-black text-white tracking-tight bg-gradient-to-r from-[#ff007f] via-[#ff758c] to-[#b829ea] bg-clip-text text-transparent">
             Twine Messenger
           </h2>
-          <p className="text-xs text-[#7f91a4] mt-1 font-normal flex items-center justify-center space-x-1">
+          <p className="text-xs text-[#adc2d5] mt-1 font-normal flex items-center justify-center space-x-1">
             <Sparkles className="w-3.5 h-3.5 text-pink-400" />
                   <span>Real-time messaging for friends and groups</span>
           </p>
@@ -233,25 +271,28 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess, onClose }) => {
           {/* Navigation Tabs (Sign In & Register) */}
           <div className="flex bg-[#0f1822] p-1 rounded-xl mt-3.5 border border-[rgba(255,255,255,0.06)]">
             <button
-              onClick={() => { setTab('login'); setError(null); }}
+              aria-pressed={tab === 'login'} disabled={loading || otpSending}
+              onClick={() => { setTab('login'); setError(null); setLinking(false); }}
               className={`flex-1 py-2 text-xs font-bold rounded-lg transition-all ${
-                tab === 'login' ? 'bg-[#2b5278] text-white shadow' : 'text-[#7f91a4] hover:text-white'
+                tab === 'login' ? 'bg-[#2b5278] text-white shadow' : 'text-[#adc2d5] hover:text-white'
               }`}
             >
               Sign In
             </button>
             <button
-              onClick={() => { setTab('register'); setError(null); }}
+              aria-pressed={tab === 'register'} disabled={loading || otpSending}
+              onClick={() => { setTab('register'); setError(null); setLinking(false); }}
               className={`flex-1 py-2 text-xs font-bold rounded-lg transition-all ${
-                tab === 'register' ? 'bg-[#2b5278] text-white shadow' : 'text-[#7f91a4] hover:text-white'
+                tab === 'register' ? 'bg-[#2b5278] text-white shadow' : 'text-[#adc2d5] hover:text-white'
               }`}
             >
               Register
             </button>
             <button
-              onClick={() => { setTab('phone'); setError(null); }}
+              aria-pressed={tab === 'phone'} disabled={loading || otpSending}
+              onClick={() => { setTab('phone'); setError(null); setLinking(false); }}
               className={`flex-1 py-2 text-xs font-bold rounded-lg transition-all ${
-                tab === 'phone' ? 'bg-[#2b5278] text-white shadow' : 'text-[#7f91a4] hover:text-white'
+                tab === 'phone' ? 'bg-[#2b5278] text-white shadow' : 'text-[#adc2d5] hover:text-white'
               }`}
             >
               Phone or Email
@@ -260,9 +301,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess, onClose }) => {
         </div>
 
         {/* Content Body */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-6 max-h-[60vh] max-h-[60dvh] scrollbar-thin space-y-4">
+        <div ref={body} className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6 scrollbar-thin space-y-4">
           {error && (
-            <div className="p-3 rounded-xl bg-red-500/15 border border-red-500/30 text-red-300 text-xs flex items-center space-x-2">
+            <div role="alert" tabIndex={-1} className="p-3 rounded-xl bg-red-500/15 border border-red-500/30 text-red-300 text-xs flex items-center space-x-2">
               <span className="w-1.5 h-1.5 rounded-full bg-red-400"></span>
               <span>{error}</span>
             </div>
@@ -271,12 +312,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess, onClose }) => {
           {tab === 'login' && (
             <form onSubmit={handleCustomLogin} className="space-y-3.5">
               <div>
-                <label className="block text-xs font-medium text-[#7f91a4] mb-1.5">Username or Phone</label>
+                <label htmlFor="auth-identifier" className="block text-xs font-medium text-[#adc2d5] mb-1.5">Username or Phone</label>
                 <div className="relative">
-                  <UserIcon className="w-4 h-4 text-[#7f91a4] absolute left-3.5 top-3.5" />
-                  <input
-                    type="text"
+                  <UserIcon className="w-4 h-4 text-[#adc2d5] absolute left-3.5 top-3.5" />
+                  <input id="auth-identifier" type="text"
                     required
+                    autoComplete="username"
                     value={identifier}
                     onChange={(e) => setIdentifier(e.target.value)}
                     placeholder="Username (e.g. alice or bob)"
@@ -286,17 +327,23 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess, onClose }) => {
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-[#7f91a4] mb-1.5">Password</label>
+                <label htmlFor="auth-password" className="block text-xs font-medium text-[#adc2d5] mb-1.5">Password</label>
                 <div className="relative">
-                  <Lock className="w-4 h-4 text-[#7f91a4] absolute left-3.5 top-3.5" />
-                  <input
-                    type="password"
+                  <Lock className="w-4 h-4 text-[#adc2d5] absolute left-3.5 top-3.5" />
+                  <input id="auth-password" type={showPassword ? 'text' : 'password'}
                     required
+                    autoComplete="current-password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="Password"
-                    className="w-full pl-10 pr-4 py-2.5 bg-[#0f1822] border border-[rgba(255,255,255,0.1)] rounded-xl text-white text-sm focus:border-[#2f88ff] focus:ring-1 focus:ring-[#2f88ff] transition-all"
+                    className="w-full pl-10 pr-16 py-2.5 bg-[#0f1822] border border-[rgba(255,255,255,0.1)] rounded-xl text-white text-sm focus:border-[#2f88ff] focus:ring-1 focus:ring-[#2f88ff] transition-all"
                   />
+                  <button type="button" aria-pressed={showPassword}
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    className="absolute inset-y-0 right-0 px-3 text-xs font-semibold text-sky-300"
+                    onClick={() => setShowPassword(value => !value)}>
+                    {showPassword ? 'Hide' : 'Show'}
+                  </button>
                 </div>
               </div>
 
@@ -323,9 +370,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess, onClose }) => {
           {tab === 'register' && (
             <form onSubmit={handleRegister} className="space-y-3">
               <div>
-                <label className="block text-xs font-medium text-[#7f91a4] mb-1">Display Name</label>
-                <input
-                  type="text"
+                <label htmlFor="auth-name" className="block text-xs font-medium text-[#adc2d5] mb-1">Display Name</label>
+                <input id="auth-name" type="text"
                   required
                   value={displayName}
                   onChange={(e) => setDisplayName(e.target.value)}
@@ -335,9 +381,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess, onClose }) => {
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-[#7f91a4] mb-1">Username</label>
-                <input
-                  type="text"
+                <label htmlFor="auth-handle" className="block text-xs font-medium text-[#adc2d5] mb-1">Username</label>
+                <input id="auth-handle" type="text"
                   required
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
@@ -347,11 +392,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess, onClose }) => {
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-[#7f91a4] mb-1">Phone Number</label>
+                <label htmlFor="auth-phone" className="block text-xs font-medium text-[#adc2d5] mb-1">Phone Number</label>
                 <div className="relative">
-                  <Smartphone className="w-4 h-4 text-[#7f91a4] absolute left-3 top-3" />
-                  <input
-                    type="tel"
+                  <Smartphone className="w-4 h-4 text-[#adc2d5] absolute left-3 top-3" />
+                  <input id="auth-phone" type="tel"
                     required
                     value={phoneNumber}
                     onChange={(e) => setPhoneNumber(e.target.value)}
@@ -362,17 +406,23 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess, onClose }) => {
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-[#7f91a4] mb-1">Password</label>
+                <label htmlFor="auth-new-password" className="block text-xs font-medium text-[#adc2d5] mb-1">Password</label>
                 <div className="relative">
-                  <Lock className="w-4 h-4 text-[#7f91a4] absolute left-3.5 top-3" />
-                  <input
-                    type="password"
+                  <Lock className="w-4 h-4 text-[#adc2d5] absolute left-3.5 top-3" />
+                  <input id="auth-new-password" type={showPassword ? 'text' : 'password'}
                     required
+                    autoComplete="new-password"
                     value={regPassword}
                     onChange={(e) => setRegPassword(e.target.value)}
                     placeholder="Create a password"
-                    className="w-full pl-10 pr-4 py-2.5 bg-[#0f1822] border border-[rgba(255,255,255,0.1)] rounded-xl text-white text-sm focus:border-[#2f88ff]"
+                    className="w-full pl-10 pr-16 py-2.5 bg-[#0f1822] border border-[rgba(255,255,255,0.1)] rounded-xl text-white text-sm focus:border-[#2f88ff]"
                   />
+                  <button type="button" aria-pressed={showPassword}
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    className="absolute inset-y-0 right-0 px-3 text-xs font-semibold text-sky-300"
+                    onClick={() => setShowPassword(value => !value)}>
+                    {showPassword ? 'Hide' : 'Show'}
+                  </button>
                 </div>
               </div>
 
@@ -389,21 +439,21 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess, onClose }) => {
           {tab === 'phone' && (
             <form onSubmit={otpSent ? handleVerifyOTP : handleRequestOTP} className="space-y-3.5">
               <div>
-                <label className="block text-xs font-medium text-[#7f91a4] mb-1.5">
+                <label htmlFor="auth-destination" className="block text-xs font-medium text-[#adc2d5] mb-1.5">
                   Phone Number or Email Address
                 </label>
                 <div className="relative">
-                  <Smartphone className="w-4 h-4 text-[#7f91a4] absolute left-3.5 top-3.5" />
-                  <input
-                    type="text"
+                  <Smartphone className="w-4 h-4 text-[#adc2d5] absolute left-3.5 top-3.5" />
+                  <input id="auth-destination" type="text"
                     required
+                    ref={destination} readOnly={otpSent}
                     value={otpIdentifier}
                     onChange={(e) => {
                       setOtpIdentifier(e.target.value);
                       if (otpSent) setOtpSent(false);
                     }}
                     disabled={otpSending || loading}
-                    placeholder="+12345678901 or you@example.com"
+                    placeholder="Phone or email"
                     autoComplete="username"
                     className="w-full pl-10 pr-4 py-2.5 bg-[#0f1822] border border-[rgba(255,255,255,0.1)] rounded-xl text-white text-sm focus:border-[#2f88ff] focus:ring-1 focus:ring-[#2f88ff] transition-all disabled:opacity-60"
                   />
@@ -424,17 +474,16 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess, onClose }) => {
                 </button>
               ) : (
                 <>
-                  <p className="text-[11px] text-[#7f91a4] leading-relaxed">
+                  <p className="text-xs text-[#adc2d5] leading-relaxed">
                     We sent a 6-digit code to <span className="text-[#3fc5f0]">{otpIdentifier.trim()}</span>
                     {otpChannel === 'email' ? ' by email' : ' by SMS'}.
                   </p>
 
                   <div>
-                    <label className="block text-xs font-medium text-[#7f91a4] mb-1.5">Verification Code</label>
+                    <label htmlFor="auth-code" className="block text-xs font-medium text-[#adc2d5] mb-1.5">Verification Code</label>
                     <div className="relative">
-                      <KeyRound className="w-4 h-4 text-[#7f91a4] absolute left-3.5 top-3.5" />
-                      <input
-                        type="text"
+                      <KeyRound className="w-4 h-4 text-[#adc2d5] absolute left-3.5 top-3.5" />
+                      <input id="auth-code" type="text"
                         inputMode="numeric"
                         autoComplete="one-time-code"
                         maxLength={6}
@@ -450,7 +499,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess, onClose }) => {
 
                   {devOtpCode ? (
                     <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[#0f1822] border border-[#3fc5f0]/30">
-                      <span className="text-[11px] text-[#7f91a4]">
+                      <span className="text-xs text-[#adc2d5]">
                         Dev code:{' '}
                         <span className="font-mono text-[#3fc5f0] tracking-[0.25em]">
                           {devOtpCode}
@@ -459,14 +508,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess, onClose }) => {
                       <button
                         type="button"
                         onClick={() => setOtpCode(devOtpCode)}
-                        className="text-[11px] font-semibold text-[#3fc5f0] hover:text-[#7fd8f7] transition-colors"
+                        className="text-xs font-semibold text-[#3fc5f0] hover:text-[#7fd8f7] transition-colors"
                       >
                         Autofill
                       </button>
                     </div>
                   ) : (
                     import.meta.env.DEV && (
-                      <p className="text-[11px] text-[#7f91a4] leading-relaxed">
+                      <p className="text-xs text-[#adc2d5] leading-relaxed">
                         Dev mode: the 6-digit code is printed in the backend server console.
                       </p>
                     )
@@ -481,19 +530,24 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess, onClose }) => {
                     <span>{loading ? 'Verifying...' : 'Verify & Sign In'}</span>
                   </button>
 
-                  <div className="flex items-center justify-between pt-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                     <button
                       type="button"
-                      onClick={() => { setOtpSent(false); setOtpCode(''); setDevOtpCode(null); setError(null); }}
-                      className="text-[11px] font-medium text-[#7f91a4] hover:text-white transition-colors"
+                      disabled={loading || otpSending}
+                      onClick={() => { setOtpSent(false); setOtpCode(''); setDevOtpCode(null); setError(null);
+                        setResendCountdown(0);
+                        destination.current?.focus({ preventScroll: true });
+                        destination.current?.select();
+                        if (body.current) body.current.scrollTop = 0; }}
+                      className="text-xs font-medium text-[#adc2d5] hover:text-white transition-colors"
                     >
                       ← Use a different number or email
                     </button>
                     <button
                       type="button"
-                      disabled={resendCountdown > 0 || otpSending}
+                      disabled={resendCountdown > 0 || otpSending || loading}
                       onClick={() => sendOTPCode()}
-                      className="text-[11px] font-medium text-[#3fc5f0] hover:text-[#7fd8f7] transition-colors disabled:text-[#7f91a4] disabled:cursor-not-allowed"
+                      className="text-xs font-medium text-[#3fc5f0] hover:text-[#7fd8f7] transition-colors disabled:text-[#adc2d5] disabled:cursor-not-allowed"
                     >
                       {resendCountdown > 0 ? `Resend code in ${resendCountdown}s` : 'Resend code'}
                     </button>
@@ -523,7 +577,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess, onClose }) => {
 
               <button
                 type="button"
-                onClick={handleInstallApp}
+                disabled={appInstalled || installing} onClick={handleInstallApp}
                 className="px-3.5 py-3 justify-center bg-gradient-to-r from-[#2f88ff] to-[#3fc5f0] hover:opacity-95 text-slate-950 font-bold text-xs rounded-xl shadow-md shadow-[#2f88ff]/25 flex items-center space-x-1.5 flex-shrink-0 transition-all active:scale-95"
               >
                 {appInstalled ? (
@@ -534,16 +588,17 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess, onClose }) => {
                 ) : (
                   <>
                     <Download className="w-3.5 h-3.5" />
-                    <span>Install app</span>
+                    <span>{installing ? 'Opening…' : 'Install app'}</span>
                   </>
                 )}
               </button>
             </div>
+            {!appInstalled && installHint && <p role="status" className="mt-2 text-sm text-sky-200">{installHint}</p>}
             <AndroidDownload />
           </div>
         </div>
       </div>
-    </div>
+      </AccountDialog>
       {twoFactorChallenge && (
         <TwoFactorModal
           mode="challenge"

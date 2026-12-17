@@ -26,14 +26,19 @@ export class AppInstallerService {
 
   /** Whether the browser has offered an install prompt we can still show. */
   static canInstall(): boolean {
-    return !!this.deferredPrompt || !this.isInstalled;
+    return !!this.deferredPrompt && !this.installed();
+  }
+
+  static installed(): boolean {
+    return this.isInstalled || !!window.matchMedia?.('(display-mode: standalone)').matches;
   }
 
   static async promptInstall(): Promise<boolean> {
     if (this.deferredPrompt) {
-      this.deferredPrompt.prompt();
-      const { outcome } = await this.deferredPrompt.userChoice;
+      const prompt = this.deferredPrompt;
       this.deferredPrompt = null;
+      await prompt.prompt();
+      const { outcome } = await prompt.userChoice;
       return outcome === 'accepted';
     } else {
       console.log('ℹ️ The install prompt is not available or the app is already installed.');

@@ -1547,7 +1547,7 @@ export const WebRTCManager: React.FC<WebRTCManagerProps> = ({
         <div
             onClick={resumeAudioContext}
             data-testid="call-modal"
-            className="fixed inset-0 z-50 flex items-center justify-center p-0 sm:p-6 bg-slate-950/75 backdrop-blur-xl animate-in fade-in duration-200"
+            className="fixed inset-0 z-50 flex items-center justify-center call-overlay p-0 sm:p-6 bg-slate-950/75 backdrop-blur-xl animate-in fade-in duration-200"
         >
             {/* Hidden dedicated audio element for continuous high-fidelity remote audio streaming */}
             <audio ref={remoteAudioRef} autoPlay playsInline data-testid="call-remote-audio" />
@@ -1556,7 +1556,7 @@ export const WebRTCManager: React.FC<WebRTCManagerProps> = ({
             {callStatus === 'incoming_ringing' ? (
                 <div
                     data-testid="incoming-call"
-                    className="w-full max-w-sm bg-gradient-to-b from-[#1e2c3a] to-[#0f1720] sm:rounded-3xl rounded-2xl overflow-hidden shadow-2xl border border-white/15 flex flex-col items-center justify-between p-6 sm:p-8 text-center min-h-[380px] sm:min-h-[440px] animate-in fade-in zoom-in duration-200 m-4"
+                    className="w-full max-w-sm bg-gradient-to-b from-[#1e2c3a] to-[#0f1720] sm:rounded-3xl rounded-2xl overflow-hidden shadow-2xl border border-white/15 flex flex-col items-center justify-between p-6 sm:p-8 text-center max-h-[94dvh] overflow-y-auto animate-in fade-in zoom-in duration-200 m-4"
                 >
                     <div className="space-y-2">
                         <div className="inline-flex items-center space-x-1.5 px-3 py-1 rounded-full bg-[#3fc5f0]/15 border border-[#3fc5f0]/30 text-[#3fc5f0] text-xs font-semibold animate-pulse">
@@ -1616,7 +1616,7 @@ export const WebRTCManager: React.FC<WebRTCManagerProps> = ({
                 </div>
             ) : (
                 /* --- 2. ACTIVE / OUTGOING / CONNECTING CALL MODAL (Premium Glassmorphism Design) --- */
-                <div className="w-full h-full sm:h-auto sm:max-w-2xl bg-gradient-to-b from-[#182533]/95 via-[#0e1621]/98 to-[#090e14]/99 sm:rounded-3xl rounded-none shadow-[0_25px_60px_-15px_rgba(0,0,0,0.85)] border-0 sm:border sm:border-white/10 flex flex-col min-h-[100dvh] sm:min-h-[520px] max-h-[100dvh] sm:max-h-[85vh] justify-between overflow-hidden">
+                <div className="w-full h-full sm:h-auto sm:max-w-2xl bg-gradient-to-b from-[#182533]/95 via-[#0e1621]/98 to-[#090e14]/99 sm:rounded-3xl rounded-none shadow-[0_25px_60px_-15px_rgba(0,0,0,0.85)] border-0 sm:border sm:border-white/10 flex flex-col call-active min-h-[100dvh] sm:min-h-[520px] max-h-[100dvh] sm:max-h-[85vh] justify-between overflow-hidden">
                     {/* Top Call Info Bar */}
                     <div className="p-3.5 sm:p-4 bg-[#17212b]/85 backdrop-blur-md border-b border-white/10 flex items-center justify-between flex-shrink-0 min-w-0 pt-[max(0.75rem,env(safe-area-inset-top))]">
                         <div className="flex items-center space-x-2.5 sm:space-x-3 min-w-0 flex-1 mr-2">
@@ -1739,9 +1739,10 @@ export const WebRTCManager: React.FC<WebRTCManagerProps> = ({
                     )}
 
                     {/* Video / Screen Share / Voice Stream Container */}
-                    <div className="relative flex-1 flex items-center justify-center overflow-hidden min-h-[260px] sm:min-h-[340px]">
+                    <div className="relative flex-1 flex items-center justify-center overflow-hidden min-h-0">
+                        <div className="absolute top-2 inset-x-3 z-40 max-h-[48%] overflow-y-auto space-y-1">
                         {errorMessage && (
-                            <div className="absolute top-4 left-4 right-4 z-30 p-3 bg-red-500/20 border border-red-500/40 rounded-xl text-red-300 text-xs flex items-center space-x-2 backdrop-blur-md">
+                            <div className="p-2 bg-red-500/20 border border-red-500/40 rounded-xl text-red-300 text-xs flex items-center space-x-2 backdrop-blur-md">
                                 <AlertTriangle className="w-4 h-4 flex-shrink-0" />
                                 <span>{errorMessage}</span>
                             </div>
@@ -1750,7 +1751,7 @@ export const WebRTCManager: React.FC<WebRTCManagerProps> = ({
                         {fallbackNotice && (
                             <div
                                 data-testid="call-media-notice"
-                                className="absolute top-16 left-4 right-4 z-30 p-3 bg-amber-500/20 border border-amber-500/40 rounded-xl text-amber-200 text-xs flex items-center space-x-2 backdrop-blur-md"
+                                className="p-2 bg-amber-500/20 border border-amber-500/40 rounded-xl text-amber-200 text-xs flex items-center space-x-2 backdrop-blur-md"
                             >
                                 <AlertTriangle className="w-4 h-4 flex-shrink-0 text-amber-400" />
                                 <span>
@@ -1762,7 +1763,7 @@ export const WebRTCManager: React.FC<WebRTCManagerProps> = ({
                         {relayNotice && (
                             <div
                                 data-testid="call-relay-notice"
-                                className="absolute top-32 left-4 right-4 z-30 p-3 bg-amber-500/20 border border-amber-500/40 rounded-xl text-amber-200 text-xs flex items-center space-x-2 backdrop-blur-md"
+                                className="p-2 bg-amber-500/20 border border-amber-500/40 rounded-xl text-amber-200 text-xs flex items-center space-x-2 backdrop-blur-md"
                             >
                                 <WifiOff className="w-4 h-4 flex-shrink-0 text-amber-400" />
                                 <span>
@@ -1770,6 +1771,7 @@ export const WebRTCManager: React.FC<WebRTCManagerProps> = ({
                                 </span>
                             </div>
                         )}
+                        </div>
 
                         {showVideoView ? (
                             <div className="relative w-full h-full flex items-center justify-center bg-black overflow-hidden select-none">
@@ -1811,7 +1813,7 @@ export const WebRTCManager: React.FC<WebRTCManagerProps> = ({
 
                                 {/* 2. WhatsApp/FaceTime Style Floating PiP Thumbnail (Your Own Self-Camera Preview) */}
                                 <div
-                                    className={`absolute bottom-4 right-4 sm:bottom-6 sm:right-6 z-30 w-28 h-40 sm:w-40 sm:h-52 rounded-2xl overflow-hidden shadow-[0_12px_36px_rgba(0,0,0,0.7)] border-2 border-white/25 bg-[#17212b] transition-all duration-300 ${
+                                    className={`absolute bottom-4 right-4 sm:bottom-6 sm:right-6 z-30 w-28 h-40 sm:w-40 sm:h-52 max-h-[60%] max-w-[28%] rounded-2xl overflow-hidden shadow-[0_12px_36px_rgba(0,0,0,0.7)] border-2 border-white/25 bg-[#17212b] transition-all duration-300 ${
                                         isVideoActive || isScreenSharing
                                             ? 'scale-100 opacity-100'
                                             : 'scale-95 opacity-0 pointer-events-none'

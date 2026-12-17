@@ -113,6 +113,9 @@ export interface ScheduledMessage {
  */
 type RefreshOutcome = 'refreshed' | 'rejected' | 'unreachable' | 'no-token';
 
+const readSessionId = (jwt: string) =>
+    JSON.parse(atob(jwt.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).session_id;
+
 export class ApiService {
     static localBot(method:'GET'|'PUT'|'DELETE'|'POST', command?:string) {
         const payload = method === 'PUT' ? {scope:'commands:receive',allow:true}
@@ -338,11 +341,9 @@ export class ApiService {
             const access = localStorage.getItem('auth_token');
             if (current === rToken && access === original) return;
             if (!current || !access || !original) return 'unreachable';
-            const session = (jwt: string) =>
-                JSON.parse(atob(jwt.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).session_id;
             try {
-                const id = session(original);
-                if (!id || id !== session(access)) return 'unreachable';
+                const id = readSessionId(original);
+                if (!id || id !== readSessionId(access)) return 'unreachable';
                 this.token = access;
                 this.refreshToken = current;
                 return 'refreshed';
@@ -565,7 +566,12 @@ export class ApiService {
     }
 
     static async getSessions(): Promise<{ sessions: UserSession[] }> {
-        return this.request('/users/sessions');
+        const { sessions } = await this.request<{ sessions: UserSession[] }>('/users/sessions');
+        // Only label the browser in the UI. The server authorizes session operations.
+        const token = this.getToken();
+        let current: unknown;
+        try { if (token) current = readSessionId(token); } catch { /* Keep server labels. */ }
+        return { sessions: sessions.map(s => s.id === current ? { ...s, is_current: true } : s) };
     }
 
     static async revokeSession(sessionId: string): Promise<{ success: boolean }> {

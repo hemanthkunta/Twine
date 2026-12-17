@@ -1,3 +1,4 @@
+import { AccountDialog } from './AccountDialog';
 import React, { useEffect, useState } from 'react';
 import { AlertTriangle, Check, Copy, KeyRound, Shield, ShieldCheck, X } from 'lucide-react';
 import { User } from '../types/index';
@@ -32,15 +33,15 @@ interface ModalShellProps {
 }
 
 const ModalShell: React.FC<ModalShellProps> = ({ title, subtitle, onClose, children }) => (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-md animate-fade-in">
-        <div className="w-full max-w-md glass-modal rounded-3xl overflow-hidden shadow-2xl border border-[rgba(255,255,255,0.12)] flex flex-col">
+    <AccountDialog title={title} onClose={onClose}>
+        <div className="w-full max-w-md max-h-[94dvh] glass-modal rounded-3xl overflow-hidden shadow-2xl border border-[rgba(255,255,255,0.12)] flex flex-col">
             <div className="p-4 sm:p-5 border-b border-[rgba(255,255,255,0.06)] flex items-center justify-between">
                 <div className="flex items-center space-x-2.5 min-w-0">
                     <div className="p-2 rounded-xl bg-[#2b5278]/40 border border-[#2b5278]/60 text-[#3fc5f0] flex-shrink-0">
                         <Shield className="w-5 h-5" />
                     </div>
                     <div className="min-w-0">
-                        <h2 className="text-base font-bold text-white truncate">{title}</h2>
+                        <h2 className="text-base font-bold text-white leading-tight break-words">{title}</h2>
                         {subtitle && <p className="text-[11px] text-[#7f91a4]">{subtitle}</p>}
                     </div>
                 </div>
@@ -55,7 +56,7 @@ const ModalShell: React.FC<ModalShellProps> = ({ title, subtitle, onClose, child
             </div>
             <div className="p-4 sm:p-6 max-h-[75vh] max-h-[75dvh] overflow-y-auto">{children}</div>
         </div>
-    </div>
+    </AccountDialog>
 );
 
 interface SetupViewProps {
@@ -152,7 +153,7 @@ const SetupView: React.FC<SetupViewProps> = ({ onClose, onSuccess }) => {
         >
             <div className="space-y-4">
                 {error && (
-                    <div className="p-3 bg-red-500/15 border border-red-500/30 text-red-300 text-xs rounded-xl">
+                    <div role="alert" className="p-3 bg-red-500/15 border border-red-500/30 text-red-300 text-xs rounded-xl">
                         {error}
                     </div>
                 )}
@@ -249,7 +250,8 @@ const ChallengeView: React.FC<ChallengeViewProps> = ({ challengeId, method, onCl
             const res = await ApiService.completeTwoFactorChallenge(challengeId, value);
             onSuccess(res.user);
         } catch (err: unknown) {
-            setError(errorMessage(err, 'Verification failed. Please try again.'));
+            const message = errorMessage(err, 'Verification failed. Please try again.');
+            setError(useBackup ? message.replace(/verification code/i, 'backup code') : message);
         } finally {
             setSubmitting(false);
         }
@@ -259,7 +261,7 @@ const ChallengeView: React.FC<ChallengeViewProps> = ({ challengeId, method, onCl
         <ModalShell title="Two-factor authentication" subtitle="Confirm it is you" onClose={onClose}>
             <form onSubmit={handleSubmit} className="space-y-4">
                 {error && (
-                    <div className="p-3 bg-red-500/15 border border-red-500/30 text-red-300 text-xs rounded-xl">
+                    <div role="alert" className="p-3 bg-red-500/15 border border-red-500/30 text-red-300 text-xs rounded-xl">
                         {error}
                     </div>
                 )}
@@ -272,7 +274,8 @@ const ChallengeView: React.FC<ChallengeViewProps> = ({ challengeId, method, onCl
                         <KeyRound className="w-4 h-4 text-[#7f91a4] absolute left-3.5 top-3.5" />
                         <input
                             type="text"
-                            inputMode={useBackup ? 'text' : 'numeric'}
+                            data-initial-focus aria-label={useBackup ? "Backup code" : "Verification code"}
+                        inputMode={useBackup ? 'text' : 'numeric'}
                             autoComplete={useBackup ? 'off' : 'one-time-code'}
                             maxLength={useBackup ? 8 : 6}
                             required
@@ -348,7 +351,7 @@ const DisableView: React.FC<DisableViewProps> = ({ onClose, onSuccess }) => {
         >
             <form onSubmit={handleSubmit} className="space-y-4">
                 {error && (
-                    <div className="p-3 bg-red-500/15 border border-red-500/30 text-red-300 text-xs rounded-xl">
+                    <div role="alert" className="p-3 bg-red-500/15 border border-red-500/30 text-red-300 text-xs rounded-xl">
                         {error}
                     </div>
                 )}
@@ -487,7 +490,7 @@ const BackupCodesView: React.FC<BackupCodesViewProps> = ({ onClose, onSuccess })
         >
             <form onSubmit={handleSubmit} className="space-y-4">
                 {error && (
-                    <div className="p-3 bg-red-500/15 border border-red-500/30 text-red-300 text-xs rounded-xl">
+                    <div role="alert" className="p-3 bg-red-500/15 border border-red-500/30 text-red-300 text-xs rounded-xl">
                         {error}
                     </div>
                 )}

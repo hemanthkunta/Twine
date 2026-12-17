@@ -91,6 +91,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
   onOpenSearch,
   onLiveNote,
   onOpenMeshRadar,
+  onOpenHistoryTransfer,
   onOpenSafetyNumber,
   onOpenDisappearingTimer,
   onOpenScheduled,
@@ -546,7 +547,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
           </button>
 
           {showMoreMenu && (
-            <div className="absolute right-0 top-full mt-1.5 w-60 glass-modal rounded-2xl p-1.5 border border-white/15 shadow-2xl z-50 animate-fade-in flex flex-col space-y-0.5">
+            <div className="absolute right-0 top-full mt-1.5 w-60 max-h-[70dvh] overflow-y-auto glass-modal rounded-2xl p-1.5 border border-white/15 shadow-2xl z-50 animate-fade-in flex flex-col space-y-0.5">
               {/* 1. Search */}
               <button
                 onClick={() => { onOpenSearch(); setShowMoreMenu(false); }}
@@ -645,6 +646,10 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
                 <span>P2P Mesh Radar</span>
               </button>
 
+              <button type="button" className="flex items-center gap-2 px-3 py-2 text-xs text-white hover:bg-white/10 rounded-xl"
+                onClick={() => { setShowMoreMenu(false); onOpenHistoryTransfer(); }}>
+                <span aria-hidden="true">⇄</span> Transfer account history
+              </button>
               {/* 7. Clear Chat History */}
               {onClearChat && (
                 <button

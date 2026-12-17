@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import {formatDateHeader, messageDate} from '../services/messageTime';
 import { Message, User } from '../types/index';
 import { StatusTicks } from './StatusTicks';
 import { LiveWallpaper } from './LiveWallpaper';
@@ -604,24 +605,11 @@ export const MessageArea: React.FC<MessageAreaProps> = ({
 
     const formatMessageTime = (dateStr: string) => {
         try {
-            const d = new Date(dateStr);
+            const d = messageDate(dateStr);
+            if (!Number.isFinite(d.getTime())) return '';
             return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
         } catch {
             return '';
-        }
-    };
-
-    const formatDateHeader = (dateStr: string) => {
-        try {
-            const d = new Date(dateStr);
-            const now = new Date();
-            if (d.toDateString() === now.toDateString()) return 'Today';
-            const yesterday = new Date();
-            yesterday.setDate(now.getDate() - 1);
-            if (d.toDateString() === yesterday.toDateString()) return 'Yesterday';
-            return d.toLocaleDateString([], { month: 'long', day: 'numeric', year: 'numeric' });
-        } catch {
-            return 'Today';
         }
     };
 
@@ -727,11 +715,12 @@ export const MessageArea: React.FC<MessageAreaProps> = ({
                                             <div
                                                 className={`absolute -top-7 ${
                                                     isOut ? 'right-1' : 'left-1'
-                                                } z-30 flex items-center space-x-1 p-1 rounded-xl bg-[#1e2a38] border border-[rgba(255,255,255,0.12)] shadow-xl opacity-0 pointer-events-none transition-opacity group-hover:opacity-100 group-hover:pointer-events-auto focus-within:opacity-100 focus-within:pointer-events-auto`}
+                                                } z-30 flex max-w-full overflow-x-auto items-center [&>button]:shrink-0 [&>button]:min-w-7 [&>button]:min-h-7 [&>button]:grid [&>button]:place-items-center p-1 rounded-xl bg-[#1e2a38] border border-[rgba(255,255,255,0.12)] shadow-xl opacity-0 pointer-events-none transition-opacity group-hover:opacity-100 group-hover:pointer-events-auto focus-within:opacity-100 focus-within:pointer-events-auto`}
                                             >
                                                     {REACTION_EMOJIS.slice(0, 3).map((emoji) => (
                                                         <button
                                                             key={emoji}
+                                                            aria-label={`React with ${emoji}`}
                                                             onClick={() => onReact(msg.id, emoji)}
                                                             className="hover:scale-125 transition-transform text-xs px-1"
                                                         >
@@ -757,7 +746,7 @@ export const MessageArea: React.FC<MessageAreaProps> = ({
                                                         </button>
                                                     )}
 
-                                                    {isOut && (
+                                                    {isOut && msg.type !== 'POLL' && !msg.poll && (
                                                         <button
                                                             onClick={() => onEdit(msg)}
                                                             className="p-1 text-[#7f91a4] hover:text-white rounded hover:bg-[#28384b]"

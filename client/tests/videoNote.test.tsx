@@ -3,6 +3,22 @@ import {createRoot} from 'react-dom/client';
 import {expect, it, vi} from 'vitest';
 import {VideoNoteRecorder} from '../src/components/VideoNoteRecorder';
 
+it('retries denied capture without closing the recorder',async()=>{
+    const getUserMedia=vi.fn().mockRejectedValue(new Error('denied'));
+    vi.stubGlobal('navigator',{mediaDevices:{getUserMedia}});
+    vi.stubGlobal('MediaRecorder',{isTypeSupported:()=>true});
+    const node=document.createElement('div');
+    const root=createRoot(node);
+    try {
+        await act(async()=>{root.render(<VideoNoteRecorder close={vi.fn()} send={vi.fn()}/>);});
+        await act(async()=>{Array.from(node.querySelectorAll('button')).find(b=>b.textContent==='Retry recording')!.click();});
+        expect(getUserMedia).toHaveBeenCalledTimes(2);
+    } finally {
+        await act(async()=>root.unmount());
+        vi.unstubAllGlobals();
+    }
+});
+
 it('stops capture before review and sends only after confirmation', async () => {
     const stop = vi.fn(), send = vi.fn(), revoke = vi.fn();
     vi.stubGlobal('navigator',{mediaDevices:{getUserMedia:async () => ({getTracks:()=>[{stop}]})}});

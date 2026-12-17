@@ -19,7 +19,7 @@ export function Board(props:BoardProps) {
     <summary className="text-sky-300 cursor-pointer">Shared whiteboard</summary>
     <p>Each stroke sends a chat message on release. Only recent loaded strokes appear.</p>
     <svg viewBox="0 0 360 200" preserveAspectRatio="none" aria-label="Shared drawing surface"
-        className="touch-none w-full max-w-md bg-white rounded-md"
+        className="block touch-none w-full max-w-[min(28rem,104dvh)] bg-white rounded-md"
         onPointerDown={e=>paint(e,true)} onPointerMove={e=>paint(e)}
         onPointerUp={e=>{if(pointer.current===e.pointerId){pointer.current=null;void board.publish();}}}
         onLostPointerCapture={e=>{if(pointer.current===e.pointerId){pointer.current=null;board.reset();}}}>

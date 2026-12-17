@@ -1,3 +1,4 @@
+import { messageDate } from '../services/messageTime';
 import React, { useState, useEffect, useCallback } from 'react';
 import { Smartphone, Laptop, X, ShieldCheck, RefreshCw, Link2, Trash2, AlertTriangle } from 'lucide-react';
 import { ApiService } from '../services/api';
@@ -70,7 +71,7 @@ export const MultiDeviceLinkModal: React.FC<MultiDeviceLinkModalProps> = ({
 
   const formatDate = (value: string | null) => {
     if (!value) return 'never';
-    const parsed = new Date(value);
+    const parsed = messageDate(value);
     if (Number.isNaN(parsed.getTime())) return 'unknown';
     return parsed.toLocaleString();
   };
@@ -82,7 +83,7 @@ export const MultiDeviceLinkModal: React.FC<MultiDeviceLinkModalProps> = ({
       }}
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md"
     >
-      <div className="w-full max-w-md glass-modal rounded-3xl overflow-hidden shadow-2xl border border-[rgba(255,255,255,0.12)]">
+      <div className="w-full max-w-md glass-modal rounded-3xl max-h-[92dvh] overflow-y-auto overscroll-contain shadow-2xl border border-[rgba(255,255,255,0.12)]">
         {/* Header */}
         <div className="p-4 px-6 bg-[#17212b] border-b border-[rgba(255,255,255,0.06)] flex items-center justify-between">
           <div className="flex items-center space-x-2.5">
@@ -112,10 +113,9 @@ export const MultiDeviceLinkModal: React.FC<MultiDeviceLinkModalProps> = ({
               <span>How a device is linked</span>
             </div>
             <p className="text-[11px] text-[#7f91a4] leading-relaxed">
-              Sign in with the same account on the other device. The server gives that
-              installation its own device id and it publishes its own Signal identity key and
-              pre-key bundle. Private keys never leave a device, so there is nothing to copy
-              across and no code to scan.
+              Sign in to Twine with this account on your other device, then refresh this list.
+              Each device has its own encryption keys. To move earlier messages, open a chat
+              and choose More → Transfer account history.
             </p>
           </div>
 
@@ -142,7 +142,7 @@ export const MultiDeviceLinkModal: React.FC<MultiDeviceLinkModalProps> = ({
                 No devices are registered for this account yet.
               </div>
             ) : (
-              <div className="space-y-2 max-h-64 overflow-y-auto">
+              <div className="space-y-2">
                 {devices.map((device) => {
                   const isCurrent = device.deviceId === currentDeviceId;
                   return (

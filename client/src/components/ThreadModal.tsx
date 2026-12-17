@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import {messageDate} from '../services/messageTime';
 import { MessageSquare, X, Send, CornerDownRight, Sparkles, Check } from 'lucide-react';
 import { Message, User } from '../types/index';
 import { ApiService } from '../services/api';
@@ -97,7 +98,7 @@ export const ThreadModal: React.FC<ThreadModalProps> = ({
                   {parentMessage.sender?.display_name || 'User'}
                 </div>
                 <div className="text-[10px] text-[#7f91a4]">
-                  {new Date(parentMessage.created_at).toLocaleTimeString([], {
+                  {messageDate(parentMessage.created_at).toLocaleTimeString([], {
                     hour: '2-digit',
                     minute: '2-digit',
                   })}
@@ -136,7 +137,7 @@ export const ThreadModal: React.FC<ThreadModalProps> = ({
                       {msg.sender?.display_name || 'User'}
                     </span>
                     <span className="text-[10px] text-[#7f91a4]">
-                      {new Date(msg.created_at).toLocaleTimeString([], {
+                      {messageDate(msg.created_at).toLocaleTimeString([], {
                         hour: '2-digit',
                         minute: '2-digit',
                       })}

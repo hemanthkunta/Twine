@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import {messageDate} from '../services/messageTime';
 import { Search, X, MessageSquare, Sparkles, Zap, BrainCircuit, Check } from 'lucide-react';
 import { Message } from '../types/index';
 import { ApiService } from '../services/api';
@@ -248,7 +249,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
                                     </div>
 
                                     <span className="text-[10px] text-[#7f91a4]">
-                                        {new Date(item.message.created_at).toLocaleDateString([], {
+                                        {messageDate(item.message.created_at).toLocaleDateString([], {
                                             month: 'short',
                                             day: 'numeric',
                                         })}
