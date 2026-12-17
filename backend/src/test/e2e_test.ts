@@ -1,3 +1,6 @@
+import webPush from 'web-push';
+import {mock} from 'node:test';
+import {legacyRoom} from './helpers/legacyRoom.js';
 import { WebSocket } from 'ws';
 import { db, initDatabase } from '../db/index.js';
 import { MessageService } from '../services/message.service.js';
@@ -31,11 +34,17 @@ async function readJson(res: Response): Promise<any> {
 }
 
 async function registerUser(phoneNumber: string, username: string, displayName: string) {
+    const code = await fetch(`${BASE_URL}/auth/request-otp`, {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({phoneNumber}),
+    });
+    const otp = (await readJson(code)).devCode;
+    if (!code.ok || !otp) throw new Error('Run this fixture on a local test server with synthetic OTP delivery');
     const res = await fetch(`${BASE_URL}/auth/register`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-            phoneNumber,
+            phoneNumber, otp,
             username,
             displayName,
             password: 'TestPassword123!',
@@ -162,9 +171,9 @@ async function runE2ETest() {
         throw new Error(`Chat creation failed: ${chatRes.status} ${await chatRes.text()}`);
     }
 
-    const { chat } = await readJson(chatRes);
+    const { chat: direct } = await readJson(chatRes);
 
-    console.log(`3. Alice <-> Charlie chat created: ${chat.id}`);
+    console.log(`3. Alice <-> Charlie chat created: ${direct.id}`);
 
     // ------------------------------------------------------------
     // 3A. REST DIRECT CHAT ISOLATION
@@ -195,7 +204,7 @@ async function runE2ETest() {
 
     const { chat: bobAliceChat } = await readJson(bobAliceChatRes);
 
-    if (!bobAliceChat || bobAliceChat.id === chat.id) {
+    if (!bobAliceChat || bobAliceChat.id === direct.id) {
         throw new Error('SECURITY FAILURE: Bob received Alice <-> Charlie private chat');
     }
 
@@ -222,6 +231,7 @@ async function runE2ETest() {
     }
 
     console.log('   Direct chat member isolation: PASS');
+    const chat = {id:legacyRoom(alice.user.id,charlie.user.id,direct.id)};
 
     // ------------------------------------------------------------
     // 4. Connect Alice and Bob
@@ -1311,10 +1321,10 @@ async function runE2ETest() {
     // userId supplied inside the subscription payload.
     const attackerControlledSubscription = {
         userId: alice.user.id,
-        endpoint: `https://push.example.test/e2e/${Date.now()}`,
+        endpoint: `https://updates.push.services.mozilla.com/wpush/v2/twine-fixture-${Date.now()}`,
         keys: {
-            p256dh: 'e2e-test-p256dh',
-            auth: 'e2e-test-auth',
+            p256dh: Buffer.alloc(65,1).toString('base64url'),
+            auth: Buffer.alloc(16,2).toString('base64url'),
         },
     };
 
@@ -1405,20 +1415,22 @@ async function runE2ETest() {
 
     console.log('   Push subscription user isolation: PASS');
 
-    // Verify sendPush() uses the persisted subscription.
-    const pushResult = await PushNotificationService.sendPush(
-        bob.user.id,
-        'E2E Test',
-        'Persistent push test'
-    );
-
-    if (!pushResult.sent || pushResult.subscriptionCount !== 1) {
-        throw new Error(
-            `REGRESSION FAILURE: Persisted push subscription was not used by sendPush(): ${JSON.stringify(pushResult)}`
-        );
+    // Capture the provider boundary. This fixture must never deliver real notifications.
+    const provider = mock.method(webPush,'sendNotification',async () => ({statusCode:201}));
+    const vapid = mock.method(PushNotificationService,'getPublicKey',()=> 'synthetic-test-key');
+    try {
+        const result = await PushNotificationService.sendPush(bob.user.id, 'E2E Test', 'Persistent push test');
+        const [call] = provider.mock.calls;
+        if (!result.sent || result.subscriptionCount !== 1 || provider.mock.callCount() !== 1 ||
+            call?.arguments[0]?.endpoint !== endpoint) {
+            throw Error('Persisted subscription did not reach the test provider exactly once');
+        }
+    } finally {
+        provider.mock.restore();
+        vapid.mock.restore();
+        await PushNotificationService.removeSubscription(bob.user.id,endpoint);
     }
-
-    console.log('   Persisted subscription used by sendPush: PASS');
+    console.log('   Persisted subscription used by sendPush (simulated provider): PASS');
 
     // ------------------------------------------------------------
     // 15. CHANNEL ANALYTICS AUTHORIZATION / IDOR TESTS

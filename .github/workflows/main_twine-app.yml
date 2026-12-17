@@ -126,6 +126,11 @@ jobs:
       - name: Backend test suite
         run: npm --prefix backend run test
 
+      - name: Isolated sign-in, Signal, sync, media and WebSocket integration
+        working-directory: backend
+        timeout-minutes: 5
+        run: bash scripts/extended-checks.sh
+
       - name: Encrypted SQLite and media recovery rehearsal
         timeout-minutes: 10
         run: |

@@ -1,20 +1,20 @@
 ﻿/**
  * Phase 1 MVP integration suite.
  *
- * Requires a backend already listening on :4000 (npm run dev in another shell).
+ * Runs against the disposable local server created by test:extended.
  * It exercises the three Phase 1 pillars against the real HTTP + WebSocket stack:
  *
  *   1. Auth     - phone/OTP request, resend throttle, verify, replay rejection.
- *   2. Realtime - 1:1 direct chat creation plus a full message round trip:
+ *   2. Realtime - sealed direct creation followed by a legacy room round trip:
  *                 chat:message_ack to the sender, chat:new_message to the peer,
  *                 and chat:receipt_update READ once the peer opens the chat.
  *   3. Media    - authenticated upload, anonymous download refusal, membership
  *                 check on download, and byte-identical retrieval.
  *
  * Run:
- *   cd backend && npm run dev          # terminal 1
- *   cd backend && npm run test:phase1  # terminal 2
+ *   cd backend && npm run test:extended
  */
+import {legacyRoom} from './helpers/legacyRoom.js';
 import { WebSocket } from "ws";
 
 const BASE_URL = process.env.PHASE1_BASE_URL || "http://localhost:4000/api";
@@ -122,10 +122,13 @@ async function waitForEvent(
 }
 
 async function registerUser(label: string) {
+    const phoneNumber = `+15550${label.charCodeAt(0)}${String(Date.now()).slice(-6)}`;
+    const code = await api("/auth/request-otp", {method:"POST", body:{phoneNumber}});
+    if (!code.data?.devCode) throw new Error("Use a test server with synthetic OTP delivery");
     const res = await api("/auth/register", {
         method: "POST",
         body: {
-            phoneNumber: `+1999${RUN_ID}${label}`,
+            phoneNumber, otp:code.data.devCode,
             username: `p1_${label}_${RUN_ID}`,
             displayName: `Phase1 ${label}`,
             password: "Phase1Passw0rd!",
@@ -226,7 +229,7 @@ const PNG_BASE64 =
         direct.status === 200 && typeof direct.data?.chat?.id === "string",
         `got ${direct.status} ${JSON.stringify(direct.data)}`
     );
-    const chatId: string = direct.data?.chat?.id;
+    const sealedId: string = direct.data?.chat?.id;
     check(
         "the direct chat resolves the peer user",
         direct.data?.chat?.peer_user?.id === bob.user.id,
@@ -242,7 +245,7 @@ const PNG_BASE64 =
 
     const chatList = await api("/chats", { token: alice.token });
     const listed = Array.isArray(chatList.data?.chats)
-        ? chatList.data.chats.find((chat: any) => chat.id === chatId)
+        ? chatList.data.chats.find((chat: any) => chat.id === sealedId)
         : undefined;
     check(
         "GET /chats lists the new chat as a real object",
@@ -258,6 +261,7 @@ const PNG_BASE64 =
             bobWs.events.some((event) => event.type === "auth:ack")
     );
 
+    const chatId = legacyRoom(alice.user.id,bob.user.id,sealedId);
     const tempId = `phase1_${RUN_ID}`;
     aliceWs.ws.send(
         JSON.stringify({

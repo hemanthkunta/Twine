@@ -15,6 +15,9 @@ import {
 import { SessionRecord } from 'libsignal-protocol-typescript/lib/session-record.js';
 import * as crypto from 'crypto';
 
+if (process.env.NODE_ENV !== 'test' || !process.env.DB_PATH) {
+    throw Error('Use NODE_ENV=test and a disposable DB_PATH for the key directory fixture');
+}
 initDatabase();
 
 // Use existing demo users from the database
@@ -193,6 +196,7 @@ async function generateClientBundle(userId: string, store: SignalStore): Promise
 }
 
 async function publishBundleToDirectory(userId: string, bundle: ReturnType<typeof generateClientBundle>): Promise<void> {
+    KeyDirectoryService.registerDevice(userId, bundle.deviceId, 'Signal fixture', bundle.identityKey);
     KeyDirectoryService.storePreKeyBundle(userId, {
         registrationId: bundle.registrationId,
         deviceId: bundle.deviceId,
@@ -588,39 +592,17 @@ async function runIntegrationTests() {
             const aliceBundle = await generateClientBundle(ALICE_ID, aliceStore);
             await publishBundleToDirectory(ALICE_ID, aliceBundle);
 
-            // The bundle stores one-time pre-keys as JSON in pre_key_bundles table
-            // Retrieve and verify they can be consumed once
+            // One-time keys are allocated individually and atomically. Fetching
+            // ordinary bundle metadata must never leak the unconsumed pool.
             const bundle = KeyDirectoryService.getPreKeyBundle(ALICE_ID);
-            assert(bundle !== null, 'Bundle should exist');
-            assert(bundle!.oneTimePreKeys.length >= 4, 'Bundle should have one-time pre-keys');
-
-            // Simulate consumption by removing from bundle's oneTimePreKeys array
-            // In production, the server would remove the consumed key from the bundle
-            const firstKey = bundle!.oneTimePreKeys[0];
-            assert(firstKey !== undefined, 'First one-time pre-key should exist');
-
-            // Verify we can't get the same key again by checking the bundle still has it
-            // (In real implementation, server would atomically pop the key)
-            const bundle2 = KeyDirectoryService.getPreKeyBundle(ALICE_ID);
-            assert(bundle2!.oneTimePreKeys[0].id === firstKey.id, 'Key should still be there before consumption');
-
-            // Manually consume by updating the bundle (simulating server-side atomic pop)
-            const remainingKeys = bundle2!.oneTimePreKeys.slice(1);
-            KeyDirectoryService.storePreKeyBundle(ALICE_ID, { ...bundle2!, oneTimePreKeys: remainingKeys });
-
-            const bundle3 = KeyDirectoryService.getPreKeyBundle(ALICE_ID);
-            assert(bundle3!.oneTimePreKeys[0].id !== firstKey.id, 'Consumed key should be removed');
-            assert(bundle3!.oneTimePreKeys.length === 3, 'Should have 3 remaining keys');
-
-            // Exhaust all keys
-            for (let i = 0; i < 3; i++) {
-                const b = KeyDirectoryService.getPreKeyBundle(ALICE_ID);
-                const r = b!.oneTimePreKeys.slice(1);
-                KeyDirectoryService.storePreKeyBundle(ALICE_ID, { ...b!, oneTimePreKeys: r });
+            assert(bundle?.oneTimePreKeys.length === 0, 'Inventory leaked in a public bundle');
+            const pool = aliceBundle.oneTimePreKeys;
+            assert(pool.length === 4, 'Expected four published one-time keys');
+            for (const expected of pool) {
+                const key = KeyDirectoryService.consumeOneTimePreKey(ALICE_ID, aliceBundle.deviceId);
+                assert(key?.id === expected.id && key.publicKey === expected.publicKey, 'Unexpected key allocation');
             }
-
-            const exhaustedBundle = KeyDirectoryService.getPreKeyBundle(ALICE_ID);
-            assert(exhaustedBundle!.oneTimePreKeys.length === 0, 'All one-time pre-keys should be exhausted');
+            assert(KeyDirectoryService.consumeOneTimePreKey(ALICE_ID) === null, 'A consumed key was reused');
 
             results.push({ testName: '9. Consumed one-time pre-key cannot be reused', passed: true });
         } catch (err: any) {
