@@ -333,10 +333,15 @@ try {
     assert.equal(liveMessage.content_text,live);
     assert.ok(!snapshotPage.messages.some(m=>m.id===liveMessage.id));
     for(const m of snapshotPage.messages) m.created_at=liveMessage.created_at;
-    const merged=page.waitForRequest(r=>r.url().endsWith('/ai/smart-replies/'+chat_id),{timeout:10000});
+    // Wait for a bubble unique to the delayed response. Encrypted chats may
+    // compute suggestions locally, so an AI request is not a merge signal.
+    const marker='Only in delayed history';
+    const historical=page.locator('.msg-bubble').filter({hasText:marker});
+    assert.equal(await historical.count(),0);
+    snapshotPage.messages.push({...liveMessage,id:'qa_delayed_history',temp_id:'qa_delayed_history',content_text:marker});
     await route.fulfill({response:historyResponse,json:snapshotPage});
-    await merged;
-    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+    await historical.waitFor({timeout:10000});
+    assert.equal(await historical.count(),1);
     assert.equal(await visible.count(),1);
     console.log('PASS live delivery survives delayed history with tied timestamps');
 } catch(error) {console.error(error);failed=true}

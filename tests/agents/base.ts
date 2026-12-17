@@ -9,7 +9,7 @@ export const SELECTORS = {
   usernameInput: '#auth-identifier',
   passwordInput: '#auth-password',
   signInButton: 'button[type="submit"]:has-text("Sign In")',
-  composer: 'textarea[aria-label="Write a message"]',
+  composer: 'textarea[aria-label="Write a message"], textarea[placeholder="Write a message... (type @ai to query bot)"]',
   sendButton: 'button[title="Send Message (Enter)"]',
   newGroupButton: 'button[title="New Group / Channel"]',
   newChatButton: 'button[title="New Direct Message"]',
@@ -285,11 +285,15 @@ export class TestAgent {
   }
 
   async login(username: string, password: string = 'password123') {
-    const modal = this.page.locator(SELECTORS.authModal);
+    // The upgrade scenario signs in once using the previous release's form.
+    const prior = new URL(this.page.url()).pathname === '/prior.html';
+    const modal = this.page.locator(prior
+      ? 'div.fixed.inset-0.z-50:has(input[placeholder="Username (e.g. alice or bob)"])'
+      : SELECTORS.authModal);
     await modal.waitFor({ state: 'visible', timeout: 30000 });
 
-    await modal.locator(SELECTORS.usernameInput).fill(username);
-    await modal.locator(SELECTORS.passwordInput).fill(password);
+    await modal.locator(prior ? 'input[placeholder="Username (e.g. alice or bob)"]' : SELECTORS.usernameInput).fill(username);
+    await modal.locator(prior ? 'input[placeholder="Password"]' : SELECTORS.passwordInput).fill(password);
     await modal.locator(SELECTORS.signInButton).click();
 
     try {
