@@ -180,6 +180,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
           </div>
         ) : (
           <UserAvatar
+            className="max-[399px]:hidden"
             name={peerName}
             avatarUrl={peerAvatar}
             size="md"
@@ -222,9 +223,10 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
             {isBlocked ? (
               <span className="text-xs text-red-400 font-medium truncate">You blocked this contact</span>
             ) : isBot ? (
-              <span className="text-xs text-amber-200">Bot can read messages</span>
+              <span className="text-xs text-amber-200 truncate">Bot can read messages</span>
             ) : isDirect ? (
               <UserStatusBadge
+                className="truncate"
                 isOnline={Boolean(isOnline)}
                 isTyping={Boolean(isTyping)}
                 lastSeenAt={lastSeen}
@@ -423,7 +425,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
           </button>
 
           {showNotifMenu && (
-            <div className="absolute right-0 top-full mt-1.5 w-64 glass-modal rounded-2xl p-2 border border-white/15 shadow-2xl z-50 animate-fade-in flex flex-col space-y-1">
+            <div className="absolute -right-16 sm:right-0 top-full mt-1.5 w-64 max-h-[calc(100dvh-8rem)] overflow-y-auto glass-modal rounded-2xl p-2 border border-white/15 shadow-2xl z-50 animate-fade-in flex flex-col space-y-1">
               <div className="px-2 pt-1 pb-1.5 text-[10px] font-bold uppercase tracking-wider text-[#7f91a4]">
                 Notifications for this chat
               </div>
@@ -547,7 +549,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
           </button>
 
           {showMoreMenu && (
-            <div className="absolute right-0 top-full mt-1.5 w-60 max-h-[70dvh] overflow-y-auto glass-modal rounded-2xl p-1.5 border border-white/15 shadow-2xl z-50 animate-fade-in flex flex-col space-y-0.5">
+            <div className="absolute right-0 top-full mt-1.5 w-60 max-h-[min(70dvh,calc(100dvh-8rem))] overflow-y-auto glass-modal rounded-2xl p-1.5 border border-white/15 shadow-2xl z-50 animate-fade-in flex flex-col space-y-0.5">
               {/* 1. Search */}
               <button
                 onClick={() => { onOpenSearch(); setShowMoreMenu(false); }}

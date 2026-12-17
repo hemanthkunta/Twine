@@ -665,7 +665,7 @@ export const HistoryTransferModal: React.FC<HistoryTransferModalProps> = ({ onCl
   if (step === 'idle') {
     return (
       <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
-        <div className="w-full max-w-md glass-modal rounded-3xl overflow-hidden shadow-2xl border border-[rgba(255,255,255,0.12)]">
+        <div className="w-full max-w-md glass-modal rounded-3xl max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain shadow-2xl border border-[rgba(255,255,255,0.12)]">
           <div className="p-4 px-6 bg-[#17212b] border-b border-[rgba(255,255,255,0.06)] flex items-center justify-between">
             <div className="flex items-center space-x-2.5">
               <div className="p-2 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400">
@@ -709,7 +709,7 @@ export const HistoryTransferModal: React.FC<HistoryTransferModalProps> = ({ onCl
   if (step === 'source_init') {
     return (
       <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
-        <div className="w-full max-w-md glass-modal rounded-3xl overflow-hidden shadow-2xl border border-[rgba(255,255,255,0.12)]">
+        <div className="w-full max-w-md glass-modal rounded-3xl max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain shadow-2xl border border-[rgba(255,255,255,0.12)]">
           <div className="p-4 px-6 bg-[#17212b] border-b border-[rgba(255,255,255,0.06)] flex items-center justify-between">
             {renderStepIndicator()}
             <button onClick={handleClose} className="p-1.5 rounded-lg text-[#7f91a4] hover:text-white hover:bg-[#242f3d]"><X className="w-5 h-5" /></button>
@@ -835,7 +835,7 @@ export const HistoryTransferModal: React.FC<HistoryTransferModalProps> = ({ onCl
   if (step === 'source_waiting') {
     return (
       <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
-        <div className="w-full max-w-lg glass-modal rounded-3xl overflow-hidden shadow-2xl border border-[rgba(255,255,255,0.12)]">
+        <div className="w-full max-w-lg glass-modal rounded-3xl max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain shadow-2xl border border-[rgba(255,255,255,0.12)]">
           <div className="p-4 px-6 bg-[#17212b] border-b border-[rgba(255,255,255,0.06)] flex items-center justify-between">
             {renderStepIndicator()}
             <button onClick={handleCancel} className="p-1.5 rounded-lg text-[#7f91a4] hover:text-white hover:bg-[#242f3d]"><X className="w-5 h-5" /></button>
@@ -939,7 +939,7 @@ export const HistoryTransferModal: React.FC<HistoryTransferModalProps> = ({ onCl
   if (step === 'dest_scan') {
     return (
       <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
-        <div className="w-full max-w-md glass-modal rounded-3xl overflow-hidden shadow-2xl border border-[rgba(255,255,255,0.12)]">
+        <div className="w-full max-w-md glass-modal rounded-3xl max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain shadow-2xl border border-[rgba(255,255,255,0.12)]">
           <div className="p-4 px-6 bg-[#17212b] border-b border-[rgba(255,255,255,0.06)] flex items-center justify-between">
             {renderStepIndicator()}
             <button onClick={handleClose} className="p-1.5 rounded-lg text-[#7f91a4] hover:text-white hover:bg-[#242f3d]"><X className="w-5 h-5" /></button>
@@ -984,7 +984,7 @@ export const HistoryTransferModal: React.FC<HistoryTransferModalProps> = ({ onCl
   if (step === 'dest_verify') {
     return (
       <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
-        <div className="w-full max-w-md glass-modal rounded-3xl overflow-hidden shadow-2xl border border-[rgba(255,255,255,0.12)]">
+        <div className="w-full max-w-md glass-modal rounded-3xl max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain shadow-2xl border border-[rgba(255,255,255,0.12)]">
           <div className="p-4 px-6 bg-[#17212b] border-b border-[rgba(255,255,255,0.06)] flex items-center justify-between">
             {renderStepIndicator()}
             <button onClick={handleClose} className="p-1.5 rounded-lg text-[#7f91a4] hover:text-white hover:bg-[#242f3d]"><X className="w-5 h-5" /></button>
@@ -1041,7 +1041,7 @@ export const HistoryTransferModal: React.FC<HistoryTransferModalProps> = ({ onCl
     const isSource = role === 'source';
     return (
       <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
-        <div className="w-full max-w-md glass-modal rounded-3xl overflow-hidden shadow-2xl border border-[rgba(255,255,255,0.12)]">
+        <div className="w-full max-w-md glass-modal rounded-3xl max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain shadow-2xl border border-[rgba(255,255,255,0.12)]">
           <div className="p-4 px-6 bg-[#17212b] border-b border-[rgba(255,255,255,0.06)] flex items-center justify-between">
             {renderStepIndicator()}
             <button onClick={handleCancel} className="p-1.5 rounded-lg text-[#7f91a4] hover:text-white hover:bg-[#242f3d]"><X className="w-5 h-5" /></button>
@@ -1093,7 +1093,7 @@ export const HistoryTransferModal: React.FC<HistoryTransferModalProps> = ({ onCl
     const isSource = role === 'source';
     return (
       <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
-        <div className="w-full max-w-md glass-modal rounded-3xl overflow-hidden shadow-2xl border border-[rgba(255,255,255,0.12)]">
+        <div className="w-full max-w-md glass-modal rounded-3xl max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain shadow-2xl border border-[rgba(255,255,255,0.12)]">
           <div className="p-4 px-6 bg-[#17212b] border-b border-[rgba(255,255,255,0.06)] flex items-center justify-between">
             <div className="flex items-center space-x-2.5">
               <div className="p-2 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400">
@@ -1152,7 +1152,7 @@ export const HistoryTransferModal: React.FC<HistoryTransferModalProps> = ({ onCl
   if (step === 'error') {
     return (
       <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
-        <div className="w-full max-w-md glass-modal rounded-3xl overflow-hidden shadow-2xl border border-[rgba(255,255,255,0.12)]">
+        <div className="w-full max-w-md glass-modal rounded-3xl max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain shadow-2xl border border-[rgba(255,255,255,0.12)]">
           <div className="p-4 px-6 bg-[#17212b] border-b border-[rgba(255,255,255,0.06)] flex items-center justify-between">
             <div className="flex items-center space-x-2.5">
               <div className="p-2 rounded-xl bg-red-500/15 border border-red-500/30 text-red-400">

@@ -28,6 +28,7 @@ function useResolvedAvatar(avatarUrl?: string): string | undefined {
       return;
     }
 
+    setResolved(undefined);
     let cancelled = false;
     let objectUrl: string | undefined;
     (async () => {
@@ -36,9 +37,9 @@ function useResolvedAvatar(avatarUrl?: string): string | undefined {
         const response = await fetch(ApiService.getMediaUrl(avatarUrl), {
           headers: token ? { Authorization: `Bearer ${token}` } : {},
         });
-        if (!response.ok) return;
+        if (!response.ok || cancelled) return;
         const blob = await response.blob();
-        if (!blob.size) return;
+        if (!blob.size || cancelled) return;
         objectUrl = URL.createObjectURL(blob);
         if (!cancelled) setResolved(objectUrl);
       } catch {
@@ -62,7 +63,10 @@ export const UserAvatar: React.FC<UserAvatarProps> = ({
   isOnline,
   className = '',
 }) => {
-  const resolvedAvatarUrl = useResolvedAvatar(avatarUrl);
+  const source = useResolvedAvatar(avatarUrl);
+  const [failed, setFailed] = useState<string>();
+  const resolvedAvatarUrl = failed === source ? undefined : source;
+
   const sizeClasses = {
     sm: 'w-8 h-8 text-xs',
     md: 'w-11 h-11 text-sm',
@@ -98,7 +102,7 @@ export const UserAvatar: React.FC<UserAvatarProps> = ({
 
   const getInitials = (str: string) => {
     if (!str) return '?';
-    const parts = str.trim().split(' ');
+    const parts = str.trim().split(/\s+/);
     if (parts.length >= 2) {
       return (parts[0][0] + parts[1][0]).toUpperCase();
     }
@@ -109,13 +113,12 @@ export const UserAvatar: React.FC<UserAvatarProps> = ({
     <div className={`relative inline-flex flex-shrink-0 select-none ${className}`}>
       {resolvedAvatarUrl ? (
         <img
+          key={resolvedAvatarUrl}
           src={resolvedAvatarUrl}
+          onLoad={() => setFailed(undefined)}
           alt={name}
           className={`${sizeClasses[size]} rounded-full object-cover shadow-sm bg-[#1e2a38] border border-[rgba(255,255,255,0.08)]`}
-          onError={(e) => {
-            // Fallback to gradient if image fails
-            (e.target as HTMLElement).style.display = 'none';
-          }}
+          onError={() => setFailed(resolvedAvatarUrl)}
         />
       ) : null}
 

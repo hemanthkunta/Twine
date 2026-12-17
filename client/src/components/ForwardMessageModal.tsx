@@ -127,7 +127,7 @@ export const ForwardMessageModal: React.FC<ForwardMessageModalProps> = ({
 
     return (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-md animate-fade-in pointer-events-none">
-            <div className="w-full max-w-md glass-modal rounded-3xl overflow-hidden shadow-2xl border border-[rgba(255,255,255,0.12)] flex flex-col max-h-[80vh] pointer-events-auto">
+            <div className="w-full max-w-md glass-modal rounded-3xl max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain shadow-2xl border border-[rgba(255,255,255,0.12)] flex flex-col max-h-[80vh] pointer-events-auto">
                 {/* Header */}
                 <div className="p-4 border-b border-[rgba(255,255,255,0.06)] flex items-center justify-between">
                     <div className="flex items-center space-x-2.5">

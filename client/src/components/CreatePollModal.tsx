@@ -89,8 +89,8 @@ export const CreatePollModal: React.FC<CreatePollModalProps> = ({ chatId, onClos
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md pointer-events-none">
-      <div className="w-full max-w-lg glass-modal rounded-3xl overflow-hidden shadow-2xl border border-[rgba(255,255,255,0.12)] pointer-events-auto">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
+      <div className="w-full max-w-lg glass-modal rounded-3xl max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain shadow-2xl border border-[rgba(255,255,255,0.12)] pointer-events-auto">
         {/* Header */}
         <div className="p-4 px-6 bg-[#17212b] border-b border-[rgba(255,255,255,0.06)] flex items-center justify-between">
           <div className="flex items-center space-x-2.5">
@@ -112,7 +112,7 @@ export const CreatePollModal: React.FC<CreatePollModalProps> = ({ chatId, onClos
         </div>
 
         {/* Body */}
-        <form onSubmit={handleSubmit} className="p-6 space-y-4 max-h-[80vh] overflow-y-auto">
+        <form onSubmit={handleSubmit} className="p-4 sm:p-6 space-y-4">
           <label className="flex items-center gap-2 text-sm text-white">
             <input type="checkbox" checked={tasks} disabled={loading} onChange={e=>{
               setTasks(e.target.checked);

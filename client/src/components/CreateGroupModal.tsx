@@ -59,8 +59,8 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({ onClose, onC
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md pointer-events-none">
-      <div className="w-full max-w-lg glass-modal rounded-3xl overflow-hidden shadow-2xl border border-[rgba(255,255,255,0.12)] pointer-events-auto">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md">
+      <div className="w-full max-w-lg glass-modal rounded-3xl max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain shadow-2xl border border-[rgba(255,255,255,0.12)] pointer-events-auto">
         {/* Top Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-[rgba(255,255,255,0.06)] bg-[#17212b]">
           <div className="flex items-center space-x-2.5">
@@ -83,7 +83,7 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({ onClose, onC
         </div>
 
         {/* Form Body */}
-        <form onSubmit={handleCreate} className="p-6 space-y-4">
+        <form onSubmit={handleCreate} className="p-4 sm:p-6 space-y-4">
           {error && (
             <div className="p-3 rounded-xl bg-red-500/15 border border-red-500/30 text-red-300 text-xs">
               {error}
@@ -91,7 +91,7 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({ onClose, onC
           )}
 
           {/* Type Selector */}
-          <div className="flex bg-[#0f1822] p-1 rounded-xl border border-[rgba(255,255,255,0.06)]">
+          <div className="grid grid-cols-1 sm:grid-cols-2 bg-[#0f1822] p-1 rounded-xl border border-[rgba(255,255,255,0.06)]">
             <button
               type="button"
               onClick={() => setChatType('SUPERGROUP')}

@@ -1,3 +1,4 @@
+import { messageDate } from '../services/messageTime';
 import React from 'react';
 
 interface UserStatusBadgeProps {
@@ -41,7 +42,8 @@ export const UserStatusBadge: React.FC<UserStatusBadgeProps> = ({
   const formatLastSeen = (timestamp?: string) => {
     if (!timestamp) return 'last seen recently';
     try {
-      const date = new Date(timestamp);
+      const date = messageDate(timestamp);
+      if (!Number.isFinite(date.getTime())) return 'last seen recently';
       const diffMinutes = Math.floor((Date.now() - date.getTime()) / 60000);
       if (diffMinutes < 1) return 'last seen just now';
       if (diffMinutes < 60) return `last seen ${diffMinutes}m ago`;
