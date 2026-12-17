@@ -1785,9 +1785,6 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
                         <span className="text-[10px] px-1.5 py-0.2 bg-[#ff007f]/15 text-[#ff758c] rounded-full font-mono font-medium hidden sm:inline flex-shrink-0">
                             Couples & Friends
                         </span>
-                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400 font-mono font-bold border border-emerald-500/30 flex-shrink-0">
-                            v3.0.4 • CLEAN-UI-NO-BANNERS
-                        </span>
                     </div>
 
                     <div className="h-4 w-px bg-white/10 mx-1 hidden md:block" />

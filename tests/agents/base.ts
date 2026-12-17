@@ -9,7 +9,7 @@ export const SELECTORS = {
   usernameInput: 'input[placeholder="Username (e.g. alice or bob)"]',
   passwordInput: 'input[placeholder="Password"]',
   signInButton: 'button[type="submit"]:has-text("Sign In")',
-  composer: 'textarea[placeholder="Write a message... (type @ai to query bot)"]',
+  composer: 'textarea[placeholder="Write a message..."]',
   sendButton: 'button[title="Send Message (Enter)"]',
   newGroupButton: 'button[title="New Group / Channel"]',
   newChatButton: 'button[title="New Direct Message"]',
@@ -300,7 +300,7 @@ export class TestAgent {
             el.textContent?.includes('Welcome to Twine')
           );
           const composer = document.querySelector(
-            'textarea[placeholder="Write a message... (type @ai to query bot)"]'
+            'textarea[placeholder="Write a message..."]'
           );
           return Boolean(chatList || welcome || composer);
         },

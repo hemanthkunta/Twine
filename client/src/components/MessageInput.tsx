@@ -98,7 +98,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
         if (!el) return;
         el.style.height = 'auto';
         el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
-    }, [text]);
+    }, [text, chatId, sealed]);
 
     const handleInputChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
         const value = e.target.value;
@@ -474,8 +474,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                             <Smile className="w-5 h-5" />
                         </button>
 
-                        <button
-                            disabled={sealed}
+                        {!sealed && <button
                             onClick={() => {
                                 setShowAttachMenu(!showAttachMenu);
                                 setShowEmojiPicker(false);
@@ -488,7 +487,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                             title="Attach file, image, or AI copilot"
                         >
                             <Paperclip className="w-5 h-5" />
-                        </button>
+                        </button>}
 
                         {/* Input box */}
                         <textarea
@@ -503,9 +502,10 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                                     ? 'Edit your message...'
                                     : isUploading
                                       ? 'Uploading media...'
-                                      : 'Write a message... (type @ai to query bot)'
+                                      : 'Write a message...'
                             }
-                            className="flex-1 px-3 py-2 bg-transparent text-white text-sm placeholder-[#5e6d7d] focus:outline-none resize-none max-h-40 overflow-y-auto"
+                            aria-label={editingMessage ? 'Edit message' : 'Write a message'}
+                            className="flex-1 min-w-0 min-h-10 px-1 sm:px-3 py-2 bg-transparent text-white text-sm placeholder-[#a4b5c7] focus:outline-none resize-none max-h-40 overflow-y-auto"
                         />
 
                         {/* Action button */}
@@ -538,9 +538,8 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                                     <Send className="w-5 h-5" />
                                 )}
                             </button>
-                        ) : (
+                        ) : !sealed && (
                             <button
-                                disabled={sealed}
                                 onClick={() => setIsVoiceRecording(true)}
                                 className="p-2.5 text-[#7f91a4] hover:text-[#3fc5f0] hover:bg-[#242f3d] rounded-xl transition-colors flex-shrink-0"
                                 title="Record Voice Note"

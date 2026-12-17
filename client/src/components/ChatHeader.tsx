@@ -243,9 +243,11 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
                 ) : (
                   <>
                     <span>
-                      {isChannel
-                        ? `${chat.member_count || 4} subscribers`
-                        : `${chat.member_count || 5} members`}
+                      {chat.is_saved_messages || chat.type === 'SAVED'
+                        ? 'Saved Messages'
+                        : chat.member_count == null
+                          ? (isChannel ? 'Channel' : 'Group')
+                          : `${chat.member_count} ${isChannel ? 'subscriber' : 'member'}${chat.member_count === 1 ? '' : 's'}`}
                     </span>
                     <span className="text-[10px] text-[#5e6d7d] hidden lg:inline">•</span>
                     <div className="hidden lg:flex items-center space-x-1">

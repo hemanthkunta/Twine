@@ -27,3 +27,28 @@ test('saved note is encrypted in transit and readable after reload', async ({pag
     await vault.click();
     await user.waitForMessage(note);
 });
+
+test('narrow inbox keeps navigation clear and saved-note composer usable', async ({page,context}) => {
+    await page.setViewportSize({width:320, height:568});
+    const user = new TestAgent(page,context,'alice');
+    await user.navigateToApp();
+    await user.login('alice');
+    await user.waitForWebSocketConnection();
+    const vault = page.locator('aside .interactive-card').filter({hasText:'Twine Vault'}).first();
+    await expect(vault).toBeInViewport();
+    const brand = page.locator('header').first().getByText('Twine',{exact:true});
+    await expect(brand).toBeInViewport();
+    await expect(page.getByText(/CLEAN-UI-NO-BANNERS/)).toHaveCount(0);
+    const radar = page.getByTitle('Open Couple P2P Mesh Radar');
+    await expect(radar).toBeInViewport();
+    const label = await brand.boundingBox();
+    expect(label!.x + label!.width).toBeLessThanOrEqual((await radar.boundingBox())!.x);
+    await vault.click();
+    const composer = page.getByRole('textbox',{name:'Write a message'});
+    await expect(composer).toBeInViewport();
+    await expect(page.getByTitle('Record Voice Note')).toHaveCount(0);
+    await expect(page.getByTitle('Attach file, image, or AI copilot')).toHaveCount(0);
+    await composer.fill('A private note');
+    await expect(page.getByTitle('Send Message (Enter)')).toBeInViewport();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+});
