@@ -358,7 +358,10 @@ try {
         }),
         'phoneNumber must be a string'
     );
+    const {OTPService} = await import('../services/otp.service.js');
+    OTPService.storeOTP('+15550000001','135246');
     const registered = await post('/auth/register', {
+        otp:'135246',
         phoneNumber: '+15550000001',
         username: 'validation-user',
         displayName: 'Validation User',

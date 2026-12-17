@@ -3,6 +3,7 @@ import {
   View,
   Text,
   TouchableOpacity,
+  TextInput,
   StyleSheet,
   ScrollView,
   ActivityIndicator,
@@ -35,6 +36,39 @@ interface Props {
    * leaves the app entirely, and the only other way out is signing out.
    */
   onBack?: () => void;
+}
+
+function AccountRequests() {
+  const [subject,setSubject] = useState('');
+  const [busy,setBusy] = useState(false);
+  const [status,setStatus] = useState('');
+  async function load(kind?: string) {
+    setBusy(true);
+    try {
+      if (kind) await api.call('POST','/users/requests',{kind,subject:subject.trim()});
+      const {requests} = await api.call<{requests:{kind:string;status:string;id:string}[]}>('GET','/users/requests');
+      setStatus(requests.map(r=>[r.kind,r.status,r.id].join(' · ')).join('\n') || 'No requests yet');
+    } catch { setStatus('Check request status before retrying.'); }
+    finally { setBusy(false); }
+  }
+  const submit = (kind:string) => Alert.alert('Submit for manual review?', 'Your account stays active while you wait.',[
+    {text:'Cancel',style:'cancel'},{text:'Submit',onPress:()=>void load(kind)}
+  ]);
+  return <View style={styles.section}>
+    <Text style={styles.sectionTitle}>Account requests</Text>
+    {['export','deletion'].map(k=><TouchableOpacity key={k} disabled={busy} style={styles.securityRow} onPress={()=>submit(k)}>
+      <Text style={styles.securityLabel}>Request {k}</Text>
+    </TouchableOpacity>)}
+    <TextInput style={styles.securityLabel} accessibilityLabel="Reported username or ID" placeholder="Reported username or ID"
+      placeholderTextColor="#94a3b8" value={subject} onChangeText={setSubject} maxLength={64}/>
+    <TouchableOpacity disabled={busy || !subject.trim()} style={styles.securityRow} onPress={()=>submit('abuse')}>
+      <Text style={styles.securityLabel}>Report abuse</Text>
+    </TouchableOpacity>
+    <TouchableOpacity disabled={busy} style={styles.securityRow} onPress={()=>void load()}>
+      <Text style={styles.securityLabel}>Check status</Text>
+    </TouchableOpacity>
+    <Text style={styles.securityHint}>{status}</Text>
+  </View>;
 }
 
 export default function SettingsScreen({ onBack }: Props = {}) {
@@ -308,6 +342,7 @@ export default function SettingsScreen({ onBack }: Props = {}) {
           </TouchableOpacity>
         </View>
 
+        <AccountRequests />
         {/* Privacy */}
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>Privacy</Text>

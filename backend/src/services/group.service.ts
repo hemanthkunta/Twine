@@ -79,12 +79,7 @@ export class GroupService {
         }
 
         // System greeting message
-        MessageService.createMessage({
-            chatId,
-            senderId: params.creatorId,
-            contentText: `${params.type === 'CHANNEL' ? 'Channel' : 'Group'} "${params.title}" created.`,
-            type: 'SYSTEM',
-        });
+        await MessageService.announceGroup(chatId, params.creatorId, params.type === 'CHANNEL');
 
         // `MessageService.createMessage` only persists; broadcasting is the
         // caller's job (the WS send handler does it for client sends). A group's

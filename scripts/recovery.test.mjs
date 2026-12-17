@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { randomBytes } from 'node:crypto'
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -121,7 +121,12 @@ try {
   // that all of the data needed to restore still exists.
   const packs=readdirSync(file('repo/data'),{recursive:true,withFileTypes:true}).filter(item=>item.isFile())
   assert.ok(packs.length)
-  for (const pack of packs) writeFileSync(join(pack.parentPath,pack.name),'broken')
+  for (const pack of packs) {
+    // Restic can create read-only packs. Only make the isolated fixture writable.
+    const target=join(pack.parentPath,pack.name)
+    chmodSync(target,0o600)
+    writeFileSync(target,'broken')
+  }
   assert.ok(latest('twine-sqlite',24)>=0)
   monitor(false)
   assert.equal(readdirSync(root).some(name=>name.startsWith('twine-verify-')),false)

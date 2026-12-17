@@ -21,6 +21,15 @@ try {
     assert.throws(() => AuthService.refreshAccessToken(login.refreshToken), /Invalid or revoked/);
     assert.equal(AuthService.refreshAccessToken(winner).sessionId, login.sessionId);
     console.log('PASS overlapping refresh keeps the winning session');
+    const {db} = await import('../db/index.js');
+    for (const period of ['created_at','last_active_at']) {
+        const old = AuthService.login('alice','password123');
+        db.prepare("UPDATE user_sessions SET "+period+"=datetime('now',?) WHERE id=?")
+            .run(period==='created_at' ? '-31 days' : '-8 days',old.sessionId);
+        assert.equal(AuthService.isSessionValid(old.sessionId,old.user.id),false);
+        assert.throws(()=>AuthService.refreshAccessToken(old.refreshToken), /Invalid or revoked/);
+    }
+    console.log('PASS absolute and idle expiration');
     process.exit(0);
 } catch (error) {
     console.error(error);

@@ -324,8 +324,8 @@ try {
     );
     check('normaliseEmail trims and lower-cases', normaliseEmail('  Bob@Example.com ') === 'bob@example.com');
     check(
-        'a phone number keeps the punctuation it was typed with',
-        classifyIdentifier('+1 (555) 123-4567').value === '+1 (555) 123-4567',
+        'equivalent phone formats share one identity',
+        classifyIdentifier('+1 (555) 123-4567').value === '+15551234567',
         classifyIdentifier('+1 (555) 123-4567').value
     );
     check('whitespace around an email is trimmed', classifyIdentifier('  alice@example.com  ').value === 'alice@example.com');

@@ -1,3 +1,4 @@
+import { clearHistoryKey, protectHistory, readHistory } from './historyCacheCipher';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Message } from '../types';
 import type { HistoryTransferRecord } from '../types';
@@ -307,7 +308,7 @@ export class OfflineStorageService {
   static async persistedDelivery(userId: string, message: Message): Promise<boolean> {
     const raw = await AsyncStorage.getItem(this.key(userId, message.chat_id));
     if (!raw) return false;
-    const rows: unknown = JSON.parse(raw);
+    const rows: unknown = await readHistory(this.key(userId, message.chat_id), raw);
     return Array.isArray(rows) && rows.some(row =>
       isCachedMessage(row) && row.receivedLive === true && row.id === message.id &&
       row.chat_id === message.chat_id && row.sender_id === message.sender_id &&
@@ -401,6 +402,7 @@ export class OfflineStorageService {
     try {
       // A write that is already running must not land after the removal.
       await OfflineStorageService.writing;
+      await clearHistoryKey();
       const keys = await AsyncStorage.getAllKeys();
       const ours = keys.filter((key) => key.startsWith(KEY_PREFIX));
       if (ours.length > 0) await AsyncStorage.multiRemove(ours as string[]);
@@ -563,7 +565,14 @@ export class OfflineStorageService {
     try {
       const raw = await AsyncStorage.getItem(OfflineStorageService.key(userId, chatId));
       if (raw) {
-        const parsed = JSON.parse(raw);
+        const storageKey = OfflineStorageService.key(userId, chatId);
+        const legacy = raw.trimStart().startsWith('[');
+        const parsed = legacy ? JSON.parse(raw) : await readHistory(storageKey,raw);
+        if (legacy && Array.isArray(parsed)) {
+          const sealed = await protectHistory(storageKey, parsed);
+          if (OfflineStorageService.isStale(stamp,cacheKey)) return [];
+          await AsyncStorage.setItem(storageKey, sealed);
+        }
         if (Array.isArray(parsed)) list = parsed.filter(isCachedMessage);
       }
     } catch (err) {
@@ -742,10 +751,10 @@ export class OfflineStorageService {
         const separator = cacheKey.indexOf(':');
         const userId = separator < 0 ? cacheKey : cacheKey.slice(0, separator);
         const chatId = separator < 0 ? '' : cacheKey.slice(separator + 1);
-        await AsyncStorage.setItem(
-          OfflineStorageService.key(userId, chatId),
-          JSON.stringify(list),
-        );
+        const key = OfflineStorageService.key(userId, chatId);
+        const sealed = await protectHistory(key, list);
+        if (OfflineStorageService.epoch !== epoch || OfflineStorageService.cache.get(cacheKey) !== list) continue;
+        await AsyncStorage.setItem(key, sealed);
       }
       for (const waiter of waiters) waiter.resolve();
     } catch (err) {

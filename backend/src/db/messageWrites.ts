@@ -1,3 +1,4 @@
+import { mediaGrant } from '../services/releasePolicy.js';
 import type { OutboxFrame } from '../types/outbox.js';
 import { createHash } from 'node:crypto';
 
@@ -143,6 +144,10 @@ export async function writePostgresMessage(
                 WHERE s.id=$1 AND s.chat_id=$2 AND s.sender_id=$3 AND s.sent_message_id IS NULL
                 FOR UPDATE OF s FOR KEY SHARE OF cm`,[scheduleId,message.chatId,message.senderId]);
             if (pending.rowCount !== 1) throw Error('Schedule no longer pending');
+        }
+        if (message.mediaUrl) {
+            const grant = mediaGrant('postgres',message.senderId,message.mediaUrl,message.forwardedMessage);
+            if ((await client.query(grant.sql,grant.params)).rowCount !== 1) throw Error('Attachment unavailable');
         }
         const reservation = await client.query(`INSERT INTO message_write_keys(message_id,fingerprint)
             VALUES ($1,$2) ON CONFLICT (message_id) DO NOTHING`, key);

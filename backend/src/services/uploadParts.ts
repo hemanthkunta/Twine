@@ -1,3 +1,4 @@
+import { MediaInputError } from './media.service.js';
 import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -26,26 +27,27 @@ setInterval(() => {
 // offset, so a disconnected response never causes the same bytes to append twice.
 export async function acceptPart(user: string, input: any) {
     const { digest, length, offset, data } = input ?? {};
+    if (length > maxLength) throw new MediaInputError('File too large', 413);
     if (typeof digest !== 'string' || !/^[a-f0-9]{64}$/.test(digest) ||
         !Number.isSafeInteger(length) || length < 4 || length > maxLength || length % 4 !== 0) {
-        throw Error('Invalid upload size or digest');
+        throw new MediaInputError('Invalid upload size or digest');
     }
-    if (busy.has(user)) throw Error('Upload in progress');
+    if (busy.has(user)) throw new MediaInputError('Upload in progress', 409);
     busy.add(user);
     try {
         let entry = pending.get(user);
         if (entry && (entry.digest !== digest || entry.length !== length || entry.expires < Date.now())) {
-            if (offset !== undefined) throw Error('Restart this upload');
+            if (offset !== undefined) throw new MediaInputError('Restart this upload');
             await discard(user, entry);
             entry = undefined;
         }
         if (offset === undefined) return { offset: entry?.offset ?? 0 };
         if (offset !== (entry?.offset ?? 0) || typeof data !== 'string' ||
             data.length !== Math.min(partSize, length - offset) || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) {
-            throw Error('Invalid upload part');
+            throw new MediaInputError('Invalid upload part');
         }
         if (!entry) {
-            if (pending.size >= 32) throw Error('Upload capacity reached');
+            if (pending.size >= 32) throw new MediaInputError('Upload capacity reached', 503);
             const dir = await mkdtemp(join(tmpdir(), 'twine-part-'));
             entry = { dir, length, digest, offset: 0, expires: Date.now() };
             pending.set(user, entry);
@@ -62,7 +64,7 @@ export async function acceptPart(user: string, input: any) {
         if (entry.offset < length) return { offset: entry.offset };
         const body = await readFile(file, 'ascii');
         await discard(user, entry);
-        if (createHash('sha256').update(body).digest('hex') !== digest) throw Error('Upload checksum mismatch');
+        if (createHash('sha256').update(body).digest('hex') !== digest) throw new MediaInputError('Upload checksum mismatch');
         return { offset: length, body };
     } finally { busy.delete(user); }
 }

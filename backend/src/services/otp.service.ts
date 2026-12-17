@@ -338,8 +338,8 @@ export class OTPService {
                 logger.info({ identifier }, 'OTP sent by email');
             } catch (error) {
                 if (this.store.get(identifier)?.otp === otp) this.store.delete(identifier);
-                logger.error({ err: error, identifier }, 'Failed to send OTP by email');
-                throw new Error(`Failed to send OTP: ${error instanceof Error ? error.message : 'Unknown error'}`);
+                logger.error('OTP delivery failed');
+                throw new Error(config.isProduction ? 'OTP delivery failed' : `Failed to send OTP: ${error instanceof Error ? error.message : 'Unknown error'}`);
             }
             return;
         }
@@ -357,8 +357,8 @@ export class OTPService {
             // refused configuration) as well as one that refuses the message:
             // in both cases no code arrived, so none may be kept.
             if (this.store.get(identifier)?.otp === otp) this.store.delete(identifier);
-            logger.error({ err: error, identifier }, 'Failed to send OTP via SMS provider');
-            throw new Error(`Failed to send OTP: ${error instanceof Error ? error.message : 'Unknown error'}`);
+            logger.error('OTP delivery failed');
+            throw new Error(config.isProduction ? 'OTP delivery failed' : `Failed to send OTP: ${error instanceof Error ? error.message : 'Unknown error'}`);
         }
     }
 

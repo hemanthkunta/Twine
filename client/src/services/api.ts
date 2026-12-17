@@ -17,6 +17,14 @@ const API_BASE = import.meta.env.VITE_API_BASE_URL?.replace(/\/$/, '') || '/api'
 
 // TODO #39: Keep the refresh endpoint and wire shape in one place so the
 // backend contract can be changed without touching the request queue.
+const browserCookies = import.meta.env.PROD && window.isSecureContext &&
+    new URL(API_BASE, location.href).origin === location.origin;
+const memoryOnly = import.meta.env.PROD;
+if (memoryOnly) {
+    localStorage.removeItem('auth_token');
+    if (!browserCookies || !localStorage.getItem('refresh_token')?.startsWith('cookie:'))
+        localStorage.removeItem('refresh_token');
+}
 const AUTH_REFRESH_ENDPOINT = '/auth/refresh';
 type AuthRefreshResponse = {
     accessToken?: string;
@@ -26,7 +34,7 @@ type AuthRefreshResponse = {
 
 const buildAuthRefreshRequest = (refreshToken: string): RequestInit => ({
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...(browserCookies ? {'X-Twine-Browser':'1'} : {}) },
     body: JSON.stringify({ refreshToken }),
 });
 
@@ -148,7 +156,7 @@ export class ApiService {
 
     static setToken(token: string | null, refreshToken?: string | null) {
         this.token = token;
-        if (token) {
+        if (token && !memoryOnly) {
             localStorage.setItem('auth_token', token);
         } else {
             localStorage.removeItem('auth_token');
@@ -156,7 +164,7 @@ export class ApiService {
 
         if (refreshToken !== undefined) {
             this.refreshToken = refreshToken;
-            if (refreshToken) {
+            if (refreshToken && (!memoryOnly || (browserCookies && refreshToken.startsWith('cookie:')))) {
                 localStorage.setItem('refresh_token', refreshToken);
             } else {
                 localStorage.removeItem('refresh_token');
@@ -204,6 +212,7 @@ export class ApiService {
         const token = this.getToken();
         const headers: Record<string, string> = {
             'Content-Type': 'application/json',
+            ...(browserCookies && endpoint.startsWith('/auth/') && options.method === 'POST' ? {'X-Twine-Browser':'1'} : {}),
             ...(options.headers as Record<string, string>),
         };
 
@@ -315,7 +324,7 @@ export class ApiService {
      * treated like a renewal the server refused ('rejected'): the first is a
      * network problem, the second is the end of the session.
      */
-    private static async refreshSessionDetailed(): Promise<RefreshOutcome> {
+    static async refreshSessionDetailed(): Promise<RefreshOutcome> {
         const rToken = this.getRefreshToken();
         if (!rToken) return 'no-token';
 
@@ -328,6 +337,10 @@ export class ApiService {
         // authenticates every request. Never replay work under another login.
         const adoptRotation = (): RefreshOutcome | undefined => {
             const current = localStorage.getItem('refresh_token');
+            if (memoryOnly) {
+                if ((browserCookies && current !== rToken) || this.refreshToken !== rToken) return 'rejected';
+                return;
+            }
             const access = localStorage.getItem('auth_token');
             if (current === rToken && access === original) return;
             if (!current || !access || !original) return 'unreachable';
@@ -524,7 +537,13 @@ export class ApiService {
         return data;
     }
 
+    static async supportRequests(kind?: string, subject?: string) {
+        if (kind) await this.request('/users/requests',{method:'POST',body:JSON.stringify({kind,subject})});
+        return this.request<{requests:{id:string;kind:string;status:string}[]}>('/users/requests');
+    }
+
     static async register(params: {
+        otp: string;
         phoneNumber: string;
         username: string;
         displayName: string;

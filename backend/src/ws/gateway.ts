@@ -1,7 +1,7 @@
 import { WebSocketServer, WebSocket } from 'ws';
+import { isIP } from 'node:net';
 import { Server } from 'node:http';
 import { handleConnection } from './connectionHandler.js';
-import { handleDashboardConnect, handleDashboardDisconnect, handleDashboardPing } from './handlers/dashboardHandler.js';
 import { ConnectedClient } from '../services/presence.service.js';
 
 /** How often the server checks that a socket is still alive. */
@@ -18,9 +18,9 @@ export interface WebSocketGatewayOptions {
 
 export function setupWebSocketGateway(server: Server, options: WebSocketGatewayOptions = {}) {
     const heartbeatIntervalMs = options.heartbeatIntervalMs ?? HEARTBEAT_INTERVAL_MS;
-    const wss = new WebSocketServer({ server, path: '/ws' });
+    const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 2 * 1024 * 1024, perMessageDeflate: false });
 
-    wss.on('connection', (socket: WebSocket) => {
+    wss.on('connection', (socket: WebSocket, request) => {
         /**
          * The heartbeat.
          *
@@ -58,10 +58,12 @@ export function setupWebSocketGateway(server: Server, options: WebSocketGatewayO
 
         socket.on('close', () => clearInterval(heartbeat));
 
-        handleConnection(socket);
+        const peer = request.socket.remoteAddress ?? 'unknown';
+        const trusted = process.env.TRUSTED_PROXY_IPS?.split(',').some(ip => ip.trim() === peer);
+        const forwarded = request.headers['x-forwarded-for']?.toString().split(',').pop()?.trim();
+        handleConnection(socket, trusted && forwarded && isIP(forwarded) ? forwarded : peer);
     });
 
     console.log('⚡ Complete WebSocket Gateway initialized at /ws');
-    console.log('📊 Dashboard WebSocket connections supported via message types');
     return wss;
 }

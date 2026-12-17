@@ -1,4 +1,4 @@
-import { config } from '../config/index.js';
+import {get} from 'node:https';
 import dns from 'node:dns/promises';
 import { isIP } from 'node:net';
 
@@ -31,138 +31,54 @@ export class LinkPreviewService {
    * @returns Promise resolving to link preview metadata
    */
   static async fetchPreview(url: string): Promise<LinkPreviewData | null> {
-    // Validate URL format
-    if (!(await this.isValidUrl(url))) {
-      return null;
-    }
-
-    // Check cache first
-    const cached = this.previewCache.get(url);
-    if (cached && Date.now() - cached.timestamp < this.CACHE_TTL_MS) {
-      return cached.data;
-    }
-
+    if (!url || url.length > 2048) return null;
+    const cached = this.getCachedPreview(url);
+    if (cached) return cached;
+    const signal = AbortSignal.timeout(8000);
     try {
-      let currentUrl = url;
-
-      // Manually follow redirects so we can re-validate each hop and prevent
-      // SSRF through a redirect that ends at a private/reserved address.
-      for (let redirects = 0; redirects < 5; redirects++) {
-        if (!(await this.isValidUrl(currentUrl))) {
-          return null;
-        }
-
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 10000);
-
-        const response = await fetch(currentUrl, {
-          method: 'GET',
-          headers: {
-            'User-Agent': 'Aether-LinkPreview/1.0 (+https://aether-messaging.app/bot)',
-            'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-            'Accept-Language': 'en-US,en;q=0.5',
-            'Accept-Encoding': 'gzip, deflate',
-            'Connection': 'keep-alive',
-          },
-          redirect: 'manual',
-          signal: controller.signal,
+      const u = new URL(url);
+      if (u.protocol !== 'https:' || u.username || u.password || u.port ||
+          isIP(u.hostname) || !/^[a-z0-9.-]+$/i.test(u.hostname) || !u.hostname.includes('.')) return null;
+      const addresses = await Promise.race([
+        dns.lookup(u.hostname, {all:true, family:4}),
+        new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), {once:true})),
+      ]);
+      if (!addresses.length || addresses.some(a => isIP(a.address)!==4 || this.isPrivateIp(a.address))) return null;
+      // Dial the checked IP directly, retaining the original TLS name and Host.
+      // No pooled sockets, redirects, proxy environment or transparent decoding.
+      const html = await new Promise<string>((resolve,reject) => {
+        const request = get({
+          hostname:addresses[0].address, port:443, servername:u.hostname, agent:false,
+          path:u.pathname+u.search, signal, maxHeaderSize:16384,
+          headers:{Host:u.hostname,Accept:'text/html','Accept-Encoding':'identity'},
+        }, response => {
+          const chunks: Buffer[] = [];
+          let size = 0;
+          const limit = 512 * 1024;
+          const abort = () => { response.destroy(); reject(Error('Preview unavailable')); };
+          response.on('error',reject);
+          response.on('aborted',()=>reject(Error('Incomplete response')));
+          if (response.statusCode!==200 ||
+              !/^text\/html(?:;|$)/i.test(response.headers['content-type']||'') ||
+              (response.headers['content-encoding']||'identity')!=='identity' ||
+              Number(response.headers['content-length'])>limit) return abort();
+          response.on('data',(chunk:Buffer)=>{
+            size += chunk.length;
+            if (size>limit) return abort();
+            chunks.push(chunk);
+          });
+          response.once('end',()=>resolve(Buffer.concat(chunks).toString('utf8')));
         });
-
-        clearTimeout(timeoutId);
-
-        if (response.status >= 300 && response.status < 400) {
-          const location = response.headers.get('location');
-          if (!location) return null;
-          currentUrl = new URL(location, currentUrl).toString();
-          continue;
-        }
-
-        if (!response.ok) {
-          console.warn(`[LinkPreview] HTTP ${response.status} for ${currentUrl}`);
-          return null;
-        }
-
-        // Check content type
-        const contentType = response.headers.get('content-type') || '';
-        if (!contentType.includes('text/html') && !contentType.includes('application/xhtml+xml')) {
-          console.warn(`[LinkPreview] Non-HTML content for ${currentUrl}: ${contentType}`);
-          return null;
-        }
-
-        // Get response size limit (5MB max)
-        const contentLength = parseInt(response.headers.get('content-length') || '0');
-        if (contentLength > 5 * 1024 * 1024) {
-          console.warn(`[LinkPreview] Response too large for ${currentUrl}: ${contentLength} bytes`);
-          return null;
-        }
-
-        const html = await response.text();
-
-        // Parse HTML for meta tags
-        const previewData = this.parseHtmlForPreview(html, currentUrl);
-
-      // Cache the result
-      if (previewData) {
-        this.previewCache.set(url, {
-          data: previewData,
-          timestamp: Date.now()
-        });
-
-        // Periodic cache cleanup
+        request.on('error',reject);
+      });
+      const data = this.parseHtmlForPreview(html, url);
+      if (data) {
         this.cleanupCache();
+        if (this.previewCache.size >= 128) this.previewCache.delete(this.previewCache.keys().next().value!);
+        this.previewCache.set(url,{data,timestamp:Date.now()});
       }
-
-        return previewData;
-      }
-
-      return null;
-    } catch (error) {
-      console.error(`[LinkPreview] Error fetching preview for ${url}:`, error);
-      return null;
-    }
-  }
-
-  /**
-   * Validate URL format and prevent SSRF attacks
-   * @param url - URL to validate
-   * @returns Promise resolving to true if URL is valid and safe
-   */
-  private static async isValidUrl(url: string): Promise<boolean> {
-    try {
-      const urlObj = new URL(url);
-
-      // Only allow http and https schemes
-      if (!['http:', 'https:'].includes(urlObj.protocol)) {
-        return false;
-      }
-
-      // Only allow standard ports (80 for http, 443 for https)
-      if (urlObj.port) {
-        const parsedPort = parseInt(urlObj.port, 10);
-        if (urlObj.protocol === 'https:' && parsedPort !== 443) return false;
-        if (urlObj.protocol === 'http:' && parsedPort !== 80) return false;
-      }
-
-      const hostname = urlObj.hostname.toLowerCase();
-      if (!this.isValidHostname(hostname)) {
-        return false;
-      }
-
-      // Fail closed: if DNS resolution fails or resolves to a private/reserved
-      // address, treat the URL as unsafe (SSRF guard).
-      return !(await this.hostnameResolvesToPrivate(hostname));
-    } catch {
-      return false;
-    }
-  }
-
-  private static isValidHostname(hostname: string): boolean {
-    const lower = hostname.toLowerCase();
-    if (lower === 'localhost' || lower.endsWith('.localhost')) return false;
-    if (isIP(lower) !== 0) {
-      return !this.isPrivateIp(lower);
-    }
-    return true;
+      return data;
+    } catch { return null; }
   }
 
   private static isPrivateIp(ip: string): boolean {
@@ -172,30 +88,15 @@ export class LinkPreviewService {
       if (a === 0 || a === 10 || a === 127) return true;
       if (a === 169 && b === 254) return true; // link-local
       if (a === 172 && b >= 16 && b <= 31) return true; // private 172.16/12
-      if (a === 192 && b === 168) return true; // private 192.168/16
-      if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT 100.64/10
-      if (a >= 224) return true; // multicast/reserved
-      return false;
+      if (a === 192 && [0,88,168].includes(b)) return true;
+      if (a === 198 && [18,19,51].includes(b)) return true;
+      if (a === 203 && b === 0) return true;
+      if (a === 100 && b >= 64 && b <= 127) return true;
+      return a >= 224;
     }
-    if (isIP(ip) === 6) {
-      const lower = ip.toLowerCase();
-      if (lower === '::1' || lower === '::') return true;
-      if (lower.startsWith('fc') || lower.startsWith('fd')) return true; // fc00::/7
-      if (lower.startsWith('fe8') || lower.startsWith('fe9') || lower.startsWith('fea') || lower.startsWith('feb')) return true; // fe80::/10
-      return false;
-    }
-    return false;
+    return true;
   }
 
-  private static async hostnameResolvesToPrivate(hostname: string): Promise<boolean> {
-    try {
-      const addresses = await dns.lookup(hostname, { all: true, verbatim: true });
-      return addresses.some((addr) => this.isPrivateIp(addr.address));
-    } catch {
-      // Fail closed on DNS failure.
-      return true;
-    }
-  }
   /**
    * Parse HTML string to extract Open Graph, Twitter Card, and basic meta tags.
    *

@@ -1,3 +1,4 @@
+import { validEnvelope } from '../../services/releasePolicy.js';
 import { gatewayStore } from '../../db/gatewayStore.js';
 import { WebSocket } from 'ws';
 import { ChatService } from '../../services/chat.service.js';
@@ -64,6 +65,11 @@ export async function handleEditMessage(
         (next && editPayload.chat_id !== message.chat_id)) {
         sendError('EDIT_FAILED', 'Message changed. Reload before editing again.');
         return { clientSession, registeredClient };
+    }
+    if (await ChatService.isChatE2EE(message.chat_id) &&
+        !validEnvelope(next,clientSession.userId,await ChatService.isGroupRoom(message.chat_id))) {
+        sendError('EDIT_FAILED','Encrypted text required');
+        return {clientSession,registeredClient};
     }
     const updated = next && previous
         ? await MessageService.editSealedMessage(message.id,clientSession.userId,previous,next)

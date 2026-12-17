@@ -858,11 +858,11 @@ export class AIService {
    */
   private static answerGeneralQuestion(q: string, query: string): string {
     if (q.includes('help') || q.includes('what can you do')) {
-      return `🤖 **Aether AI Capabilities:**\n\n• **In-Thread Summaries**: Ask me to summarize any chat.\n• **Semantic Search**: Find topics conceptually.\n• **Live Call Summaries**: Auto-transcribe WebRTC calls.\n• **Group AI Moderation**: Filter spam and toxicity.\n• **Offline BLE/LoRa Mesh**: P2P communication off-grid.`;
+      return `🤖 **Aether AI Capabilities:**\n\n• **In-Thread Summaries**: Ask me to summarize any chat.\n• **Semantic Search**: Find topics conceptually.\n• **Live Call Summaries**: Show call duration and participants only.\n• **Group AI Moderation**: Filter spam and toxicity.\n• **Offline History**: Browse cached messages.`;
     }
 
     if (q.includes('architecture') || q.includes('stack')) {
-      return `🏛️ **Aerogram Platform Architecture:**\n\n1. **Real-time Gateway**: Persistent WebSockets over TLS with sequence IDs.\n2. **P2P Mesh Network**: Bluetooth LE & LoRa radio store-and-forward outbox.\n3. **Group E2EE**: Sender-Key ratchet with forward secrecy.\n4. **WebRTC Engine**: P2P voice & video calling.\n5. **AI Core**: Semantic search, inline transcription, and live call summaries.`;
+      return `🏛️ **Aerogram Platform Architecture:**\n\n1. **Real-time Gateway**: Persistent WebSockets over TLS with sequence IDs.\n2. **P2P Mesh Network**: Experimental, unavailable in production.\n3. **Group E2EE**: Sender-Key ratchet with forward secrecy.\n4. **WebRTC Engine**: P2P voice & video calling.\n5. **AI Core**: Semantic search, keyword suggestions and call metadata.`;
     }
 
     return `✨ I am **Aether AI**. I analyzed your query "${query.slice(0, 40)}...". Let me know if you would like me to summarize recent messages, analyze call transcripts, or check security safety numbers!`;

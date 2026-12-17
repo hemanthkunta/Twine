@@ -1,3 +1,4 @@
+import { readHistory } from '../src/services/historyCacheCipher';
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import OfflineStorageService from '../src/services/offlineStorage';
@@ -31,9 +32,9 @@ function message(overrides: Partial<Message> = {}): Message {
 }
 
 /** What the cache kept for a chat. */
-function stored(userId: string, chatId: string): Array<{ content_text: string }> {
+async function stored(userId: string, chatId: string): Promise<Array<{ content_text: string }>> {
   const raw = peekAsyncStorage(storageKey(userId, chatId));
-  return raw ? JSON.parse(raw) : [];
+  return raw ? readHistory(storageKey(userId, chatId),raw) : [];
 }
 
 /**
@@ -51,7 +52,10 @@ describe('mobile offline cache', () => {
     const ack = {temp_id:row.id, chat_id:CHAT, message_id:'msg_confirmed', status:'READ' as const};
     await OfflineStorageService.confirmCachedSend(ALICE, ack);
     await OfflineStorageService.confirmCachedSend(ALICE, ack);
-    expect(stored(ALICE, CHAT)).toEqual([expect.objectContaining({
+    const protectedRow = peekAsyncStorage(storageKey(ALICE, CHAT))!;
+    expect(protectedRow).not.toContain('saved locally');
+    await expect(readHistory(storageKey(BOB, CHAT),protectedRow)).rejects.toThrow();
+    expect((await stored(ALICE, CHAT))).toEqual([expect.objectContaining({
       id:'msg_confirmed',content_text:'saved locally',
     })]);
   });
@@ -69,7 +73,7 @@ describe('mobile offline cache', () => {
     await OfflineStorageService.saveMessageLocally(BOB,late,true);
     expect(await OfflineStorageService.persistedDelivery(BOB,late)).toBe(true);
     expect(await OfflineStorageService.persistedDelivery(BOB,{...late,ciphertext_payload:'other'})).toBe(false);
-    expect(stored(BOB,CHAT)).toHaveLength(300);
+    expect((await stored(BOB,CHAT))).toHaveLength(300);
   });
 
   it('recognises socket replays after restart without suppressing history-only deliveries', async () => {
@@ -142,7 +146,7 @@ describe('mobile offline cache', () => {
       message({ content_text: '' }),
     );
     expect(known).toBeNull();
-    expect(stored(BOB, CHAT)).toHaveLength(0);
+    expect((await stored(BOB, CHAT))).toHaveLength(0);
   });
 
   it('survives a restart', async () => {
@@ -226,7 +230,7 @@ describe('mobile offline cache', () => {
         ]),
       ]);
 
-      expect(stored(ALICE, CHAT).map((row) => row.content_text).sort()).toEqual([
+      expect((await stored(ALICE, CHAT)).map((row) => row.content_text).sort()).toEqual([
         'body one',
         'body two',
       ]);
@@ -247,7 +251,7 @@ describe('mobile offline cache', () => {
       expect(one.map((row) => row.content_text)).toEqual(['the only copy']);
       expect(two.map((row) => row.content_text)).toEqual(['the only copy']);
       // ...and it reached the device.
-      expect(stored(ALICE, CHAT).map((row) => row.content_text)).toEqual([
+      expect((await stored(ALICE, CHAT)).map((row) => row.content_text)).toEqual([
         'the only copy',
       ]);
     });
@@ -319,7 +323,7 @@ describe('mobile offline cache', () => {
       ]);
 
       expect(peekAsyncStorage(storageKey(ALICE, CHAT))).toBeNull();
-      expect(stored(ALICE, other).map((row) => row.content_text)).toEqual([
+      expect((await stored(ALICE, other)).map((row) => row.content_text)).toEqual([
         'from the new session',
       ]);
     });
@@ -339,7 +343,7 @@ describe('mobile offline cache', () => {
         message({ id: 'msg_2', ciphertext_payload: 'ciphertext-2', content_text: 'body two' }),
       );
 
-      expect(stored(ALICE, CHAT).map((row) => row.content_text)).toEqual(['body two']);
+      expect((await stored(ALICE, CHAT)).map((row) => row.content_text)).toEqual(['body two']);
     });
 
     it('writes again once the chat is open in the new session', async () => {
@@ -355,7 +359,7 @@ describe('mobile offline cache', () => {
         message({ id: 'msg_2', ciphertext_payload: 'ciphertext-2', content_text: 'body two' }),
       );
 
-      expect(stored(ALICE, CHAT).map((row) => row.content_text)).toEqual(['body two']);
+      expect((await stored(ALICE, CHAT)).map((row) => row.content_text)).toEqual(['body two']);
     });
 
     it('still refuses the body of the session that ended', async () => {

@@ -94,6 +94,8 @@ async function runSecurityAudit() {
     console.log('▶ [3/5] Testing IDOR & Multi-Tenant Chat Isolation...');
     // Create a private direct chat between Bob and Charlie
     const privateChat = await ChatService.getOrCreateDirectChat('usr_bob_002', 'usr_charlie_003');
+    // A legacy room exercises plaintext rendering and membership independently of sealing.
+    db.prepare('UPDATE chats SET is_e2ee=0 WHERE id=?').run(privateChat.id);
     const privateMsg = await MessageService.createMessage({
         chatId: privateChat.id,
         senderId: 'usr_bob_002',

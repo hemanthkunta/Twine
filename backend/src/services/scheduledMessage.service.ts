@@ -1,3 +1,5 @@
+import { db } from '../db/index.js';
+import { mediaGrant } from './releasePolicy.js';
 import crypto from 'node:crypto';
 import { gatewayStore } from '../db/gatewayStore.js';
 import { BaseService } from './base.service.js';
@@ -46,6 +48,13 @@ export class ScheduledMessageService {
         }
         if (!params.contentText || params.contentText.length > 10000) {
             throw new Error('Message text must be 1-10000 characters');
+        }
+        if (await ChatService.isChatE2EE(params.chatId)) throw Error('Scheduling requires an unsealed chat');
+        if (params.mediaUrl) {
+            const grant = mediaGrant(gatewayStore ? 'postgres' : 'sqlite',params.senderId,params.mediaUrl);
+            const allowed = gatewayStore ? (await gatewayStore.query(grant.sql,grant.params)).rows.length
+                : db.prepare(grant.sql).get(...grant.params);
+            if (!allowed) throw Error('Attachment unavailable');
         }
         const now = Date.now();
         if (!(params.scheduledAt instanceof Date) || isNaN(params.scheduledAt.getTime())) {

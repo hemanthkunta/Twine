@@ -39,6 +39,34 @@ interface SettingsModalProps {
   onOpenLinkDevice?: () => void;
 }
 
+function AccountRequests() {
+  const [rows,setRows] = React.useState<{id:string;kind:string;status:string}[]>([]);
+  const [subject,setSubject] = React.useState('');
+  const [busy,setBusy] = React.useState(false);
+  const [error,setError] = React.useState('');
+  async function load(kind?:string) {
+    if (kind && !window.confirm('Submit this request for manual review?')) return;
+    setBusy(true);
+    setError('');
+    try { setRows((await ApiService.supportRequests(kind,subject.trim())).requests); }
+    catch { setError('Could not confirm your request. Check status before retrying.'); }
+    finally { setBusy(false); }
+  }
+  return <fieldset disabled={busy} className="space-y-2 text-sm text-white">
+    <legend>Account requests</legend>
+    <p>Requests require manual review. Your account stays active while you wait.</p>
+    <div className="flex flex-wrap gap-3 text-sky-300">
+      <button type="button" onClick={()=>load('export')}>Request export</button>
+      <button type="button" onClick={()=>load('deletion')}>Request deletion</button>
+      <button type="button" onClick={()=>load()}>Check status</button>
+    </div>
+    <input aria-label="Reported username or ID" className="p-2 rounded bg-slate-800" value={subject} maxLength={64}
+      placeholder="Reported username or ID" onChange={e=>setSubject(e.target.value)}/>
+    <button className="ml-2 text-sky-300" type="button" disabled={!subject.trim()} onClick={()=>load('abuse')}>Report abuse</button>
+    <div aria-live="polite">{error}{rows.map(r=><p key={r.id} className="break-all">{r.kind} · {r.status} · {r.id}</p>)}</div>
+  </fieldset>;
+}
+
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   currentUser,
   currentTheme,
@@ -625,6 +653,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
           {tab === 'security' && (
             <div className="space-y-4">
+              <AccountRequests />
               {privacy && <fieldset disabled={savingPrivacy} className="space-y-3 text-sm text-white">
                 <legend className="font-semibold">Allow other people to</legend>
                 {([['calls', 'Call me'], ['additions', 'Add me directly to groups and channels'],

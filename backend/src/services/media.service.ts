@@ -1,3 +1,6 @@
+export class MediaInputError extends Error {
+    constructor(message: string, readonly status = 400) { super(message); }
+}
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { getMediaStorage, UPLOADS_DIR } from './media-storage.service.js';
@@ -66,13 +69,13 @@ export class MediaService {
         waveform?: number[];
     }): Promise<UploadedMedia> {
         if (!params.base64Data || !params.fileName || !params.mimeType) {
-            throw new Error('File data, filename, and MIME type are required');
+            throw new MediaInputError('File data, filename, and MIME type are required');
         }
 
         const mimeType = params.mimeType.toLowerCase().trim();
 
         if (!ALLOWED_MIME_TYPES.has(mimeType)) {
-            throw new Error(`File type not allowed: ${params.mimeType}`);
+            throw new MediaInputError(`File type not allowed: ${params.mimeType}`, 415);
         }
 
         // Browser MediaRecorder can produce Data URLs such as:
@@ -86,22 +89,25 @@ export class MediaService {
         let buffer: Buffer;
 
         try {
-            buffer = Buffer.from(dataStr.replace(/\s/g, ''), 'base64');
+            const encoded = dataStr.replace(/\s/g, '');
+            if (commaIndex >= 0 && !/^data:[^,]+;base64,/i.test(params.base64Data)) throw Error();
+            buffer = Buffer.from(encoded, 'base64');
+            if (buffer.toString('base64') !== encoded) throw Error();
         } catch {
-            throw new Error('Invalid base64 file data');
+            throw new MediaInputError('Invalid base64 file data');
         }
 
         if (!buffer.length) {
-            throw new Error('Uploaded file is empty');
+            throw new MediaInputError('Uploaded file is empty');
         }
 
         if (buffer.length > MAX_FILE_SIZE) {
-            throw new Error('File exceeds the 50 MB upload limit');
+            throw new MediaInputError('File exceeds the 50 MB upload limit', 413);
         }
 
         // Verify binary file signatures.
         if (!this.validateFileSignature(buffer, mimeType)) {
-            throw new Error(`File content does not match declared MIME type: ${mimeType}`);
+            throw new MediaInputError(`File content does not match declared MIME type: ${mimeType}`, 415);
         }
 
         // Server-generated filename.

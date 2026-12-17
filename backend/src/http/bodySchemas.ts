@@ -46,6 +46,7 @@ export const REGISTER_BODY: BodySchema = {
         },
     ],
     fields: {
+        otp: {kind:'string',maxLength:6},
         phoneNumber: {
             kind: 'string',
             required: true,

@@ -503,7 +503,12 @@ try {
     }
     const account = {phoneNumber:'+15550102030',username:'rehearsaluser',
         displayName:'Rehearsal User',password:'Local-test-1234'};
-    const registered = await auth('register',account,undefined,201);
+    await auth('register',account,undefined,403);
+    const { OTPService } = await import('../services/otp.service.js');
+    OTPService.storeOTP(account.phoneNumber,'246810');
+    const verifiedSignup = {...account,phoneNumber:'+1 (555) 010-2030',otp:'246810'};
+    const registered = await auth('register',verifiedSignup,undefined,201);
+    await auth('register',verifiedSignup,undefined,403);
     assert.ok(!('password_hash' in registered.user));
     if (gatewayStore && !postgresOnlyTest) {
         assert.equal(db.prepare('SELECT 1 FROM users WHERE id=?').get(registered.user.id),undefined);
@@ -521,7 +526,7 @@ try {
     const link = await auth('device-link/start',{});
     await auth('device-link/approve',{id:link.id,number:link.number},passwordLogin.token);
     const linked = await auth('device-link/poll',{id:link.id,secret:link.secret});
-    const { OTPService } = await import('../services/otp.service.js');
+
     OTPService.storeOTP(account.phoneNumber,'246810');
     const otp = await auth('verify-otp',{phoneNumber:account.phoneNumber,otp:'246810'});
     const setup = await auth('2fa/enable',{},registered.token);

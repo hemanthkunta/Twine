@@ -1,3 +1,4 @@
+import { sqliteLifetime } from './releasePolicy.js';
 import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
@@ -116,7 +117,7 @@ export class AuthService {
             FROM user_sessions
             WHERE id = ?
               AND user_id = ?
-              AND is_revoked = 0
+              AND is_revoked = 0 AND ${sqliteLifetime}
             LIMIT 1
             `,
             [sessionId, userId]
@@ -635,7 +636,7 @@ export class AuthService {
                 user_id,
                 is_revoked
             FROM user_sessions
-            WHERE refresh_token_hash = ?
+            WHERE refresh_token_hash = ? AND ${sqliteLifetime}
             LIMIT 1
             `
             )
@@ -670,7 +671,7 @@ export class AuthService {
         WHERE id = ?
           AND user_id = ?
           AND is_revoked = 0
-          AND refresh_token_hash = ?
+          AND refresh_token_hash = ? AND ${sqliteLifetime}
         `
         ).run(newRefreshTokenHash, session.id, session.user_id, refreshTokenHash);
         if (Number(rotation.changes) !== 1) {
@@ -701,7 +702,7 @@ export class AuthService {
                     created_at
                 FROM user_sessions
                 WHERE user_id = ?
-                  AND is_revoked = 0
+                  AND is_revoked = 0 AND ${sqliteLifetime}
                 ORDER BY last_active_at DESC
                 `
             )

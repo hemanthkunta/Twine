@@ -90,6 +90,33 @@ try {
     check('avatar outsider forbidden', await mediaStatus(outsider) === 403);
     check('avatar anonymous forbidden', await mediaStatus() === 419);
     check('outsider cannot claim another upload as avatar', (await call('/users/profile', tokens[outsider], { avatarUrl: media }, 'PUT')).status !== 200);
+    await assert.rejects(MessageService.createMessage({
+        chatId:'core_target', senderId:charlie, type:'IMAGE', contentText:'', mediaUrl:media
+    }), /attachment/i);
+    check('unrelated upload cannot establish a media grant',await mediaStatus(charlie)===403);
+    const uploadCase = (base64Data:string,mimeType:string) => call('/media/upload',tokens[alice],
+        {fileName:'sample.png',base64Data,mimeType});
+    check('bad encoding returns 400',(await uploadCase('???','image/png')).status===400);
+    check('wrong signature returns 415',(await uploadCase('YWJj','image/png')).status===415);
+    check('unsupported type returns 415',(await uploadCase('YWJj','invalid/type')).status===415);
+    check('oversized part rejected',(await call('/media/part',tokens[alice],{length:90000000})).status===413);
+    check('private metrics',(await call('/metrics',tokens[alice])).status===403);
+    check('translation unavailable',(await call('/ai/translate',tokens[alice],{text:'hello',targetLang:'es'})).status===501);
+    check('transcription unavailable',(await call('/ai/transcribe-voice',tokens[alice],{audioUrl:media})).status===501);
+    for (const kind of ['export','deletion','abuse']) {
+        const ticket = await call('/users/requests',tokens[alice],{kind,subject:'someone'});
+        check('pending '+kind,ticket.status===201 && ticket.body.status==='pending');
+    }
+    check('own requests visible',(await call('/users/requests',tokens[alice])).body.requests.length===3);
+    check('other requests hidden',(await call('/users/requests',tokens[bob])).body.requests.length===0);
+    const {ScheduledMessageService} = await import('../services/scheduledMessage.service.js');
+    db.exec("UPDATE chats SET is_e2ee=1 WHERE id='core_target'");
+    const data = {chatId:'core_target',senderId:bob,contentText:'private test'};
+    await assert.rejects(ScheduledMessageService.create({...data,scheduledAt:new Date(Date.now()+120000)}),/unsealed/);
+    await assert.rejects(MessageService.createMessage({...data,type:'TEXT'}),/encrypted text/);
+    await assert.rejects(MessageService.createMessage({...data,type:'TEXT',contentText:'',ciphertextPayload:'bogus'}),/encrypted text/);
+    await assert.rejects(MessageService.createMessage({...data,type:'IMAGE',contentText:'',mediaUrl:media}),/encrypted text/);
+    db.exec("UPDATE chats SET is_e2ee=0 WHERE id='core_target'");
     const attachment = await MessageService.createMessage({ chatId: 'core_source', senderId: alice, contentText: '', mediaUrl: media, type: 'IMAGE' });
     check('forward attachment HTTP success', (await forward(bob, attachment.id, 'core_target')).status === 200);
     check('destination-only recipient can fetch forwarded attachment', await mediaStatus(charlie) === 200);

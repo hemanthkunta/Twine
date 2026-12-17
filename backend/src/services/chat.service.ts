@@ -1130,6 +1130,13 @@ export class ChatService {
     /**
      * Check if a chat is configured for end-to-end encryption
      */
+    static async isGroupRoom(id:string) {
+        const sql="SELECT type FROM chats WHERE id=";
+        const row=gatewayStore ? (await gatewayStore.query(sql+'$1',[id])).rows[0]
+            : BaseService.queryOne<{type:string}>(sql+'?',[id]);
+        return row?.type !== 'DIRECT';
+    }
+
     static async isChatE2EE(chatId: string): Promise<boolean> {
         if (gatewayStore) return Boolean((await gatewayStore.query(
             'SELECT is_e2ee FROM chats WHERE id=$1',[chatId])).rows[0]?.is_e2ee);

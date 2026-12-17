@@ -3,7 +3,7 @@
 # Stage 1: Build Client
 FROM node:24-alpine AS client-builder
 WORKDIR /app/client
-COPY client/package*.json ./
+COPY client/package*.json client/verify-signal.cjs ./
 RUN npm ci
 COPY client/ ./
 RUN npm run build

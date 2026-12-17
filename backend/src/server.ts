@@ -108,6 +108,17 @@ try {
 const app = express();
 
 // Bounded payload limits for base64 media uploads
+app.disable('x-powered-by');
+app.use((_req, res, next) => {
+    res.set({
+        'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https:; media-src 'self' blob: data:; connect-src 'self' wss:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+        'X-Content-Type-Options':'nosniff',
+        'Referrer-Policy':'no-referrer',
+        'X-Frame-Options':'DENY'
+    });
+    if (config.isProduction) res.set('Strict-Transport-Security','max-age=31536000');
+    next();
+});
 app.use(express.json({ limit: '25mb' }));
 app.use(express.urlencoded({ extended: true, limit: '25mb' }));
 

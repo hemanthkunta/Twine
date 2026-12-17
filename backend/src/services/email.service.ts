@@ -388,6 +388,7 @@ export function createEmailProvider(): EmailProvider {
             });
         }
         case 'console':
+            if (isProduction) throw Error('Console email delivery is disabled in production');
             return new ConsoleEmailProvider();
 
         default:

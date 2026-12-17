@@ -25,10 +25,7 @@
  *  - an **email** is canonicalised to lower case. `Alice@Example.com` and
  *    `alice@example.com` are the same mailbox, and they must not become two
  *    accounts.
- *  - a **phone number** is kept exactly as it was typed (trimmed only). The
- *    server has never normalised punctuation or country codes, and inventing a
- *    normalisation here would make a number that is "the same" to a human
- *    silently fail to find its own code.
+ *  - a phone number has one canonical key with a leading plus and digits only.
  */
 
 export type IdentifierChannel = 'sms' | 'email';
@@ -107,7 +104,7 @@ export function classifyIdentifier(raw: string): ClassifiedIdentifier {
         throw new Error('Enter a valid phone number or email address');
     }
 
-    return { channel: 'sms', value: trimmed };
+    return { channel: 'sms', value: '+' + digits };
 }
 
 /**

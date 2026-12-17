@@ -15,7 +15,20 @@ Treat SQLite UTC text without an offset as UTC. Normalize explicit offsets to UT
 
 Copy message rowid as a decimal string into the PostgreSQL bigint identity. Resume above the maximum imported value, or at 1 for an empty table. Page by created_at and rowid together. Never round through JavaScript Number. SQLite rowids can be reused after deletion, so this rule covers a frozen import and subsequent PostgreSQL writes only.
 
-## 33 tables
+## 34 tables
+
+### account_requests
+
+```sql
+CREATE TABLE account_requests (
+          id TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          kind TEXT NOT NULL,
+          subject TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'pending',
+          created_at TEXT NOT NULL
+        );
+```
 
 ### blocked_users
 
@@ -518,7 +531,13 @@ CREATE TABLE users (
         );
 ```
 
-## 25 indexes
+## 26 indexes
+
+### account_requests_by_user
+
+```sql
+CREATE INDEX account_requests_by_user ON account_requests(user_id, created_at);
+```
 
 ### idx_blocked_users_lookup
 

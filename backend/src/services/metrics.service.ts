@@ -23,14 +23,13 @@ export class MetricsService {
   }
 
   static recordHttpRequest(method: string, rawPath: string, statusCode: number) {
-    if (this.httpRequestsTotal.size > 500) {
-      this.httpRequestsTotal.clear();
-    }
     const normalizedPath = (rawPath || '/')
       .replace(/\/(usr|msg|chat|grp|sess|cm|pol|blk)_[a-zA-Z0-9_-]+/g, '/:id')
       .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, ':id')
       .slice(0, 100);
-    const key = `${method}:${normalizedPath}:${statusCode}`;
+    let key = JSON.stringify([method,normalizedPath,statusCode]);
+    if (!this.httpRequestsTotal.has(key) && this.httpRequestsTotal.size >= 500)
+      key = JSON.stringify(['OTHER','/other',statusCode]);
     this.httpRequestsTotal.set(key, (this.httpRequestsTotal.get(key) || 0) + 1);
   }
 
@@ -79,7 +78,7 @@ export class MetricsService {
     let text = `# HELP aerogram_http_requests_total Total number of HTTP requests\n`;
     text += `# TYPE aerogram_http_requests_total counter\n`;
     for (const [k, count] of this.httpRequestsTotal.entries()) {
-      const [method, path, status] = k.split(':');
+      const [method, path, status] = JSON.parse(k);
       text += `aerogram_http_requests_total{method="${method}",path="${path}",status="${status}"} ${count}\n`;
     }
 

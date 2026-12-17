@@ -19,6 +19,7 @@ import { ApiService } from '../services/api';
 
 interface MessageInputProps {
     chatId: string;
+    sealed?: boolean;
     replyToMessage: Message | null;
     editingMessage: Message | null;
     onClearReply: () => void;
@@ -57,6 +58,7 @@ const COMMON_EMOJIS = [
 
 export const MessageInput: React.FC<MessageInputProps> = ({
     chatId,
+    sealed = false,
     replyToMessage,
     editingMessage,
     onClearReply,
@@ -179,7 +181,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
 
     const handleSchedule = () => {
         const trimmed = text.trim();
-        if (!trimmed || !scheduleAt || !onScheduleMessage) return;
+        if (sealed || !trimmed || !scheduleAt || !onScheduleMessage) return;
         const when = new Date(scheduleAt);
         if (isNaN(when.getTime()) || when.getTime() <= Date.now()) return;
         onScheduleMessage(trimmed, when.toISOString(), replyToMessage?.id);
@@ -196,6 +198,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
         duration: number,
         waveform: number[]
     ) => {
+        if (sealed) return;
         setIsVoiceRecording(false);
 
         try {
@@ -244,6 +247,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     };
 
     const handleFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+        if (sealed) return;
         const file = e.target.files?.[0];
         if (!file) return;
 
@@ -388,7 +392,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                 )}
 
                 {/* Schedule-Send Popover */}
-                {showSchedulePicker && (
+                {!sealed && showSchedulePicker && (
                     <div className="absolute bottom-16 right-2 z-20 p-3 bg-[#1e2a38] border border-[rgba(255,255,255,0.1)] rounded-2xl shadow-2xl w-64 space-y-2">
                         <p className="text-xs font-bold text-white flex items-center space-x-1.5">
                             <Clock className="w-3.5 h-3.5 text-[#3fc5f0]" />
@@ -412,7 +416,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                 )}
 
                 {/* Attachment Popover */}
-                {showAttachMenu && (
+                {!sealed && showAttachMenu && (
                     <div className="absolute bottom-16 left-10 z-20 p-2 bg-[#1e2a38] border border-[rgba(255,255,255,0.1)] rounded-2xl shadow-2xl space-y-1 w-48">
                         <button
                             onClick={() => fileInputRef.current?.click()}
@@ -447,7 +451,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                     </div>
                 )}
 
-                {/* Main Floating Input Bar */}
+                {sealed && <p className="text-xs text-center text-slate-400">Encrypted text only · Files, voice notes and scheduling unavailable</p>}
                 {isVoiceRecording ? (
                     <VoiceRecorder
                         onCancel={() => setIsVoiceRecording(false)}
@@ -471,6 +475,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                         </button>
 
                         <button
+                            disabled={sealed}
                             onClick={() => {
                                 setShowAttachMenu(!showAttachMenu);
                                 setShowEmojiPicker(false);
@@ -504,7 +509,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                         />
 
                         {/* Action button */}
-                        {text.trim() && onScheduleMessage && !editingMessage && (
+                        {!sealed && text.trim() && onScheduleMessage && !editingMessage && (
                             <button
                                 onClick={() => {
                                     setShowSchedulePicker(!showSchedulePicker);
@@ -535,6 +540,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                             </button>
                         ) : (
                             <button
+                                disabled={sealed}
                                 onClick={() => setIsVoiceRecording(true)}
                                 className="p-2.5 text-[#7f91a4] hover:text-[#3fc5f0] hover:bg-[#242f3d] rounded-xl transition-colors flex-shrink-0"
                                 title="Record Voice Note"

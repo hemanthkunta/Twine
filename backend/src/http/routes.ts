@@ -1,9 +1,12 @@
+import { OTPService } from '../services/otp.service.js';
+import { classifyIdentifier } from '../services/identifier.service.js';
+import { pgLifetime, sqliteLifetime } from '../services/releasePolicy.js';
 import { Router, Request, Response, NextFunction } from 'express';
 import { postgresAdmin } from '../services/postgresAdmin.js';
 import { PostgresDevices } from '../services/postgresDevices.js';
 import { gatewayStore } from '../db/gatewayStore.js';
 import fs from 'node:fs';
-import { createHash, randomBytes, randomInt } from 'node:crypto';
+import { timingSafeEqual, createHash, randomBytes, randomInt } from 'node:crypto';
 import { acceptPart } from '../services/uploadParts.js';
 import { privateMediaUrl } from '../services/mediaCdn.js';
 import { refreshRoom } from '../ws/groupRoom.js';
@@ -12,7 +15,7 @@ import { AuthService } from '../services/auth.service.js';
 import { ChatService, InvalidChatCursorError } from '../services/chat.service.js';
 import { MessageService } from '../services/message.service.js';
 import { GroupService } from '../services/group.service.js';
-import { MediaService } from '../services/media.service.js';
+import { MediaInputError, MediaService } from '../services/media.service.js';
 import { getMediaStorage } from '../services/media-storage.service.js';
 import { AIService } from '../services/ai.service.js';
 import { PresenceService } from '../services/presence.service.js';
@@ -84,7 +87,9 @@ import {
     VERIFY_OTP_BODY,
 } from './bodySchemas.js';
 
+import {browserSession} from './browserSession.js';
 export const router = Router();
+router.use('/auth', browserSession);
 
 const authRateLimiter = RateLimiter.createMiddleware(100, 5.0); // 100 burst
 const apiRateLimiter = RateLimiter.createMiddleware(500, 50.0); // 500 burst
@@ -100,7 +105,7 @@ const twofaChallengeLimiter = RateLimiter.createMiddleware(20, 20.0 / 60.0); // 
 // Global request metric recording & general rate limit (300 req/min)
 router.use((req: Request, res: Response, next: NextFunction) => {
     res.on('finish', () => {
-        MetricsService.recordHttpRequest(req.method, req.route?.path || req.path, res.statusCode);
+        MetricsService.recordHttpRequest(req.method, req.route?.path || '/unmatched', res.statusCode);
     });
     next();
 });
@@ -230,8 +235,12 @@ router.post('/auth/register', authRateLimiter, async (req: Request, res: Respons
     if (!body) return;
 
     try {
+        const number = classifyIdentifier(body.phoneNumber);
+        if (number.channel !== 'sms' || !body.otp || !OTPService.verifyOTP(number.value,body.otp)) {
+            return res.status(403).json({error:'Verify your phone with a current SMS code before registering'});
+        }
         const result = await AuthService.registerHttp({
-            phoneNumber: body.phoneNumber,
+            phoneNumber: number.value,
             username: body.username,
             displayName: body.displayName,
             password: body.password,
@@ -1325,6 +1334,7 @@ const serveMediaFile = async (req: Request, res: Response) => {
         // configured. The authorisation check below is in front of the bytes
         // either way — the client never gets a direct link to the store.
         const storage = getMediaStorage();
+        res.set('Cache-Control','private, no-store');
 
         if (!(await storage.exists(safeFilename))) {
             res.status(404).json({
@@ -1454,6 +1464,14 @@ async function recordUploadOwner(url:string, user:string) {
         db.prepare('INSERT INTO media_upload_owners (media_url, user_id) VALUES (?, ?)').run(url,user);
     }
 }
+function uploadFailure(res: Response, error: unknown) {
+    if (error instanceof MediaInputError) {
+        res.status(error.status).json({error: error.message});
+    } else {
+        res.status(503).json({error:'Media storage unavailable. Retry later.'});
+    }
+}
+
 router.post('/media/part', authMiddleware, uploadRateLimiter, async (req, res) => {
     const user = (req as any).user.id;
     try {
@@ -1467,7 +1485,7 @@ router.post('/media/part', authMiddleware, uploadRateLimiter, async (req, res) =
         await recordUploadOwner(media.url,user);
         res.json({ media, offset: part.offset });
     } catch (error) {
-        res.status(400).json({ error: 'Upload interrupted or invalid. Select the same file to resume.' });
+        uploadFailure(res,error);
     }
 });
 
@@ -1485,7 +1503,7 @@ router.post('/media/upload', authMiddleware, uploadRateLimiter, async (req: Requ
         await recordUploadOwner(uploaded.url,(req as any).user.id);
         res.json({ media: uploaded });
     } catch (err: any) {
-        res.status(500).json({ error: err.message || 'Media upload failed' });
+        uploadFailure(res,err);
     }
 });
 
@@ -1549,8 +1567,7 @@ router.get('/ai/smart-replies/:chatId', authMiddleware, async (req: Request, res
 router.post('/ai/translate', authMiddleware, (req: Request, res: Response) => {
     const body = readBody(res, AI_TRANSLATE_BODY, req.body);
     if (!body) return;
-    const translated = AIService.translateMessage(body.text, body.targetLang);
-    res.json({ original: body.text, translated, targetLang: body.targetLang });
+    res.status(501).json({error:'Translation is unavailable',code:'TRANSLATION_UNAVAILABLE'});
 });
 
 router.post('/ai/semantic-search', authMiddleware, asyncRoute(async (req: Request, res: Response) => {
@@ -1577,8 +1594,7 @@ router.post('/ai/semantic-search', authMiddleware, asyncRoute(async (req: Reques
 router.post('/ai/transcribe-voice', authMiddleware, (req: Request, res: Response) => {
     const body = readBody(res, AI_TRANSCRIBE_VOICE_BODY, req.body);
     if (!body) return;
-    const transcription = AIService.transcribeVoice(body.audioUrl, body.duration);
-    res.json(transcription);
+    res.status(501).json({error:'Transcription is unavailable',code:'TRANSCRIPTION_UNAVAILABLE'});
 });
 
 router.post('/ai/moderate', authMiddleware, (req: Request, res: Response) => {
@@ -1804,8 +1820,8 @@ router.post('/push/periodic/check', asyncRoute(async (req, res) => {
     if (typeof key !== 'string' || !/^[a-f0-9]{64}$/.test(key)) return res.sendStatus(401);
     const prefix = checkPrefix(key);
     const session = gatewayStore ? (await gatewayStore.query(
-        'SELECT id,user_id,push_token FROM user_sessions WHERE is_revoked=0 AND push_token LIKE $1',[prefix+'%'])).rows[0]
-        : db.prepare('SELECT id,user_id,push_token FROM user_sessions WHERE is_revoked=0 AND push_token GLOB ?')
+        `SELECT id,user_id,push_token FROM user_sessions WHERE is_revoked=0 AND ${pgLifetime} AND push_token LIKE $1`,[prefix+'%'])).rows[0]
+        : db.prepare(`SELECT id,user_id,push_token FROM user_sessions WHERE is_revoked=0 AND ${sqliteLifetime} AND push_token GLOB ?`)
         .get(prefix + '*') as { id: string; user_id: string; push_token: string } | undefined;
     if (!session) return res.sendStatus(401);
     // Older clients send no ack. New clients send an empty string initially,
@@ -2718,7 +2734,41 @@ router.get('/history-transfer/list', authMiddleware, asyncRoute(async (req: Requ
     res.json({ transfers: await HistoryTransferService.listActiveTransfers(userId) });
 }));
 
-router.get('/metrics', authMiddleware, (_req: Request, res: Response) => {
+router.get('/metrics', (req: Request, res: Response) => {
+    const secret = process.env.METRICS_TOKEN;
+    const token = Buffer.from(req.headers.authorization || '');
+    const expected = Buffer.from('Bearer ' + secret);
+    if (!secret || secret.length < 32 || token.length !== expected.length || !timingSafeEqual(token,expected)) {
+        return res.sendStatus(403);
+    }
     res.setHeader('Content-Type', 'text/plain; version=0.0.4');
     res.send(MetricsService.getMetricsText());
 });
+
+// The requester is always the signed-in account. No message bodies, credentials
+// or attachments go into the moderation queue. Completion requires human review.
+router.post('/users/requests', authMiddleware, authRateLimiter, asyncRoute(async (req,res) => {
+    const user = (req as any).user.id;
+    const kind = req.body?.kind;
+    const subject = kind === 'abuse' ? req.body?.subject : '';
+    if (!['export','deletion','abuse'].includes(kind) ||
+        (kind === 'abuse' && (typeof subject !== 'string' || !/^@?[a-zA-Z0-9_.-]{2,64}$/.test(subject)))) {
+        res.status(400).json({error:'Provide the reported account username or ID'});
+        return;
+    }
+    const id = 'req_' + randomBytes(12).toString('hex');
+    const args = [id,user,kind,subject,new Date().toISOString()];
+    const insert = 'INSERT INTO account_requests(id,user_id,kind,subject,created_at) VALUES ';
+    if (gatewayStore) await gatewayStore.query(insert+'($1,$2,$3,$4,$5)',args);
+    else db.prepare(insert+'(?,?,?,?,?)').run(...args);
+    res.status(201).json({id,status:'pending'});
+}));
+
+router.get('/users/requests', authMiddleware, asyncRoute(async (req,res) => {
+    const user = (req as any).user.id;
+    const sql = 'SELECT id,kind,status,created_at FROM account_requests WHERE user_id=';
+    const tail = ' ORDER BY created_at DESC LIMIT 20';
+    const requests = gatewayStore ? (await gatewayStore.query(sql+'$1'+tail,[user])).rows
+        : db.prepare(sql+'?'+tail).all(user);
+    res.set('Cache-Control','no-store').json({requests});
+}));
