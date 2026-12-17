@@ -172,6 +172,7 @@ test.describe('WebRTC Calling Tests', () => {
       await incomingCall.locator('button:has-text("Accept")').click();
       
       const aliceCallModal = alice['page'].locator('[data-testid="call-modal"]');
+      await expect(aliceCallModal.getByText(/^Connected \(/)).toBeVisible({ timeout: 20000 });
       const toggleVideo = aliceCallModal.locator('button[title*="camera"]');
       
       await expect(toggleVideo).toHaveAttribute('title', 'Turn on camera');

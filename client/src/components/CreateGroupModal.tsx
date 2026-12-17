@@ -152,12 +152,14 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({ onClose, onC
               {availableUsers.map((user) => {
                 const isSelected = selectedUserIds.has(user.id);
                 return (
-                  <div
+                  <button
+                    type="button"
+                    aria-pressed={isSelected}
                     key={user.id}
                     onClick={() => toggleUser(user.id)}
-                    className="flex items-center justify-between p-2 rounded-lg hover:bg-[#1a2634] cursor-pointer transition-colors"
+                    className="w-full text-left flex items-center justify-between gap-2 p-2 rounded-lg hover:bg-[#1a2634] cursor-pointer transition-colors"
                   >
-                    <div className="flex items-center space-x-2.5">
+                    <div className="flex min-w-0 [overflow-wrap:anywhere] items-center space-x-2.5">
                       <UserAvatar name={user.display_name} avatarUrl={user.avatar_url} size="sm" isOnline={user.is_online} />
                       <div>
                         <div className="text-xs font-semibold text-white">{user.display_name}</div>
@@ -165,7 +167,7 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({ onClose, onC
                       </div>
                     </div>
                     <div
-                      className={`w-5 h-5 rounded-md flex items-center justify-center border transition-all ${
+                      className={`shrink-0 w-5 h-5 rounded-md flex items-center justify-center border transition-all ${
                         isSelected
                           ? 'bg-[#2f88ff] border-[#2f88ff] text-white'
                           : 'border-[rgba(255,255,255,0.2)] bg-transparent'
@@ -173,7 +175,7 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({ onClose, onC
                     >
                       {isSelected && <Check className="w-3.5 h-3.5" />}
                     </div>
-                  </div>
+                  </button>
                 );
               })}
             </div>

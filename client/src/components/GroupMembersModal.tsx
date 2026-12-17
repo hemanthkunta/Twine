@@ -454,7 +454,7 @@ export const GroupMembersModal: React.FC<GroupMembersModalProps> = ({
                     setInvite(window.location.origin + '/#join=' + code);
                   } catch (err: any) { setError(err.message); } finally { setIssuing(false); }
                 }} disabled={issuing}>Create single-use invite</button>
-                <select className="rounded bg-[#242f3d] p-2" aria-label="Invite lifetime" value={lifetime}
+                <select className="rounded bg-[#242f3d] text-white p-2" aria-label="Invite lifetime" value={lifetime}
                   disabled={issuing} onChange={e => {setInvite(''); setLifetime(Number(e.target.value));}}>
                   <option value={900}>15 minutes</option>
                   <option value={3600}>1 hour</option>
@@ -465,7 +465,7 @@ export const GroupMembersModal: React.FC<GroupMembersModalProps> = ({
               </div>
               {invite && <label>{issued && 'Link '+issued+' · '}Single use · Requires approval before expiry
                 <input aria-label="Invite link" readOnly value={invite} onFocus={e => e.target.select()}
-                  className="w-full rounded bg-[#242f3d] p-2" />
+                  className="w-full rounded bg-[#242f3d] text-white p-2" />
               </label>}
               {links.map(({digest,expires})=><div key={digest} className="flex flex-wrap gap-2 items-center">
                 <span>Link {digest.slice(0,8)} · expires {new Date(expires*1000).toLocaleString()}</span>
@@ -496,7 +496,7 @@ export const GroupMembersModal: React.FC<GroupMembersModalProps> = ({
           {canAdminister && !isChannel && mode === 'members' && slowMode !== null && (
             <label className="flex items-center justify-between gap-2 text-sm text-white">
               Slow mode for members
-              <select className="rounded-lg p-2 bg-[#242f3d]" value={slowMode} disabled={savingMode}
+              <select className="rounded-lg p-2 bg-[#242f3d] text-white" value={slowMode} disabled={savingMode}
                 onChange={async event => {
                   setSavingMode(true);
                   try {
@@ -540,7 +540,7 @@ export const GroupMembersModal: React.FC<GroupMembersModalProps> = ({
                       <div
                         key={member.id}
                         data-member-id={member.user_id}
-                        className="flex items-center justify-between gap-2 p-2.5 rounded-xl hover:bg-[#1a2634] transition-colors"
+                        className="flex max-[420px]:flex-col max-[420px]:items-stretch items-center justify-between gap-2 p-2.5 rounded-xl hover:bg-[#1a2634] transition-colors"
                       >
                         <div className="flex items-center space-x-2.5 min-w-0">
                           <UserAvatar
@@ -631,7 +631,7 @@ export const GroupMembersModal: React.FC<GroupMembersModalProps> = ({
               )}
 
               {/* Footer actions */}
-              <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/5">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/5">
                 {canAdminister ? (
                   <div className="flex items-center gap-2">
                     <button

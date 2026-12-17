@@ -89,7 +89,7 @@ export const NewChatModal: React.FC<NewChatModalProps> = ({ onClose, onSelectUse
               autoFocus
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search by name, @username or phone..."
+              aria-label="Search people" placeholder="Search by name, @username or phone..."
               className="w-full pl-10 pr-4 py-2 bg-[#0f1822] border border-[rgba(255,255,255,0.08)] rounded-xl text-white text-sm focus:border-[#2f88ff] focus:outline-none"
             />
           </div>
@@ -113,7 +113,7 @@ export const NewChatModal: React.FC<NewChatModalProps> = ({ onClose, onSelectUse
                 }}
                 className="w-full flex items-center justify-between p-3 rounded-xl hover:bg-[#242f3d] transition-all text-left group"
               >
-                <div className="flex items-center space-x-3">
+                <div className="flex min-w-0 [overflow-wrap:anywhere] mr-2 items-center space-x-3">
                   <UserAvatar name={user.display_name} avatarUrl={user.avatar_url} size="md" isOnline={user.is_online} />
                   <div>
                     <div className="text-sm font-semibold text-white group-hover:text-[#3fc5f0] transition-colors">

@@ -17,6 +17,7 @@ export const CreatePollModal: React.FC<CreatePollModalProps> = ({ chatId, onClos
   const [isQuiz, setIsQuiz] = useState(false);
   const [correctOptionIdx, setCorrectOptionIdx] = useState<number>(0);
   const [explanation, setExplanation] = useState('');
+  const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
   const handleAddOption = () => {
@@ -35,7 +36,7 @@ export const CreatePollModal: React.FC<CreatePollModalProps> = ({ chatId, onClos
     if (options.length > 2) {
       setOptions(options.filter((_, i) => i !== index));
       setCorrectOptionIdx((currentIndex) => {
-        if (currentIndex === index) return 0;
+        if (currentIndex === index) return -1;
         return currentIndex > index ? currentIndex - 1 : currentIndex;
       });
     }
@@ -58,15 +59,19 @@ export const CreatePollModal: React.FC<CreatePollModalProps> = ({ chatId, onClos
         editorIndexOf.push(editorIndex);
       }
     });
-    if (!question.trim() || validOptions.length < 2) return;
+    if (!question.trim() || validOptions.length < 2) {
+      setError(tasks ? 'Enter a list title and at least two tasks.' : 'Enter a question and at least two options.');
+      return;
+    }
 
     const payloadIndex = isQuiz ? editorIndexOf.indexOf(correctOptionIdx) : -1;
     if (isQuiz && payloadIndex < 0) {
       // The marked answer was an empty option — there is nothing to mark.
-      console.error('The quiz answer was removed; not creating the poll.');
+      setError('Choose a non-empty option as the correct answer.');
       return;
     }
 
+    setError('');
     setLoading(true);
     try {
       const res = await ApiService.createPoll({
@@ -81,8 +86,8 @@ export const CreatePollModal: React.FC<CreatePollModalProps> = ({ chatId, onClos
 
       onPollCreated(res.message);
       onClose();
-    } catch (err) {
-      console.error('Failed to create poll:', err);
+    } catch {
+      setError('Could not publish. Check your connection and try again.');
     } finally {
       setLoading(false);
     }
@@ -112,7 +117,7 @@ export const CreatePollModal: React.FC<CreatePollModalProps> = ({ chatId, onClos
         </div>
 
         {/* Body */}
-        <form onSubmit={handleSubmit} className="p-4 sm:p-6 space-y-4">
+        <form onChange={() => setError('')} onSubmit={handleSubmit} className="p-4 sm:p-6 space-y-4">
           <label className="flex items-center gap-2 text-sm text-white">
             <input type="checkbox" checked={tasks} disabled={loading} onChange={e=>{
               setTasks(e.target.checked);
@@ -128,6 +133,7 @@ export const CreatePollModal: React.FC<CreatePollModalProps> = ({ chatId, onClos
             <input
               type="text"
               required
+              aria-label={tasks ? 'List title' : 'Question'}
               value={question}
               onChange={(e) => setQuestion(e.target.value)}
               placeholder={tasks ? 'Plan a team lunch' : 'Ask a question...'}
@@ -146,8 +152,10 @@ export const CreatePollModal: React.FC<CreatePollModalProps> = ({ chatId, onClos
                   {isQuiz && (
                     <button
                       type="button"
-                      onClick={() => setCorrectOptionIdx(idx)}
-                      className={`w-6 h-6 rounded-full flex items-center justify-center border transition-all ${
+                      aria-pressed={correctOptionIdx === idx}
+                      aria-label={`Mark option ${idx + 1} correct`}
+                      onClick={() => { setCorrectOptionIdx(idx); setError(''); }}
+                      className={`shrink-0 w-8 h-8 rounded-full flex items-center justify-center border transition-all ${
                         correctOptionIdx === idx
                           ? 'bg-emerald-500 border-emerald-400 text-white'
                           : 'border-white/20 text-transparent hover:border-emerald-500'
@@ -163,14 +171,16 @@ export const CreatePollModal: React.FC<CreatePollModalProps> = ({ chatId, onClos
                     required
                     value={opt}
                     onChange={(e) => handleOptionChange(idx, e.target.value)}
+                    aria-label={`${tasks ? 'Task' : 'Option'} ${idx + 1}`}
                     placeholder={`${tasks ? 'Task' : 'Option'} ${idx + 1}`}
-                    className="flex-1 px-3 py-2 bg-[#0f1822] border border-[rgba(255,255,255,0.08)] rounded-xl text-white text-xs focus:border-[#2f88ff]"
+                    className="flex-1 min-w-0 px-3 py-2 bg-[#0f1822] border border-[rgba(255,255,255,0.08)] rounded-xl text-white text-xs focus:border-[#2f88ff]"
                   />
 
                   {options.length > 2 && (
                     <button
                       type="button"
-                      onClick={() => handleRemoveOption(idx)}
+                      aria-label={`Remove ${tasks ? 'task' : 'option'} ${idx+1}`}
+                      onClick={() => { handleRemoveOption(idx); setError(''); }}
                       className="p-2 text-[#7f91a4] hover:text-red-400"
                     >
                       <Trash2 className="w-4 h-4" />
@@ -201,7 +211,7 @@ export const CreatePollModal: React.FC<CreatePollModalProps> = ({ chatId, onClos
               </div>
               <input
                 type="checkbox"
-                checked={isAnonymous}
+                aria-label="Anonymous Voting" checked={isAnonymous}
                 onChange={(e) => setIsAnonymous(e.target.checked)}
                 className="w-4 h-4 accent-[#2f88ff]"
               />
@@ -214,7 +224,7 @@ export const CreatePollModal: React.FC<CreatePollModalProps> = ({ chatId, onClos
               </div>
               <input
                 type="checkbox"
-                checked={isQuiz}
+                aria-label="Quiz Mode" checked={isQuiz}
                 onChange={(e) => setIsQuiz(e.target.checked)}
                 className="w-4 h-4 accent-[#2f88ff]"
               />
@@ -225,7 +235,7 @@ export const CreatePollModal: React.FC<CreatePollModalProps> = ({ chatId, onClos
                 <label className="text-[11px] font-semibold text-[#7f91a4]">Explanation (Shown after voting)</label>
                 <input
                   type="text"
-                  value={explanation}
+                  aria-label="Explanation" value={explanation}
                   onChange={(e) => setExplanation(e.target.value)}
                   placeholder="Explain why this answer is correct..."
                   className="w-full px-3 py-1.5 bg-[#17212b] border border-[rgba(255,255,255,0.08)] rounded-xl text-white text-xs"
@@ -234,6 +244,7 @@ export const CreatePollModal: React.FC<CreatePollModalProps> = ({ chatId, onClos
             )}
           </div>
 
+          {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
           <button
             type="submit"
             disabled={loading}

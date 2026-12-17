@@ -1,0 +1,70 @@
+import { test, expect } from '@playwright/test';
+import { createTestAgents, SELECTORS } from './base';
+
+test('compact group picker supports keyboard selection and the radar fits a narrow screen', async ({ browser }) => {
+  const [alice] = await createTestAgents(browser, 1, ['alice']);
+  const page = alice['page'];
+  try {
+    await alice.navigateToApp();
+    await alice.login('alice');
+    await alice.waitForWebSocketConnection();
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.locator(SELECTORS.newGroupButton).click();
+    const modal = page.locator('.glass-modal').filter({ has: page.getByLabel('Close group creation') });
+    const bob = modal.getByRole('button', { name: /Bob Vance/ });
+    await bob.press('Space');
+    await expect(bob).toHaveAttribute('aria-pressed', 'true');
+    await bob.press('Enter');
+    await expect(bob).toHaveAttribute('aria-pressed', 'false');
+    await page.setViewportSize({ width: 667, height: 320 });
+    const submit = modal.getByRole('button', { name: 'Create Supergroup' });
+    await submit.scrollIntoViewIfNeeded();
+    await expect(submit).toBeInViewport({ ratio: 0.99 });
+    await modal.getByLabel('Close group creation').click();
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.locator('button[title*="Open Couple P2P Mesh Radar"]').click();
+    const radar = page.locator('.glass-modal').filter({ hasText: 'ECDH Trust Anchor' });
+    await expect(radar).toBeVisible();
+    expect(await radar.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+  } finally {
+    await alice.close();
+  }
+});
+
+test('deleting a quiz answer requires a new choice and a failed save keeps it', async ({ browser }) => {
+  // Intercept the first publish before a service worker can handle it.
+  const [alice] = await createTestAgents(browser, 1, ['alice'], { serviceWorkers: 'block' });
+  const page = alice['page'];
+  try {
+    await alice.navigateToApp();
+    await alice.login('alice');
+    await alice.waitForWebSocketConnection();
+    await alice.createGroup(`Quiz ${Date.now()}`, ['Bob Vance']);
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.locator('button[title^="More options"]').click();
+    await page.getByText('Create Poll or Quiz', { exact: true }).click();
+    await page.getByLabel('Question', { exact: true }).fill('Lunch?');
+    await page.getByRole('textbox', { name: 'Option 1', exact: true }).fill('Rice');
+    await page.getByRole('textbox', { name: 'Option 2', exact: true }).fill('Soup');
+    await page.getByText('Add an Option').click();
+    await page.getByRole('textbox', { name: 'Option 3', exact: true }).fill('Cake');
+    await page.getByLabel('Quiz Mode').check();
+    await page.getByLabel('Mark option 3 correct').click();
+    await page.getByLabel('Remove option 3').click();
+    const submit = page.getByRole('button', { name: 'Create Poll', exact: true });
+    await submit.click();
+    await expect(page.getByText('Choose a non-empty option as the correct answer.')).toBeVisible();
+    const answer = page.getByLabel('Mark option 2 correct');
+    await answer.click();
+    await page.route('**/api/polls/create', route => route.fulfill({status: 503, json: {error: 'Temporary failure'}}), { times: 1 });
+    await submit.click();
+    await expect(page.getByText(/Could not publish/)).toBeVisible();
+    await expect(answer).toHaveAttribute('aria-pressed', 'true');
+    const request = page.waitForRequest('**/api/polls/create');
+    await submit.click();
+    expect((await request).postDataJSON()).toMatchObject({correctOptionIndex: 1, options: ['Rice', 'Soup']});
+    await expect(submit).toBeHidden();
+  } finally {
+    await alice.close();
+  }
+});

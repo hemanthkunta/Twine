@@ -585,3 +585,8 @@ html.glass-bubbles .msg-bubble-in {
     max-height: 100dvh;
   }
 }
+
+/* Native select controls otherwise use a light surface in WebKit. */
+select {
+  color-scheme: dark;
+}

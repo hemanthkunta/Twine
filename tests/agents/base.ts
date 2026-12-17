@@ -5,11 +5,11 @@ export const BASE_URL = process.env.PW_BASE_URL || 'http://localhost:3000';
 export const API_URL = process.env.PW_API_URL || 'http://localhost:4000';
 
 export const SELECTORS = {
-  authModal: 'div.fixed.inset-0.z-50:has(input[placeholder="Username (e.g. alice or bob)"])',
-  usernameInput: 'input[placeholder="Username (e.g. alice or bob)"]',
-  passwordInput: 'input[placeholder="Password"]',
+  authModal: 'dialog[aria-label="Twine sign in"]',
+  usernameInput: '#auth-identifier',
+  passwordInput: '#auth-password',
   signInButton: 'button[type="submit"]:has-text("Sign In")',
-  composer: 'textarea[placeholder="Write a message... (type @ai to query bot)"]',
+  composer: 'textarea[aria-label="Write a message"]',
   sendButton: 'button[title="Send Message (Enter)"]',
   newGroupButton: 'button[title="New Group / Channel"]',
   newChatButton: 'button[title="New Direct Message"]',
@@ -300,7 +300,7 @@ export class TestAgent {
             el.textContent?.includes('Welcome to Twine')
           );
           const composer = document.querySelector(
-            'textarea[placeholder="Write a message... (type @ai to query bot)"]'
+            'textarea[aria-label="Write a message"]'
           );
           return Boolean(chatList || welcome || composer);
         },
@@ -712,12 +712,12 @@ export async function createTestAgents(
   browser: any,
   count: number,
   names: string[],
-  options?: { permissions?: string[] }
+  options?: { permissions?: string[]; serviceWorkers?: 'block' | 'allow' }
 ): Promise<TestAgent[]> {
   const agents: TestAgent[] = [];
   for (let i = 0; i < count; i++) {
     const context = await browser.newContext(
-      options?.permissions ? { permissions: options.permissions } : undefined
+      options
     );
     const page = await context.newPage();
     agents.push(new TestAgent(page, context, names[i] || `agent-${i}`));

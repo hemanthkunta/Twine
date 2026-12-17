@@ -960,6 +960,10 @@ export const WebRTCManager: React.FC<WebRTCManagerProps> = ({
                         audio: false,
                     });
 
+                    if (hasEndedRef.current || pcRef.current !== pc) {
+                        camStream.getTracks().forEach(track => track.stop());
+                        return;
+                    }
                     registerMediaStream(camStream);
 
                     const newTrack = camStream.getVideoTracks()[0];
@@ -1915,13 +1919,14 @@ export const WebRTCManager: React.FC<WebRTCManagerProps> = ({
                         {/* Camera Video Toggle */}
                         <button
                             type="button"
+                            disabled={!isVideoActive && callStatus !== 'connected'}
                             onClick={toggleVideo}
                             className={`w-12 h-12 sm:w-13 sm:h-13 rounded-full flex items-center justify-center transition-all ${
                                 !isVideoActive
                                     ? 'bg-[#242f3d] text-white/50 hover:bg-[#2f3f52]'
                                     : 'bg-[#2b5278] text-white hover:bg-[#356391]'
                             }`}
-                            title={isVideoActive ? 'Turn off camera' : 'Turn on camera'}
+                            title={isVideoActive ? 'Turn off camera' : callStatus === 'connected' ? 'Turn on camera' : 'Camera available when connected'}
                         >
                             {isVideoActive ? (
                                 <Video className="w-5 h-5 sm:w-6 sm:h-6" />

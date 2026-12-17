@@ -80,19 +80,19 @@ export const MeshRadarModal: React.FC<MeshRadarModalProps> = ({ onClose, onOpenL
           </div>
 
           {/* Trust Anchor Badge */}
-          <div className="p-3 rounded-2xl bg-[#0f1822] border border-[rgba(255,255,255,0.06)] flex items-center justify-between text-xs">
+          <div className="p-3 rounded-2xl bg-[#0f1822] border border-[rgba(255,255,255,0.06)] flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="flex items-center space-x-2">
               <Shield className="w-4 h-4 text-emerald-400" />
               <div>
                 <span className="text-white font-medium">ECDH Trust Anchor:</span>
-                <span className="ml-1 text-[#3fc5f0] font-mono">{myPubkey}</span>
+                <span className="ml-1 text-[#3fc5f0] font-mono break-all">{myPubkey}</span>
               </div>
             </div>
             <span className="text-[10px] text-[#7f91a4]">Safety No. Preserved</span>
           </div>
 
           {/* Action Bar */}
-          <div className="flex space-x-2.5">
+          <div className="flex flex-col sm:flex-row gap-2.5">
             <button
               onClick={handleScanBLE}
               disabled={isScanning}
@@ -104,7 +104,7 @@ export const MeshRadarModal: React.FC<MeshRadarModalProps> = ({ onClose, onOpenL
 
             <button
               onClick={onOpenLoRa}
-              className="py-2.5 px-4 bg-[#1e2a38] hover:bg-[#28384b] text-white font-semibold text-xs rounded-xl border border-[rgba(255,255,255,0.08)] flex items-center space-x-2 transition-all active:scale-95"
+              className="justify-center py-2.5 px-4 bg-[#1e2a38] hover:bg-[#28384b] text-white font-semibold text-xs rounded-xl border border-[rgba(255,255,255,0.08)] flex items-center space-x-2 transition-all active:scale-95"
             >
               <Radio className="w-4 h-4 text-amber-400" />
               <span>LoRa Bridge</span>
