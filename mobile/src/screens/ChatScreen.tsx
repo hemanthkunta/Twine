@@ -732,7 +732,7 @@ export default function ChatScreen({ chat, onBack, onOpenAssistantChat }: Props)
             onPin={handlePin}
             onForward={(msg) => setForwardTarget(msg)}
             onThread={(msg) => setThreadParent(msg)}
-            onTranslate={(msg) => setTranslateTarget(msg)}
+            // Translation is unavailable. Keep decrypted bodies on this device.
             onPollUpdated={handlePollUpdated}
             encrypted={encrypted}
             canModerate={canModerate}

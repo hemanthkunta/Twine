@@ -851,6 +851,10 @@ try {
         const sealed = await fixture.prepare(group,firstOtp.user.id,alice,await signal.createKeyPair());
         const publication = await api(path,guestToken,'POST',{keys:[sealed.upload]});
         assert.equal(publication.status,200,await publication.text());
+        const conflict = await api(path,guestToken,'POST',{keys:[{...sealed.upload,senderDeviceId:2}]});
+        assert.equal(conflict.status,400);
+        const unsigned = await api(path,guestToken,'POST',{keys:[{...sealed.upload,signature:null}]});
+        assert.equal(unsigned.status,400);
         const directory = async (access:string) => (await (await api(path,access)).json()) as
             {keys:unknown[];my_recipients:string[]};
         assert.deepEqual((await directory(guestToken)).my_recipients,[alice]);

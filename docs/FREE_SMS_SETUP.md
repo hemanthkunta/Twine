@@ -171,14 +171,7 @@ SMS_WEBHOOK_HMAC_SECRET=production-secret
 | Custom Webhook | `SMS_WEBHOOK_URL`, `SMS_WEBHOOK_HEADERS`, `SMS_WEBHOOK_METHOD`, `SMS_WEBHOOK_HMAC_SECRET` |
 | **First-party relay (free)** | `SMS_PROVIDER=webhook`, `SMS_WEBHOOK_URL=https://twine-sms-relay.azurewebsites.net/otp`, `SMS_WEBHOOK_HEADERS`, `SMS_WEBHOOK_HMAC_SECRET` |
 
-> **The free production path is the first-party relay, not a paid gateway.**
-> The relay is an App Service (`twine-sms-relay`) that records the code and
-> writes it to its own log stream, so the OTP never reaches a third party.
-> See `docs/AZURE_DEPLOYMENT.md` §6 for the deployment, the bearer/HMAC
-> configuration and the two operator read paths (`az webapp log tail` and
-> `GET /otp/latest`).
-
----
+Use an actual delivery service for production. The bundled SMS simulator refuses production and Azure startup. Never use application logs to deliver codes.
 
 ## Testing Checklist (All Free)
 

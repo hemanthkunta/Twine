@@ -8,7 +8,6 @@ import {
     Pin,
     Edit3,
     Trash2,
-    Globe,
     Play,
     Pause,
     Download,
@@ -129,7 +128,6 @@ export const MessageArea: React.FC<MessageAreaProps> = ({
     const [playbackSpeed, setPlaybackSpeed] = useState<number>(1);
     const [audioProgress, setAudioProgress] = useState<Record<string, number>>({});
     const [audioDuration, setAudioDuration] = useState<Record<string, number>>({});
-    const [translations, setTranslations] = useState<Record<string, string>>({});
     const [mediaUrls, setMediaUrls] = useState<Record<string, string>>({});
     const audioRefs = useRef<Record<string, HTMLAudioElement>>({});
 
@@ -370,15 +368,6 @@ export const MessageArea: React.FC<MessageAreaProps> = ({
             audioTimeRefs.current = {};
         };
     }, []);
-
-    const handleTranslate = async (msgId: string, text: string) => {
-        try {
-            const res = await ApiService.translateMessage(text, 'es');
-            setTranslations((prev) => ({ ...prev, [msgId]: res.translated }));
-        } catch (e) {
-            console.error(e);
-        }
-    };
 
     const toggleAudio = async (msgId: string, audioUrl: string) => {
         const existing = audioRefs.current[msgId];
@@ -754,19 +743,6 @@ export const MessageArea: React.FC<MessageAreaProps> = ({
                                                             <Edit3 className="w-3.5 h-3.5" />
                                                         </button>
                                                     )}
-
-                                                    <button
-                                                        onClick={() =>
-                                                            handleTranslate(
-                                                                msg.id,
-                                                                msg.content_text
-                                                            )
-                                                        }
-                                                        className="p-1 text-[#7f91a4] hover:text-[#3fc5f0] rounded hover:bg-[#28384b]"
-                                                        title="Translate message"
-                                                    >
-                                                        <Globe className="w-3.5 h-3.5" />
-                                                    </button>
 
                                                     <button
                                                         onClick={() =>
@@ -1165,12 +1141,6 @@ export const MessageArea: React.FC<MessageAreaProps> = ({
                                                     </div>
                                                 )}
 
-                                                {/* Translated text banner */}
-                                                {translations[msg.id] && (
-                                                    <div className="mt-1.5 pt-1.5 border-t border-white/10 text-xs text-[#3fc5f0] italic">
-                                                        🌐 {translations[msg.id]}
-                                                    </div>
-                                                )}
 
                                                 {/* Thread Replies Button & Spacing */}
                                                 {onOpenThread && (

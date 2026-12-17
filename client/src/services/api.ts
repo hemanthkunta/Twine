@@ -20,6 +20,9 @@ const API_BASE = import.meta.env.VITE_API_BASE_URL?.replace(/\/$/, '') || '/api'
 const browserCookies = import.meta.env.PROD && window.isSecureContext &&
     new URL(API_BASE, location.href).origin === location.origin;
 const memoryOnly = import.meta.env.PROD;
+// Move the previous release's credential out of storage before the app mounts.
+// A successful first rotation replaces it with an HttpOnly cookie.
+const startupRefresh = browserCookies ? localStorage.getItem('refresh_token') : null;
 if (memoryOnly) {
     localStorage.removeItem('auth_token');
     if (!browserCookies || !localStorage.getItem('refresh_token')?.startsWith('cookie:'))
@@ -123,7 +126,7 @@ type RefreshOutcome = 'refreshed' | 'rejected' | 'unreachable' | 'no-token';
 
 export class ApiService {
     private static token: string | null = localStorage.getItem('auth_token');
-    private static refreshToken: string | null = localStorage.getItem('refresh_token');
+    private static refreshToken: string | null = startupRefresh ?? localStorage.getItem('refresh_token');
     private static refreshPromise: Promise<RefreshOutcome> | null = null;
     private static autoRefreshTimer: any = null;
 
@@ -338,7 +341,8 @@ export class ApiService {
         const adoptRotation = (): RefreshOutcome | undefined => {
             const current = localStorage.getItem('refresh_token');
             if (memoryOnly) {
-                if ((browserCookies && current !== rToken) || this.refreshToken !== rToken) return 'rejected';
+                const migrating = browserCookies && !current && !rToken.startsWith('cookie:');
+                if ((browserCookies && current !== rToken && !migrating) || this.refreshToken !== rToken) return 'rejected';
                 return;
             }
             const access = localStorage.getItem('auth_token');

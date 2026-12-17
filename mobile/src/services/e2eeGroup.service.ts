@@ -60,7 +60,7 @@ import { Chat } from '../types';
  *    for it. Comparing safety numbers out of band is what catches that.
  *  - The group chain is per **account**, not per device: two installations of
  *    one account still share one group identity key and one chain, and the
- *    second one to publish replaces the first one's wrap. That is tracked as
+ *    server now rejects a conflicting second publisher. That is tracked as
  *    open work (`docs/CAPABILITY_MATRIX.md`).
  */
 
@@ -109,7 +109,7 @@ export class GroupE2EEService {
   static isGroupChat(chat: Chat | null | undefined): boolean {
     return Boolean(
       chat &&
-        (chat.type === 'GROUP' || chat.type === 'SUPERGROUP') &&
+        (chat.type === 'GROUP' || chat.type === 'SUPERGROUP' || (chat.type === 'CHANNEL' && chat.is_e2ee)) &&
         !chat.is_saved_messages,
     );
   }

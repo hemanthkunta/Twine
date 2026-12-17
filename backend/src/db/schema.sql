@@ -38,6 +38,14 @@ CREATE TABLE IF NOT EXISTS users (
           updated_at TEXT DEFAULT (datetime('now'))
         );
 
+        CREATE TABLE IF NOT EXISTS auth_challenges (
+          id TEXT PRIMARY KEY,
+          version TEXT NOT NULL,
+          payload TEXT NOT NULL,
+          expires TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS challenge_expiry ON auth_challenges(expires);
         CREATE TABLE IF NOT EXISTS account_requests (
           id TEXT PRIMARY KEY,
           user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

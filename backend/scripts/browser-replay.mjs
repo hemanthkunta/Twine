@@ -34,6 +34,7 @@ const server=app.listen(0,'127.0.0.1');
 const gateway=setupWebSocketGateway(server);
 await once(server,'listening');
 const origin='http://127.0.0.1:'+server.address().port;
+process.env.CORS_ORIGIN=origin;
 let browser;
 let failed=false;
 try {

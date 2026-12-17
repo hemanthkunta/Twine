@@ -87,6 +87,7 @@ import {
     VERIFY_OTP_BODY,
 } from './bodySchemas.js';
 
+import {reserve,exchange,readChallenge} from '../services/challengeStore.js';
 import {browserSession} from './browserSession.js';
 export const router = Router();
 router.use('/auth', browserSession);
@@ -180,55 +181,56 @@ export async function authMiddleware(req: Request, res: Response, next: NextFunc
     next();
 }
 
+const asyncRoute = (handler:(req:Request,res:Response)=>Promise<unknown>) =>
+    (req:Request,res:Response,next:NextFunction) => { void handler(req,res).catch(next); };
 // 1. Auth Endpoints (Protected with Auth Rate Limiter)
 // The QR contains only the public request ID. The requesting browser keeps
 // the polling secret in memory. Approval also requires the separate number
-// shown on that browser. A restart cancels pending requests.
-const deviceLinks = new Map<string, {
-    hash: string; number: string; expires: number; session?: string; user?: string;
-}>();
-router.post('/auth/device-link/start', authRateLimiter, (_req, res) => {
-    for (const [id, row] of deviceLinks) if (row.expires <= Date.now()) deviceLinks.delete(id);
-    if (deviceLinks.size >= 500) return res.status(429).json({ error: 'Try again later' });
+// shown on that browser. A pending approval expires after 90 seconds.
+type Link = {hash:string;number:string;session?:string;user?:string};
+router.post('/auth/device-link/start', authRateLimiter, asyncRoute(async (_req, res) => {
     const id = randomBytes(24).toString('hex');
     const secret = randomBytes(32).toString('hex');
     const number = String(randomInt(100000, 1000000));
-    deviceLinks.set(id, { hash: createHash('sha256').update(secret).digest('hex'), number, expires: Date.now() + 90000 });
+    await reserve('qr:'+id,{hash:createHash('sha256').update(secret).digest('hex'),number},90000);
     res.set('Cache-Control', 'no-store').json({ id, secret, number });
-});
-router.post('/auth/device-link/approve', authMiddleware, authRateLimiter, (req, res) => {
+}));
+router.post('/auth/device-link/approve', authMiddleware, authRateLimiter, asyncRoute(async (req, res) => {
     const { id, number } = req.body ?? {};
-    const row = deviceLinks.get(id);
-    if (!row || row.user || row.expires <= Date.now()) return res.status(410).json({ error: 'Request unavailable' });
+    const record = typeof id==='string' && id.length===48 ? await readChallenge<Link>('qr:'+id) : null;
+    const row=record?.data;
+    if (!record || !row || row.user) return res.status(410).json({ error: 'Request unavailable' });
     if (row.number !== number) {
-        deviceLinks.delete(id);
+        await exchange('qr:'+id,record.version);
         return res.status(400).json({ error: 'Number did not match. Start over.' });
     }
     row.user = (req as any).user.id;
     row.session = (req as any).user.session_id;
+    if (!await exchange('qr:'+id,record.version,row)) return res.sendStatus(410);
     res.json({ approved: true });
-});
-router.post('/auth/device-link/poll', authRateLimiter, async (req, res) => {
+}));
+router.post('/auth/device-link/poll', authRateLimiter, asyncRoute(async (req, res) => {
     res.set('Cache-Control', 'no-store');
     const { id, secret } = req.body ?? {};
-    const row = deviceLinks.get(id);
-    if (!row || row.expires <= Date.now() || typeof secret !== 'string' || secret.length !== 64 ||
+    const record = typeof id==='string' && id.length===48 ? await readChallenge<Link>('qr:'+id) : null;
+    const row=record?.data;
+    if (!record || !row || typeof secret !== 'string' || secret.length !== 64 ||
         createHash('sha256').update(secret).digest('hex') !== row.hash) {
         return res.status(410).json({ error: 'Request expired. Generate another code.' });
     }
     if (!row.user || !row.session) return res.json({ pending: true });
-    deviceLinks.delete(id);
+    if (!await exchange('qr:'+id,record.version)) return res.sendStatus(410);
     const user = await AuthService.profile(row.user);
     const valid = gatewayStore ? await gatewayStore.validateSession(row.session,row.user)
         : AuthService.isSessionValid(row.session,row.user);
     if (!user || !valid) return res.status(410).json({ error: 'Approval expired' });
     const deviceName = 'QR linked browser';
     if (user.is_2fa_enabled) {
-        return res.json(AuthService.createTwoFactorChallenge(user.id, 'otp', { deviceName, deviceType: 'web', ipAddress: req.ip }));
+        return res.json(await AuthService.persistChallenge(AuthService.createTwoFactorChallenge(user.id, 'otp', { deviceName, deviceType: 'web', ipAddress: req.ip })));
     }
     const session = await AuthService.issueSession(user, deviceName, 'web', req.ip);
     res.json({ user, ...session, token: AuthService.generateToken(user, session.sessionId) });
-});
+}));
 
 router.post('/auth/register', authRateLimiter, async (req: Request, res: Response) => {
     const body = readBody(res, REGISTER_BODY, req.body);
@@ -236,7 +238,7 @@ router.post('/auth/register', authRateLimiter, async (req: Request, res: Respons
 
     try {
         const number = classifyIdentifier(body.phoneNumber);
-        if (number.channel !== 'sms' || !body.otp || !OTPService.verifyOTP(number.value,body.otp)) {
+        if (number.channel !== 'sms' || !body.otp || !await OTPService.consume(number.value,body.otp)) {
             return res.status(403).json({error:'Verify your phone with a current SMS code before registering'});
         }
         const result = await AuthService.registerHttp({
@@ -268,7 +270,7 @@ router.post('/auth/login', authRateLimiter, async (req: Request, res: Response) 
 
         // Accounts with 2FA enabled get a challenge instead of a session.
         if (result.kind === 'challenge') {
-            res.json(result.challenge);
+            res.json(await AuthService.persistChallenge(result.challenge));
             return;
         }
 
@@ -362,7 +364,7 @@ router.post('/auth/verify-otp', authRateLimiter, async (req: Request, res: Respo
 
         // Accounts with 2FA enabled get a challenge instead of a session.
         if (result.kind === 'challenge') {
-            res.json(result.challenge);
+            res.json(await AuthService.persistChallenge(result.challenge));
             return;
         }
 
@@ -1507,8 +1509,6 @@ router.post('/media/upload', authMiddleware, uploadRateLimiter, async (req: Requ
     }
 });
 
-const asyncRoute = (handler:(req:Request,res:Response)=>Promise<unknown>) =>
-    (req:Request,res:Response,next:NextFunction) => { void handler(req,res).catch(next); };
 const activeMember = (chatId:string,userId:string) =>
     gatewayStore ? gatewayStore.isMember(chatId,userId) : ChatService.isChatMember(chatId,userId);
 

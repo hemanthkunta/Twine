@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import {db} from '../db/index.js';
 import { BaseService } from './base.service.js';
 import { gatewayStore } from '../db/gatewayStore.js';
 import { ChatService } from './chat.service.js';
@@ -53,7 +54,7 @@ import { ChatService } from './chat.service.js';
  *    for it. Comparing safety numbers out of band is what catches that.
  *  - The group chain is per **account**, not per device: two installations of
  *    one account still share one group identity key and one chain, and the
- *    second one to publish replaces the first one's wrap. That is tracked as
+ *    server now rejects a conflicting second publisher. That is tracked as
  *    open work (`docs/CAPABILITY_MATRIX.md`).
  */
 
@@ -136,8 +137,23 @@ export class SenderKeyService {
         senderId: string,
         uploads: SenderKeyUpload[]
     ): { stored: number } {
-        this.validateBatch(uploads,id=>ChatService.isChatMember(chatId,id),senderId);
-        return this.storeLocal(chatId,senderId,uploads);
+        return db.transaction(conn=>{
+            this.validateBatch(uploads,id=>!!conn.prepare('SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?').get(chatId,id),senderId);
+            const prior = conn.prepare('SELECT sender_device_id FROM group_sender_keys WHERE chat_id=? AND sender_id=?')
+                .all(chatId,senderId) as {sender_device_id:number|null}[];
+            this.checkPublisher(prior,uploads);
+            return this.storeLocal(chatId,senderId,uploads,(sql,args)=>conn.prepare(sql).run(...args));
+        },true);
+    }
+
+    // Until device-addressed chains are supported, never overwrite another
+    // installation's active chain. Re-keying on the same installation is valid.
+    private static checkPublisher(prior:{sender_device_id:number|null}[], uploads:SenderKeyUpload[]) {
+        const device = uploads[0].senderDeviceId;
+        if (!device || uploads.some(entry=>entry.senderDeviceId!==device || !entry.signature))
+            throw new BadRequestError('A signed batch from one device is required');
+        if (prior.some(row=>row.sender_device_id!=null && Number(row.sender_device_id)!==device))
+            throw new BadRequestError('Group sending is active on a different device');
     }
 
     private static validateBatch(uploads: SenderKeyUpload[], member: (id:string)=>boolean, senderId:string) {
@@ -186,6 +202,8 @@ export class SenderKeyService {
             const members = new Set((await query('SELECT user_id FROM chat_members WHERE chat_id=$1',[chat]))
                 .map(row=>row.user_id));
             this.validateBatch(uploads,id=>members.has(id),sender);
+            this.checkPublisher(await query('SELECT sender_device_id FROM group_sender_keys WHERE chat_id=$1 AND sender_id=$2',
+                [chat,sender]),uploads);
             for (const entry of uploads) {
                 if (!entry.senderDeviceId || !entry.signature) throw new BadRequestError('Signed sender key required');
                 await query(`INSERT INTO group_sender_keys
@@ -214,11 +232,11 @@ export class SenderKeyService {
         });
     }
 
-    private static storeLocal(chatId:string,senderId:string,uploads:SenderKeyUpload[]) {
+    private static storeLocal(chatId:string,senderId:string,uploads:SenderKeyUpload[],execute:(sql:string,args:(number|string|null)[])=>unknown) {
         let stored = 0;
         for (const entry of uploads) {
             const id = `gsk_${crypto.randomUUID().replace(/-/g, '').slice(0, 20)}`;
-            BaseService.execute(
+            execute(
                 `INSERT INTO group_sender_keys (id, chat_id, sender_id, recipient_id, wrapped_key, sender_device_id, signature)
                  VALUES (?, ?, ?, ?, ?, ?, ?)
                  ON CONFLICT(chat_id, sender_id, recipient_id) DO UPDATE SET

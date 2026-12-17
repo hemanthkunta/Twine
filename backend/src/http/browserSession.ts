@@ -17,7 +17,11 @@ export const browserSession: RequestHandler = (req,res,next) => {
     res.set('Cache-Control','no-store');
     const raw = req.headers.cookie?.split(';').map(c=>c.trim()).find(c=>c.startsWith(name+'='));
     const pair = raw?.slice(name.length+1).split('.');
-    if (req.path === '/refresh') {
+    // A pre-cookie installation can exchange its old credential once. The
+    // normal rotation path validates and consumes it, including the age checks.
+    const legacy = !raw && typeof req.body?.refreshToken === 'string' &&
+        /^[a-zA-Z0-9_-]{64}$/.test(req.body.refreshToken);
+    if (req.path === '/refresh' && !legacy) {
         if (!pair || pair.length !== 2 || req.body?.refreshToken !== 'cookie:' + pair[0]) {
             res.sendStatus(401);
             return;

@@ -1,15 +1,6 @@
 # Capability matrix
 
-This matrix compares what the backend (`backend/`), the browser client (`client/`) and the mobile
-client (`mobile/`) can actually do today. Every row was read out of the code that is in the tree:
-the backend rows are checked against `backend/src/http/routes.ts` (86 HTTP routes) and the WebSocket
-frame switch in `backend/src/ws/handlers/messageHandler.ts`; the browser rows against
-`client/src/services/api.ts`, `client/src/services/ws.ts` and the components in
-`client/src/components/`; the mobile rows against `mobile/src/services/api.ts`,
-`mobile/src/services/ws.ts`, `mobile/src/context/AppContext.tsx` and `mobile/src/screens/`.
-Nothing here is aspirational. Where a feature is a stub, a simulation or a hardcoded value, the row
-says so and the reason is named. `docs/APP_GAP_PLAN.md` is the planning document; this file is the
-verified state.
+**Historical reference.** For the 17 December 2026 candidate use [the release review](RELEASE_REMEDIATION.md). The earlier feature descriptions and test counts below describe earlier revisions. Sealed rooms are text-only. Android and iOS package exports still require device certification. Translation and transcription are unavailable.
 
 **Re-verified 2026-11-29, after the app-gap implementation wave** (Phases 1–5 of
 `docs/APP_GAP_PLAN.md`). The mobile column now reflects the parity work — fifteen sub-tranches of
