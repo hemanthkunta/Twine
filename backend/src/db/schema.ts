@@ -55,6 +55,16 @@ export const SCHEMA_SQL = `
         );
         ${USERS_TABLE_SQL}
 
+        CREATE TABLE IF NOT EXISTS upload_parts (
+          user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          digest TEXT NOT NULL,
+          total INTEGER NOT NULL,
+          position_bytes INTEGER NOT NULL,
+          expires TEXT NOT NULL,
+          payload TEXT NOT NULL,
+          PRIMARY KEY(user_id, position_bytes)
+        );
+        CREATE INDEX IF NOT EXISTS upload_parts_expiry ON upload_parts(expires);
         CREATE TABLE IF NOT EXISTS auth_challenges (
           id TEXT PRIMARY KEY,
           version TEXT NOT NULL,

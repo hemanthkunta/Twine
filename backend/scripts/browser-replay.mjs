@@ -290,6 +290,8 @@ try {
     assert.match(failure,/Edit unconfirmed/);
     assert.equal(rejectRevision,false);
     assert.equal(await editor.inputValue(),draft);
+    // Dismissing a JS alert precedes React committing the editable state.
+    await page.waitForFunction(()=>document.querySelector('textarea')?.readOnly===false);
     const beforeDisconnect=browserGateway;
     const beforeAttempts=editAttempts;
     disconnectRevision=true;
@@ -306,6 +308,7 @@ try {
     await ready();
     assert.equal(await editor.inputValue(),draft);
     assert.equal(editAttempts,beforeAttempts+1,'reconnect must not replay the edit');
+    await page.waitForFunction(()=>document.querySelector('textarea')?.readOnly===false);
     await editor.press('Enter');
     await page.locator('.msg-bubble').filter({hasText:draft}).waitFor({timeout:10000});
     await page.waitForFunction(()=>document.querySelector('textarea')?.value==='');

@@ -19,7 +19,7 @@ import { resetSecureStore } from '../test/mocks/expo-secure-store';
  * encrypted, and the two clients disagreed about what the chat was.
  *
  * These checks pin the phone to the browser's rule: a direct chat with a
- * peer and a group are encrypted; a saved-messages chat is not. The crypto
+ * peer, a group and a sealed saved-messages chat are encrypted. The crypto
  * itself is not under test — the real seal runs, and the assertion is on
  * what reaches the wire.
  */
@@ -216,7 +216,7 @@ describe('mobile send gate follows the browser sealability rule', () => {
     expect(ctx().state.sendError).toContain('Message not sent');
   });
 
-  it('sends the plaintext of a saved-messages chat, which cannot be sealed', async () => {
+  it('refuses to send a saved note without its sender key', async () => {
     const saved = directChat({
       id: 'saved_usr_alice_001',
       type: 'SAVED',
@@ -237,13 +237,8 @@ describe('mobile send gate follows the browser sealability rule', () => {
       await ctx().sendMessage('saved_usr_alice_001', 'a note');
     });
 
-    await waitFor(() => {
-      expect(messageFrames().length).toBe(1);
-    });
-    const frame = messageFrames()[0];
-    expect(frame.payload.content).toBe('a note');
-    expect(frame.payload.ciphertext_payload).toBeUndefined();
-    expect(ctx().state.sendError).toBeNull();
+    expect(messageFrames()).toHaveLength(0);
+    expect(ctx().state.sendError).toContain('Message not sent');
   });
 
   it('never sends the plaintext of a group chat', async () => {

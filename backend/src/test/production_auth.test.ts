@@ -1,5 +1,6 @@
 import {strict as assert} from 'node:assert';
-import {randomBytes} from 'node:crypto';
+import {execFileSync} from 'node:child_process';
+import {randomBytes,createHash} from 'node:crypto';
 import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -59,6 +60,37 @@ try {
     assert.equal((await post('refresh',body)).status,401);
     assert.equal((await post('refresh',body,cookie)).status,200);
     assert.equal((await post('refresh',body,cookie)).status,401);
+    // A fresh worker uses the shared database with no in-memory session state.
+    const worker = (source: string) => execFileSync(process.execPath, [
+        '--import', 'tsx', '--input-type=module', '-e', source,
+    ], { timeout: 20000, encoding: 'utf8' });
+    const secondPhone = '+15550102346';
+    await OTPService.issue(secondPhone,'123458','sms');
+    worker(`
+        import assert from 'node:assert/strict';
+        import {OTPService} from './src/services/otp.service.ts';
+        assert.equal(await OTPService.consume('${secondPhone}','123458'),true);
+        process.exit(0);
+    `);
+    assert.equal(await OTPService.consume(secondPhone,'123458'),false);
+    const {acceptPart} = await import('../services/uploadParts.js');
+    const user = (db.prepare('SELECT id FROM users WHERE username=?').get('synthetic') as {id:string}).id;
+    const first = 'A'.repeat(2 * 1024 * 1024);
+    const info = {length:first.length+4,digest:createHash('sha256').update(first+'AQID').digest('hex')};
+    const last = {...info,offset:first.length,data:'AQID'};
+    worker(`
+        import {acceptPart} from './src/services/uploadParts.ts';
+        await acceptPart(${JSON.stringify(user)}, {...${JSON.stringify(info)}, offset:0, data:'A'.repeat(${first.length})});
+        process.exit(0);
+    `);
+    assert.equal((await acceptPart('another-account',info)).offset,0);
+    assert.equal((await acceptPart(user,info)).offset,first.length);
+    assert.equal((await acceptPart(user,last)).body===first+'AQID',true);
+    await assert.rejects(acceptPart(user,last), /Invalid upload part/);
+    await acceptPart(user,{...info,offset:0,data:first});
+    db.prepare('UPDATE upload_parts SET expires=?').run(new Date(0).toISOString());
+    assert.equal((await acceptPart(user,info)).offset,0);
+    console.log('PASS cross-process OTP and upload resume, replay denial, isolation and expiry');
     OTPService.sendOTP=original;
     const count=()=>Number(MetricsService.getMetricsText().match(/^aerogram_ws_messages_received_total (\d+)$/m)?.[1]);
     const socket=new WebSocket('ws://'+host+'/ws');

@@ -172,12 +172,11 @@ export class GroupE2EEService {
         return `${chatId}:${senderId}`;
     }
 
-    /** Group chats are the only conversations this service handles. */
+    /** Sealed channels and single-member saved rooms also use sender keys. */
     static isGroupChat(chat: Chat | null | undefined): boolean {
         return Boolean(
             chat &&
-                (chat.type === 'GROUP' || chat.type === 'SUPERGROUP' || (chat.type === 'CHANNEL' && chat.is_e2ee)) &&
-                !chat.is_saved_messages
+                (chat.type === 'GROUP' || chat.type === 'SUPERGROUP' || ((chat.type === 'CHANNEL' || chat.type === 'SAVED') && chat.is_e2ee))
         );
     }
 
@@ -267,7 +266,7 @@ export class GroupE2EEService {
         const remote = await ApiService.getSenderKeys(chat.id);
 
         const alreadyDistributed = new Set(
-            rotate ? [] : remote.my_recipients.length ? remote.my_recipients : active.distributed_to
+            !state || rotate ? [] : remote.my_recipients.length ? remote.my_recipients : active.distributed_to
         );
 
         const uploads: Array<{
