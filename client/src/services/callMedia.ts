@@ -27,6 +27,17 @@
 
 export type CallMediaKind = 'audio' | 'video';
 
+export function callUnavailableReason(): string | null {
+    if (typeof window !== 'undefined' && window.isSecureContext === false) {
+        return 'Open Twine over HTTPS to use the microphone and camera.';
+    }
+    if (typeof RTCPeerConnection !== 'function' || typeof MediaStream !== 'function' ||
+        typeof navigator.mediaDevices?.getUserMedia !== 'function') {
+        return 'This browser cannot make or receive calls. Open Twine in a browser with WebRTC support. You can keep messaging here.';
+    }
+    return null;
+}
+
 export interface MediaStreamLike {
     getAudioTracks(): MediaStreamTrack[];
     getVideoTracks(): MediaStreamTrack[];

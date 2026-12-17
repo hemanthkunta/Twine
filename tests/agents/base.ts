@@ -720,9 +720,20 @@ export async function createTestAgents(
 ): Promise<TestAgent[]> {
   const agents: TestAgent[] = [];
   for (let i = 0; i < count; i++) {
-    const context = await browser.newContext(
-      options
-    );
+    const chromium = browser.browserType().name() === 'chromium';
+    const context = await browser.newContext(chromium ? options : { serviceWorkers: options?.serviceWorkers });
+    // Firefox fake capture grants both devices. Reproduce the microphone-only
+    // case by rejecting video requests while preserving the native audio path.
+    if (!chromium && options?.permissions?.includes('microphone') && !options.permissions.includes('camera')) {
+      await context.addInitScript(() => {
+        const devices = navigator.mediaDevices;
+        if (!devices?.getUserMedia) return;
+        const capture = devices.getUserMedia.bind(devices);
+        devices.getUserMedia = (constraints?: MediaStreamConstraints) => constraints?.video
+          ? Promise.reject(new DOMException('Camera denied', 'NotAllowedError'))
+          : capture(constraints);
+      });
+    }
     const page = await context.newPage();
     agents.push(new TestAgent(page, context, names[i] || `agent-${i}`));
   }

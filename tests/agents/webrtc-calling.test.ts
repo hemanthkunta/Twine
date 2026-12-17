@@ -1,12 +1,8 @@
-import { test, expect } from '@playwright/test';
+import { expect } from '@playwright/test';
+import { test } from './call-fixture';
 import { TestAgent, DEMO_USERS, SELECTORS, createTestAgents } from './base';
 
 // Enabling video mid-call needs a working camera even on a headless CI worker.
-test.use({
-  channel: 'chromium',
-  launchOptions: { args: ['--use-fake-device-for-media-stream'] },
-});
-
 test.describe('WebRTC Calling Tests', () => {
   test('alice initiates voice call to bob', async ({ browser }) => {
     const agents = await createTestAgents(browser, 2, ['alice', 'bob']);

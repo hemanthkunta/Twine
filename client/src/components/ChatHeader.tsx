@@ -1,3 +1,5 @@
+import { AccountDialog } from './AccountDialog';
+import { callUnavailableReason } from '../services/callMedia';
 import React, { useState, useRef, useEffect } from 'react';
 import {
   Phone,
@@ -104,6 +106,12 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
   onToggleMute,
   onClearChat,
 }) => {
+  const [callNotice, setCallNotice] = useState<string | null>(null);
+  const startCall = (kind: 'voice' | 'video') => {
+    const reason = callUnavailableReason();
+    if (reason) setCallNotice(reason);
+    else onStartCall(kind);
+  };
   const [showMoreMenu, setShowMoreMenu] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
 
@@ -275,6 +283,17 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
         </div>
       </div>
 
+      {callNotice && (
+        <AccountDialog title="Calls unavailable" onClose={() => setCallNotice(null)}>
+          <div className="rounded-3xl bg-slate-900 p-6 text-white">
+            <h2 className="text-lg font-semibold">Calls unavailable</h2>
+            <p className="my-4 text-sm text-slate-200">{callNotice}</p>
+            <button type="button" className="rounded-xl bg-blue-600 px-4 py-3 text-sm font-semibold"
+              onClick={() => setCallNotice(null)}>Back to chat</button>
+          </div>
+        </AccountDialog>
+      )}
+
       {/* Right: Actions */}
       <div className="flex items-center space-x-0.5 sm:space-x-1 text-[#7f91a4] flex-shrink-0">
         {/* Desktop Quick Actions */}
@@ -363,14 +382,14 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
 
         {/* Voice & Video Call Buttons (Disabled if contact is blocked) */}
         {isGroup &&
-          <button title="Join group video room" className="p-2 text-[#3fc5f0]" onClick={() => onStartCall('video')}>
+          <button title="Join group video room" className="p-2 text-[#3fc5f0]" onClick={() => startCall('video')}>
             <Video className="w-4 h-4" />
           </button>}
         {isDirect && !isBot && (
           <>
             <button
               disabled={isBlocked}
-              onClick={() => onStartCall('voice')}
+              onClick={() => startCall('voice')}
               className={`p-2 sm:p-2.5 rounded-xl transition-all ${
                 isBlocked
                   ? 'text-gray-600 opacity-40 cursor-not-allowed'
@@ -383,7 +402,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
 
             <button
               disabled={isBlocked}
-              onClick={() => onStartCall('video')}
+              onClick={() => startCall('video')}
               className={`p-2 sm:p-2.5 rounded-xl transition-all ${
                 isBlocked
                   ? 'text-gray-600 opacity-40 cursor-not-allowed'

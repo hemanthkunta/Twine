@@ -1,4 +1,5 @@
-import { test, expect } from '@playwright/test';
+import { expect } from '@playwright/test';
+import { test } from './call-fixture';
 import { TestAgent, SELECTORS, createTestAgents } from './base';
 
 /**
@@ -21,31 +22,9 @@ import { TestAgent, SELECTORS, createTestAgents } from './base';
  *      serves - no invented "a relay is configured", and no silence when
  *      there is none.
  *
- * Chromium's fake media device gives every context a synthetic camera and
- * microphone, so the suite needs no hardware. The permissions are granted
- * through Playwright (NOT `--use-fake-ui-for-media-stream`, which would
- * auto-accept every request and make the "camera is unavailable" case
- * impossible to reproduce).
+ * call-fixture.ts configures synthetic media per engine. Permissions or
+ * a video-only rejection in createTestAgents exercise the denied camera.
  */
-test.use({
-  // Full headless Chromium supports fake capture on Windows. The standalone
-  // headless shell can reject even a granted microphone with NotSupportedError.
-  channel: 'chromium',
-  launchOptions: {
-    args: [
-      '--use-fake-device-for-media-stream',
-      // The remote audio element is unmuted; without this the browser blocks
-      // its playback and "the audio plays" could not be observed.
-      '--autoplay-policy=no-user-gesture-required',
-    ],
-  },
-});
-
-test.beforeEach(async ({ browserName }) => {
-  // The fake-media flags are Chromium's; the gate runs the chromium project.
-  test.skip(browserName !== 'chromium', 'Chromium fake-media device flags');
-});
-
 async function signIn(alice: TestAgent, bob: TestAgent) {
   await alice.navigateToApp();
   await bob.navigateToApp();
@@ -72,13 +51,24 @@ async function connectCall(alice: TestAgent, bob: TestAgent, kind: 'audio' | 'vi
   return { modal, incoming };
 }
 
-/** True when the video element has decoded at least one frame. */
+// Firefox can report zero totalVideoFrames for a live MediaStream.
+// A compositor callback directly confirms presentation of a decoded frame.
 async function decodedFrames(page: any, testId: string): Promise<number> {
-  return page.locator(`[data-testid="${testId}"]`).evaluate((el: any) => {
-    if (typeof el.getVideoPlaybackQuality === 'function') {
-      return el.getVideoPlaybackQuality().totalVideoFrames ?? 0;
+  return page.locator(`[data-testid="${testId}"]`).evaluate((el: HTMLVideoElement) => {
+    if (typeof el.requestVideoFrameCallback !== 'function') {
+      return el.getVideoPlaybackQuality?.().totalVideoFrames ||
+        (el as HTMLVideoElement & { webkitDecodedFrameCount?: number }).webkitDecodedFrameCount || 0;
     }
-    return el.webkitDecodedFrameCount ?? 0;
+    return new Promise<number>(resolve => {
+      const id = el.requestVideoFrameCallback((_, metadata) => {
+        clearTimeout(timer);
+        resolve(metadata.presentedFrames);
+      });
+      const timer = setTimeout(() => {
+        el.cancelVideoFrameCallback(id);
+        resolve(0);
+      }, 1500);
+    });
   });
 }
 

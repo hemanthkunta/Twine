@@ -25,6 +25,7 @@ import { ApiService } from '../services/api';
 import { UserAvatar } from './UserAvatar';
 import { getIceServers, hasTurnRelay } from '../config/webrtc';
 import {
+    callUnavailableReason,
     acquireCallMedia,
     CALL_VIDEO_CONSTRAINTS,
 } from '../services/callMedia';
@@ -750,7 +751,9 @@ export const WebRTCManager: React.FC<WebRTCManagerProps> = ({
     /**
      * Callee Action: User Clicks "Accept Call" with fresh dynamic TURN credentials
      */
+    const unsupported = callUnavailableReason();
     const handleAcceptCall = async () => {
+        if (unsupported) return;
         sounds.stopRingtone();
         sounds.playCallAccept();
         setCallStatus('connecting');
@@ -1603,7 +1606,9 @@ export const WebRTCManager: React.FC<WebRTCManagerProps> = ({
                             <span className="text-xs font-semibold text-red-400">Decline</span>
                         </div>
 
-                        {/* Accept */}
+                        {unsupported ? (
+                            <p className="max-w-48 text-sm text-amber-200" role="status">{unsupported}</p>
+                        ) : (
                         <div className="flex flex-col items-center space-y-1.5">
                             <button
                                 type="button"
@@ -1616,6 +1621,7 @@ export const WebRTCManager: React.FC<WebRTCManagerProps> = ({
                             </button>
                             <span className="text-xs font-semibold text-emerald-400">Accept</span>
                         </div>
+                        )}
                     </div>
                 </div>
             ) : (

@@ -276,6 +276,8 @@ const pwArgs = [
     PLAYWRIGHT_CLI,
     'test',
     'tests/agents',
+    'tests/web-auth-ui.spec.ts',
+    '--output=test-results/browser-' + args.project.replace(/[^a-z0-9_-]/gi, '_'),
     `--project=${args.project}`,
     '--reporter=line',
     `--retries=${args.retries}`,

@@ -582,7 +582,10 @@ export class ApiService {
 
     static async logout(): Promise<void> {
         try {
-            const registration = 'serviceWorker' in navigator ? await navigator.serviceWorker.getRegistration() : undefined;
+            // Some WebKit builds expose service workers but cannot query push subscriptions.
+            const canQueryPush = 'serviceWorker' in navigator && 'PushManager' in window &&
+                'Notification' in window && Notification.permission === 'granted';
+            const registration = canQueryPush ? await navigator.serviceWorker.getRegistration() : undefined;
             const subscription = await registration?.pushManager.getSubscription();
             if (subscription) {
                 await this.request('/push/subscribe', { method: 'DELETE', body: JSON.stringify({ endpoint: subscription.endpoint }) });

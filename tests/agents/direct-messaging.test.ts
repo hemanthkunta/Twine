@@ -222,21 +222,21 @@ test.describe('Direct Messaging Tests', () => {
     const [alice, bob, charlie, diana] = agents;
     
     try {
-      for (const agent of agents) {
+      // Each account owns a separate browser context. Start them together
+      // so setup on slower engines doesn't consume the delivery test's budget.
+      const names = ['alice', 'bob', 'charlie', 'diana'];
+      await Promise.all(agents.map(async (agent, i) => {
         await agent.navigateToApp();
-      }
-      await alice.login('alice');
-      await bob.login('bob');
-      await charlie.login('charlie');
-      await diana.login('diana');
-      
-      await Promise.all(agents.map(a => a.waitForWebSocketConnection()));
-      
-      await alice.selectChat('Bob Vance');
-      await charlie.selectChat('Diana Prince');
-      await bob.selectChat('Alice Walker');
+        await agent.login(names[i]);
+        await agent.waitForWebSocketConnection();
+      }));
+      await Promise.all([
+        alice.selectChat('Bob Vance'),
+        bob.selectChat('Alice Walker'),
+        charlie.selectChat('Diana Prince'),
+      ]);
       await diana.selectChat('Charlie Smith');
-      
+
       const msg1 = `Alice->Bob ${Date.now()}`;
       const msg2 = `Charlie->Diana ${Date.now()}`;
       
