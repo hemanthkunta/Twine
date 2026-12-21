@@ -2,6 +2,8 @@
 
 A full-stack, cloud-first messaging platform architecture inspired by Telegram with end-to-end encryption foundations, real-time WebSocket protocol, multi-device sync, presence tracking, live typing indicators, delivery & read receipts, and WebRTC calling UI.
 
+**New here?** [Try a local conversation](docs/PILOT.md) · [Report a trial](https://github.com/hemanthkunta/Twine/issues/new?title=%5BTwine%20pilot%5D%20Local%20trial&body=Leave%20exactly%20one%20result%20line%20and%20delete%20the%20other%20two.%0AResult%3A%20blocked%0AResult%3A%20completed%0AResult%3A%20repeated%0A%0ACompleted%20means%20send%2C%20reply%20and%20reload%20all%20passed.%20Repeated%20means%20you%20completed%20the%20trial%20on%20two%20separate%20days.%20Update%20your%20original%20report%20if%20possible.%0A%0ABrowser%20and%20OS%20(optional)%3A%0AWhat%20worked%20or%20where%20did%20you%20stop%3F%0AWhat%20would%20make%20you%20use%20Twine%20again%3F%0A%0APublic%20report.%20Remove%20personal%20data%2C%20transcripts%2C%20credentials%20and%20private%20logs.%20Do%20not%20post%20security%20issues%20here.) · [Contribute](CONTRIBUTING.md)
+
 ---
 
 ## 🌟 Features Implemented
