@@ -1,4 +1,4 @@
-﻿import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   View,
@@ -210,7 +210,7 @@ export default function MessageInput({
   if (onShowScheduled) {
     attachOptions.push({ key: 'scheduled', label: 'Scheduled', icon: '🗓' });
   }
-  if (onAskAI) attachOptions.push({ key: 'ai', label: 'Ask Aether AI', icon: '🤖' });
+  if (onAskAI) attachOptions.push({ key: 'ai', label: 'Ask Twine AI', icon: '🤖' });
 
   /** Carries out one entry of the menu. */
   const runAttachOption = (key: string) => {

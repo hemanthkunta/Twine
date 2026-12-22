@@ -35,9 +35,9 @@ export interface ThemeDefinition {
 export const THEME_PRESETS: ThemeDefinition[] = [
   {
     id: 'classic_dark',
-    name: 'Aerogram Classic Dark',
+    name: 'Twine Classic Dark',
     category: 'dark',
-    description: 'Classic Aerogram desktop aesthetic with constellation star texture.',
+    description: 'Classic Twine desktop aesthetic with constellation star texture.',
     previewColors: {
       bg: '#0e1621',
       sidebar: '#17212b',
@@ -237,7 +237,7 @@ export class ThemeService {
   private static activeThemeId = 'classic_dark';
 
   static init() {
-    const saved = localStorage.getItem('aerogram_theme_id') || 'classic_dark';
+    const saved = localStorage.getItem('twine_theme_id') || localStorage.getItem('aerogram_theme_id') || 'classic_dark';
     this.applyTheme(saved);
   }
 
@@ -251,7 +251,7 @@ export class ThemeService {
   static applyTheme(themeId: string): ThemeDefinition {
     const theme = THEME_PRESETS.find((t) => t.id === themeId) || THEME_PRESETS[0];
     this.activeThemeId = theme.id;
-    localStorage.setItem('aerogram_theme_id', theme.id);
+    localStorage.setItem('twine_theme_id', theme.id);
 
     const root = document.documentElement;
     root.setAttribute('data-theme', theme.id);

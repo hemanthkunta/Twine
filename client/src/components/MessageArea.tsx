@@ -567,7 +567,7 @@ export const MessageArea: React.FC<MessageAreaProps> = ({
 
             const link = document.createElement('a');
             link.href = blobUrl;
-            link.download = msg.media_metadata?.file_name || `aether-${msg.id}`;
+            link.download = msg.media_metadata?.file_name || `twine-${msg.id}`;
 
             document.body.appendChild(link);
             link.click();

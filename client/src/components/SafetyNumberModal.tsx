@@ -192,7 +192,7 @@ export const SafetyNumberModal: React.FC<SafetyNumberModalProps> = ({ peer, myUs
                         <img src={qrDataUrl} alt="Safety Number QR Code" className="w-24 h-24" />
                       )}
                     </div>
-                    <span className="text-[9px] font-mono font-bold text-black">AEROGRAM E2EE</span>
+                    <span className="text-[9px] font-mono font-bold text-black">TWINE E2EE</span>
                   </div>
                 </div>
               </div>

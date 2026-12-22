@@ -446,7 +446,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                             className="w-full flex items-center space-x-2.5 px-3 py-2 text-xs text-white hover:bg-[#2b5278] rounded-xl transition-colors text-left"
                         >
                             <Sparkles className="w-4 h-4 text-[#3fc5f0]" />
-                            <span>Ask Aether AI</span>
+                            <span>Ask Twine AI</span>
                         </button>
                     </div>
                 )}

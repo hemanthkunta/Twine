@@ -507,7 +507,7 @@ export class CryptoService {
 
       return new TextDecoder().decode(decrypted);
     } catch {
-      return '[Encrypted Aerogram Mesh Payload]';
+      return '[Encrypted Twine Mesh Payload]';
     }
   }
 }

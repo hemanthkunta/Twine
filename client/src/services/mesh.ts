@@ -89,7 +89,7 @@ class MeshTransportService {
       }
 
       const device = await (navigator as any).bluetooth.requestDevice({
-        filters: [{ namePrefix: 'Aerogram' }, { services: ['battery_service', 0x180D] }],
+        filters: [{ namePrefix: 'Twine' }, { namePrefix: 'Aerogram' }, { services: ['battery_service', 0x180D] }],
         optionalServices: [0x180D],
       });
 
