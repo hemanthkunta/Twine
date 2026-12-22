@@ -76,22 +76,46 @@ export const LinkPreview: React.FC<LinkPreviewProps> = ({
     return null;
   }
 
+  const safeHttpUrl = (value?: string): string | undefined => {
+    if (!value) return undefined;
+    try {
+      const parsed = new URL(value);
+      return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.toString() : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+
+  const safeHref = safeHttpUrl(data.url);
+  if (!safeHref) {
+    return null;
+  }
+  const safeFavicon = safeHttpUrl(data.faviconUrl);
+  const safeImage = safeHttpUrl(data.imageUrl);
+  const safeHost = (() => {
+    try {
+      return new URL(safeHref).hostname;
+    } catch {
+      return safeHref;
+    }
+  })();
+
   return (
     <a
-      href={data.url}
+      href={safeHref}
       target="_blank"
       rel="noopener noreferrer"
       className="link-preview-container"
       onClick={(e) => {
         // Track link click analytics here if needed
-        console.log('[LinkPreview] Clicked:', data.url);
+        console.log('[LinkPreview] Clicked:', safeHref);
       }}
     >
       <div className="link-preview-card">
         {/* Favicon */}
-        {data.faviconUrl && (
+        {safeFavicon && (
           <img
-            src={data.faviconUrl}
+            src={safeFavicon}
             alt="Favicon"
             className="link-preview-favicon"
             onError={(e) => {
@@ -101,9 +125,9 @@ export const LinkPreview: React.FC<LinkPreviewProps> = ({
         )}
 
         {/* Image */}
-        {data.imageUrl && (
+        {safeImage && (
           <img
-            src={data.imageUrl}
+            src={safeImage}
             alt={data.title || 'Preview'}
             className="link-preview-image"
             onError={(e) => {
@@ -115,7 +139,7 @@ export const LinkPreview: React.FC<LinkPreviewProps> = ({
         {/* Content */}
         <div className="link-preview-content">
           <div className="link-preview-site">
-            {data.siteName || new URL(data.url).hostname}
+            {data.siteName || safeHost}
           </div>
 
           {data.title && (

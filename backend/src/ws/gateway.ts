@@ -18,7 +18,7 @@ export interface WebSocketGatewayOptions {
 
 export function setupWebSocketGateway(server: Server, options: WebSocketGatewayOptions = {}) {
     const heartbeatIntervalMs = options.heartbeatIntervalMs ?? HEARTBEAT_INTERVAL_MS;
-    const wss = new WebSocketServer({ server, path: '/ws' });
+    const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 2 * 1024 * 1024 });
 
     wss.on('connection', (socket: WebSocket) => {
         /**

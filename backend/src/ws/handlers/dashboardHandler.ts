@@ -42,6 +42,11 @@ export function handleDashboardConnect(
         sendFrame('error', { code, message });
     };
 
+    if (!clientSession?.userId) {
+        sendError('UNAUTHORIZED', 'Must complete auth:handshake before connecting to dashboard');
+        return { clientSession, registeredClient };
+    }
+
     // Register this socket as a dashboard client
     dashboardClients.add(socket);
 
