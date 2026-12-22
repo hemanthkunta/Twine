@@ -31,6 +31,7 @@ import { NOTIFICATION_SOUNDS, NotificationSoundId, sounds } from '../services/so
 import { NotificationPrefs } from '../services/notificationPrefs';
 import { UserAvatar } from './UserAvatar';
 import { TwoFactorModal } from './TwoFactorModal';
+import { appConfirm } from './DialogProvider';
 
 interface SettingsModalProps {
   currentUser: User;
@@ -50,7 +51,7 @@ function AccountRequests() {
   const [busy,setBusy] = React.useState(false);
   const [error,setError] = React.useState('');
   async function load(kind?:string) {
-    if (kind && !window.confirm('Submit this request for manual review?')) return;
+    if (kind && !(await appConfirm({ title: 'Submit request', message: 'Submit this request for manual review?', confirmLabel: 'Submit' }))) return;
     setBusy(true);
     setError('');
     try { setRows((await ApiService.supportRequests(kind,subject.trim())).requests); }
@@ -248,7 +249,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   const handleRevokeSession = async (sessionId: string) => {
-    if (!confirm('Are you sure you want to revoke this session?')) return;
+    if (!(await appConfirm({ title: 'Revoke session', message: 'Are you sure you want to revoke this session?', confirmLabel: 'Revoke', destructive: true }))) return;
     try {
       await ApiService.revokeSession(sessionId);
       setSessions((prev) => prev.filter((s) => s.id !== sessionId));

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { appToast, appConfirm, appPrompt } from './components/DialogProvider';
 import {
     Heart,
     Shield,
@@ -158,32 +159,42 @@ export function App() {
     const [activeChatId, setActiveChatId] = useState<string | null>(null);
     useEffect(() => {
         if (!currentUser) return;
-        const approve = () => {
+        const approve = async () => {
             const id = /^#device=([a-f0-9]{48})$/.exec(location.hash)?.[1];
             if (!id) return;
             history.replaceState(null, '', location.pathname + location.search);
-            const number = window.prompt('Sign another browser into your Twine account? Only enter the six digits displayed on a device you control. Cancel if you did not request this sign-in.');
+            const number = await appPrompt({
+                title: 'Approve browser sign-in',
+                message: 'Sign another browser into your Twine account? Only enter the six digits displayed on a device you control. Cancel if you did not request this sign-in.',
+                placeholder: '6-digit code',
+                maxLength: 6,
+                confirmLabel: 'Approve',
+            });
             if (!number || !/^\d{6}$/.test(number)) return;
             ApiService.approveLink(id, number)
-                .then(() => window.alert('Browser approved. Complete sign-in on that device.'))
-                .catch(error => window.alert(error.message));
+                .then(() => appToast.success('Browser approved. Complete sign-in on that device.'))
+                .catch(error => appToast.error(error.message));
         };
-        approve();
+        void approve();
         window.addEventListener('hashchange', approve);
         return () => window.removeEventListener('hashchange', approve);
     }, [currentUser]);
     useEffect(() => {
         if (!currentUser) return;
-        const join = () => {
+        const join = async () => {
             const code = /^#join=([\w-]{43})$/.exec(window.location.hash)?.[1];
             if (!code) return;
             history.replaceState(null, '', location.pathname + location.search);
-            if (!window.confirm('Request to join this chat? Its administrators will see your profile.')) return;
+            if (!(await appConfirm({
+                title: 'Request to join chat',
+                message: 'Request to join this chat? Its administrators will see your profile.',
+                confirmLabel: 'Request to join',
+            }))) return;
             ApiService.requestMembership(code)
-                .then(() => window.alert('Join request sent for administrator approval.'))
-                .catch(error => window.alert(error.message));
+                .then(() => appToast.success('Join request sent for administrator approval.'))
+                .catch(error => appToast.error(error.message));
         };
-        join();
+        void join();
         window.addEventListener('hashchange', join);
         return () => window.removeEventListener('hashchange', join);
     }, [currentUser]);
@@ -1227,7 +1238,7 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
             try {
                 const mod = await ApiService.moderateContent(content);
                 if (mod && mod.flagged && mod.action === 'DELETE') {
-                    alert(`❌ Message blocked by AI Moderation: ${mod.reason}`);
+                    appToast.error(`❌ Message blocked by AI Moderation: ${mod.reason}`);
                     return false;
                 }
             } catch (e) {
@@ -1244,7 +1255,7 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
                 : '__PLAINTEXT__'; // An attachment without a caption has no text body to seal.
         } catch (err) {
             console.error('E2EE sealing failed, aborting send:', err);
-            alert(`❌ Message not sent: ${err instanceof Error ? err.message : 'Encryption failed'}`);
+            appToast.error(`❌ Message not sent: ${err instanceof Error ? err.message : 'Encryption failed'}`);
             return false;
         }
 
@@ -1359,7 +1370,7 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
             } catch (err) {
                 console.warn('Could not queue the message for later delivery:', err);
                 setMessages(prev => prev.filter(m => m.id !== tempId));
-                alert('Could not queue this message. Your draft is still in the composer.');
+                appToast.error('Could not queue this message. Your draft is still in the composer.');
                 return false;
             }
 
@@ -1405,7 +1416,7 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
             const res = await ApiService.createDirectChat(AI_BOT_USER_ID);
             assistantChat = res.chat;
         } catch (err) {
-            alert(
+            appToast.error(
                 `❌ The assistant could not be reached: ${err instanceof Error ? err.message : 'Unknown error'}`
             );
             return false;
@@ -1475,7 +1486,7 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
         if (!message || !activeChat || !currentUser || activeChat.id !== activeChatId || editingMessage?.id !== messageId) return false;
         if (editingMessage.ciphertext_payload !== message.ciphertext_payload ||
             editingMessage.content_text !== message.content_text) {
-            alert('This message changed while you were editing. Copy your draft, then reopen the latest message.');
+            appToast.error('This message changed while you were editing. Copy your draft, then reopen the latest message.');
             return false;
         }
         try {
@@ -1485,11 +1496,11 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
             if (wsClient.sendOwner !== currentUser.id) throw new Error('Reconnect before editing');
             const confirmed = await wsClient.confirmEdit({ message_id: messageId, chat_id: activeChatId, ...body });
             if (!confirmed && currentUserIdRef.current === currentUser.id) {
-                alert('Edit unconfirmed. Check the latest message before trying again.');
+                appToast.error('Edit unconfirmed. Check the latest message before trying again.');
             }
             return confirmed;
         } catch (err) {
-            alert(err instanceof Error ? err.message : 'Edit failed');
+            appToast.error(err instanceof Error ? err.message : 'Edit failed');
             return false;
         }
     };
@@ -1533,7 +1544,7 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
                             : [...prev, removed]
                     );
                 }
-                alert(payload?.message || 'The message could not be removed');
+                appToast.error(payload?.message || 'The message could not be removed');
             }
         );
     };
@@ -1650,7 +1661,7 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
                     next.delete(targetUserId);
                     return next;
                 });
-                alert('✅ Contact unblocked successfully.');
+                appToast.success('Contact unblocked.');
             } else {
                 await ApiService.blockUser(targetUserId);
                 setBlockedUserIds((prev) => {
@@ -1658,10 +1669,10 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
                     next.add(targetUserId);
                     return next;
                 });
-                alert('🚫 Contact blocked. They will not be able to message or call you.');
+                appToast.info('Contact blocked. They will not be able to message or call you.');
             }
         } catch (err: any) {
-            alert(err.message || 'Failed to update block status');
+            appToast.error(err.message || 'Failed to update block status');
         }
     };
 
@@ -1671,7 +1682,7 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
         try {
             await ApiService.setChatMuted(chatId, nextMuted);
         } catch (err: any) {
-            alert(err.message || 'Failed to update mute state');
+            appToast.error(err.message || 'Failed to update mute state');
             return;
         }
 
@@ -1689,7 +1700,7 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
             prev.map((chat) => (chat.id === chatId ? { ...chat, is_muted: nextMuted } : chat))
         );
 
-        alert(
+        appToast.error(
             nextMuted
                 ? '🔕 Notifications muted for this chat.'
                 : '🔔 Notifications unmuted for this chat.'
@@ -1697,7 +1708,7 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
     };
 
     const handleClearChat = async (chatId: string) => {
-        const confirmed = window.confirm(
+        const confirmed = await appConfirm(
             'Clear message history for this conversation?\n\nThis only affects your own view — other participants keep their copy.'
         );
 
@@ -1706,7 +1717,7 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
         try {
             await ApiService.clearChat(chatId);
         } catch (err: any) {
-            alert(err.message || 'Failed to clear chat history');
+            appToast.error(err.message || 'Failed to clear chat history');
             return;
         }
 
@@ -1721,7 +1732,7 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
         }
 
         await refreshChats();
-        alert('🧹 Conversation history cleared for you.');
+        appToast.success('Conversation history cleared for you.');
     };
 
     const handleEndCall = async (callDuration = 0) => {
@@ -1923,7 +1934,7 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
                                         }
                                         if (activeChat.peer_user) {
                                             if (blockedUserIds.has(activeChat.peer_user.id)) {
-                                                alert(
+                                                appToast.error(
                                                     '❌ Cannot start call with a blocked contact.'
                                                 );
                                                 return;

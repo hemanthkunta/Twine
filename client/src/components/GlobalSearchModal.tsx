@@ -3,6 +3,7 @@ import { Search, X, MessageSquare, Sparkles, Zap, BrainCircuit, Check } from 'lu
 import { Message } from '../types/index';
 import { ApiService } from '../services/api';
 import { localHistory, downloadHistory } from '../services/localHistory';
+import { appConfirm } from './DialogProvider';
 
 interface GlobalSearchModalProps {
     onClose: () => void;
@@ -157,8 +158,12 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
                 <p className="px-4 py-2 text-xs text-[#7f91a4]" role="note">
                     {mode === 'device' && scopeChatId ? <>
                         Search loaded messages, including decrypted text, on this device.
-                        <button className="ml-2 underline text-[#3fc5f0]" onClick={() => {
-                            if (window.confirm('Save loaded chat text as an unencrypted JSON file? Anyone with the file can read it. Attachments and disappearing messages are excluded.')) {
+                        <button type="button" className="ml-2 underline text-[#3fc5f0]" onClick={async () => {
+                            if (await appConfirm({
+                                title: 'Export unencrypted text',
+                                message: 'Save loaded chat text as an unencrypted JSON file? Anyone with the file can read it. Attachments and disappearing messages are excluded.',
+                                confirmLabel: 'Export',
+                            })) {
                                 downloadHistory(loadedMessages ?? [], scopeChatId);
                             }
                         }}>Export loaded text</button>
