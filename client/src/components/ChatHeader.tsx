@@ -301,16 +301,6 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
           </button>
         )}
 
-        {(isGroup || isChannel) && onOpenFederationBridge && (
-          <button
-            onClick={onOpenFederationBridge}
-            className="hidden lg:flex p-2 rounded-xl hover:text-cyan-400 hover:bg-[#202b36] transition-all"
-            title="Matrix / XMPP Federation Bridge"
-          >
-            <Network className="w-4 h-4" />
-          </button>
-        )}
-
         {(isGroup || isChannel) && onOpenAIModeration && (
           <button
             onClick={onOpenAIModeration}
@@ -344,15 +334,6 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
             <ShieldCheck className="w-4 h-4" />
           </button>
         )}
-
-        {/* Mesh Radar Trigger */}
-        <button
-          onClick={onOpenMeshRadar}
-          className="hidden sm:flex p-2 rounded-xl text-purple-400 hover:bg-[#202b36] hover:text-purple-300 transition-all"
-          title="P2P Mesh Radar & BLE Discovery"
-        >
-          <Compass className="w-4 h-4" />
-        </button>
 
         {/* Voice & Video Call Buttons (Disabled if contact is blocked) */}
         {isGroup &&

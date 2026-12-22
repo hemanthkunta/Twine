@@ -1,5 +1,5 @@
 import React from 'react';
-import { MessageSquare, Compass, Settings } from 'lucide-react';
+import { MessageSquare, Settings } from 'lucide-react';
 
 interface MobileBottomNavProps {
   activeTab: 'chats' | 'calls' | 'mesh' | 'settings';
@@ -24,10 +24,13 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
   };
 
   return (
-    <nav className="md:hidden flex items-center justify-around h-14 bg-theme-sidebar/95 backdrop-blur-xl border-t border-theme px-2 z-40 select-none safe-area-bottom">
+    <nav className="md:hidden flex items-center justify-around h-14 bg-theme-sidebar/95 backdrop-blur-xl border-t border-theme px-2 z-40 select-none safe-area-bottom" aria-label="Primary navigation">
       {/* 1. Chats Tab */}
       <button
+        type="button"
         onClick={() => handleTabClick('chats')}
+        aria-label="Chats"
+        aria-current={activeTab === 'chats' ? 'page' : undefined}
         className={`flex flex-col items-center justify-center flex-1 py-1 transition-all relative ${
           activeTab === 'chats' ? 'text-[#2f88ff]' : 'text-theme-secondary hover:text-theme-primary'
         }`}
@@ -35,7 +38,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
         <div className="relative">
           <MessageSquare className="w-5 h-5" />
           {unreadCount > 0 && (
-            <span className="absolute -top-1 -right-2 px-1.5 py-0.2 bg-[#2f88ff] text-white text-[9px] font-bold rounded-full border border-[#17212b]">
+            <span className="absolute -top-1 -right-2 px-1.5 py-0.2 bg-[#2f88ff] text-white text-[9px] font-bold rounded-full border border-theme">
               {unreadCount}
             </span>
           )}
@@ -43,20 +46,12 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
         <span className="text-[10px] font-semibold mt-0.5">Chats</span>
       </button>
 
-      {/* 2. P2P Mesh Tab */}
+      {/* 2. Settings Tab */}
       <button
-        onClick={() => handleTabClick('mesh')}
-        className={`flex flex-col items-center justify-center flex-1 py-1 transition-all ${
-          activeTab === 'mesh' ? 'text-purple-400' : 'text-theme-secondary hover:text-theme-primary'
-        }`}
-      >
-        <Compass className="w-5 h-5" />
-        <span className="text-[10px] font-semibold mt-0.5">Mesh Radar</span>
-      </button>
-
-      {/* 3. Settings Tab */}
-      <button
+        type="button"
         onClick={() => handleTabClick('settings')}
+        aria-label="Settings"
+        aria-current={activeTab === 'settings' ? 'page' : undefined}
         className={`flex flex-col items-center justify-center flex-1 py-1 transition-all ${
           activeTab === 'settings' ? 'text-[#3fc5f0]' : 'text-theme-secondary hover:text-theme-primary'
         }`}

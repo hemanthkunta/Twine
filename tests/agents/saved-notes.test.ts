@@ -39,10 +39,10 @@ test('narrow inbox keeps navigation clear and saved-note composer usable', async
     const brand = page.locator('header').first().getByText('Twine',{exact:true});
     await expect(brand).toBeInViewport();
     await expect(page.getByText(/CLEAN-UI-NO-BANNERS/)).toHaveCount(0);
-    const radar = page.getByTitle('Open Couple P2P Mesh Radar');
-    await expect(radar).toBeInViewport();
+    const settingsBtn = page.getByTitle('Settings & Themes');
+    await expect(settingsBtn).toBeInViewport();
     const label = await brand.boundingBox();
-    expect(label!.x + label!.width).toBeLessThanOrEqual((await radar.boundingBox())!.x);
+    expect(label!.x + label!.width).toBeLessThanOrEqual((await settingsBtn.boundingBox())!.x);
     await vault.click();
     const composer = page.getByRole('textbox',{name:'Write a message'});
     await expect(composer).toBeInViewport();

@@ -1820,27 +1820,10 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
 
                 <div className="flex items-center space-x-1.5 sm:space-x-2 flex-shrink-0">
                     <button
-                        onClick={() => setShowMeshRadarModal(true)}
-                        className="px-2.5 py-1 rounded-xl bg-purple-500/15 hover:bg-purple-500/25 border border-purple-500/30 text-purple-300 text-xs font-semibold flex items-center space-x-1.5 transition-all"
-                        title="Open Couple P2P Mesh Radar"
-                    >
-                        <Compass className="w-3.5 h-3.5 text-purple-400" />
-                        <span className="hidden sm:inline">Mesh Radar</span>
-                    </button>
-
-                    <button
-                        onClick={() => setShowFederationModal(true)}
-                        className="px-2.5 py-1 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-cyan-300 text-xs font-semibold flex items-center space-x-1.5 transition-all"
-                        title="Matrix / XMPP Bridge"
-                    >
-                        <Radio className="w-3.5 h-3.5 text-cyan-400" />
-                        <span className="hidden sm:inline">Bridge</span>
-                    </button>
-
-                    <button
                         onClick={() => setShowSettingsModal(true)}
                         className="p-1.5 rounded-xl text-theme-secondary hover:text-theme-primary hover:bg-theme-hover transition-all"
                         title="Settings & Themes"
+                        aria-label="Settings & Themes"
                     >
                         <Settings className="w-4 h-4" />
                     </button>
@@ -2167,6 +2150,18 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
                     onOpenLinkDevice={() => {
                         setShowSettingsModal(false);
                         setShowMultiDeviceModal(true);
+                    }}
+                    onOpenMeshRadar={() => {
+                        setShowSettingsModal(false);
+                        setShowMeshRadarModal(true);
+                    }}
+                    onOpenLoRaBridge={() => {
+                        setShowSettingsModal(false);
+                        setShowLoRaBridgeModal(true);
+                    }}
+                    onOpenFederationBridge={() => {
+                        setShowSettingsModal(false);
+                        setShowFederationModal(true);
                     }}
                 />
             )}
