@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { appToast } from './DialogProvider';
 import {
     Mic,
     MicOff,
@@ -973,7 +974,7 @@ export const WebRTCManager: React.FC<WebRTCManagerProps> = ({
                     }
                 } catch (camErr: any) {
                     console.error('[WebRTC] Camera access failed:', camErr);
-                    alert('Could not access camera: ' + (camErr?.message || 'Permission denied'));
+                    appToast.error('Could not access camera: ' + (camErr?.message || 'Permission denied'));
                     return;
                 }
             }
