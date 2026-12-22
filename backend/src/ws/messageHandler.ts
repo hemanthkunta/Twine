@@ -69,7 +69,9 @@ export async function handleMessage(
         const frame: WSFrame = JSON.parse(raw.toString());
         const { type, payload, correlation_id = '' } = frame;
 
-        if (clientSession && !RateLimiter.checkWsLimit(clientSession.userId, 50)) {
+        const rateLimitKey = clientSession ? clientSession.userId : `unauth:${ip}`;
+        const maxFrames = clientSession ? 50 : 20;
+        if (!RateLimiter.checkWsLimit(rateLimitKey, maxFrames)) {
             const sendError = (code: string, message: string, correlationId?: string) => {
                 if (socket.readyState === WebSocket.OPEN) {
                     socket.send(
@@ -84,7 +86,7 @@ export async function handleMessage(
             };
             sendError(
                 'RATE_LIMIT_EXCEEDED',
-                'WebSocket frame rate limit exceeded (max 50 frames/sec)',
+                `WebSocket frame rate limit exceeded (max ${maxFrames} frames/sec)`,
                 correlation_id
             );
             return { clientSession, registeredClient };
