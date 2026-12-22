@@ -1,4 +1,4 @@
-﻿// Bounded payload limits for base64 media uploads
+// Bounded payload limits for base64 media uploads
 import express from 'express';
 import { pruneReplay, startClusterReplay } from './ws/replay.js';
 import cors from 'cors';
@@ -106,6 +106,19 @@ try {
 
 // Create Express app
 const app = express();
+app.disable('x-powered-by');
+
+// Baseline security headers
+app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Permissions-Policy', 'camera=(self), microphone=(self), geolocation=()');
+    if (config.isProduction) {
+        res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
+    next();
+});
 
 // Bounded payload limits for base64 media uploads
 app.use(express.json({ limit: '25mb' }));

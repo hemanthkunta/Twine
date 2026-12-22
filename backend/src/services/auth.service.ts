@@ -368,6 +368,10 @@ export class AuthService {
         sessionId: string;
         refreshToken: string;
     } {
+        if (config.isProduction) {
+            throw new Error('Demo login is disabled in production environments');
+        }
+
         const user = this.getUserById(userId);
 
         if (!user) {
@@ -1247,11 +1251,14 @@ export class AuthService {
             throw new Error('Too many invalid attempts. Please sign in again.');
         }
 
+        // Reserve the attempt synchronously before async verification to prevent
+        // concurrent requests from bypassing the maxAttempts limit.
+        challenge.attempts += 1;
+
         const totpValid = await this.verify2FAToken(challenge.userId, token);
         const backupValid = totpValid ? false : await this.verifyBackupCode(challenge.userId, token);
 
         if (!totpValid && !backupValid) {
-            challenge.attempts++;
             if (challenge.attempts >= challenge.maxAttempts) {
                 this.challenges.delete(challengeId);
                 throw new Error('Too many invalid attempts. Please sign in again.');

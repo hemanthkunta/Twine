@@ -3,7 +3,7 @@ import { postgresAdmin } from '../services/postgresAdmin.js';
 import { PostgresDevices } from '../services/postgresDevices.js';
 import { gatewayStore } from '../db/gatewayStore.js';
 import fs from 'node:fs';
-import { createHash, randomBytes, randomInt } from 'node:crypto';
+import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { acceptPart } from '../services/uploadParts.js';
 import { privateMediaUrl } from '../services/mediaCdn.js';
 import { refreshRoom } from '../ws/groupRoom.js';
@@ -207,8 +207,12 @@ router.post('/auth/device-link/poll', authRateLimiter, async (req, res) => {
     res.set('Cache-Control', 'no-store');
     const { id, secret } = req.body ?? {};
     const row = deviceLinks.get(id);
-    if (!row || row.expires <= Date.now() || typeof secret !== 'string' || secret.length !== 64 ||
-        createHash('sha256').update(secret).digest('hex') !== row.hash) {
+    const providedHash = typeof secret === 'string' && secret.length === 64
+        ? createHash('sha256').update(secret).digest()
+        : null;
+    const expectedHash = row ? Buffer.from(row.hash, 'hex') : null;
+    if (!row || row.expires <= Date.now() || !providedHash || !expectedHash ||
+        providedHash.length !== expectedHash.length || !timingSafeEqual(providedHash, expectedHash)) {
         return res.status(410).json({ error: 'Request expired. Generate another code.' });
     }
     if (!row.user || !row.session) return res.json({ pending: true });
@@ -1375,6 +1379,12 @@ const serveMediaFile = async (req: Request, res: Response) => {
             error: 'You are not authorized to access this media',
         });
         return;
+    }
+
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    const lowerName = safeFilename.toLowerCase();
+    if (lowerName.endsWith('.txt') || lowerName.endsWith('.json') || lowerName.endsWith('.pdf')) {
+        res.setHeader('Content-Disposition', `attachment; filename="${safeFilename}"`);
     }
 
     // The local backend streams the file from disk (with range support); the

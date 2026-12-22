@@ -51,6 +51,7 @@ export const SafetyNumberModal: React.FC<SafetyNumberModalProps> = ({ peer, myUs
   const [copied, setCopied] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
+  const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   /**
    * The peer device this number belongs to.
    *
@@ -97,9 +98,8 @@ export const SafetyNumberModal: React.FC<SafetyNumberModalProps> = ({ peer, myUs
               color: { dark: '#000000', light: '#FFFFFF' },
               errorCorrectionLevel: 'M',
             });
-            const qrCodeElement = document.getElementById('safety-qr-code');
-            if (qrCodeElement) {
-              qrCodeElement.innerHTML = `<img src="${qrCodeDataUrl}" alt="Safety Number QR Code" className="w-24 h-24" />`;
+            if (mounted) {
+              setQrDataUrl(qrCodeDataUrl);
             }
           } catch (qrErr) {
             console.warn('Failed to generate QR code:', qrErr);
@@ -187,7 +187,11 @@ export const SafetyNumberModal: React.FC<SafetyNumberModalProps> = ({ peer, myUs
               <div className="flex justify-center my-2">
                 <div className="p-4 bg-white rounded-2xl shadow-xl flex items-center justify-center">
                   <div className="w-36 h-36 border-4 border-black p-2 flex flex-col items-center justify-center space-y-1">
-                    <div id="safety-qr-code" className="w-24 h-24" />
+                    <div id="safety-qr-code" className="w-24 h-24">
+                      {qrDataUrl && (
+                        <img src={qrDataUrl} alt="Safety Number QR Code" className="w-24 h-24" />
+                      )}
+                    </div>
                     <span className="text-[9px] font-mono font-bold text-black">AEROGRAM E2EE</span>
                   </div>
                 </div>

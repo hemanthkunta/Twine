@@ -54,65 +54,72 @@ export class LinkPreviewService {
 
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), 10000);
+        try {
+          const response = await fetch(currentUrl, {
+            method: 'GET',
+            headers: {
+              'User-Agent': 'Aether-LinkPreview/1.0 (+https://aether-messaging.app/bot)',
+              'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+              'Accept-Language': 'en-US,en;q=0.5',
+              'Accept-Encoding': 'gzip, deflate',
+              'Connection': 'keep-alive',
+            },
+            redirect: 'manual',
+            signal: controller.signal,
+          });
 
-        const response = await fetch(currentUrl, {
-          method: 'GET',
-          headers: {
-            'User-Agent': 'Aether-LinkPreview/1.0 (+https://aether-messaging.app/bot)',
-            'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-            'Accept-Language': 'en-US,en;q=0.5',
-            'Accept-Encoding': 'gzip, deflate',
-            'Connection': 'keep-alive',
-          },
-          redirect: 'manual',
-          signal: controller.signal,
-        });
+          if (response.status >= 300 && response.status < 400) {
+            const location = response.headers.get('location');
+            if (!location) return null;
+            currentUrl = new URL(location, currentUrl).toString();
+            continue;
+          }
 
-        clearTimeout(timeoutId);
+          if (!response.ok) {
+            console.warn(`[LinkPreview] HTTP ${response.status} for ${currentUrl}`);
+            return null;
+          }
 
-        if (response.status >= 300 && response.status < 400) {
-          const location = response.headers.get('location');
-          if (!location) return null;
-          currentUrl = new URL(location, currentUrl).toString();
-          continue;
+          // Check content type
+          const contentType = response.headers.get('content-type') || '';
+          if (!contentType.includes('text/html') && !contentType.includes('application/xhtml+xml')) {
+            console.warn(`[LinkPreview] Non-HTML content for ${currentUrl}: ${contentType}`);
+            return null;
+          }
+
+          // Get response size limit (5MB max)
+          const MAX_PREVIEW_BYTES = 5 * 1024 * 1024;
+          const contentLength = parseInt(response.headers.get('content-length') || '0', 10);
+          if (contentLength > MAX_PREVIEW_BYTES) {
+            console.warn(`[LinkPreview] Response too large for ${currentUrl}: ${contentLength} bytes`);
+            return null;
+          }
+
+          // Stream body with a hard byte cap so chunked responses cannot bypass content-length.
+          const html = await this.readTextWithLimit(response, MAX_PREVIEW_BYTES);
+          if (html === null) {
+            console.warn(`[LinkPreview] Streamed response exceeded ${MAX_PREVIEW_BYTES} bytes for ${currentUrl}`);
+            return null;
+          }
+
+          // Parse HTML for meta tags
+          const previewData = this.parseHtmlForPreview(html, currentUrl);
+
+          // Cache the result
+          if (previewData) {
+            this.previewCache.set(url, {
+              data: previewData,
+              timestamp: Date.now()
+            });
+
+            // Periodic cache cleanup
+            this.cleanupCache();
+          }
+
+          return previewData;
+        } finally {
+          clearTimeout(timeoutId);
         }
-
-        if (!response.ok) {
-          console.warn(`[LinkPreview] HTTP ${response.status} for ${currentUrl}`);
-          return null;
-        }
-
-        // Check content type
-        const contentType = response.headers.get('content-type') || '';
-        if (!contentType.includes('text/html') && !contentType.includes('application/xhtml+xml')) {
-          console.warn(`[LinkPreview] Non-HTML content for ${currentUrl}: ${contentType}`);
-          return null;
-        }
-
-        // Get response size limit (5MB max)
-        const contentLength = parseInt(response.headers.get('content-length') || '0');
-        if (contentLength > 5 * 1024 * 1024) {
-          console.warn(`[LinkPreview] Response too large for ${currentUrl}: ${contentLength} bytes`);
-          return null;
-        }
-
-        const html = await response.text();
-
-        // Parse HTML for meta tags
-        const previewData = this.parseHtmlForPreview(html, currentUrl);
-
-      // Cache the result
-      if (previewData) {
-        this.previewCache.set(url, {
-          data: previewData,
-          timestamp: Date.now()
-        });
-
-        // Periodic cache cleanup
-        this.cleanupCache();
-      }
-
-        return previewData;
       }
 
       return null;
@@ -120,6 +127,38 @@ export class LinkPreviewService {
       console.error(`[LinkPreview] Error fetching preview for ${url}:`, error);
       return null;
     }
+  }
+
+  private static async readTextWithLimit(response: Response, maxBytes: number): Promise<string | null> {
+    if (!response.body) {
+      return '';
+    }
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          total += value.byteLength;
+          if (total > maxBytes) {
+            await reader.cancel();
+            return null;
+          }
+          chunks.push(value);
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    const combined = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      combined.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return new TextDecoder('utf-8', { fatal: false }).decode(combined);
   }
 
   /**
@@ -159,8 +198,9 @@ export class LinkPreviewService {
   private static isValidHostname(hostname: string): boolean {
     const lower = hostname.toLowerCase();
     if (lower === 'localhost' || lower.endsWith('.localhost')) return false;
-    if (isIP(lower) !== 0) {
-      return !this.isPrivateIp(lower);
+    const unbracketed = lower.startsWith('[') && lower.endsWith(']') ? lower.slice(1, -1) : lower;
+    if (isIP(unbracketed) !== 0) {
+      return !this.isPrivateIp(unbracketed);
     }
     return true;
   }
@@ -182,6 +222,22 @@ export class LinkPreviewService {
       if (lower === '::1' || lower === '::') return true;
       if (lower.startsWith('fc') || lower.startsWith('fd')) return true; // fc00::/7
       if (lower.startsWith('fe8') || lower.startsWith('fe9') || lower.startsWith('fea') || lower.startsWith('feb')) return true; // fe80::/10
+      if (lower.startsWith('64:ff9b:') || lower.startsWith('2002:')) return true; // NAT64 / 6to4
+      // IPv4-mapped IPv6 (::ffff:a.b.c.d or ::ffff:xxxx:yyyy)
+      if (lower.startsWith('::ffff:')) {
+        const mapped = lower.slice('::ffff:'.length);
+        if (isIP(mapped) === 4) return this.isPrivateIp(mapped);
+        const hexParts = mapped.split(':');
+        if (hexParts.length === 2) {
+          const hi = parseInt(hexParts[0], 16);
+          const lo = parseInt(hexParts[1], 16);
+          if (Number.isFinite(hi) && Number.isFinite(lo)) {
+            const v4 = `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+            return this.isPrivateIp(v4);
+          }
+        }
+        return true;
+      }
       return false;
     }
     return false;
@@ -274,17 +330,28 @@ export class LinkPreviewService {
       previewData.faviconUrl = iconLink.href;
     }
 
-    // Try to resolve relative URLs
+    // Try to resolve relative URLs and only allow http/https schemes.
+    const toSafeHttpUrl = (candidate: string, base: URL): string | undefined => {
+      try {
+        const resolved = new URL(candidate, base);
+        return resolved.protocol === 'http:' || resolved.protocol === 'https:'
+          ? resolved.toString()
+          : undefined;
+      } catch {
+        return undefined;
+      }
+    };
     try {
       const baseUrl = new URL(url);
-      if (previewData.imageUrl && !previewData.imageUrl.startsWith('http')) {
-        previewData.imageUrl = new URL(previewData.imageUrl, baseUrl).toString();
+      if (previewData.imageUrl) {
+        previewData.imageUrl = toSafeHttpUrl(previewData.imageUrl, baseUrl);
       }
-      if (previewData.faviconUrl && !previewData.faviconUrl.startsWith('http')) {
-        previewData.faviconUrl = new URL(previewData.faviconUrl, baseUrl).toString();
+      if (previewData.faviconUrl) {
+        previewData.faviconUrl = toSafeHttpUrl(previewData.faviconUrl, baseUrl);
       }
     } catch {
-      // Ignore URL resolution errors
+      delete previewData.imageUrl;
+      delete previewData.faviconUrl;
     }
 
     // Remove empty fields

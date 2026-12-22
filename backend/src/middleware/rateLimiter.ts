@@ -19,12 +19,23 @@ export class RateLimiter {
     const scope = this.nextScope++;
     return (req: Request, res: Response, next: NextFunction): void => {
       const clientIp = req.ip || req.socket.remoteAddress || '127.0.0.1';
-      const userId = (req as any).user?.id || (req.headers.authorization ? 'auth_user' : 'anonymous');
+      const userId = (req as any).user?.id || 'anonymous';
       const key = `${scope}:${clientIp}:${userId}:${req.baseUrl || req.path}`;
       const now = Date.now();
 
       let bucket = this.buckets.get(key);
       if (!bucket) {
+        if (this.buckets.size >= 50_000) {
+          for (const [existingKey, existingBucket] of this.buckets.entries()) {
+            if (now - existingBucket.lastRefill > 120_000) {
+              this.buckets.delete(existingKey);
+            }
+          }
+          if (this.buckets.size >= 50_000) {
+            const oldestKey = this.buckets.keys().next().value;
+            if (oldestKey !== undefined) this.buckets.delete(oldestKey);
+          }
+        }
         bucket = { tokens: maxTokens, lastRefill: now };
         this.buckets.set(key, bucket);
       } else {

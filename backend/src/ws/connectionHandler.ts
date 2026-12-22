@@ -63,11 +63,10 @@ export function handleConnection(socket: WebSocket) {
         }
     });
 
-    socket.on('close', (code: number, reason: Buffer) => {
-        console.warn(
-            `[WebSocket] CLOSED user=${clientSession?.userId || 'unauthenticated'} ` +
-                `code=${code} reason=${reason.toString()}`
-        );
+    let cleanedUp = false;
+    const cleanup = () => {
+        if (cleanedUp) return;
+        cleanedUp = true;
 
         MetricsService.decrementWsConnections();
 
@@ -76,16 +75,18 @@ export function handleConnection(socket: WebSocket) {
             registeredClient = null;
         }
         decrementConnectionCount(ip);
+    };
+
+    socket.on('close', (code: number, reason: Buffer) => {
+        console.warn(
+            `[WebSocket] CLOSED user=${clientSession?.userId || 'unauthenticated'} ` +
+                `code=${code} reason=${reason.toString()}`
+        );
+        cleanup();
     });
 
     socket.on('error', (err: Error) => {
         console.error(`[WebSocket] ERROR user=${clientSession?.userId || 'unauthenticated'}:`, err);
-
-        MetricsService.decrementWsConnections();
-
-        if (registeredClient) {
-            PresenceService.removeConnection(registeredClient);
-            registeredClient = null;
-        }
+        cleanup();
     });
 }
