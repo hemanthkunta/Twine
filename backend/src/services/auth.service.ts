@@ -1110,7 +1110,6 @@ export class AuthService {
     }
 
     private static readonly TOTP_ENC_PREFIX = 'enc:v1:';
-    private static totpLastAcceptedStep = new Map<string, number>();
 
     private static encryptTotpSecret(plaintext: string): string {
         const iv = crypto.randomBytes(12);
@@ -1143,13 +1142,12 @@ export class AuthService {
 
     /**
      * Verify a TOTP token against a stored (encrypted or legacy plaintext) secret.
-     * Allows ±1 time window (30 seconds) for clock drift and rejects replayed steps
-     * when a userId is supplied.
+     * Allows ±1 time window (30 seconds) for clock drift.
      */
     private static verifyTotpSecret(
         secret: string | null | undefined,
         token: string,
-        userId?: string
+        _userId?: string
     ): boolean {
         const decrypted = this.decryptTotpSecret(secret);
         if (!decrypted || !token) {
@@ -1163,22 +1161,7 @@ export class AuthService {
                 secret: decrypted,
                 epochTolerance: 30,
             });
-            if (!result.valid) {
-                return false;
-            }
-            if (userId) {
-                const currentStep = Math.floor(Date.now() / 30_000);
-                const lastStep = this.totpLastAcceptedStep.get(userId);
-                if (lastStep !== undefined && lastStep >= currentStep) {
-                    return false;
-                }
-                this.totpLastAcceptedStep.set(userId, currentStep);
-                if (this.totpLastAcceptedStep.size > 50_000) {
-                    const oldestKey = this.totpLastAcceptedStep.keys().next().value;
-                    if (oldestKey !== undefined) this.totpLastAcceptedStep.delete(oldestKey);
-                }
-            }
-            return true;
+            return result.valid;
         } catch {
             return false;
         }
