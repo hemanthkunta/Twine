@@ -406,14 +406,14 @@ export class GroupE2EEService {
                     );
                     continue;
                 }
-            } else if (entry.sender_device_id != null) {
-                // A wrap that names a device but carries no signature is not signed — refuse.
+            } else {
+                // Reject unsigned wraps (both missing-signature and sender_device_id === null)
+                // so a malicious server cannot strip signature fields to impersonate a sender.
                 console.warn(
-                    `[E2EE] Wrap from ${entry.sender_id}:${entry.sender_device_id} has no signature — refusing`
+                    `[E2EE] Unsigned wrap from ${entry.sender_id} (device=${entry.sender_device_id ?? 'null'}) — refusing`
                 );
                 continue;
             }
-            // Legacy unsigned wraps (sender_device_id === null) are still accepted for backward compatibility.
 
             const existing = await GroupE2EEService.getPeerState(chatId, entry.sender_id);
             const senderKey = await GroupE2EEService.identityKeyOf(entry.sender_id);

@@ -1,4 +1,4 @@
-﻿import crypto from 'node:crypto';
+import crypto from 'node:crypto';
 import { config } from '../config/index.js';
 import { getLogger } from './logger.service.js';
 import { sendEmail } from './email.service.js';
@@ -248,10 +248,15 @@ export class OTPService {
         return crypto.randomInt(100000, 1000000).toString();
     }
 
+    private static readonly MAX_STORE_ENTRIES = 50_000;
+
     static storeOTP(identifier: string, otp: string): void {
-        this.store.set(identifier, { otp, timestamp: Date.now(), attempts: 0 });
-        // Optional: clean expired entries
         this.cleanExpired();
+        if (this.store.size >= this.MAX_STORE_ENTRIES) {
+            const oldestKey = this.store.keys().next().value;
+            if (oldestKey !== undefined) this.store.delete(oldestKey);
+        }
+        this.store.set(identifier, { otp, timestamp: Date.now(), attempts: 0 });
     }
 
     /**
@@ -271,17 +276,20 @@ export class OTPService {
             return false;
         }
 
-        entry.attempts += 1;
-        if (entry.attempts > this.MAX_VERIFY_ATTEMPTS) {
+        if (entry.attempts >= this.MAX_VERIFY_ATTEMPTS) {
             this.store.delete(identifier);
             return false;
         }
+        entry.attempts += 1;
 
         const expected = Buffer.from(entry.otp, 'utf8');
         const provided = Buffer.from(String(otp), 'utf8');
         const matches =
             expected.length === provided.length && crypto.timingSafeEqual(expected, provided);
         if (!matches) {
+            if (entry.attempts >= this.MAX_VERIFY_ATTEMPTS) {
+                this.store.delete(identifier);
+            }
             return false;
         }
 
@@ -318,6 +326,14 @@ export class OTPService {
         return entry.otp;
     }
 
+    private static maskIdentifier(identifier: string): string {
+        if (identifier.includes('@')) {
+            const [local, domain] = identifier.split('@');
+            return `${(local || '').slice(0, 2)}***@${domain || ''}`;
+        }
+        return identifier.length > 4 ? `***${identifier.slice(-4)}` : '***';
+    }
+
     /**
      * Deliver a code over the channel the identifier implies.
      *
@@ -331,14 +347,15 @@ export class OTPService {
      */
     static async sendOTP(identifier: string, otp: string, channel: OtpChannel = 'sms'): Promise<void> {
         const message = `Your verification code is: ${otp}. Valid for 5 minutes.`;
+        const masked = this.maskIdentifier(identifier);
 
         if (channel === 'email') {
             try {
                 await sendEmail(identifier, 'Your Twine verification code', message);
-                logger.info({ identifier }, 'OTP sent by email');
+                logger.info({ identifier: masked }, 'OTP sent by email');
             } catch (error) {
                 if (this.store.get(identifier)?.otp === otp) this.store.delete(identifier);
-                logger.error({ err: error, identifier }, 'Failed to send OTP by email');
+                logger.error({ err: error, identifier: masked }, 'Failed to send OTP by email');
                 throw new Error(`Failed to send OTP: ${error instanceof Error ? error.message : 'Unknown error'}`);
             }
             return;
@@ -350,14 +367,14 @@ export class OTPService {
                 throw new Error('SMS provider is not configured');
             }
             await provider.send(identifier, message);
-            logger.info({ identifier }, 'OTP sent via SMS provider');
+            logger.info({ identifier: masked }, 'OTP sent via SMS provider');
         } catch (error) {
             // A failed provider request must not leave a usable code or cooldown.
             // This covers a provider that cannot even be *built* (a missing or
             // refused configuration) as well as one that refuses the message:
             // in both cases no code arrived, so none may be kept.
             if (this.store.get(identifier)?.otp === otp) this.store.delete(identifier);
-            logger.error({ err: error, identifier }, 'Failed to send OTP via SMS provider');
+            logger.error({ err: error, identifier: masked }, 'Failed to send OTP via SMS provider');
             throw new Error(`Failed to send OTP: ${error instanceof Error ? error.message : 'Unknown error'}`);
         }
     }

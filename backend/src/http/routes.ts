@@ -2728,7 +2728,27 @@ router.get('/history-transfer/list', authMiddleware, asyncRoute(async (req: Requ
     res.json({ transfers: await HistoryTransferService.listActiveTransfers(userId) });
 }));
 
-router.get('/metrics', authMiddleware, (_req: Request, res: Response) => {
-    res.setHeader('Content-Type', 'text/plain; version=0.0.4');
-    res.send(MetricsService.getMetricsText());
+router.get('/metrics', (req: Request, res: Response, next: NextFunction) => {
+    const metricsToken = process.env.METRICS_TOKEN;
+    if (metricsToken) {
+        const header = req.headers.authorization || '';
+        const provided = header.startsWith('Bearer ') ? header.slice('Bearer '.length).trim() : '';
+        const a = Buffer.from(provided, 'utf8');
+        const b = Buffer.from(metricsToken, 'utf8');
+        if (a.length !== b.length || !timingSafeEqual(a, b)) {
+            res.status(403).json({ error: 'Forbidden' });
+            return;
+        }
+        res.setHeader('Content-Type', 'text/plain; version=0.0.4');
+        res.send(MetricsService.getMetricsText());
+        return;
+    }
+    if (config.isProduction) {
+        res.status(403).json({ error: 'Metrics endpoint disabled without METRICS_TOKEN' });
+        return;
+    }
+    authMiddleware(req, res, () => {
+        res.setHeader('Content-Type', 'text/plain; version=0.0.4');
+        res.send(MetricsService.getMetricsText());
+    });
 });

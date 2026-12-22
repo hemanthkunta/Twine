@@ -108,6 +108,14 @@ try {
 const app = express();
 app.disable('x-powered-by');
 
+// Trust the first reverse proxy (Azure App Service / Nginx) so req.ip reflects the client
+const trustProxyEnv = process.env.TRUST_PROXY;
+if (trustProxyEnv) {
+    app.set('trust proxy', /^\d+$/.test(trustProxyEnv) ? parseInt(trustProxyEnv, 10) : trustProxyEnv);
+} else if (config.isProduction) {
+    app.set('trust proxy', 1);
+}
+
 // Baseline security headers
 app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -120,9 +128,13 @@ app.use((_req, res, next) => {
     next();
 });
 
-// Bounded payload limits for base64 media uploads
-app.use(express.json({ limit: '25mb' }));
-app.use(express.urlencoded({ extended: true, limit: '25mb' }));
+// Scoped payload limits: 25MB only for upload/transfer endpoints, 2MB elsewhere
+const largeJsonParser = express.json({ limit: '25mb' });
+app.use('/api/media/upload', largeJsonParser);
+app.use('/api/media/part', largeJsonParser);
+app.use('/api/history-transfer/batch', largeJsonParser);
+app.use(express.json({ limit: '2mb' }));
+app.use(express.urlencoded({ extended: true, limit: '2mb' }));
 
 // CORS configuration honoring config.corsOrigin
 app.use(

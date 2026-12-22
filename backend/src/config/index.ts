@@ -79,15 +79,61 @@ if (isProduction && !turnRelayConfigured && !meteredConfigured) {
 const dbPath = process.env.DB_PATH || path.join(projectRoot, 'messaging.db');
 logger.debug('[config] Resolved dbPath: %s', dbPath);
 
+// 4. CORS Origin Validation (never fall back to localhost in production)
+let corsOrigin: string | false;
+if (process.env.CORS_ORIGIN) {
+    corsOrigin = process.env.CORS_ORIGIN;
+} else if (isProduction) {
+    console.warn(
+        '⚠️ [PRODUCTION WARNING] CORS_ORIGIN is unset. Cross-origin requests will be disabled (same-origin only).'
+    );
+    corsOrigin = false;
+} else {
+    corsOrigin = 'http://localhost:3000';
+}
+
+// 5. TOTP Secret Encryption Key (AES-256-GCM at rest)
+// Uses TOTP_ENCRYPTION_KEY when set; otherwise derives a domain-separated key
+// from JWT_SECRET so existing deployments continue working without downtime.
+const rawTotpKey = process.env.TOTP_ENCRYPTION_KEY;
+if (isProduction && !rawTotpKey) {
+    console.warn(
+        '⚠️ [PRODUCTION WARNING] TOTP_ENCRYPTION_KEY is unset. Deriving TOTP secret encryption key from JWT_SECRET. Set a dedicated TOTP_ENCRYPTION_KEY for key separation.'
+    );
+}
+const totpEncryptionKey: Buffer = crypto
+    .createHash('sha256')
+    .update(rawTotpKey ? `totp-key:${rawTotpKey}` : `totp-key-derived:${jwtSecret}`)
+    .digest();
+
+// 6. Safely parse SMS_WEBHOOK_HEADERS
+let smsWebhookHeaders: Record<string, string> | undefined;
+if (process.env.SMS_WEBHOOK_HEADERS) {
+    try {
+        const parsed = JSON.parse(process.env.SMS_WEBHOOK_HEADERS);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            smsWebhookHeaders = parsed as Record<string, string>;
+        } else {
+            throw new Error('SMS_WEBHOOK_HEADERS must be a JSON object');
+        }
+    } catch (err) {
+        throw new Error(
+            `FATAL: Invalid SMS_WEBHOOK_HEADERS JSON: ${err instanceof Error ? err.message : String(err)}`
+        );
+    }
+}
+
 export const config = {
     port: parseInt(process.env.PORT || '4000', 10),
     nodeEnv,
     isProduction,
     jwtSecret,
-    corsOrigin: process.env.CORS_ORIGIN || 'http://localhost:3000',
+    totpEncryptionKey,
+    corsOrigin,
     dbPath,
     accessTokenExpiresIn: '15m',
     refreshTokenExpiresIn: '30d',
+    refreshTokenMaxAgeMs: 30 * 24 * 60 * 60 * 1000,
     redisHost: process.env.REDIS_HOST || 'localhost',
     redisPort: parseInt(process.env.REDIS_PORT || '6379', 10),
     redisPassword: process.env.REDIS_PASSWORD || undefined,
@@ -141,7 +187,7 @@ export const config = {
     vonageFromNumber: process.env.VONAGE_FROM_NUMBER,
     // Generic HTTP webhook (free — a self-hosted gateway or a free-tier sender)
     smsWebhookUrl: process.env.SMS_WEBHOOK_URL,
-    smsWebhookHeaders: process.env.SMS_WEBHOOK_HEADERS ? JSON.parse(process.env.SMS_WEBHOOK_HEADERS) : undefined,
+    smsWebhookHeaders,
     smsWebhookMethod: process.env.SMS_WEBHOOK_METHOD || 'POST',
     smsWebhookHmacSecret: process.env.SMS_WEBHOOK_HMAC_SECRET,
 

@@ -69,6 +69,14 @@ export async function handleWebRtcCallUser(
         return { clientSession, registeredClient };
     }
 
+    const activeCallsKey = `${payload.call_id}`;
+    activeCalls.set(activeCallsKey, {
+        callerId: clientSession.userId,
+        calleeId: payload.target_user_id,
+        createdAt: Date.now(),
+    });
+    pruneActiveCalls();
+
     PresenceService.sendToUser(payload.target_user_id, {
         type: 'webrtc:incoming_call',
         payload: {
@@ -87,6 +95,42 @@ export async function handleWebRtcCallUser(
         timestamp: Date.now(),
     });
     return { clientSession, registeredClient };
+}
+
+interface ActiveCallRecord {
+    callerId: string;
+    calleeId: string;
+    createdAt: number;
+}
+
+const activeCalls = new Map<string, ActiveCallRecord>();
+const ACTIVE_CALL_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours
+
+function pruneActiveCalls(): void {
+    if (activeCalls.size < 10_000) return;
+    const now = Date.now();
+    for (const [id, call] of activeCalls.entries()) {
+        if (now - call.createdAt > ACTIVE_CALL_TTL_MS) {
+            activeCalls.delete(id);
+        }
+    }
+}
+
+function isCallParticipant(callId: string, senderId: string, targetId: string): boolean {
+    const call = activeCalls.get(callId);
+    if (!call) {
+        // In multi-worker deployments where call setup hit another worker, still
+        // refuse signaling between blocked users.
+        return !gatewayStore ? !BlockService.isBlocked(senderId, targetId) : true;
+    }
+    if (Date.now() - call.createdAt > ACTIVE_CALL_TTL_MS) {
+        activeCalls.delete(callId);
+        return false;
+    }
+    return (
+        (call.callerId === senderId && call.calleeId === targetId) ||
+        (call.calleeId === senderId && call.callerId === targetId)
+    );
 }
 
 export function handleWebRtcAnswer(
@@ -116,6 +160,11 @@ export function handleWebRtcAnswer(
             sendFrame('error', { code, message });
         };
         sendError('UNAUTHENTICATED', 'Must complete auth:handshake first');
+        return { clientSession, registeredClient };
+    }
+
+    if (!isCallParticipant(payload.call_id, clientSession.userId, payload.target_user_id)) {
+        sendFrame('error', { code: 'FORBIDDEN', message: 'Not authorized for this call' });
         return { clientSession, registeredClient };
     }
 
@@ -163,6 +212,11 @@ export function handleWebRtcIceCandidate(
     }
 
     const icePayload = payload;
+    if (!isCallParticipant(icePayload.call_id, clientSession.userId, icePayload.target_user_id)) {
+        sendFrame('error', { code: 'FORBIDDEN', message: 'Not authorized for this call' });
+        return { clientSession, registeredClient };
+    }
+
     PresenceService.sendToUser(icePayload.target_user_id, {
         type: 'webrtc:ice_candidate',
         payload: {
@@ -207,6 +261,12 @@ export function handleWebRtcHangup(
     }
 
     const hangupPayload = payload;
+    if (!isCallParticipant(hangupPayload.call_id, clientSession.userId, hangupPayload.target_user_id)) {
+        sendFrame('error', { code: 'FORBIDDEN', message: 'Not authorized for this call' });
+        return { clientSession, registeredClient };
+    }
+    activeCalls.delete(hangupPayload.call_id);
+
     PresenceService.sendToUser(hangupPayload.target_user_id, {
         type: 'webrtc:call_ended',
         payload: {
@@ -251,6 +311,11 @@ export function handleWebRtcRenegotiate(
     }
 
     const renPayload = payload;
+    if (!isCallParticipant(renPayload.call_id, clientSession.userId, renPayload.target_user_id)) {
+        sendFrame('error', { code: 'FORBIDDEN', message: 'Not authorized for this call' });
+        return { clientSession, registeredClient };
+    }
+
     PresenceService.sendToUser(renPayload.target_user_id, {
         type: 'webrtc:renegotiate',
         payload: {

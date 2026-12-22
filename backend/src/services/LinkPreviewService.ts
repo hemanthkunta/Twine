@@ -426,12 +426,19 @@ export class LinkPreviewService {
    * Clean up expired cache entries
    * Called periodically to prevent memory leaks
    */
+  private static readonly MAX_CACHE_ENTRIES = 2000;
+
   private static cleanupCache(): void {
     const now = Date.now();
     for (const [url, cacheEntry] of this.previewCache.entries()) {
       if (now - cacheEntry.timestamp! > this.CACHE_TTL_MS) {
         this.previewCache.delete(url);
       }
+    }
+    while (this.previewCache.size > this.MAX_CACHE_ENTRIES) {
+      const oldestKey = this.previewCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      this.previewCache.delete(oldestKey);
     }
   }
 

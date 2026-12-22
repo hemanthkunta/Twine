@@ -542,27 +542,126 @@ export class AuthService {
         return {sessionId,refreshToken};
     }
 
-    static async registerHttp(params: Parameters<typeof AuthService.prepareAccount>[0]) {
-        if (!gatewayStore) return this.register(params);
-        const account = this.prepareAccount(params);
-        const refreshToken = this.generateRefreshToken();
-        const sessionId = await gatewayStore.register(account,this.hashRefreshToken(refreshToken),
-            params.deviceName || 'Web Browser',params.deviceType || 'web',params.ipAddress);
-        const user = await gatewayStore.profile(account.id);
-        if (!user) throw Error('Registered account unavailable');
-        return {user,sessionId,refreshToken,token:this.generateToken(user,sessionId)};
+    private static dummyPasswordHash = bcrypt.hashSync('twine-timing-dummy-value', 12);
+
+    private static async prepareAccountAsync(params: Parameters<typeof AuthService.prepareAccount>[0]) {
+        const normalizedUsername = params.username.trim().toLowerCase();
+        const normalizedPhone = params.phoneNumber.trim();
+
+        const existing = gatewayStore ? undefined : db
+            .prepare('SELECT * FROM users WHERE phone_number = ? OR username = ?')
+            .get(normalizedPhone, normalizedUsername) as User | undefined;
+
+        if (existing) {
+            if (existing.phone_number === normalizedPhone) {
+                throw new Error('Phone number already registered');
+            }
+            throw new Error('Username already taken');
+        }
+
+        if (!params.password || params.password.length < 8) {
+            throw new Error('Password must be at least 8 characters');
+        }
+
+        const userId = `usr_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
+        const passwordHash = await bcrypt.hash(params.password, 12);
+        const avatarUrl =
+            params.avatarUrl ||
+            `https://api.dicebear.com/7.x/bottts/svg?seed=${encodeURIComponent(
+                normalizedUsername
+            )}`;
+
+        return {
+            id: userId,
+            phone: normalizedPhone,
+            username: normalizedUsername,
+            display: params.displayName.trim(),
+            bio: params.bio || '',
+            avatar: avatarUrl,
+            passwordHash,
+        };
     }
 
-    static async loginHttp(identifier:string,password:string,ipAddress?:string): Promise<SignInOutcome> {
-        if (!gatewayStore) return this.loginWithTwoFactor(identifier,password,{ipAddress});
-        const account = await gatewayStore.passwordAccount(identifier);
-        const checked = this.verifyPasswordAccount(account,password,{ipAddress},
-            account ? await gatewayStore.profile(account.id) : null);
+    private static async verifyPasswordAccountAsync(
+        user: { id: string; password_hash?: string | null } | undefined,
+        password: string,
+        options?: { deviceName?: string; deviceType?: string; ipAddress?: string },
+        profile?: User | null
+    ): Promise<{ kind: 'verified'; user: User } | { kind: 'challenge'; challenge: TwoFactorChallenge }> {
+        const hashToCheck = user?.password_hash || this.dummyPasswordHash;
+        const isValid = await bcrypt.compare(password, hashToCheck);
+
+        if (!user || !user.password_hash || !isValid) {
+            throw new Error('Invalid credentials');
+        }
+
+        const cleanUser = profile === undefined ? this.getUserById(user.id) : profile;
+        if (!cleanUser) {
+            throw new Error('User account no longer exists');
+        }
+
+        if (cleanUser.is_2fa_enabled) {
+            return {
+                kind: 'challenge',
+                challenge: this.createTwoFactorChallenge(cleanUser.id, 'password', {
+                    deviceName: options?.deviceName || 'Web Browser',
+                    deviceType: options?.deviceType || 'web',
+                    ipAddress: options?.ipAddress,
+                }),
+            };
+        }
+
+        return { kind: 'verified', user: cleanUser };
+    }
+
+    static async registerHttp(params: Parameters<typeof AuthService.prepareAccount>[0]) {
+        const account = await this.prepareAccountAsync(params);
+        if (!gatewayStore) {
+            const user = this.insertAccount(account);
+            const session = this.createSession(
+                user.id,
+                params.deviceName || 'Web Browser',
+                params.deviceType || 'web',
+                params.ipAddress
+            );
+            const token = this.generateToken(user, session.sessionId);
+            return { user, token, sessionId: session.sessionId, refreshToken: session.refreshToken };
+        }
+        const refreshToken = this.generateRefreshToken();
+        const sessionId = await gatewayStore.register(
+            account,
+            this.hashRefreshToken(refreshToken),
+            params.deviceName || 'Web Browser',
+            params.deviceType || 'web',
+            params.ipAddress
+        );
+        const user = await gatewayStore.profile(account.id);
+        if (!user) throw Error('Registered account unavailable');
+        return { user, sessionId, refreshToken, token: this.generateToken(user, sessionId) };
+    }
+
+    static async loginHttp(identifier: string, password: string, ipAddress?: string): Promise<SignInOutcome> {
+        let account: { id: string; password_hash?: string | null } | undefined;
+        let profile: User | null | undefined;
+        if (gatewayStore) {
+            account = await gatewayStore.passwordAccount(identifier);
+            profile = account ? await gatewayStore.profile(account.id) : null;
+        } else {
+            const normalized = identifier.trim().toLowerCase();
+            account = db
+                .prepare(
+                    `SELECT * FROM users WHERE LOWER(username) = ? OR phone_number = ? LIMIT 1`
+                )
+                .get(normalized, identifier.trim()) as
+                | { id: string; password_hash?: string | null }
+                | undefined;
+        }
+        const checked = await this.verifyPasswordAccountAsync(account, password, { ipAddress }, profile);
         if (checked.kind === 'challenge') return checked;
         const user = checked.user;
-        const session = await this.issueSession(user,'Web Browser','web',ipAddress);
-        const token = this.generateToken(user,session.sessionId);
-        return {kind:'session',session:{user,...session,token,accessToken:token}};
+        const session = await this.issueSession(user, 'Web Browser', 'web', ipAddress);
+        const token = this.generateToken(user, session.sessionId);
+        return { kind: 'session', session: { user, ...session, token, accessToken: token } };
     }
 
     static createSession(
@@ -637,7 +736,9 @@ export class AuthService {
             SELECT
                 id,
                 user_id,
-                is_revoked
+                is_revoked,
+                created_at,
+                last_active_at
             FROM user_sessions
             WHERE refresh_token_hash = ?
             LIMIT 1
@@ -648,11 +749,22 @@ export class AuthService {
                   id: string;
                   user_id: string;
                   is_revoked: number;
+                  created_at?: string;
+                  last_active_at?: string;
               }
             | undefined;
 
         if (!session || session.is_revoked) {
             throw new Error('Invalid or revoked refresh token');
+        }
+
+        const sessionTimestamp = session.last_active_at || session.created_at;
+        if (sessionTimestamp) {
+            const parsedMs = Date.parse(sessionTimestamp.includes('T') ? sessionTimestamp : `${sessionTimestamp.replace(' ', 'T')}Z`);
+            if (Number.isFinite(parsedMs) && Date.now() - parsedMs > config.refreshTokenMaxAgeMs) {
+                db.prepare('UPDATE user_sessions SET is_revoked = 1 WHERE id = ?').run(session.id);
+                throw new Error('Invalid or revoked refresh token');
+            }
         }
 
         const user = this.getUserById(session.user_id);
@@ -982,7 +1094,7 @@ export class AuthService {
 
         const staged = await this.factorUpdate(
             'totp_pending_secret=?, totp_pending_backup_codes=? WHERE id=? AND is_2fa_enabled=0',
-            [secret, JSON.stringify(backupCodeHashes), userId]);
+            [this.encryptTotpSecret(secret), JSON.stringify(backupCodeHashes), userId]);
         if (!staged) throw Error('Two-factor setup changed');
 
         // Generate QR code as data URL (for display in client)
@@ -996,12 +1108,50 @@ export class AuthService {
         };
     }
 
+    private static readonly TOTP_ENC_PREFIX = 'enc:v1:';
+    private static totpLastAcceptedStep = new Map<string, number>();
+
+    private static encryptTotpSecret(plaintext: string): string {
+        const iv = crypto.randomBytes(12);
+        const cipher = crypto.createCipheriv('aes-256-gcm', config.totpEncryptionKey, iv);
+        const ciphertext = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
+        const tag = cipher.getAuthTag();
+        return `${this.TOTP_ENC_PREFIX}${iv.toString('base64')}:${tag.toString('base64')}:${ciphertext.toString('base64')}`;
+    }
+
+    private static decryptTotpSecret(stored: string | null | undefined): string | null {
+        if (!stored) return null;
+        if (!stored.startsWith(this.TOTP_ENC_PREFIX)) {
+            // Backward compatibility for legacy plaintext TOTP rows.
+            return stored;
+        }
+        const parts = stored.slice(this.TOTP_ENC_PREFIX.length).split(':');
+        if (parts.length !== 3) return null;
+        try {
+            const [ivB64, tagB64, ctB64] = parts;
+            const iv = Buffer.from(ivB64, 'base64');
+            const tag = Buffer.from(tagB64, 'base64');
+            const ct = Buffer.from(ctB64, 'base64');
+            const decipher = crypto.createDecipheriv('aes-256-gcm', config.totpEncryptionKey, iv);
+            decipher.setAuthTag(tag);
+            return Buffer.concat([decipher.update(ct), decipher.final()]).toString('utf8');
+        } catch {
+            return null;
+        }
+    }
+
     /**
-     * Verify a TOTP token against a raw secret.
-     * Allows ±1 time window (30 seconds) for clock drift.
+     * Verify a TOTP token against a stored (encrypted or legacy plaintext) secret.
+     * Allows ±1 time window (30 seconds) for clock drift and rejects replayed steps
+     * when a userId is supplied.
      */
-    private static verifyTotpSecret(secret: string | null | undefined, token: string): boolean {
-        if (!secret || !token) {
+    private static verifyTotpSecret(
+        secret: string | null | undefined,
+        token: string,
+        userId?: string
+    ): boolean {
+        const decrypted = this.decryptTotpSecret(secret);
+        if (!decrypted || !token) {
             return false;
         }
 
@@ -1009,10 +1159,25 @@ export class AuthService {
             // epochTolerance: 30 allows one 30-second period of clock drift
             const result = verifySync({
                 token,
-                secret,
+                secret: decrypted,
                 epochTolerance: 30,
             });
-            return result.valid;
+            if (!result.valid) {
+                return false;
+            }
+            if (userId) {
+                const currentStep = Math.floor(Date.now() / 30_000);
+                const lastStep = this.totpLastAcceptedStep.get(userId);
+                if (lastStep !== undefined && lastStep >= currentStep) {
+                    return false;
+                }
+                this.totpLastAcceptedStep.set(userId, currentStep);
+                if (this.totpLastAcceptedStep.size > 50_000) {
+                    const oldestKey = this.totpLastAcceptedStep.keys().next().value;
+                    if (oldestKey !== undefined) this.totpLastAcceptedStep.delete(oldestKey);
+                }
+            }
+            return true;
         } catch {
             return false;
         }
@@ -1031,7 +1196,7 @@ export class AuthService {
         }
 
         if (user.totp_pending_secret) {
-            if (!this.verifyTotpSecret(user.totp_pending_secret, token)) {
+            if (!this.verifyTotpSecret(user.totp_pending_secret, token, userId)) {
                 return { valid: false, activated: false };
             }
 
@@ -1047,7 +1212,7 @@ export class AuthService {
             return { valid: false, activated: false };
         }
 
-        return { valid: this.verifyTotpSecret(user.totp_secret, token), activated: false };
+        return { valid: this.verifyTotpSecret(user.totp_secret, token, userId), activated: false };
     }
 
     /**
@@ -1065,7 +1230,7 @@ export class AuthService {
      */
     static async regenerateBackupCodes(userId: string, token: string): Promise<string[] | null> {
         const current = await this.factorState(userId);
-        if (!current?.totp_secret || !this.verifyTotpSecret(current.totp_secret,token)) {
+        if (!current?.totp_secret || !this.verifyTotpSecret(current.totp_secret, token, userId)) {
             return null;
         }
 
@@ -1088,13 +1253,13 @@ export class AuthService {
      */
     static async verify2FAToken(userId: string, token: string): Promise<boolean> {
         const user = await this.factorState(userId);
-        return this.verifyTotpSecret(user?.totp_secret,token);
+        return this.verifyTotpSecret(user?.totp_secret, token, userId);
     }
 
     static async disable2FA(userId: string, tokenOrBackupCode: string): Promise<boolean> {
         const user = await this.factorState(userId);
         if (!user?.totp_secret) return false;
-        if (!this.verifyTotpSecret(user.totp_secret,tokenOrBackupCode) &&
+        if (!this.verifyTotpSecret(user.totp_secret, tokenOrBackupCode, userId) &&
             !await this.verifyBackupCode(userId,tokenOrBackupCode)) return false;
         return this.factorUpdate('is_2fa_enabled=0,totp_secret=NULL,backup_codes=NULL,' +
             'totp_pending_secret=NULL,totp_pending_backup_codes=NULL,twofa_enabled_at=NULL ' +
