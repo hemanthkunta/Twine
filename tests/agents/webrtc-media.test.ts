@@ -156,6 +156,12 @@ test.describe('WebRTC call media', () => {
         .poll(async () => localVideo.evaluate((el: any) => el.videoWidth), { timeout: 30000 })
         .toBeGreaterThan(0);
 
+      // Decoding alone doesn't prove the layout allocated space for the video.
+      for (const video of [localVideo, remoteVideo, bobRemote]) {
+        await expect(video).toBeVisible();
+        await expect(video).toBeInViewport();
+      }
+
       // The remote audio track is live and the element really plays it.
       const remoteAudio = alice['page'].locator('[data-testid="call-remote-audio"]');
       await expect

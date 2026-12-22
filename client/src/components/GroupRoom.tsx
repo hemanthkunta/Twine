@@ -1,12 +1,40 @@
+import { attachTracks } from '../services/attachTracks';
 import React, { useEffect, useState } from 'react';
 import { ApiService } from '../services/api';
 import { wsClient } from '../services/ws';
 import { watchRoomPeer } from '../services/roomRecovery';
 
 function Tile({ stream, label, local = false }: { stream: MediaStream; label: string; local?: boolean }) {
+    const video = React.useRef<HTMLVideoElement>(null);
+    const audio = React.useRef<HTMLAudioElement>(null);
+    useEffect(() => {
+        const pending = new Set<MediaStreamTrack>();
+        const sync = () => {
+            for (const track of pending) track.removeEventListener('unmute', sync);
+            pending.clear();
+            // A remote receiver can be announced before its first frame.
+            // Starting the WebKit decoder on that empty stream can stall it.
+            for (const track of stream.getVideoTracks()) {
+                if (track.muted) {
+                    pending.add(track);
+                    track.addEventListener('unmute', sync);
+                }
+            }
+            if (video.current) attachTracks(video.current, stream.getVideoTracks().filter(track => !track.muted));
+            if (audio.current) attachTracks(audio.current, stream.getAudioTracks());
+        };
+        sync();
+        stream.addEventListener('addtrack', sync);
+        stream.addEventListener('removetrack', sync);
+        return () => {
+            for (const track of pending) track.removeEventListener('unmute', sync);
+            stream.removeEventListener('addtrack', sync);
+            stream.removeEventListener('removetrack', sync);
+        };
+    }, [stream]);
     return <figure className="relative overflow-hidden rounded-xl bg-slate-900">
-        <video ref={el => { if (el && el.srcObject !== stream) el.srcObject = stream; }}
-            autoPlay playsInline muted={local} className="w-full h-full object-contain" />
+        <video ref={video} autoPlay playsInline muted className="w-full h-full object-contain" />
+        {!local && <audio ref={audio} autoPlay />}
         <figcaption className="absolute left-2 bottom-2 bg-black/70 rounded p-1 text-sm">{label}</figcaption>
     </figure>;
 }

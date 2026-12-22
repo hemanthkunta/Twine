@@ -24,3 +24,40 @@ Run the production gate against a fresh build with
 `node scripts/run-agent-gate-prod.mjs --project firefox --retries 0`.
 Use `webkit` or `chromium` for the other engines. The gate includes login UI tests
 and the agent suite. Playwright configuration excludes standalone debug probes.
+
+## Running the ten call cases locally on Linux
+
+The Windows limitation above is specific to that build. Linux Playwright
+WebKit 26.6 exposes RTCPeerConnection, Web Audio and canvas capture.
+Use a supported Linux environment with Node 24 and the project's locked
+dependencies, Playwright WebKit and its Linux libraries. Build the backend
+and browser bundle first. Run from the repository root.
+
+```sh
+node scripts/run-agent-gate-prod.mjs --project webkit --retries 0 \
+  --grep 'WebRTC Calling Tests|WebRTC call media'
+```
+
+When all test browsers run on one WSL host without multicast DNS, set
+`PW_WEBKIT_LOCAL_IPV4` to that host's local IPv4 address before running the
+command. Check the interface with `ip -4 addr`. The test fixture verifies
+the address belongs to the host and only translates WebKit's UDP host
+candidates ending in .local on localhost or 127.0.0.1. Leave the variable
+unset on machines with working mDNS.
+
+The fixture supplies an animated canvas and a low-volume tone as input.
+The camera denial case rejects video capture while preserving audio.
+Signaling, ICE connectivity checks, transport, encoding, decoding, playback
+and room membership use the application and browser implementations.
+This tests local calls. It does not prove physical device permissions,
+Safari on iOS, cross-network routing or TURN relay connectivity.
+
+### Linux WebKit follow-up, 22 December 2026
+
+The local production bundle passed eight of ten call scenarios in the full
+run. The remaining two passed together in a focused run with retries disabled
+(2.2 minutes). This is combined coverage across runs. The focused run used
+1024 by 720 CSS pixels, 1x scale and reduced motion on the WebKit test peers.
+The test now requires both microphone toggles after connection and verifies
+that ending the call closes the dialog. The group case requires three decoded
+video sizes on each of the three pages before one participant leaves.

@@ -1,3 +1,5 @@
+import { networkInterfaces } from 'node:os';
+import { captureBrowsers, resolveLocalPeer, webkitCapture } from './webkit-capture';
 import { expect, Page, BrowserContext } from '@playwright/test';
 import fs from 'node:fs';
 
@@ -721,10 +723,26 @@ export async function createTestAgents(
   const agents: TestAgent[] = [];
   for (let i = 0; i < count; i++) {
     const chromium = browser.browserType().name() === 'chromium';
-    const context = await browser.newContext(chromium ? options : { serviceWorkers: options?.serviceWorkers });
+    // Keep multiple software-rendered WebKit peers within a laptop's GPU budget.
+    const context = await browser.newContext(chromium ? options : {
+      serviceWorkers: options?.serviceWorkers,
+      ...(captureBrowsers.has(browser) && {
+        viewport: { width: 1024, height: 720 },
+        deviceScaleFactor: 1,
+        reducedMotion: 'reduce' as const,
+      }),
+    });
     // Firefox fake capture grants both devices. Reproduce the microphone-only
     // case by rejecting video requests while preserving the native audio path.
-    if (!chromium && options?.permissions?.includes('microphone') && !options.permissions.includes('camera')) {
+    if (captureBrowsers.has(browser)) {
+      const address = process.env.PW_WEBKIT_LOCAL_IPV4;
+      if (address) {
+        const local = Object.values(networkInterfaces()).flat().some(n => n?.family === 'IPv4' && n.address === address);
+        if (!local) throw new Error('PW_WEBKIT_LOCAL_IPV4 must belong to the local test host');
+        await context.addInitScript(resolveLocalPeer, address);
+      }
+      await context.addInitScript(webkitCapture, !!options?.permissions && !options.permissions.includes('camera'));
+    } else if (!chromium && options?.permissions?.includes('microphone') && !options.permissions.includes('camera')) {
       await context.addInitScript(() => {
         const devices = navigator.mediaDevices;
         if (!devices?.getUserMedia) return;

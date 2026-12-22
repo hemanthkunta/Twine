@@ -13,7 +13,16 @@ vi.mock('../src/services/api', () => ({ ApiService: {
 it('shares only on request, restores camera on browser stop and releases capture on exit', async () => {
     const camera = {kind:'video',stop:vi.fn(),applyConstraints:vi.fn()};
     const screen = {kind:'video',stop:vi.fn(),onended:undefined as undefined | (() => void)};
-    const stream = (track: {kind:string;stop:()=>void}) => ({getTracks:()=>[track],getVideoTracks:()=>[track]});
+    type Track = { kind: string; stop: () => void };
+    class TestStream extends EventTarget {
+        constructor(private tracks: Track[]) { super(); }
+        getTracks() { return this.tracks; }
+        getVideoTracks() { return this.tracks.filter(track => track.kind === 'video'); }
+        getAudioTracks() { return this.tracks.filter(track => track.kind === 'audio'); }
+    }
+    vi.stubGlobal('MediaStream', TestStream);
+    const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+    const stream = (track: Track) => new TestStream([track]);
     const getDisplayMedia = vi.fn(async () => stream(screen));
     const replaceTrack = vi.fn();
     vi.stubGlobal('navigator', {mediaDevices:{getUserMedia:async () => stream(camera),getDisplayMedia}});
@@ -27,6 +36,7 @@ it('shares only on request, restores camera on browser stop and releases capture
     socket.on.mockReturnValue(() => {});
     const node = document.createElement('div');
     const root = createRoot(node);
+    const preview = () => (node.querySelector('video')!.srcObject as MediaStream).getVideoTracks()[0];
     const share = () => Array.from(node.querySelectorAll('button')).find(b => b.textContent === 'Share screen')!.click();
     try {
         await act(async () => { root.render(<GroupRoom chat="group" close={() => {}} />); });
@@ -34,14 +44,18 @@ it('shares only on request, restores camera on browser stop and releases capture
         expect(camera.applyConstraints).toHaveBeenCalledWith({width:320,height:180,frameRate:12});
         for (const left of ['g','f','e','d']) await act(async()=>{await socket.on.mock.calls[0][1]({chat:'group',left});});
         expect(camera.applyConstraints).toHaveBeenLastCalledWith({width:640,height:360,frameRate:24});
+        expect(preview()).toBe(camera);
         expect(getDisplayMedia).not.toHaveBeenCalled();
         await act(async () => { share(); });
         expect(replaceTrack).toHaveBeenCalledWith(screen);
+        expect(preview()).toBe(screen);
         await act(async () => { screen.onended?.(); });
         expect(replaceTrack).toHaveBeenLastCalledWith(camera);
+        expect(preview()).toBe(camera);
         await act(async () => { share(); });
     } finally {
         await act(async () => { root.unmount(); });
+        play.mockRestore();
         vi.unstubAllGlobals();
     }
     expect(camera.stop).toHaveBeenCalledOnce();

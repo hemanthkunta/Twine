@@ -190,13 +190,12 @@ test.describe('WebRTC Calling Tests', () => {
     const [alice, bob] = agents;
     
     try {
-      await alice.navigateToApp();
-      await bob.navigateToApp();
-      await alice.login('alice');
-      await bob.login('bob');
-      
-      await Promise.all(agents.map(a => a.waitForWebSocketConnection()));
-      
+      await Promise.all(agents.map(async (agent, i) => {
+        await agent.navigateToApp();
+        await agent.login(i === 0 ? 'alice' : 'bob');
+        await agent.waitForWebSocketConnection();
+      }));
+
       await alice.selectChat('Bob Vance');
       
       const callButton = alice['page'].locator(SELECTORS.callButton);
@@ -210,16 +209,15 @@ test.describe('WebRTC Calling Tests', () => {
       // The title flips between 'Mute microphone'/'Unmute microphone' on click,
       // so the locator must match either state or it detaches after the first click.
       const muteButton = aliceCallModal.locator('button[title="Mute microphone"], button[title="Unmute microphone"]');
-      const micButton = aliceCallModal.locator('button[title="Mute microphone"]');
-      
-      if (await micButton.isVisible({ timeout: 3000 })) {
-        await muteButton.click();
-        await expect(muteButton).toHaveAttribute('title', 'Unmute microphone', { timeout: 3000 });
-        await muteButton.click();
-        await expect(muteButton).toHaveAttribute('title', 'Mute microphone', { timeout: 3000 });
-      }
-      
+      await expect(aliceCallModal.getByText(/^Connected \(/)).toBeVisible({ timeout: 20000 });
+      await expect(muteButton).toHaveAttribute('title', 'Mute microphone');
+      await muteButton.click();
+      await expect(muteButton).toHaveAttribute('title', 'Unmute microphone', { timeout: 3000 });
+      await muteButton.click();
+      await expect(muteButton).toHaveAttribute('title', 'Mute microphone', { timeout: 3000 });
+
       await aliceCallModal.locator('button:has-text("End Call")').click();
+      await expect(aliceCallModal).toBeHidden();
     } finally {
       for (const agent of agents) {
         await agent.close();

@@ -1,3 +1,4 @@
+import { attachTracks } from '../services/attachTracks';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
     Mic,
@@ -286,16 +287,12 @@ export const WebRTCManager: React.FC<WebRTCManagerProps> = ({
             audioEl.muted = isSpeakerMuted;
             audioEl.volume = 1.0;
 
-            if (audioEl.srcObject !== stream) {
-                audioEl.srcObject = stream;
-            }
+            attachTracks(audioEl, audioTracks);
 
             if (remoteAudioRef.current) {
                 remoteAudioRef.current.muted = isSpeakerMuted;
                 remoteAudioRef.current.volume = 1.0;
-                if (remoteAudioRef.current.srcObject !== stream) {
-                    remoteAudioRef.current.srcObject = stream;
-                }
+                attachTracks(remoteAudioRef.current, audioTracks);
                 remoteAudioRef.current.play().catch(() => {});
             }
 
@@ -305,13 +302,11 @@ export const WebRTCManager: React.FC<WebRTCManagerProps> = ({
         }
 
         // 3. Dedicated Remote Video Pipeline
-        const videoTracks = stream.getVideoTracks();
+        const videoTracks = stream.getVideoTracks().filter(track => !track.muted);
         if (remoteVideoRef.current && videoTracks.length > 0) {
             const videoEl = remoteVideoRef.current;
             videoEl.muted = true; // Video element is muted so audio element has exclusive audio control
-            if (videoEl.srcObject !== stream) {
-                videoEl.srcObject = stream;
-            }
+            attachTracks(videoEl, videoTracks);
             videoEl.play().catch(() => {});
         }
 
@@ -323,9 +318,7 @@ export const WebRTCManager: React.FC<WebRTCManagerProps> = ({
             if (activeLocalStream) {
                 const localVideoTracks = activeLocalStream.getVideoTracks();
                 if (localVideoTracks.length > 0) {
-                    if (localVideoRef.current.srcObject !== activeLocalStream) {
-                        localVideoRef.current.srcObject = activeLocalStream;
-                    }
+                    attachTracks(localVideoRef.current, localVideoTracks);
                     localVideoRef.current.play().catch(() => {});
                 }
             }
@@ -1784,7 +1777,7 @@ export const WebRTCManager: React.FC<WebRTCManagerProps> = ({
                         </div>
 
                         {showVideoView ? (
-                            <div className="relative w-full h-full flex items-center justify-center bg-black overflow-hidden select-none">
+                            <div className="absolute inset-0 flex items-center justify-center bg-black overflow-hidden select-none">
                                 {/* 1. Main Stage (Full-Screen View of Remote Peer's Camera or Screen Share) */}
                                 <div className="absolute inset-0 w-full h-full flex items-center justify-center bg-[#070b10] overflow-hidden">
                                     <video
