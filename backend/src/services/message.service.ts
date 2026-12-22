@@ -1,3 +1,4 @@
+import { mediaGrant, validEnvelope } from './releasePolicy.js';
 import { messageWrites, submissionId } from '../db/messageWrites.js';
 import { gatewayStore } from '../db/gatewayStore.js';
 import { readMessagePage } from '../db/messagePage.js';
@@ -131,6 +132,11 @@ interface CreateMessageParams {
 }
 
 export class MessageService {
+    static async announceGroup(chatId: string, senderId: string, channel: boolean) {
+        return this.insertMessage({chatId,senderId,type:'SYSTEM',contentText:channel ? 'Channel created.' : 'Group created.'},
+            {requireMembership:true,systemNotice:true});
+    }
+
     static async createMessage(params: CreateMessageParams): Promise<Message> {
         return this.insertMessage(params, { requireMembership: true });
     }
@@ -184,7 +190,7 @@ export class MessageService {
      */
     private static async insertMessage(
         params: CreateMessageParams,
-        options: { requireMembership: boolean }
+        options: { requireMembership: boolean; systemNotice?: boolean }
     ): Promise<Message> {
         // Enforce chat membership authorization
         //
@@ -207,24 +213,13 @@ export class MessageService {
             throw new Error('Message text exceeds maximum allowed limit of 10,000 characters');
         }
 
-        // Check if chat is E2E-enabled and encrypt content if needed
-        // If ciphertext_payload is already provided (client-side encryption), preserve it
-        let contentToStore = params.contentText;
-        let ciphertextToStore = params.ciphertextPayload;
-        const isE2EE = await ChatService.isChatE2EE(params.chatId);
-        if (isE2EE) {
-            // If client already provided encrypted content, use it as-is
-            if (params.ciphertextPayload) {
-                // Client did the encryption - preserve their work
-                contentToStore = ''; // Keep content empty as client sent it
-                ciphertextToStore = params.ciphertextPayload;
-            } else if (params.contentText) {
-                // Server needs to encrypt (e.g., bot messages, system messages)
-                contentToStore = await SignalProtocolService.encryptMessage(
-                    params.senderId,
-                    params.chatId, // Using chatId as recipient identifier for simplicity
-                    params.contentText
-                );
+        const ciphertextToStore = params.ciphertextPayload;
+        const contentToStore = ciphertextToStore ? '' : params.contentText;
+        if (await ChatService.isChatE2EE(params.chatId) && !options.systemNotice) {
+            if (params.mediaUrl || params.mediaMetadata || params.poll || params.contentText ||
+                (params.type && params.type !== 'TEXT') ||
+                !validEnvelope(ciphertextToStore,params.senderId,await ChatService.isGroupRoom(params.chatId))) {
+                throw Error('This conversation requires encrypted text. Attachments and polls are unavailable.');
             }
         }
 
@@ -266,6 +261,10 @@ export class MessageService {
         }
         const writes = messageWrites('sqlite', write);
         db.transaction(conn => {
+            if (write.mediaUrl) {
+                const grant = mediaGrant('sqlite',write.senderId,write.mediaUrl,write.forwardedMessage);
+                if (!conn.prepare(grant.sql).get(...grant.params)) throw Error('Attachment unavailable');
+            }
             for (const { sql, values } of writes) conn.prepare(sql).run(...values);
             if (params.scheduleId) {
                 const result = conn.prepare(`UPDATE scheduled_messages SET sent_message_id=?

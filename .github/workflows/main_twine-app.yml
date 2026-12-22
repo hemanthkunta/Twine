@@ -18,6 +18,9 @@ on:
   push:
     branches:
       - 'main'
+      - 'codex/twine-audit-remediation-*'
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 concurrency:
@@ -28,7 +31,46 @@ env:
   DEPLOY_DIR: deploy
 
 jobs:
+  mobile:
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.x'
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - run: npm ci
+      - run: npm audit --omit=dev --audit-level=high
+      - run: npm sbom --omit=dev --sbom-format cyclonedx > mobile-sbom.json
+      - run: npx tsc --noEmit
+      - run: npm test -- --runInBand
+      - name: Export and identify both native bundles
+        run: |
+          set -euo pipefail
+          mkdir -p candidate
+          mv mobile-sbom.json candidate/
+          for platform in android ios; do
+            npx expo export --platform "$platform" --output-dir "candidate/$platform"
+          done
+          echo "$GITHUB_SHA" > candidate/source.txt
+          find candidate -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+          mv SHA256SUMS candidate/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mobile-${{ github.sha }}
+          path: mobile/candidate/
+          retention-days: 7
+          if-no-files-found: error
+
   browser-tests:
+    if: github.event_name != 'pull_request'
     uses: ./.github/workflows/main_agent-e2e.yml
     permissions:
       contents: read
@@ -61,6 +103,16 @@ jobs:
       - name: Install client dependencies
         run: npm ci --prefix client
 
+      - name: Check production advisories and record components
+        run: |
+          set -euo pipefail
+          npm ci
+          mkdir -p inventory
+          for project in . backend client; do
+            npm --prefix "$project" audit --omit=dev --audit-level=high
+            npm --prefix "$project" sbom --omit=dev --sbom-format cyclonedx > "inventory/$(basename "$(realpath "$project")").json"
+          done
+          echo "$GITHUB_SHA" > inventory/source.txt
       - name: Build backend
         run: npm --prefix backend run build
 
@@ -74,11 +126,16 @@ jobs:
       - name: Backend test suite
         run: npm --prefix backend run test
 
+      - name: Isolated sign-in, Signal, sync, media and WebSocket integration
+        working-directory: backend
+        timeout-minutes: 5
+        run: bash scripts/extended-checks.sh
+
       - name: Encrypted SQLite and media recovery rehearsal
         timeout-minutes: 10
         run: |
           set -euo pipefail
-          sudo apt-get update -qq
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update -qq
           sudo apt-get install -y --no-install-recommends restic
           restic version
           npm run test:recovery
@@ -88,6 +145,14 @@ jobs:
       - name: Browser client typecheck and tests
         run: npm --prefix client run test:ci
 
+      - name: Check deployment invariants and browser budget
+        run: |
+          npm run verify:deploy
+          node scripts/web-budget.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: inventory-${{ github.sha }}
+          path: inventory/
       - name: Assemble the Azure App Service package
         run: |
           set -euo pipefail
@@ -141,8 +206,9 @@ jobs:
           if-no-files-found: error
 
   deploy:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
-    needs: [build, browser-tests]
+    needs: [build, browser-tests, mobile]
     permissions:
       id-token: write #This is required for requesting the JWT
       contents: read #This is required for actions/checkout

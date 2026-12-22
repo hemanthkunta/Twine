@@ -36,6 +36,9 @@
 import http from 'node:http';
 import crypto from 'node:crypto';
 
+if (process.env.NODE_ENV === 'production' || process.env.WEBSITE_SITE_NAME) {
+    throw Error('The simulator cannot deliver SMS. Configure a real SMS provider.');
+}
 const PORT = Number(process.env.PORT || 8080);
 const TOKEN = process.env.SMS_RELAY_TOKEN || '';
 const HMAC_SECRET = process.env.SMS_RELAY_HMAC_SECRET || '';
@@ -165,8 +168,6 @@ const server = http.createServer(async (req, res) => {
             latest.delete(oldest);
         }
 
-        // The code goes to the operator through stdout (App Service log stream).
-        console.log(`[sms-relay] OTP for ${to}: ${code ?? '(no 6-digit code in message)'}`);
         sendJson(res, 200, { success: true, accepted: true });
         return;
     }

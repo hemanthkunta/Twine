@@ -1,68 +1,102 @@
+import { MediaInputError } from './media.service.js';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { db, postgresConfigured } from '../db/index.js';
+import { gatewayStore } from '../db/gatewayStore.js';
 
 const partSize = 2 * 1024 * 1024; // Base64 characters, aligned to a quartet.
 const maxLength = Math.ceil(50 * 1024 * 1024 / 3) * 4;
-type Pending = { dir: string; digest: string; length: number; offset: number; expires: number };
-const pending = new Map<string, Pending>();
-const busy = new Set<string>();
 
-async function discard(user: string, entry: Pending) {
-    await rm(entry.dir, { recursive: true, force: true });
-    pending.delete(user);
+type Part = { digest: string; length: number; offset?: number; data?: string };
+type Result = { offset: number; body?: string };
+type Query = [string, string[]];
+
+// The same transaction runs synchronously on SQLite and asynchronously on PG.
+// Never await with an open transaction on a pooled synchronous SQLite handle.
+function* append(user: string, part: Part): Generator<Query, Result, any[]> {
+    const { digest, length, offset, data } = part;
+    const expires = new Date(Date.now() + 30 * 60_000).toISOString();
+    yield ['DELETE FROM upload_parts WHERE expires <= ?', [new Date().toISOString()]];
+    const [row] = yield [
+        'SELECT digest,total,position_bytes FROM upload_parts WHERE user_id=? ORDER BY position_bytes DESC LIMIT 1',
+        [user],
+    ];
+    let next = row ? Number(row.position_bytes) + partSize : 0;
+    if (row && (row.digest !== digest || Number(row.total) !== length)) {
+        if (offset !== undefined) throw new MediaInputError('Restart this upload');
+        yield ['DELETE FROM upload_parts WHERE user_id=?', [user]];
+        next = 0;
+    }
+    if (offset === undefined) return { offset: next };
+    if (offset !== next || !data) throw new MediaInputError('Invalid upload part');
+    if (offset + data.length === length) {
+        const previous = yield ['SELECT payload FROM upload_parts WHERE user_id=? ORDER BY position_bytes', [user]];
+        const body = previous.map(r => r.payload).join('') + data;
+        yield ['DELETE FROM upload_parts WHERE user_id=?', [user]];
+        return { offset: length, body };
+    }
+    if (offset === 0) {
+        const [count] = yield ['SELECT COUNT(*) AS n FROM upload_parts WHERE position_bytes=0', []];
+        if (Number(count.n) >= 32) throw new MediaInputError('Upload capacity reached', 503);
+    } else {
+        yield ['UPDATE upload_parts SET expires=? WHERE user_id=?', [expires, user]];
+    }
+    yield [`INSERT INTO upload_parts (user_id,digest,total,position_bytes,expires,payload)
+            VALUES (?,?,?,?,?,?)`, [user, digest, String(length), String(offset), expires, data]];
+    return { offset: offset + data.length };
+}
+
+async function commitPart(user: string, part: Part): Promise<Result> {
+    const steps = append(user, part);
+    if (gatewayStore) return gatewayStore.adminTransaction(async query => {
+        // Serialize the short admission check as well as duplicate part writes.
+        await query('LOCK TABLE upload_parts IN SHARE ROW EXCLUSIVE MODE', []);
+        let step = steps.next();
+        while (!step.done) {
+            const [sql, params] = step.value;
+            let index = 0;
+            step = steps.next(await query(sql.replaceAll('?', () => '$' + (++index)), params));
+        }
+        return step.value;
+    });
+    return db.transaction(conn => {
+        let step = steps.next();
+        while (!step.done) {
+            const [sql, params] = step.value;
+            step = steps.next(conn.prepare(sql).all(...params));
+        }
+        return step.value;
+    }, true);
 }
 
 setInterval(() => {
-    for (const [user, entry] of pending) {
-        if (busy.has(user) || entry.expires > Date.now()) continue;
-        busy.add(user);
-        void discard(user, entry).catch(() => console.warn('Upload cleanup deferred')).finally(() => busy.delete(user));
+    const now = new Date().toISOString();
+    if (gatewayStore) {
+        void gatewayStore.query('DELETE FROM upload_parts WHERE expires <= $1', [now])
+            .catch(() => console.warn('Upload cleanup deferred'));
+    } else if (!postgresConfigured) {
+        try { db.prepare('DELETE FROM upload_parts WHERE expires <= ?').run(now); }
+        catch { console.warn('Upload cleanup deferred'); }
     }
-}, 60000).unref();
+}, 60_000).unref();
 
 // One bounded partial upload per account. A retry asks for its committed
 // offset, so a disconnected response never causes the same bytes to append twice.
 export async function acceptPart(user: string, input: any) {
     const { digest, length, offset, data } = input ?? {};
+    if (length > maxLength) throw new MediaInputError('File too large', 413);
     if (typeof digest !== 'string' || !/^[a-f0-9]{64}$/.test(digest) ||
         !Number.isSafeInteger(length) || length < 4 || length > maxLength || length % 4 !== 0) {
-        throw Error('Invalid upload size or digest');
+        throw new MediaInputError('Invalid upload size or digest');
     }
-    if (busy.has(user)) throw Error('Upload in progress');
-    busy.add(user);
-    try {
-        let entry = pending.get(user);
-        if (entry && (entry.digest !== digest || entry.length !== length || entry.expires < Date.now())) {
-            if (offset !== undefined) throw Error('Restart this upload');
-            await discard(user, entry);
-            entry = undefined;
-        }
-        if (offset === undefined) return { offset: entry?.offset ?? 0 };
-        if (offset !== (entry?.offset ?? 0) || typeof data !== 'string' ||
-            data.length !== Math.min(partSize, length - offset) || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) {
-            throw Error('Invalid upload part');
-        }
-        if (!entry) {
-            if (pending.size >= 32) throw Error('Upload capacity reached');
-            const dir = await mkdtemp(join(tmpdir(), 'twine-part-'));
-            entry = { dir, length, digest, offset: 0, expires: Date.now() };
-            pending.set(user, entry);
-        }
-        const file = join(entry.dir, 'body');
-        entry.expires = Date.now() + 30 * 60_000;
-        try {
-            await writeFile(file, data, { flag: 'a', mode: 0o600 });
-        } catch (error) {
-            await discard(user, entry);
-            throw error;
-        }
-        entry.offset += data.length;
-        if (entry.offset < length) return { offset: entry.offset };
-        const body = await readFile(file, 'ascii');
-        await discard(user, entry);
-        if (createHash('sha256').update(body).digest('hex') !== digest) throw Error('Upload checksum mismatch');
-        return { offset: length, body };
-    } finally { busy.delete(user); }
+    if (offset !== undefined && (!Number.isSafeInteger(offset) || offset < 0 || offset >= length ||
+        offset % partSize !== 0 || typeof data !== 'string' ||
+        data.length !== Math.min(partSize, length - offset) || !/^[A-Za-z0-9+/]+={0,2}$/.test(data))) {
+        throw new MediaInputError('Invalid upload part');
+    }
+    const result = await commitPart(user, {digest, length, offset, data});
+    // Discard corrupt partials on checksum failure, allowing a clean restart.
+    if (result.body && createHash('sha256').update(result.body).digest('hex') !== digest) {
+        throw new MediaInputError('Upload checksum mismatch');
+    }
+    return result;
 }

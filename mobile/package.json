@@ -30,7 +30,7 @@
     "expo-notifications": "~57.0.20",
     "expo-secure-store": "~57.0.4",
     "expo-status-bar": "~57.0.1",
-    "libsignal-protocol-typescript": "^0.0.18",
+    "libsignal-protocol-typescript": "0.0.18",
     "react": "19.2.3",
     "react-dom": "^19.2.3",
     "react-native": "0.86.3",
@@ -38,6 +38,9 @@
     "react-native-screens": "~4.26.0",
     "react-native-web": "^0.21.2",
     "react-native-webrtc": "^155.0.2"
+  },
+  "overrides": {
+    "plist": "^5.0.1"
   },
   "devDependencies": {
     "@testing-library/react-native": "^14.1.0",
@@ -53,6 +56,7 @@
     "expo-audio"
   ],
   "scripts": {
+    "postinstall": "node verify-signal.cjs",
     "start": "expo start",
     "android": "expo start --android",
     "ios": "expo start --ios",

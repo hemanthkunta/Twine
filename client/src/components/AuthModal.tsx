@@ -56,6 +56,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess, onClose }) => {
   const [password, setPassword] = useState('');
 
   // Register Form fields
+  const [regCode, setRegCode] = useState('');
+  const [codeSent, setCodeSent] = useState(false);
   const [phoneNumber, setPhoneNumber] = useState('');
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
@@ -116,6 +118,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess, onClose }) => {
     try {
       const res = await ApiService.register({
         phoneNumber: phoneNumber.trim(),
+        otp: regCode.trim(),
         username: (username || displayName).toLowerCase().replace(/\s+/g, '_'),
         displayName: displayName.trim(),
         password: regPassword,
@@ -353,7 +356,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess, onClose }) => {
                     type="tel"
                     required
                     value={phoneNumber}
-                    onChange={(e) => setPhoneNumber(e.target.value)}
+                    onChange={(e) => {setPhoneNumber(e.target.value); setRegCode(''); setCodeSent(false);}}
                     placeholder="+12345678901"
                     className="w-full pl-9 pr-3.5 py-2.5 bg-[#0f1822] border border-[rgba(255,255,255,0.1)] rounded-xl text-white text-sm focus:border-[#2f88ff]"
                   />
@@ -361,6 +364,19 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess, onClose }) => {
               </div>
 
               <div>
+                <button type="button" disabled={otpSending || !phoneNumber.trim()} className="text-sky-300 text-sm mb-2" onClick={async () => {
+                  setOtpSending(true);
+                  setError(null);
+                  try {
+                    const reply = await ApiService.requestOTP(phoneNumber.trim());
+                    setCodeSent(true);
+                    if (import.meta.env.DEV && reply.devCode) setRegCode(reply.devCode);
+                  } catch (err: any) { setError(err.message || 'Unable to send SMS'); }
+                  finally { setOtpSending(false); }
+                }}>{codeSent ? 'Resend SMS code' : 'Send SMS code'}</button>
+                <input aria-label="SMS verification code" autoComplete="one-time-code" inputMode="numeric" required
+                  className="w-full rounded-xl p-2 mb-2 bg-slate-800 text-white" placeholder="SMS verification code"
+                  value={regCode} onChange={e=>setRegCode(e.target.value)} />
                 <label className="block text-xs font-medium text-[#7f91a4] mb-1">Password</label>
                 <div className="relative">
                   <Lock className="w-4 h-4 text-[#7f91a4] absolute left-3.5 top-3" />

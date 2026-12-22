@@ -38,6 +38,33 @@ CREATE TABLE IF NOT EXISTS users (
           updated_at TEXT DEFAULT (datetime('now'))
         );
 
+        CREATE TABLE IF NOT EXISTS upload_parts (
+          user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          digest TEXT NOT NULL,
+          total INTEGER NOT NULL,
+          position_bytes INTEGER NOT NULL,
+          expires TEXT NOT NULL,
+          payload TEXT NOT NULL,
+          PRIMARY KEY(user_id, position_bytes)
+        );
+        CREATE INDEX IF NOT EXISTS upload_parts_expiry ON upload_parts(expires);
+        CREATE TABLE IF NOT EXISTS auth_challenges (
+          id TEXT PRIMARY KEY,
+          version TEXT NOT NULL,
+          payload TEXT NOT NULL,
+          expires TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS challenge_expiry ON auth_challenges(expires);
+        CREATE TABLE IF NOT EXISTS account_requests (
+          id TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          kind TEXT NOT NULL,
+          subject TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'pending',
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS account_requests_by_user ON account_requests(user_id, created_at);
         CREATE TABLE IF NOT EXISTS user_sessions (
           id TEXT PRIMARY KEY,
           user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

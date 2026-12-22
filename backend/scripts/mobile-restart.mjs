@@ -38,11 +38,15 @@ try {
     alias:{'expo-secure-store':store, 'expo-crypto':'node:crypto'},
     stdin:{resolveDir:fileURLToPath(new URL('../../mobile/src/services/',import.meta.url)),contents:`
       import Socket from './ws.ts';
+      import {sealGroupMessage} from './crypto.ts';
+      import {randomBytes} from 'node:crypto';
       process.once('message', ({url,token,chat,first}) => {
         const service = new Socket(url);
         service.on('auth:ack', () => {
           if (first) service.send('chat:send_message', {
-            chat_id:chat,temp_id:'temp_restart',type:'TEXT',content:'synthetic restart'
+            chat_id:chat,temp_id:'temp_restart',type:'TEXT',content:'',
+            ciphertext_payload:sealGroupMessage({plaintext:'synthetic restart',
+              senderId:'usr_alice_001',iteration:0,messageKey:new Uint8Array(randomBytes(32))})
           });
         });
         service.on('chat:message_ack', frame => process.send(frame.payload));
@@ -101,7 +105,9 @@ try {
   }
   assert.deepEqual(requests.map(f=>f.type),['chat:send_message','chat:send_status']);
   assert.deepEqual(requests[1].payload,{chat_id:chat,temp_id:'temp_restart',request_id:requests[0].payload.request_id});
-  const rows = db.prepare('SELECT id FROM messages WHERE chat_id=?').all(chat);
+  const rows = db.prepare('SELECT id,content_text,ciphertext_payload FROM messages WHERE chat_id=?').all(chat);
+  assert.equal(rows[0].content_text,'');
+  assert.equal(rows[0].ciphertext_payload,requests[0].payload.ciphertext_payload);
   assert.deepEqual(rows.map(r=>r.id),[committed]);
   console.log('PASS mobile process killed before ACK, fresh process recovered one message via one identifier-only lookup');
 } catch (error) {

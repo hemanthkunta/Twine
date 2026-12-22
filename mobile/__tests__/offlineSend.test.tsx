@@ -127,13 +127,22 @@ const ALICE = {
   created_at: '2026-01-01T00:00:00.000Z',
 };
 
-/**
- * The saved-messages chat.
- *
- * It is the one conversation the phone sends in the clear (`E2EEService
- * .canSeal` is false for it), so these checks do not depend on a peer's key
- * bundle: the point is the transport, not the cryptography.
- */
+// Supply the sender chain locally so ACK tests exercise the real encryption path
+// even though this fixture simulates an unavailable identity directory.
+jest.mock('../src/services/e2eeGroup.service', () => {
+  const actual = jest.requireActual('../src/services/e2eeGroup.service') as any;
+  const { SignalStore } = jest.requireActual('../src/services/signalStore') as any;
+  class LocalGroup extends actual.GroupE2EEService {
+    static async ensureKeysForChat(chat: any, user: string) {
+      if (!this.isGroupChat(chat) || await SignalStore.getGroupSelfState(chat.id)) return;
+      await SignalStore.putGroupSelfState(chat.id, {
+        chainKeyHex: '37'.repeat(32), iteration: 0, distributedTo: [user], sentKeys: {},
+      });
+    }
+  }
+  return { ...actual, default: LocalGroup, GroupE2EEService: LocalGroup };
+});
+
 const SAVED_CHAT = {
   id: 'saved_usr_alice_001',
   type: 'SAVED',
@@ -448,6 +457,7 @@ describe('a message that cannot leave the phone', () => {
    */
   function useAckClock() {
     jest.useFakeTimers({
+      advanceTimers: true,
       doNotFake: [
         'nextTick',
         'queueMicrotask',
@@ -476,6 +486,9 @@ describe('a message that cannot leave the phone', () => {
     });
 
     expect(accepted).toBe(true);
+    const frame = socketState().frames.find(f => f.type === 'chat:send_message');
+    expect(frame?.payload.ciphertext_payload).toBeTruthy();
+    expect(JSON.stringify(frame)).not.toContain('is anybody there?');
     expect(bubbles(ctx())).toHaveLength(1);
     expect(bubbles(ctx())[0].isSending).toBe(true);
     expect(bubbles(ctx())[0].status).toBe('SENT');

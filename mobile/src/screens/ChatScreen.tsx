@@ -732,7 +732,7 @@ export default function ChatScreen({ chat, onBack, onOpenAssistantChat }: Props)
             onPin={handlePin}
             onForward={(msg) => setForwardTarget(msg)}
             onThread={(msg) => setThreadParent(msg)}
-            onTranslate={(msg) => setTranslateTarget(msg)}
+            // Translation is unavailable. Keep decrypted bodies on this device.
             onPollUpdated={handlePollUpdated}
             encrypted={encrypted}
             canModerate={canModerate}
@@ -840,14 +840,14 @@ export default function ChatScreen({ chat, onBack, onOpenAssistantChat }: Props)
       {/* Input */}
       <MessageInput
         onSend={handleSend}
-        onSendMedia={(kind) => sendMediaMessage(chat.id, kind)}
+        onSendMedia={chat.is_e2ee ? undefined : (kind) => sendMediaMessage(chat.id, kind)}
         // A **file** is a document the user picks from the device. The
         // phone owns the picker (`expo-document-picker`), so the entry is
         // offered here: the app can carry it out.
-        onSendFile={() => sendMediaMessage(chat.id, 'file')}
-        onSendVoiceNote={(recording) => sendVoiceNote(chat.id, recording)}
-        onCreatePoll={() => setShowPollComposer(true)}
-        onScheduleMessage={() => setShowSchedule(true)}
+        onSendFile={chat.is_e2ee ? undefined : () => sendMediaMessage(chat.id, 'file')}
+        onSendVoiceNote={chat.is_e2ee ? undefined : (recording) => sendVoiceNote(chat.id, recording)}
+        onCreatePoll={chat.is_e2ee ? undefined : () => setShowPollComposer(true)}
+        onScheduleMessage={chat.is_e2ee ? undefined : () => setShowSchedule(true)}
         onShowScheduled={() => setShowScheduled(true)}
         onAskAI={handleAskAI}
         composerInsert={composerInsert}

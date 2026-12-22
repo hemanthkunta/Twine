@@ -1,3 +1,4 @@
+import { pgLifetime } from '../services/releasePolicy.js';
 import { randomUUID } from 'node:crypto';
 import type { User } from '../types/protocol.js';
 import { writePostgresMessage, type MessageWrite, type Pool } from './messageWrites.js';
@@ -137,14 +138,14 @@ class PostgresGatewayStore {
     async validateSession(id: string, user: string) {
         const result = await this.pool.query(`UPDATE user_sessions SET
             last_active_at=to_char(statement_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS')
-            WHERE id=$1 AND user_id=$2 AND is_revoked=0`, [id,user]);
+            WHERE id=$1 AND user_id=$2 AND is_revoked=0 AND ${pgLifetime}`, [id,user]);
         return result.rowCount === 1;
     }
 
     async rotateSession(previous: string, next: string) {
         const result = await this.pool.query(`UPDATE user_sessions SET refresh_token_hash=$2,
             last_active_at=to_char(statement_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS')
-            WHERE refresh_token_hash=$1 AND is_revoked=0 RETURNING id,user_id`, [previous,next]);
+            WHERE refresh_token_hash=$1 AND is_revoked=0 AND ${pgLifetime} RETURNING id,user_id`, [previous,next]);
         if (result.rowCount !== 1) throw Error('Invalid or revoked refresh token');
         return result.rows[0] as {id:string;user_id:string};
     }
@@ -152,7 +153,7 @@ class PostgresGatewayStore {
     async sessions(user: string) {
         return (await this.pool.query(`SELECT id,user_id,device_name,device_type,client_version,
             ip_address,last_active_at,created_at FROM user_sessions
-            WHERE user_id=$1 AND is_revoked=0 ORDER BY last_active_at DESC`, [user])).rows;
+            WHERE user_id=$1 AND is_revoked=0 AND ${pgLifetime} ORDER BY last_active_at DESC`, [user])).rows;
     }
 
     async revokeSession(user: string, id: string) {

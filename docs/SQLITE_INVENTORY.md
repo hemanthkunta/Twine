@@ -15,7 +15,32 @@ Treat SQLite UTC text without an offset as UTC. Normalize explicit offsets to UT
 
 Copy message rowid as a decimal string into the PostgreSQL bigint identity. Resume above the maximum imported value, or at 1 for an empty table. Page by created_at and rowid together. Never round through JavaScript Number. SQLite rowids can be reused after deletion, so this rule covers a frozen import and subsequent PostgreSQL writes only.
 
-## 33 tables
+## 36 tables
+
+### account_requests
+
+```sql
+CREATE TABLE account_requests (
+          id TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          kind TEXT NOT NULL,
+          subject TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'pending',
+          created_at TEXT NOT NULL
+        );
+```
+
+### auth_challenges
+
+```sql
+CREATE TABLE auth_challenges (
+          id TEXT PRIMARY KEY,
+          version TEXT NOT NULL,
+          payload TEXT NOT NULL,
+          expires TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        );
+```
 
 ### blocked_users
 
@@ -462,6 +487,20 @@ CREATE TABLE signed_prekeys (
         );
 ```
 
+### upload_parts
+
+```sql
+CREATE TABLE upload_parts (
+          user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          digest TEXT NOT NULL,
+          total INTEGER NOT NULL,
+          position_bytes INTEGER NOT NULL,
+          expires TEXT NOT NULL,
+          payload TEXT NOT NULL,
+          PRIMARY KEY(user_id, position_bytes)
+        );
+```
+
 ### user_privacy
 
 ```sql
@@ -518,7 +557,19 @@ CREATE TABLE users (
         );
 ```
 
-## 25 indexes
+## 28 indexes
+
+### account_requests_by_user
+
+```sql
+CREATE INDEX account_requests_by_user ON account_requests(user_id, created_at);
+```
+
+### challenge_expiry
+
+```sql
+CREATE INDEX challenge_expiry ON auth_challenges(expires);
+```
 
 ### idx_blocked_users_lookup
 
@@ -668,6 +719,12 @@ CREATE INDEX idx_receipts_lookup ON message_receipts(message_id, user_id);
 
 ```sql
 CREATE INDEX idx_scheduled_due ON scheduled_messages(scheduled_at) WHERE sent_message_id IS NULL;
+```
+
+### upload_parts_expiry
+
+```sql
+CREATE INDEX upload_parts_expiry ON upload_parts(expires);
 ```
 
 ## 4 triggers

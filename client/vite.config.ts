@@ -4,6 +4,15 @@ import tailwindcss from '@tailwindcss/vite';
 
 export default defineConfig({
     plugins: [react(), tailwindcss()],
+    build: {
+        rollupOptions: { output: { manualChunks(id) {
+            if (id.includes('/node_modules/libsignal-protocol-typescript/') ||
+                id.includes('/node_modules/curve25519') || id.includes('/node_modules/@privacyresearch/')) return 'signal';
+            if (id.includes('/node_modules/lucide-react/')) return 'icons';
+            if (/node_modules\/(react|react-dom|scheduler)\//.test(id)) return 'react';
+            if (/node_modules\/(@noble|@privacyresearch|protobufjs|long)\//.test(id)) return 'encryption';
+        } } },
+    },
     server: {
         port: 3000,
         proxy: {

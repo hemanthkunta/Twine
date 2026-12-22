@@ -3,9 +3,14 @@ const newConnectionRateBuckets = new Map();
 // Concurrent connection tracking: limit number of simultaneous connections per IP
 const connectionCounts = new Map();
 
+setInterval(() => {
+    for (const [key, bucket] of newConnectionRateBuckets)
+        if (Date.now() - bucket.lastRefill > 120000) newConnectionRateBuckets.delete(key);
+}, 60000).unref();
+
 // Configuration
-const MAX_CONCURRENT_CONNECTIONS_PER_IP = 5;
-const NEW_CONNECTION_RATE_LIMIT = 10; // max new connections per minute
+const MAX_CONCURRENT_CONNECTIONS_PER_IP = 64;
+const NEW_CONNECTION_RATE_LIMIT = 120; // max new connections per minute
 const NEW_CONNECTION_RATE_INTERVAL = 60000; // 60 seconds in milliseconds
 
 /**
@@ -19,6 +24,7 @@ export function checkNewConnectionRate(ip: string): boolean {
     const key = `new_conn:${ip}`;
     let bucket = newConnectionRateBuckets.get(key);
     if (!bucket) {
+        if (newConnectionRateBuckets.size >= 20000) return false;
         bucket = { tokens: NEW_CONNECTION_RATE_LIMIT, lastRefill: now };
         newConnectionRateBuckets.set(key, bucket);
     } else {

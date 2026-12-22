@@ -11,7 +11,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Twine" />
-    <meta name="description" content="Twine — Private Real-Time Messenger for Couples & Friends with E2EE, WebRTC & Offline Mesh" />
+    <meta name="description" content="Twine — Real-time messaging for couples and friends" />
     
     <title>Twine — Couple & Friends Messenger</title>
     
@@ -19,26 +19,6 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 
-    <script>
-      // Enforce document title immediately on page initialization
-      document.title = "Twine — Couple & Friends Messenger";
-
-      // Purge all Service Workers and caches to ensure latest code loads instantly
-      if ('serviceWorker' in navigator) {
-        navigator.serviceWorker.getRegistrations().then(function(registrations) {
-          for (let registration of registrations) {
-            registration.unregister();
-          }
-        });
-      }
-      if ('caches' in window) {
-        caches.keys().then(function(names) {
-          names.forEach(function(name) {
-            caches.delete(name);
-          });
-        });
-      }
-    </script>
   </head>
   <body class="bg-dark antialiased select-none">
     <div id="root"></div>

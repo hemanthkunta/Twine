@@ -257,15 +257,15 @@ export const ChatList: React.FC<ChatListProps> = ({
                       )}
                     </div>
 
-                    <span className="text-[11px] font-medium text-[#7f91a4] flex-shrink-0 ml-1.5">
+                    <span className={`text-[11px] font-medium flex-shrink-0 ml-1.5 ${isSelected ? 'text-[#d8e9ff]' : 'text-[#a4b5c7]'}`}>
                       {formatMessageTime(lastMsg?.created_at || chat.updated_at)}
                     </span>
                   </div>
 
                   <div className="flex items-center justify-between">
-                    <div className="text-[13px] text-[#8e9faf] truncate flex items-center space-x-1 mr-2 leading-relaxed">
+                    <div className={`text-[13px] truncate flex items-center space-x-1 mr-2 leading-relaxed ${isSelected ? 'text-[#e0edff]' : 'text-[#a4b5c7]'}`}>
                       {isTyping ? (
-                        <span className="text-[#3fc5f0] font-semibold">
+                        <span className={isSelected ? 'text-white font-semibold' : 'text-[#3fc5f0] font-semibold'}>
                           {typingUsers.get(chat.id)} is typing...
                         </span>
                       ) : (
@@ -281,7 +281,7 @@ export const ChatList: React.FC<ChatListProps> = ({
                     </div>
 
                     {Boolean(chat.unread_count && chat.unread_count > 0) && (
-                      <span className="px-2 py-0.5 bg-[#2f88ff] text-white text-[11px] font-bold rounded-full min-w-[20px] text-center shadow-sm">
+                      <span className="px-2 py-0.5 bg-[#1862b5] text-white text-[11px] font-bold rounded-full min-w-[20px] text-center shadow-sm">
                         {chat.unread_count}
                       </span>
                     )}

@@ -234,26 +234,17 @@ test.describe('WebRTC call media', () => {
 
     try {
       await signIn(alice, bob);
+      // Inspect the authenticated response the client actually received.
+      const relay = alice['page'].waitForResponse(r => new URL(r.url()).pathname === '/api/turn-credentials');
       await connectCall(alice, bob, 'audio');
-
-      // What the server actually hands out. The client only uses a relay when
-      // the server sends BOTH a `turn:` URL and the credentials for it.
-      const server = await alice['page'].evaluate(async () => {
-        const token = localStorage.getItem('auth_token');
-        const res = await fetch('/api/turn-credentials', {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        if (!res.ok) return { status: res.status, relayUsable: false, urls: [] as string[] };
-        const body = await res.json();
-        const urls: string[] = Array.isArray(body.urls) ? body.urls : [];
-        const relayUrls = urls.filter((u: string) => /^turns?:/i.test(String(u).trim()));
-        return {
-          status: res.status,
-          urls,
-          relayUsable: relayUrls.length > 0 && !!body.username && !!body.credential,
-        };
-      });
-
+      const response = await relay;
+      const body = await response.json();
+      const urls: string[] = Array.isArray(body.urls) ? body.urls : [];
+      const server = {
+        status: response.status(),
+        urls,
+        relayUsable: urls.some(url => /^turns?:/i.test(url.trim())) && !!body.username && !!body.credential,
+      };
       expect(server.status).toBe(200);
 
       const notice = alice['page'].locator('[data-testid="call-relay-notice"]');

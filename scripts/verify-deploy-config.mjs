@@ -172,7 +172,12 @@ const build = workflow.jobs.build;
 const recoveryIndex = build.steps.findIndex(step => /(?:^|\n)\s*npm run test:recovery\s*$/m.test(step.run ?? ''));
 const uploadIndex = build.steps.findIndex(step => step.uses?.startsWith('actions/upload-artifact@'));
 check('Azure deployment requires a successful build', workflow.jobs.deploy.needs.includes('build') &&
-    !build['continue-on-error'] && !workflow.jobs.deploy.if);
+    !build['continue-on-error'] &&
+    workflow.jobs.deploy.if === "github.ref == 'refs/heads/main' && github.event_name != 'pull_request'");
+check('Both mobile exports and tests gate deployment',workflow.jobs.deploy.needs.includes('mobile') &&
+    !workflow.jobs.mobile.if && !workflow.jobs.mobile['continue-on-error'] &&
+    workflow.jobs.mobile.steps.some(s=>s.run==='npm test -- --runInBand' && !s.if && !s['continue-on-error']) &&
+    workflow.jobs.mobile.steps.some(s=>s.run?.includes('for platform in android ios') && !s.if && !s['continue-on-error']));
 check('encrypted recovery runs before artifact upload', recoveryIndex >= 0 && recoveryIndex < uploadIndex &&
     !build.steps[recoveryIndex].if && !build.steps[recoveryIndex]['continue-on-error']);
 const assembly = build.steps.find(step => step.run?.includes('cp -R backend/dist'))?.run ?? '';

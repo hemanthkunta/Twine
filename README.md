@@ -1,8 +1,8 @@
-# Twine — Telegram-Grade Real-Time Messaging Platform
+# Twine
 
-A full-stack, cloud-first messaging platform architecture inspired by Telegram with end-to-end encryption foundations, real-time WebSocket protocol, multi-device sync, presence tracking, live typing indicators, delivery & read receipts, and WebRTC calling UI.
+Messaging clients for the web, Android and iOS, with a Node.js backend.
 
----
+**Release hold · 17 December 2026.** See the [26-item developer handoff](docs/RELEASE_REMEDIATION.md) for new restrictions, configuration changes, tests and remaining work. No production deployment was performed for this candidate.
 
 ## 🌟 Features Implemented
 
@@ -22,7 +22,7 @@ A full-stack, cloud-first messaging platform architecture inspired by Telegram w
 - **Audio Feedback**: Subtle synthesized sound effects using the Web Audio API for message sent and received events.
 - **E2EE Payload Model**: Database and protocol support for `ciphertext_payload` and prekey bundles. **Direct chats are sealed automatically** — the server stores only public key halves and never sees a body. What is *opt-in* is the active MITM protection: comparing safety numbers to pin a peer's identity key. See [E2EE Documentation](./client/src/services/e2ee.ts).
 
-### 3. Core Features (All Working)
+### 3. Core features
 - **Groups & Channels**: Create groups and broadcast channels with member management and posting enforcement
 - **Member Administration**: add, promote, demote, remove and leave — from the browser **and** the phone, against one rule set (the owner or an admin may act; only the owner hands the ownership over; the owner cannot be removed or leave)
 - **Group & Channel Moderation**: **ban** a member (a removal with a consequence: the person cannot be added back until the ban is lifted), list and lift the bans, and **remove somebody else's message** as the owner or an admin — from the browser **and** the phone. The rules live in one place, the server's, and a refusal is shown with the server's own words
@@ -42,34 +42,9 @@ A full-stack, cloud-first messaging platform architecture inspired by Telegram w
 - **Profile Editing**: Display name, bio and username, validated server-side
 - **Voice Notes, Link Previews & Channel Analytics**: recorded audio with a waveform, fetched page previews, and a channel dashboard that computes **real** numbers — a figure that does not exist is shown as `—`, never invented
 
-### 4. Security (All Tests Passing)
-- **782/782 Backend Checks Passing in the default chain** (2026-12-09; 806 with the OTP suite): Schema, Security, Comprehensive, 2FA, Core, Forward/FTS, Analytics, Poll, Chat-admin, Chat-removed, Paging, **Chat-list paging**, Moderation, Route-contract, AI, History-transfer, WS-heartbeat, Media, Free-providers, **Request-body validation**
-- **Every request body is described once**: all **41** bodies the server accepts used to be checked one by one with an ad-hoc `if (!field)` — each with its own wording and **none** of them checking a type, so a number where a string was expected could reach a service and answer with an internal error message instead of a refusal. Each body now has a schema (its kind, whether it is required, its bounds, its length limits) and one helper reads it. A missing value keeps the route's **exact** wording and its **exact** code; a wrong type gets a precise refusal of its own (see QA_REPORT.md § "Every request body is described once")
-- **The browser's chat list is paged**: it used to download **every** conversation of the account and render them all, which is what made the Playwright stress test time out against a long-lived database with ~380 extra groups. The list now arrives **one page at a time** (50 rows) over an opaque keyset cursor, the filter and the search run **on the server** (a paged list cannot be filtered over the rows a client happens to hold), a conversation outside the loaded window is still openable through `GET /chats/:id`, and the account badge reads the server's `unread_total` (see QA_REPORT.md § "The browser chat list is paged")
-- **The paid providers are now optional, not required**: the one-time code goes **by email over SMTP** (a free path — the server talks SMTP itself, no gateway and no per-message bill), the SMS gateways (`webhook` / `test`) stay free and the managed ones (`twilio` / `vonage`) are optional, media lives on **local disk** by default with an **S3-compatible** backend (MinIO, Cloudflare R2 — both free tiers) when you want one, TURN is the **bundled coturn** with the managed Metered key optional, and **Web Push is VAPID** — free, and already the real implementation. The framing "FCM/APNs are paid and blocking us" was wrong: the mobile blocker is `expo-notifications` and a custom build, not a fee (see QA_REPORT.md § "The paid providers were optional all along")
-- **The channel dashboard never renders a ciphertext blob**: a group's or channel's creation greeting is stored as the legacy `[ENCRYPTED:…]` placeholder (there is no peer session to seal a system notice to), and the dashboard used to show that blob as the post's preview. It now shows the greeting's **text** — and an undecodable placeholder reads as "[Encrypted message]" rather than as base64 (see QA_REPORT.md § "The dashboard showed a ciphertext blob")
-- **The AI stopped over-claiming**: the summary, the quick replies and the group topics are now derived from the text the server can actually read **and from what a person actually wrote** — an unreadable conversation gets an honest empty answer instead of an invented one, a group's creation greeting is not a conversation, and the moderation classifier's three levels mean what their labels say (see QA_REPORT.md § "Mobile AI surface and an AI that stops over-claiming")
-- **The phone has the browser's AI surface**: quick replies, conversation summary, on-demand content moderation, moderation-on-send, translation, semantic search, group topic suggestions and the `@ai` copilot trigger — with the honest limits stated on the screen (a sealed conversation is one the server cannot read)
-- **The phone has the channel dashboard too**: the same real numbers the browser shows — subscribers, views, views in the last day, engagement, an hourly histogram and the top posts. A figure the server cannot compute is a `—`, never a zero, and a `2xx` answer that does not carry the numbers is a **failure** rather than an empty channel (see QA_REPORT.md § "The phone gets the channel dashboard")
-- **The phone has the federation bridge status too**: the server's honest answer — no homeserver, no gateway, nothing bridged — now readable on the phone. A `null` reads as "Not configured" (never a zero), the server's own note is repeated verbatim, and an answer that is not the promised shape is a **failure**, not an unconfigured bridge (see QA_REPORT.md § "The phone gets the federation bridge status")
-- **The browser shows who is typing in a group**: the server broadcasts the typing state to every member and the phone already showed the names; the browser header now does the same
-- **Phone-code sign-in on the phone too**: the OTP routes the browser already used (`POST /auth/request-otp`, `POST /auth/verify-otp`) now have a phone screen — number → code → verify, with the 2FA challenge the server may answer and a resend cooldown. The contract was checked against the **real** backend, not only against the test double (see QA_REPORT.md § "Mobile OTP sign-in and the route-contract guard")
-- **Playwright Agent E2E**: **73/73 — 0 failed, 0 flaky** across ten suites (auth, direct/group messaging incl. the browser's member administration and moderation, E2EE incl. incognito, presence/typing, WebRTC, multi-device sync, parallel agents), re-verified **2026-12-09 against a production build of the current code** and **2026-12-07 against the deployed production bundle** — the exact bytes Azure serves — in one command (`npm run test:agents:prod`), `--retries=1` and **no retry consumed**. The gate now runs in GitHub Actions on every push and pull request — see TEST_RESULTS.md
-- **Per-installation Signal devices**: every browser profile / app install gets its own Signal device id, so linking a second device no longer invalidates the first one's sessions (see QA_REPORT.md)
-- **Per-device-link trust**: the identity-key pin is scoped to the peer *device* (not the account), so two installations of one account no longer overwrite each other's pin and refuse each other's keys (see QA_REPORT.md)
-- **Durable decrypted history**: the offline cache never lets a "could not decrypt" placeholder replace a body it already holds, the decrypt path always uses the device id the server confirmed for the installation, and the ratchet that spends a single-use message key is committed in the *same* transaction as the body it unlocked — so a reload can no longer strand a message (see QA_REPORT.md)
-- **A message that beats its own session**: a plain Signal message can reach the cipher before the pre-key message that creates the session. The open is now retried on a bounded schedule (200/400/800/1000/1000 ms), with the wait outside the session queue so the pre-key message is still processed — in the browser *and* on the phone (see QA_REPORT.md § "Encrypted-message open race")
-- **A send that cannot succeed says so**: the peer-key wait is bounded and always settles, an aborted IndexedDB transaction rejects instead of hanging, and the composer keeps the text when the send was refused — no message can vanish without a trace (see QA_REPORT.md § "Browser send-path audit")
-- **A network blip is not a sign-out**: the session restore tells a server rejection from a transport failure; only the former ends the session (see QA_REPORT.md § "Browser send-path audit")
-- **A failed load is not an empty list**: the phone says **"Connection lost"** with a **Retry** when the server cannot be reached, keeps the conversations (or messages) already on screen, and never claims "no chats yet" — the transport failure is a typed error (`NETWORK_UNREACHABLE`, no HTTP status), not a guess (see QA_REPORT.md § "The phone says what happened")
-- **The AI says why it has no suggestions**: the server answers *why* (no messages / unreadable / no human message / your own last message) and both clients render that reason — the caption is no longer a client-side guess that can be false (see QA_REPORT.md § "The AI caption says why")
-- **The capabilities this build lacks have entry points**: tapping "Call" in a direct chat or "Push notifications" in the settings opens an honest notice instead of nothing (see QA_REPORT.md § "The capability notices have entry points")
-- **The settings screen is not a dead end**: it has a visible back control, and the Android back gesture goes back inside the app instead of closing it (see QA_REPORT.md § "The settings screen is not a dead end")
-- **The conversation keeps its place**: loading an older page no longer throws the reader to the newest message — the viewport is restored across the prepend, and the "Load older messages" header disappearing no longer yanks the reader away (see QA_REPORT.md § "The conversation keeps its place")
-- **Security Audit**: SQL Injection, JWT tampering, IDOR, XSS, DoS — all 11 checks secure
-- **E2EE Foundations**: Signal Protocol key exchange, prekey bundles, safety numbers
-- **Web Push**: VAPID configured, service worker ready
-- **JWT Security**: Fixed secret, signature verification, tamper rejection
+### 4. Security and release gates
+
+Phone and password registration requires an SMS code. The HTTPS web client uses memory for access tokens and an HttpOnly refresh cookie on the same origin. Sealed rooms accept encrypted text. Uploads, voice notes, scheduling and polls require an unsealed room. Translation and voice transcription are unavailable. Account requests require manual review.
 
 ### 5. User Experience & Testing
 - **1-Click Multi-Account Tester**: Toggle between **Alice Walker**, **Bob Vance**, **Charlie Smith**, **Diana Prince** instantly
@@ -100,13 +75,7 @@ first verified code.
 
 > **📖 Full documentation:** [docs/FREE_SMS_SETUP.md](./docs/FREE_SMS_SETUP.md) — includes webhook server setup, production provider configuration, troubleshooting, and security notes.
 
-**Production only:** `EMAIL_PROVIDER` is required when `NODE_ENV=production` (`smtp` for real
-delivery, `console` for a console-only deployment). **No SMS gateway is required** — `SMS_PROVIDER`
-is only needed if you want the code to go to a handset, and then `webhook` (free) is enough — the
-deployed site points it at its own relay (`twine-sms-relay`), a second App Service behind a bearer
-token and an HMAC signature, so a code never travels to a third party.
-`twilio` / `vonage` remain supported but are paid and optional.
-See [docs/FREE_SMS_SETUP.md](./docs/FREE_SMS_SETUP.md).
+Production email requires SMTP. Phone registration and SMS login require a real SMS provider. The development relay is a simulator and refuses to run on Azure or in production.
 
 > **The OTP screen exists on both clients.** The browser has it in the auth modal; the **phone**
 > has its own code mode on the sign-in screen (`mobile/src/screens/LoginScreen.tsx`) — identifier,
@@ -116,108 +85,9 @@ See [docs/FREE_SMS_SETUP.md](./docs/FREE_SMS_SETUP.md).
 
 ---
 
-## 📊 Completion Status: **DEPLOYED AND BROWSER-VERIFIED ON AZURE**
+## Release evidence
 
-| Category | Progress | Details |
-|----------|----------|---------|
-| **Core Messaging MVP (Phase 1-2)** | **100% (code)** | All 782 default-chain backend checks pass; real SMS/email/push delivery unverified |
-| **Production-Ready Security (Phase 3)** | **Code complete, ops pending** | 11/11 security checks; 2FA, E2EE, per-device trust, durable key handling — direct chats are sealed automatically, the safety-number check is opt-in, and the group sender-key wraps are unsigned (a documented protocol limitation) |
-| **E2EE & Encryption** | **Built, direct chats sealed** | Signal Protocol; direct chats are sealed automatically and the safety-number verification is opt-in; group sender-keys carry a documented server-substitution risk |
-| **2FA** | **100%** | TOTP + 10 single-use backup codes, 31/31 checks; enrol/disable/backup codes now work **on the phone** too |
-| **Sync & Multi-Device** | **100%** | 5/5 cross-platform sync tests (requires Redis) |
-| **Free OTP (email + SMS)** | **Both paths implemented** | **Email is the free default**: `EMAIL_PROVIDER=smtp` sends the code over SMTP with a hand-written client (EHLO/STARTTLS/AUTH LOGIN/MAIL FROM/RCPT TO/DATA, dot-stuffing) — no gateway, no per-message bill. The server classifies one `identifier` field as phone or email, stores an email account in `users.email`, and answers with the `channel` it used. **SMS stays free too**: `SMS_PROVIDER=webhook` posts the OTP to a second App Service (`twine-sms-relay`) on the same plan, behind a bearer token and an HMAC signature; the code is read back from the relay and a full phone-code sign-in was verified live. It is **not** delivery to a handset — there is no free, reliable hosted SMS provider, so an operator hands the code over. `twilio` / `vonage` remain supported but are **paid and optional**. See `docs/FREE_SMS_SETUP.md` |
-| **TURN/WebRTC Config** | **Configured** | The **bundled coturn** is the free default (`docker-compose.coturn.yml` — the server mints real HMAC-SHA1 credentials with the shared secret); `TURN_URLS` is set on Azure; not load-tested. The managed Metered API is **optional** (`METERED_API_KEY`), not a requirement |
-| **Media storage** | **Local disk (free default) + optional S3** | Uploads live on the server's disk by default — no egress bill. `MEDIA_BACKEND=s3` points them at any S3-compatible store (**MinIO** self-hosted, **Cloudflare R2** free tier) through a hand-written SigV4 client; the download route authorises exactly as before |
-| **Extensibility (Phase 4)** | **Partial** | AI routes exist but are keyword/rule matching, not a model; federation reports `enabled: false` — no bridge is configured and none is claimed; mesh/LoRa transport moves no bytes |
-| **Mobile Platform** | **Messaging-feature parity** | Expo/React Native app, **793/793 checks** (jest-expo), **run on a real Android phone**, now carrying the browser's messaging surface: 2FA, devices/sessions, blocking, profile editing, search, polls, threads, scheduled messages, forwarding, disappearing timers, clear history, mute, link previews, voice notes, reactions, edit/delete/pin, group & channel administration (including **bans and the moderator's message removal**), channel creation, the **channel analytics dashboard**, the **federation bridge status**, full history paging (with the reader's place kept across a prepend), **phone-code sign-in**, the **AI surface** (quick replies, summary, moderation, translation, semantic search, group topics, the `@ai` trigger), the **history transfer between devices** (a device-to-device move of decrypted history, sealed with a fresh ephemeral X25519 agreement — **driven on the device** in all three directions), **file attachments** (a document picked from the device with the system picker, uploaded and sent as a `FILE` message — **driven on the device**), an honest **"Connection lost" + Retry** when the server cannot be reached, **a message that is never lost without a word** (a send made while the socket is closed is refused with a reason, the text stays in the composer, and a frame that never leaves takes its bubble back — **driven on the device**), and **real entry points** for the capabilities this build does not have (calls and push say so when tapped). The phone still has **no** push or calls — see the known limits below |
-| **Cloud Deployment** | **Live on Azure** | `https://twine-app.azurewebsites.net/` — one App Service serves the API, the WebSocket and the SPA from one origin, deployed by GitHub Actions (OIDC, no stored credentials). Browser-verified: health 200, SPA + deep-link fallback, login, chats, TURN credentials, WebSocket connected. The **production bundle** was then re-tested with the Playwright agent suites (see below). The config passes `npm run verify:deploy` (**46 file-level checks + 4 production-seed scenarios** at this commit). The **Docker image itself was never built** — Docker is not installed on the development machine |
-| **Enterprise (Phase 5)** | **Planned** | Org controls, compliance, plugins |
-
-**Test Results: 782/782 backend checks in the default chain** (806 with the OTP
-suite) — verified 2026-12-09; Playwright agent E2E **73/73** against a production
-build of the current code (2026-12-09) and against the deployed production bundle
-(2026-12-08)
-
-| Test Suite | Passed | Total |
-|------------|--------|-------|
-| schema | 6 | 6 |
-| security | 11 | 11 |
-| comprehensive | 30 | 30 |
-| 2fa | 31 | 31 |
-| core | 28 | 28 |
-| forward/fts | 12 | 12 |
-| analytics | 19 | 19 |
-| poll | 13 | 13 |
-| chat-admin | 40 | 40 |
-| chat-removed | 20 | 20 |
-| paging | 19 | 19 |
-| chat-list paging | 50 | 50 |
-| moderation | 50 | 50 |
-| route-contract | 17 | 17 |
-| ai | 96 | 96 |
-| history-transfer | 64 | 64 |
-| ws-heartbeat | 6 | 6 |
-| media (voice-note MIME) | 14 | 14 |
-| free-providers (email/SMS/S3/TURN) | 84 | 84 |
-| request-body validation | 172 | 172 |
-| **Total (default chain)** | **782** | **782** |
-| otp (not in the default chain) | 24 | 24 |
-
-**Mobile client: 793/793 checks passing across 71 suites** (`npm --prefix mobile run test`,
-jest-expo, verified 2026-12-07) — the service layer, including a real Signal
-round trip, plus the whole feature set above. No emulator or device is needed
-for the suite. The app was additionally **run on a real Android phone**
-(vivo I2202, Expo Go SDK 57): login → chat list → conversation → send → receive
-→ restart → backend outage → token renewal, with **eleven** product defects
-found and fixed on the way, plus **eight more** found by a code review of those
-changes (see `QA_REPORT.md` § "Mobile on-device verification" and § "What a
-code review of the committed changes found"). A **release** bundle was not
-built — the device run used Expo Go. Later features were driven on the phone
-too: the **AI surface** (the Android attach menu's four lost entries), the
-**channel dashboard** and the **federation bridge status**, and the **history
-transfer** (on a second device, a V2146, in all three directions — the phone as
-the source, the phone as the destination, and a same-account run that proved a
-recovered body is visible in the chat list and in the message bubble; see
-`QA_REPORT.md` § "Driven on a real phone"). The **phone-code sign-in** is still
-covered by the suite only — real delivery needs live credentials (an SMTP account
-for the email channel, a gateway for SMS).
-The **file attachments** were driven on the phone too (2026-12-05, a vivo
-I2202): the native picker dialog was opened, a real `content://` document was
-picked, uploaded and sent, and the server row carried the file's name, type
-and size. The **silent-message-loss fix** was driven on the phone on
-2026-12-06 (the same I2202): with the backend stopped, a send is **refused
-before the body is sealed**, the banner reads *"Message not sent: you are
-offline. Check the connection and try again."*, the composer keeps the text
-and **no bubble appears** — the message is never lost without a word. The last
-sweep, on 2026-12-07, drove the whole operator checklist on that phone and
-found **one server defect**: the phone records `audio/mp4` and the **server
-refused** it (*"File type not allowed: audio/mp4"*) — the browser never surfaced
-it, because the browser records `audio/webm`. The server now accepts
-`audio/mp4` / `audio/x-m4a` **and verifies the bytes** (a renamed text file is
-still refused), the phone's copy of the allow-list follows it, and a contract
-test pins the two together. The voice note was then recorded, uploaded and sent
-from the device; the same sweep drove history paging and the scroll anchor on
-the hardware, reactions, threads, conversation search, a poll created **and**
-voted, group administration with a **ban**, blocking and unblocking, the
-schedule composer, edit/forward/translate/pin/delete, a photo sent through the
-native picker and the seven-entry attach sheet.
-
-**Known limits, stated plainly:** mobile push needs `expo-notifications` and a
-custom build (Expo Go delivers no remote push on Android), mobile calls need a
-custom build with `react-native-webrtc`, and **every AI endpoint — on both
-clients — is keyword/rule matching rather than a model**; the phone says so
-rather than pretending, and it says plainly that a sealed conversation is one
-the server cannot read. **Uploaded media travels unencrypted** and lives on the
-server's local disk by default (an S3-compatible store is optional, and there is
-still no CDN) — in the browser and on the phone alike. The browser
-loads the *whole* chat list, so an
-account with hundreds of conversations feels it — the server already pages; the
-client simply asks for all of it. The **Docker stack has never been started**:
-the image build and the Redis wiring are verified by inspection and by
-`npm run verify:deploy`, not by execution. See `docs/CAPABILITY_MATRIX.md` §
-"The honest gaps" for the full list.
-
----
+Current results and limitations are in [the release checklist](docs/RELEASE_REMEDIATION.md). Earlier test counts and Azure observations apply only to their original revisions.
 
 ## 📁 Project Structure
 
@@ -593,7 +463,7 @@ Group E2EE uses **sender keys**. The server stores wrapped sender keys **signed 
 
 What this does **not** cover:
 - A **brand-new** device link is trusted on first use (TOFU), exactly as a direct message is. A server that invents a new device id can mint a wrap for it. Comparing safety numbers out of band is what catches that.
-- The group chain is per **account**, not per device: two installations of one account still share one group identity key and one chain, and the second one to publish replaces the first one's wrap. That is tracked as open work (`docs/CAPABILITY_MATRIX.md`).
+- Group sender chains remain account-scoped. A second device cannot replace the active publisher. Concurrent sending from two devices remains unsupported.
 
 ### Per-Message Encryption Status
 The UI shows per-message encryption badges (encrypted vs. unencrypted) because:

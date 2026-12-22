@@ -38,33 +38,33 @@ import { GroupE2EEService } from './services/e2eeGroup.service';
 import { disappearingService, DisappearingTimer } from './services/disappearing.service';
 import { ThemeService } from './services/theme.service';
 import { AI_BOT_USER_ID, planAssistantRoute } from './services/assistantChannel';
-import { AuthModal } from './components/AuthModal';
+const AuthModal = React.lazy(() => import('./components/AuthModal').then(m => ({default:m.AuthModal})));
 import { ChatList } from './components/ChatList';
 import { ChatHeader } from './components/ChatHeader';
 import { MessageArea } from './components/MessageArea';
 import { MessageInput } from './components/MessageInput';
-import { NewChatModal } from './components/NewChatModal';
-import { CreateGroupModal } from './components/CreateGroupModal';
-import { SettingsModal } from './components/SettingsModal';
-import { GlobalSearchModal } from './components/GlobalSearchModal';
+const NewChatModal = React.lazy(() => import('./components/NewChatModal').then(m => ({default:m.NewChatModal})));
+const CreateGroupModal = React.lazy(() => import('./components/CreateGroupModal').then(m => ({default:m.CreateGroupModal})));
+const SettingsModal = React.lazy(() => import('./components/SettingsModal').then(m => ({default:m.SettingsModal})));
+const GlobalSearchModal = React.lazy(() => import('./components/GlobalSearchModal').then(m => ({default:m.GlobalSearchModal})));
 import { GroupRoom } from './components/GroupRoom';
 import { WebRTCManager } from './components/WebRTCManager';
 import { AIAssistantBar } from './components/AIAssistantBar';
-import { MeshRadarModal } from './components/MeshRadarModal';
-import { LoRaBridgeModal } from './components/LoRaBridgeModal';
-import { SafetyNumberModal } from './components/SafetyNumberModal';
-import { DisappearingTimerModal } from './components/DisappearingTimerModal';
-import { ScheduledMessagesModal } from './components/ScheduledMessagesModal';
-import { ForwardMessageModal } from './components/ForwardMessageModal';
-import { MultiDeviceLinkModal } from './components/MultiDeviceLinkModal';
-import { AIModerationModal } from './components/AIModerationModal';
-import { HistoryTransferModal } from './components/HistoryTransferModal';
-import { CallSummaryModal } from './components/CallSummaryModal';
-import { CreatePollModal } from './components/CreatePollModal';
-import { ThreadModal } from './components/ThreadModal';
-import { ChannelAdminDashboardModal } from './components/ChannelAdminDashboardModal';
-import { FederationBridgeModal } from './components/FederationBridgeModal';
-import { GroupMembersModal } from './components/GroupMembersModal';
+const MeshRadarModal = React.lazy(() => import('./components/MeshRadarModal').then(m => ({default:m.MeshRadarModal})));
+const LoRaBridgeModal = React.lazy(() => import('./components/LoRaBridgeModal').then(m => ({default:m.LoRaBridgeModal})));
+const SafetyNumberModal = React.lazy(() => import('./components/SafetyNumberModal').then(m => ({default:m.SafetyNumberModal})));
+const DisappearingTimerModal = React.lazy(() => import('./components/DisappearingTimerModal').then(m => ({default:m.DisappearingTimerModal})));
+const ScheduledMessagesModal = React.lazy(() => import('./components/ScheduledMessagesModal').then(m => ({default:m.ScheduledMessagesModal})));
+const ForwardMessageModal = React.lazy(() => import('./components/ForwardMessageModal').then(m => ({default:m.ForwardMessageModal})));
+const MultiDeviceLinkModal = React.lazy(() => import('./components/MultiDeviceLinkModal').then(m => ({default:m.MultiDeviceLinkModal})));
+const AIModerationModal = React.lazy(() => import('./components/AIModerationModal').then(m => ({default:m.AIModerationModal})));
+const HistoryTransferModal = React.lazy(() => import('./components/HistoryTransferModal').then(m => ({default:m.HistoryTransferModal})));
+const CallSummaryModal = React.lazy(() => import('./components/CallSummaryModal').then(m => ({default:m.CallSummaryModal})));
+const CreatePollModal = React.lazy(() => import('./components/CreatePollModal').then(m => ({default:m.CreatePollModal})));
+const ThreadModal = React.lazy(() => import('./components/ThreadModal').then(m => ({default:m.ThreadModal})));
+const ChannelAdminDashboardModal = React.lazy(() => import('./components/ChannelAdminDashboardModal').then(m => ({default:m.ChannelAdminDashboardModal})));
+const FederationBridgeModal = React.lazy(() => import('./components/FederationBridgeModal').then(m => ({default:m.FederationBridgeModal})));
+const GroupMembersModal = React.lazy(() => import('./components/GroupMembersModal').then(m => ({default:m.GroupMembersModal})));
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { TwineGlowingLogo } from './components/TwineGlowingLogo';
 import { useGlobalKeydown } from './hooks/useGlobalKeydown';
@@ -441,8 +441,15 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
      *   form. A backend restart must not sign everybody out.
      */
     const restoreSession = useCallback(async () => {
-        const token = ApiService.getToken();
-        if (!token) {
+        if (!ApiService.getToken() && ApiService.getRefreshToken()) {
+            const outcome = await ApiService.refreshSessionDetailed();
+            if (outcome === 'unreachable') {
+                setBootError('Could not reach the server. Retry to restore this session.');
+                return;
+            }
+            if (outcome === 'rejected') ApiService.setToken(null,null);
+        }
+        if (!ApiService.getToken()) {
             setCurrentUser(null);
             setShowAuthModal(true);
             return;
@@ -889,11 +896,19 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
         // chain *before* history is opened. A group message whose sender chain has
         // not arrived yet cannot be decrypted, so without this the pane would fill
         // with placeholders until some unrelated refresh happened to fetch keys.
-        const keysReady = GroupE2EEService.isGroupChat(openChat)
-            ? GroupE2EEService.ensureKeysForChat(openChat as Chat, currentUser.id).catch(
-                  () => {}
-              )
-            : Promise.resolve();
+        // SAVED chats have no other peers, so avoid eagerly publishing a sender
+        // key merely by opening the default Saved Notes view on login (which
+        // otherwise locks the account's vault to the first browser that opens it).
+        // Keys for a SAVED chat are provisioned on first send inside sealForChat.
+        const isSavedChat = Boolean(
+            openChat && (openChat.type === 'SAVED' || openChat.is_saved_messages)
+        );
+        const keysReady =
+            GroupE2EEService.isGroupChat(openChat) && !isSavedChat
+                ? GroupE2EEService.ensureKeysForChat(openChat as Chat, currentUser.id).catch(
+                      () => {}
+                  )
+                : Promise.resolve();
 
         // Fetch AI-suggested group topics. Best-effort: a failure here must not
         // surface as an unhandled promise rejection in the console.
@@ -1612,7 +1627,7 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
     useEffect(() => {
         const unauthorized = () => { void clearSignedInView(); };
         const syncLogout = (event: StorageEvent) => {
-            if (event.key === 'auth_token' && !event.newValue && !localStorage.getItem('auth_token')) {
+            if (event.key === (import.meta.env.PROD ? 'refresh_token' : 'auth_token') && !event.newValue && !localStorage.getItem(event.key)) {
                 ApiService.setToken(null, null);
                 unauthorized();
             }
@@ -1777,9 +1792,6 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
                         </span>
                         <span className="text-[10px] px-1.5 py-0.2 bg-[#ff007f]/15 text-[#ff758c] rounded-full font-mono font-medium hidden sm:inline flex-shrink-0">
                             Couples & Friends
-                        </span>
-                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400 font-mono font-bold border border-emerald-500/30 flex-shrink-0">
-                            v3.0.4 • CLEAN-UI-NO-BANNERS
                         </span>
                     </div>
 
@@ -1994,6 +2006,8 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
                                     </div>
                                 ) : (
                                     <MessageInput
+                                        key={activeChat.id}
+                                        sealed={!!activeChat.is_e2ee}
                                         chatId={activeChat.id}
                                         replyToMessage={replyToMessage}
                                         editingMessage={editingMessage}
@@ -2103,6 +2117,7 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
             )}
 
             {/* Modals */}
+            <React.Suspense fallback={<div role="status">Loading…</div>}>
             {showAuthModal && (
                 <AuthModal
                     onSuccess={async (user) => {
@@ -2336,6 +2351,7 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
                     onEndCall={handleEndCall}
                 />
             )}
+            </React.Suspense>
         </div>
     );
 }

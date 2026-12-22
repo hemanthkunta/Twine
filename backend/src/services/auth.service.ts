@@ -1,3 +1,5 @@
+import {reserve,exchange,readChallenge} from './challengeStore.js';
+import { sqliteLifetime } from './releasePolicy.js';
 import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
@@ -116,7 +118,7 @@ export class AuthService {
             FROM user_sessions
             WHERE id = ?
               AND user_id = ?
-              AND is_revoked = 0
+              AND is_revoked = 0 AND ${sqliteLifetime}
             LIMIT 1
             `,
             [sessionId, userId]
@@ -740,7 +742,7 @@ export class AuthService {
                 created_at,
                 last_active_at
             FROM user_sessions
-            WHERE refresh_token_hash = ?
+            WHERE refresh_token_hash = ? AND ${sqliteLifetime}
             LIMIT 1
             `
             )
@@ -786,7 +788,7 @@ export class AuthService {
         WHERE id = ?
           AND user_id = ?
           AND is_revoked = 0
-          AND refresh_token_hash = ?
+          AND refresh_token_hash = ? AND ${sqliteLifetime}
         `
         ).run(newRefreshTokenHash, session.id, session.user_id, refreshTokenHash);
         if (Number(rotation.changes) !== 1) {
@@ -817,7 +819,7 @@ export class AuthService {
                     created_at
                 FROM user_sessions
                 WHERE user_id = ?
-                  AND is_revoked = 0
+                  AND is_revoked = 0 AND ${sqliteLifetime}
                 ORDER BY last_active_at DESC
                 `
             )
@@ -874,8 +876,7 @@ export class AuthService {
         }
 
         const otp = OTPService.generateOTP();
-        OTPService.storeOTP(value, otp);
-        await OTPService.sendOTP(value, otp, channel);
+        await OTPService.issue(value,otp,channel);
 
         return {
             identifier: value,
@@ -936,7 +937,7 @@ export class AuthService {
         const { channel, value } = classifyIdentifier(raw);
         const enteredOTP = (params.otp ?? '').trim();
 
-        if (!OTPService.verifyOTP(value, enteredOTP)) {
+        if (!await OTPService.consume(value, enteredOTP)) {
             throw new Error('Invalid or expired OTP');
         }
 
@@ -1399,42 +1400,31 @@ export class AuthService {
      * limit; after too many wrong codes the challenge is invalidated and the
      * user has to sign in again.
      */
+    // Hand off the synchronous login helper's result before exposing its id over HTTP.
+    static async persistChallenge(response: TwoFactorChallenge) {
+        const id = response.challengeId;
+        const state = this.challenges.get(id);
+        this.challenges.delete(id);
+        if (!state || !await reserve('factor:'+id,state,this.CHALLENGE_TTL_MS))
+            throw Error('Could not start sign-in challenge');
+        return response;
+    }
+
     static async completeTwoFactorChallenge(challengeId: string, token: string): Promise<SessionSignIn> {
-        const challenge = this.challenges.get(challengeId);
-
-        if (!challenge) {
-            throw new Error('Two-factor challenge expired or already used');
-        }
-
-        if (challenge.expiresAt <= Date.now()) {
-            this.challenges.delete(challengeId);
-            throw new Error('Two-factor challenge expired');
-        }
-
-        if (challenge.attempts >= challenge.maxAttempts) {
-            this.challenges.delete(challengeId);
-            throw new Error('Too many invalid attempts. Please sign in again.');
-        }
-
-        // Reserve the attempt synchronously before async verification to prevent
-        // concurrent requests from bypassing the maxAttempts limit.
-        challenge.attempts += 1;
+        const key = 'factor:'+challengeId;
+        const row = await readChallenge<TwoFactorChallengeState>(key);
+        const challenge = row?.data ?? this.challenges.get(challengeId);
+        if (!challenge || challenge.expiresAt <= Date.now() || challenge.attempts >= challenge.maxAttempts)
+            throw Error('Two-factor challenge expired or already used');
 
         const totpValid = await this.verify2FAToken(challenge.userId, token);
         const backupValid = totpValid ? false : await this.verifyBackupCode(challenge.userId, token);
-
-        if (!totpValid && !backupValid) {
-            if (challenge.attempts >= challenge.maxAttempts) {
-                this.challenges.delete(challengeId);
-                throw new Error('Too many invalid attempts. Please sign in again.');
-            }
-            throw new Error('Invalid two-factor code');
-        }
-
-        // Another request may have completed while the factor was being checked.
-        if (!this.challenges.delete(challengeId) || challenge.expiresAt <= Date.now()) {
-            throw new Error('Two-factor challenge expired or already used');
-        }
+        const good = totpValid || backupValid;
+        const locked = ++challenge.attempts >= challenge.maxAttempts;
+        const consumed = row ? await exchange(key, row.version, good || locked ? undefined : challenge)
+            : (!good && !locked) || this.challenges.delete(challengeId);
+        if (!consumed || challenge.expiresAt <= Date.now()) throw Error('Two-factor challenge expired or already used');
+        if (!good) throw Error(locked ? 'Too many invalid attempts. Please sign in again.' : 'Invalid two-factor code');
 
         const user = await this.profile(challenge.userId);
         if (!user) {

@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { reserve, digest, exchange, readChallenge } from './challengeStore.js';
 import { config } from '../config/index.js';
 import { getLogger } from './logger.service.js';
 import { sendEmail } from './email.service.js';
@@ -242,6 +243,37 @@ export class OTPService {
     /** Public so callers can report the same cooldown to their clients. */
     static readonly RESEND_COOLDOWN_TIME = 30 * 1000;
 
+    static async issue(identifier:string,code:string,channel:OtpChannel) {
+        if (!config.isProduction) {
+            this.storeOTP(identifier,code);
+            return this.sendOTP(identifier,code,channel);
+        }
+        const key = 'otp:'+identifier;
+        const version = await reserve(key,{pending:true},this.OTP_EXPIRY_TIME,this.RESEND_COOLDOWN_TIME);
+        if (!version) throw Error('Please wait before requesting another code');
+        try {
+            await this.sendOTP(identifier,code,channel);
+            if (!await exchange(key,version,{hash:digest(key+':'+code),remaining:this.MAX_VERIFY_ATTEMPTS}))
+                throw Error('Code expired');
+        } catch {
+            await exchange(key,version);
+            throw Error('OTP delivery failed');
+        }
+    }
+
+    static async consume(identifier:string,code:string) {
+        if (!config.isProduction) return this.verifyOTP(identifier,code);
+        const key = 'otp:'+identifier;
+        for (let i=0;i<this.MAX_VERIFY_ATTEMPTS;i++) {
+            const row = await readChallenge<{hash:string;remaining:number}>(key);
+            if (!row?.data.hash) return false;
+            const matches = crypto.timingSafeEqual(Buffer.from(row.data.hash),Buffer.from(digest(key+':'+code)));
+            const next = matches || row.data.remaining<=1 ? undefined : {...row.data,remaining:row.data.remaining-1};
+            if (await exchange(key,row.version,next)) return matches;
+        }
+        return false;
+    }
+
     static generateOTP(): string {
         // crypto.randomInt is uniform (Math.random() * 900000 biases low digits) and
         // uses the same RNG the rest of the auth stack already relies on.
@@ -355,8 +387,8 @@ export class OTPService {
                 logger.info({ identifier: masked }, 'OTP sent by email');
             } catch (error) {
                 if (this.store.get(identifier)?.otp === otp) this.store.delete(identifier);
-                logger.error({ err: error, identifier: masked }, 'Failed to send OTP by email');
-                throw new Error(`Failed to send OTP: ${error instanceof Error ? error.message : 'Unknown error'}`);
+                logger.error('OTP delivery failed');
+                throw new Error(config.isProduction ? 'OTP delivery failed' : `Failed to send OTP: ${error instanceof Error ? error.message : 'Unknown error'}`);
             }
             return;
         }
@@ -374,8 +406,8 @@ export class OTPService {
             // refused configuration) as well as one that refuses the message:
             // in both cases no code arrived, so none may be kept.
             if (this.store.get(identifier)?.otp === otp) this.store.delete(identifier);
-            logger.error({ err: error, identifier: masked }, 'Failed to send OTP via SMS provider');
-            throw new Error(`Failed to send OTP: ${error instanceof Error ? error.message : 'Unknown error'}`);
+            logger.error('OTP delivery failed');
+            throw new Error(config.isProduction ? 'OTP delivery failed' : `Failed to send OTP: ${error instanceof Error ? error.message : 'Unknown error'}`);
         }
     }
 

@@ -60,7 +60,7 @@ import { Chat } from '../types';
  *    for it. Comparing safety numbers out of band is what catches that.
  *  - The group chain is per **account**, not per device: two installations of
  *    one account still share one group identity key and one chain, and the
- *    second one to publish replaces the first one's wrap. That is tracked as
+ *    server now rejects a conflicting second publisher. That is tracked as
  *    open work (`docs/CAPABILITY_MATRIX.md`).
  */
 
@@ -105,12 +105,11 @@ export class GroupE2EEService {
    */
   private static readonly IDENTITY_KEY_RETRY_DELAYS_MS = [200, 400];
 
-  /** Group chats are the only conversations this service handles. */
+  /** Sealed channels and single-member saved rooms also use sender keys. */
   static isGroupChat(chat: Chat | null | undefined): boolean {
     return Boolean(
       chat &&
-        (chat.type === 'GROUP' || chat.type === 'SUPERGROUP') &&
-        !chat.is_saved_messages,
+        (chat.type === 'GROUP' || chat.type === 'SUPERGROUP' || ((chat.type === 'CHANNEL' || chat.type === 'SAVED') && chat.is_e2ee)),
     );
   }
 
@@ -178,7 +177,7 @@ export class GroupE2EEService {
     const remote = await api.getSenderKeys(chat.id);
 
     const alreadyDistributed = new Set(
-      rotate ? [] : remote?.my_recipients?.length ? remote.my_recipients : active.distributedTo,
+      !state || rotate ? [] : remote?.my_recipients?.length ? remote.my_recipients : active.distributedTo,
     );
 
     const uploads: Array<{

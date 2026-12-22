@@ -27,7 +27,6 @@ import {
 import { handlePresenceHeartbeat } from './handlers/presenceHandler.js';
 import { handleRequestPreKeyBundle } from './handlers/keyExchangeHandler.js';
 import { handlePreKeyBundle } from './handlers/keyExchangeHandler.js';
-import { handleDashboardConnect, handleDashboardDisconnect, handleDashboardPing } from './handlers/dashboardHandler.js';
 
 import {
     WSFrame,
@@ -250,31 +249,10 @@ export async function handleMessage(
                 );
 
             case 'dashboard:connect':
-                return handleDashboardConnect(
-                    socket,
-                    payload,
-                    clientSession,
-                    registeredClient,
-                    correlation_id
-                );
-
             case 'dashboard:disconnect':
-                return handleDashboardDisconnect(
-                    socket,
-                    payload,
-                    clientSession,
-                    registeredClient,
-                    correlation_id
-                );
-
             case 'dashboard:ping':
-                return handleDashboardPing(
-                    socket,
-                    payload,
-                    clientSession,
-                    registeredClient,
-                    correlation_id
-                );
+                socket.send(JSON.stringify({type:'error',payload:{code:'FORBIDDEN'},correlation_id}));
+                return {clientSession,registeredClient};
 
             case 'key:request_prekey_bundle':
                 return handleRequestPreKeyBundle(

@@ -40,6 +40,9 @@
     "express": "^5.3.0",
     "pino": "^10.3.1"
   },
+  "overrides": {
+    "plist": "^5.0.1"
+  },
   "main": "run-agent-tests.js",
   "directories": {
     "test": "tests"

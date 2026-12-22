@@ -10,11 +10,11 @@ import {
 } from './rateLimiter.js';
 import { handleMessage } from './messageHandler.js';
 
-export function handleConnection(socket: WebSocket) {
-    const ip =
-        (socket as WebSocket & { _socket?: { remoteAddress?: string } })._socket?.remoteAddress ||
-        '127.0.0.1';
+import { gatewayStore } from '../db/gatewayStore.js';
+import { AuthService } from '../services/auth.service.js';
+import { pgLifetime } from '../services/releasePolicy.js';
 
+export function handleConnection(socket: WebSocket, ip: string) {
     // Check rate limits: new connection rate and concurrent connections
     if (
         !checkNewConnectionRate(ip) ||
@@ -45,8 +45,28 @@ export function handleConnection(socket: WebSocket) {
     let clientSession: { userId: string; deviceId?: string } | null = null;
     let registeredClient: ConnectedClient | null = null;
 
+    const deadline = setTimeout(() => {
+        if (!clientSession) socket.terminate();
+    }, 15000);
+    const check = setInterval(async () => {
+        const client = registeredClient;
+        if (!client?.sessionId) return;
+        try {
+            const valid = gatewayStore
+                ? (await gatewayStore.query("SELECT 1 FROM user_sessions WHERE id=$1 AND user_id=$2 AND is_revoked=0 AND " + pgLifetime,
+                    [client.sessionId,client.userId])).rows.length === 1
+                : AuthService.isSessionValid(client.sessionId, client.userId);
+            if (!valid) socket.close(4001, 'Session expired');
+        } catch { socket.close(1011, 'Session check unavailable'); }
+    }, 30000);
+    let attempts = 0;
+    let authenticating = false;
     socket.on('message', async (raw: RawData) => {
-        MetricsService.recordWsMessageReceived();
+        if (!clientSession && (++attempts > 6 || Buffer.byteLength(raw.toString()) > 16384 || authenticating)) {
+            socket.terminate();
+            return;
+        }
+        if (!clientSession) authenticating = true;
         try {
             const result = await handleMessage(
                 socket,
@@ -55,18 +75,25 @@ export function handleConnection(socket: WebSocket) {
                 registeredClient,
                 ip
             );
+            if (socket.readyState !== WebSocket.OPEN) {
+                if (result.registeredClient && !registeredClient) PresenceService.removeConnection(result.registeredClient);
+                return;
+            }
             clientSession = result.clientSession;
             registeredClient = result.registeredClient;
         } catch (err) {
             // handleMessage should not throw, but just in case
             console.error('Error in handleMessage:', err);
-        }
+        } finally { authenticating = false; }
     });
 
-    let cleanedUp = false;
-    const cleanup = () => {
-        if (cleanedUp) return;
-        cleanedUp = true;
+    socket.on('close', (code: number, reason: Buffer) => {
+        clearTimeout(deadline);
+        clearInterval(check);
+        console.warn(
+            `[WebSocket] CLOSED user=${clientSession?.userId || 'unauthenticated'} ` +
+                `code=${code} reason=${reason.toString()}`
+        );
 
         MetricsService.decrementWsConnections();
 
@@ -75,18 +102,10 @@ export function handleConnection(socket: WebSocket) {
             registeredClient = null;
         }
         decrementConnectionCount(ip);
-    };
-
-    socket.on('close', (code: number, reason: Buffer) => {
-        console.warn(
-            `[WebSocket] CLOSED user=${clientSession?.userId || 'unauthenticated'} ` +
-                `code=${code} reason=${reason.toString()}`
-        );
-        cleanup();
     });
 
-    socket.on('error', (err: Error) => {
-        console.error(`[WebSocket] ERROR user=${clientSession?.userId || 'unauthenticated'}:`, err);
-        cleanup();
+    socket.on('error', () => {
+        // The close event owns cleanup, including on transport errors.
+        socket.terminate();
     });
 }
