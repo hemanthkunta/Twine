@@ -896,11 +896,19 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
         // chain *before* history is opened. A group message whose sender chain has
         // not arrived yet cannot be decrypted, so without this the pane would fill
         // with placeholders until some unrelated refresh happened to fetch keys.
-        const keysReady = GroupE2EEService.isGroupChat(openChat)
-            ? GroupE2EEService.ensureKeysForChat(openChat as Chat, currentUser.id).catch(
-                  () => {}
-              )
-            : Promise.resolve();
+        // SAVED chats have no other peers, so avoid eagerly publishing a sender
+        // key merely by opening the default Saved Notes view on login (which
+        // otherwise locks the account's vault to the first browser that opens it).
+        // Keys for a SAVED chat are provisioned on first send inside sealForChat.
+        const isSavedChat = Boolean(
+            openChat && (openChat.type === 'SAVED' || openChat.is_saved_messages)
+        );
+        const keysReady =
+            GroupE2EEService.isGroupChat(openChat) && !isSavedChat
+                ? GroupE2EEService.ensureKeysForChat(openChat as Chat, currentUser.id).catch(
+                      () => {}
+                  )
+                : Promise.resolve();
 
         // Fetch AI-suggested group topics. Best-effort: a failure here must not
         // surface as an unhandled promise rejection in the console.
