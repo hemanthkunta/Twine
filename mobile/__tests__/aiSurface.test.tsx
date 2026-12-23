@@ -791,7 +791,7 @@ describe('mobile AI in the conversation', () => {
     // The menu is built by the platform; drive the "Ask Aether AI" entry.
     await fireEvent.press(screen.getByTestId('open-attach-menu'));
     const call = sheetSpy.mock.calls[0];
-    const index = call[0].options.indexOf('Ask Aether AI');
+    const index = call[0].options.indexOf('Ask Twine AI');
     await act(async () => {
       call[1](index);
     });
@@ -832,7 +832,7 @@ describe('mobile AI in the conversation', () => {
 
     await fireEvent.press(screen.getByTestId('open-attach-menu'));
     const call = sheetSpy.mock.calls[0];
-    const index = call[0].options.indexOf('Ask Aether AI');
+    const index = call[0].options.indexOf('Ask Twine AI');
     await act(async () => {
       call[1](index);
     });

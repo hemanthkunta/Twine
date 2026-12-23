@@ -267,12 +267,9 @@ try {
     browserGateway.send(JSON.stringify({type:'chat:edit_message',timestamp:Date.now(),
         payload:{chat_id,message_id:stored.id,content_text:replacement}}));
     await page.locator('.msg-bubble').filter({hasText:replacement}).waitFor({timeout:10000});
-    const warning=page.waitForEvent('dialog',{timeout:5000}).then(async dialog=>{
-        const text=dialog.message();
-        await dialog.dismiss();
-        return text;
-    });
-    const [notice]=await Promise.all([warning,editor.press('Enter')]);
+    const warning=page.getByRole('status').filter({hasText:/changed while you were editing/});
+    await Promise.all([warning.waitFor({timeout:5000}),editor.press('Enter')]);
+    const notice=(await warning.textContent())||'';
     assert.match(notice,/changed while you were editing/);
     assert.equal(await editor.inputValue(),draft);
     console.log('PASS concurrent revision retained the browser draft');
@@ -281,26 +278,20 @@ try {
     await latestItem.locator('button[title="Edit"]').click();
     await editor.fill(draft);
     rejectRevision=true;
-    const rejected=page.waitForEvent('dialog',{timeout:5000}).then(async dialog=>{
-        const text=dialog.message();
-        await dialog.dismiss();
-        return text;
-    });
-    const [failure]=await Promise.all([rejected,editor.press('Enter')]);
+    const rejected=page.getByRole('status').filter({hasText:/Edit unconfirmed/});
+    await Promise.all([rejected.waitFor({timeout:5000}),editor.press('Enter')]);
+    const failure=(await rejected.textContent())||'';
     assert.match(failure,/Edit unconfirmed/);
     assert.equal(rejectRevision,false);
     assert.equal(await editor.inputValue(),draft);
-    // Dismissing a JS alert precedes React committing the editable state.
+    await rejected.locator('button[aria-label="Dismiss notification"]').click().catch(()=>{});
     await page.waitForFunction(()=>document.querySelector('textarea')?.readOnly===false);
     const beforeDisconnect=browserGateway;
     const beforeAttempts=editAttempts;
     disconnectRevision=true;
-    const interrupted=page.waitForEvent('dialog',{timeout:20000}).then(async dialog=>{
-        const text=dialog.message();
-        await dialog.dismiss();
-        return text;
-    });
-    const [lost]=await Promise.all([interrupted,editor.press('Enter')]);
+    const interrupted=page.getByRole('status').filter({hasText:/Edit unconfirmed/});
+    await Promise.all([interrupted.waitFor({timeout:20000}),editor.press('Enter')]);
+    const lost=(await interrupted.textContent())||'';
     assert.match(lost,/Edit unconfirmed/);
     assert.equal(disconnectRevision,false);
     for(let i=0;i<100 && browserGateway===beforeDisconnect;i++) await page.waitForTimeout(100);

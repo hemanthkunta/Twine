@@ -156,7 +156,7 @@ describe('mobile attach menu', () => {
     expect(options).toContain('Poll');
     expect(options).toContain('Schedule');
     expect(options).toContain('Scheduled');
-    expect(options).toContain('Ask Aether AI');
+    expect(options).toContain('Ask Twine AI');
     // The Android sheet is not used on iOS.
     expect(screen.queryByTestId('attach-menu-modal')).toBeNull();
   });
