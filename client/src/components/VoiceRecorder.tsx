@@ -457,7 +457,7 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({ onRecordingComplet
     }, []);
 
     return (
-        <div className="flex items-center gap-3 bg-[#17212b] border border-white/10 rounded-2xl p-2 shadow-lg w-full">
+        <div className="flex items-center gap-3 bg-theme-secondary border border-white/10 rounded-2xl p-2 shadow-lg w-full">
             {/* Cancel */}
             <button
                 type="button"

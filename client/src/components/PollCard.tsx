@@ -31,14 +31,14 @@ export const PollCard: React.FC<PollCardProps> = ({ poll: initialPoll, currentUs
   };
 
   return (
-    <div className="my-2 p-3.5 rounded-2xl bg-[#0f1822] border border-[rgba(255,255,255,0.08)] max-w-md w-full space-y-3 shadow-md">
+    <div className="my-2 p-3.5 rounded-2xl bg-theme-deep border border-theme max-w-md w-full space-y-3 shadow-md">
       {/* Header */}
       <div>
-        <div className="flex items-center space-x-1.5 text-[10px] text-[#7f91a4] font-semibold uppercase tracking-wider mb-1">
+        <div className="flex items-center space-x-1.5 text-[10px] text-theme-secondary font-semibold uppercase tracking-wider mb-1">
           <BarChart2 className="w-3.5 h-3.5 text-[#3fc5f0]" />
           <span>{poll.is_quiz ? '🧠 Community Quiz' : '📊 Anonymous Poll'}</span>
           {poll.is_anonymous && (
-            <span className="inline-flex items-center space-x-0.5 text-[#7f91a4]">
+            <span className="inline-flex items-center space-x-0.5 text-theme-secondary">
               <EyeOff className="w-3 h-3" />
             </span>
           )}
@@ -62,7 +62,7 @@ export const PollCard: React.FC<PollCardProps> = ({ poll: initialPoll, currentUs
               className={`w-full p-2.5 rounded-xl text-left relative overflow-hidden border transition-all ${
                 isSelected
                   ? 'border-[#2f88ff] bg-[#2f88ff]/15 shadow-sm'
-                  : 'border-[rgba(255,255,255,0.06)] bg-[#17212b] hover:bg-[#1f2d3d]'
+                  : 'border-[rgba(255,255,255,0.06)] bg-theme-secondary hover:bg-[#1f2d3d]'
               }`}
             >
               {/* Progress Percentage Bar */}
@@ -90,7 +90,7 @@ export const PollCard: React.FC<PollCardProps> = ({ poll: initialPoll, currentUs
                 </div>
 
                 {hasVoted && (
-                  <span className="text-xs font-mono font-bold text-[#7f91a4] ml-2">
+                  <span className="text-xs font-mono font-bold text-theme-secondary ml-2">
                     {percentage}%
                   </span>
                 )}
@@ -112,7 +112,7 @@ export const PollCard: React.FC<PollCardProps> = ({ poll: initialPoll, currentUs
       )}
 
       {/* Footer Meta */}
-      <div className="flex items-center justify-between text-[11px] text-[#7f91a4] pt-1">
+      <div className="flex items-center justify-between text-[11px] text-theme-secondary pt-1">
         <span>{poll.total_votes === 1 ? '1 vote' : `${poll.total_votes} votes`}</span>
         <span>{hasVoted ? 'Vote recorded ✓' : 'Click to vote'}</span>
       </div>

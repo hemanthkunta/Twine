@@ -73,11 +73,11 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
             <div className="w-full max-w-xl glass-modal rounded-3xl overflow-hidden shadow-2xl border border-[rgba(255,255,255,0.12)]">
                 {/* Search Header */}
-                <div className="p-4 bg-[#17212b] border-b border-[rgba(255,255,255,0.06)] flex items-center space-x-3">
+                <div className="p-4 bg-theme-secondary border-b border-[rgba(255,255,255,0.06)] flex items-center space-x-3">
                     {mode === 'semantic' ? (
                         <Sparkles className="w-5 h-5 text-[#3fc5f0] animate-pulse flex-shrink-0" />
                     ) : (
-                        <Search className="w-5 h-5 text-[#7f91a4] flex-shrink-0" />
+                        <Search className="w-5 h-5 text-theme-secondary flex-shrink-0" />
                     )}
 
                     <input
@@ -97,7 +97,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
 
                     {scopeChatId && (
                         <span
-                            className="px-2 py-1 rounded-lg bg-[#2b5278]/60 border border-[#3fc5f0]/30 text-[10px] font-bold text-[#3fc5f0] flex-shrink-0 select-none"
+                            className="px-2 py-1 rounded-lg bg-theme-active/60 border border-[#3fc5f0]/30 text-[10px] font-bold text-[#3fc5f0] flex-shrink-0 select-none"
                             title="Search is scoped to the current conversation"
                         >
                             THIS CHAT
@@ -106,7 +106,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
 
                     <button
                         onClick={onClose}
-                        className="p-1.5 rounded-lg text-[#7f91a4] hover:text-white hover:bg-[#242f3d]"
+                        className="p-1.5 rounded-lg text-theme-secondary hover:text-white hover:bg-theme-input"
                     >
                         <X className="w-5 h-5" />
                     </button>
@@ -117,7 +117,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
                     <div className="flex flex-wrap gap-1">
                         {scopeChatId && loadedMessages && (
                             <button onClick={() => changeMode('device')} aria-pressed={mode === 'device'}
-                                className={`px-3 py-1 rounded-xl font-semibold ${mode === 'device' ? 'bg-[#2b5278] text-white' : 'text-[#7f91a4]'}`}>
+                                className={`px-3 py-1 rounded-xl font-semibold ${mode === 'device' ? 'bg-theme-active text-white' : 'text-theme-secondary'}`}>
                                 On device
                             </button>
                         )}
@@ -126,7 +126,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
                             className={`px-3 py-1 rounded-xl font-semibold flex items-center space-x-1.5 transition-all ${
                                 mode === 'semantic'
                                     ? 'bg-gradient-to-r from-[#2f88ff] to-[#3fc5f0] text-white shadow-md'
-                                    : 'text-[#7f91a4] hover:text-white'
+                                    : 'text-theme-secondary hover:text-white'
                             }`}
                         >
                             <BrainCircuit className="w-3.5 h-3.5" />
@@ -137,8 +137,8 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
                             onClick={() => changeMode('keyword')}
                             className={`px-3 py-1 rounded-xl font-semibold flex items-center space-x-1.5 transition-all ${
                                 mode === 'keyword'
-                                    ? 'bg-[#2b5278] text-white shadow-md'
-                                    : 'text-[#7f91a4] hover:text-white'
+                                    ? 'bg-theme-active text-white shadow-md'
+                                    : 'text-theme-secondary hover:text-white'
                             }`}
                         >
                             <Search className="w-3.5 h-3.5" />
@@ -146,7 +146,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
                         </button>
                     </div>
 
-                    <span className="text-[10px] text-[#7f91a4]">
+                    <span className="text-[10px] text-theme-secondary">
                         {scopeChatId
                             ? 'Scoped to this conversation'
                             : mode === 'semantic'
@@ -155,7 +155,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
                     </span>
                 </div>
 
-                <p className="px-4 py-2 text-xs text-[#7f91a4]" role="note">
+                <p className="px-4 py-2 text-xs text-theme-secondary" role="note">
                     {mode === 'device' && scopeChatId ? <>
                         Search loaded messages, including decrypted text, on this device.
                         <button type="button" className="ml-2 underline text-[#3fc5f0]" onClick={async () => {
@@ -172,16 +172,16 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
                 {/* Results Stream */}
                 <div className="max-h-96 overflow-y-auto p-3 space-y-2 divide-y divide-[rgba(255,255,255,0.03)]">
                     {loading ? (
-                        <div className="py-12 text-center text-xs text-[#7f91a4] flex flex-col items-center space-y-2">
+                        <div className="py-12 text-center text-xs text-theme-secondary flex flex-col items-center space-y-2">
                             <span className="animate-spin text-lg">✨</span>
                             <span>Evaluating semantic vector search...</span>
                         </div>
                     ) : query && results.length === 0 ? (
-                        <div className="py-12 text-center text-xs text-[#7f91a4]">
+                        <div className="py-12 text-center text-xs text-theme-secondary">
                             No messages found matching "{query}"
                         </div>
                     ) : !query ? (
-                        <div className="py-10 text-center text-xs text-[#7f91a4] space-y-1">
+                        <div className="py-10 text-center text-xs text-theme-secondary space-y-1">
                             <p className="font-semibold text-white/80">
                                 {scopeChatId
                                     ? 'Searching This Conversation'
@@ -201,7 +201,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
                                     onSelectResult(item.message.chat_id);
                                     onClose();
                                 }}
-                                className="p-3 rounded-2xl hover:bg-[#1e2a38] cursor-pointer transition-colors pt-3"
+                                className="p-3 rounded-2xl hover:bg-theme-elevated cursor-pointer transition-colors pt-3"
                             >
                                 <div className="flex items-center justify-between mb-1">
                                     <div className="flex items-center space-x-2">
@@ -215,7 +215,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
                                         )}
                                     </div>
 
-                                    <span className="text-[10px] text-[#7f91a4]">
+                                    <span className="text-[10px] text-theme-secondary">
                                         {new Date(item.message.created_at).toLocaleDateString([], {
                                             month: 'short',
                                             day: 'numeric',

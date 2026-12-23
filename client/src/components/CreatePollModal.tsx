@@ -91,20 +91,20 @@ export const CreatePollModal: React.FC<CreatePollModalProps> = ({ chatId, onClos
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md pointer-events-none">
       <div className="w-full max-w-lg glass-modal rounded-3xl overflow-hidden shadow-2xl border border-[rgba(255,255,255,0.12)] pointer-events-auto">
         {/* Header */}
-        <div className="p-4 px-6 bg-[#17212b] border-b border-[rgba(255,255,255,0.06)] flex items-center justify-between">
+        <div className="p-4 px-6 bg-theme-secondary border-b border-[rgba(255,255,255,0.06)] flex items-center justify-between">
           <div className="flex items-center space-x-2.5">
             <div className="p-2 rounded-xl bg-[#2f88ff]/15 border border-[#2f88ff]/30 text-[#3fc5f0]">
               <BarChart3 className="w-5 h-5" />
             </div>
             <div>
               <h3 className="text-sm font-bold text-white">New Poll or Quiz</h3>
-              <p className="text-[11px] text-[#7f91a4]">Interactive community voting</p>
+              <p className="text-[11px] text-theme-secondary">Interactive community voting</p>
             </div>
           </div>
 
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg text-[#7f91a4] hover:text-white hover:bg-[#242f3d]"
+            className="p-1.5 rounded-lg text-theme-secondary hover:text-white hover:bg-theme-input"
           >
             <X className="w-5 h-5" />
           </button>
@@ -114,7 +114,7 @@ export const CreatePollModal: React.FC<CreatePollModalProps> = ({ chatId, onClos
         <form onSubmit={handleSubmit} className="p-6 space-y-4 max-h-[80vh] overflow-y-auto">
           {/* Question */}
           <div>
-            <label className="block text-xs font-bold text-[#7f91a4] uppercase tracking-wider mb-1.5">
+            <label className="block text-xs font-bold text-theme-secondary uppercase tracking-wider mb-1.5">
               Question
             </label>
             <input
@@ -123,13 +123,13 @@ export const CreatePollModal: React.FC<CreatePollModalProps> = ({ chatId, onClos
               value={question}
               onChange={(e) => setQuestion(e.target.value)}
               placeholder="Ask a question..."
-              className="w-full px-3.5 py-2.5 bg-[#0f1822] border border-[rgba(255,255,255,0.08)] rounded-xl text-white text-xs focus:border-[#2f88ff]"
+              className="w-full px-3.5 py-2.5 bg-theme-deep border border-theme rounded-xl text-white text-xs focus:border-[#2f88ff]"
             />
           </div>
 
           {/* Options */}
           <div>
-            <label className="block text-xs font-bold text-[#7f91a4] uppercase tracking-wider mb-1.5">
+            <label className="block text-xs font-bold text-theme-secondary uppercase tracking-wider mb-1.5">
               Poll Options
             </label>
             <div className="space-y-2">
@@ -156,14 +156,14 @@ export const CreatePollModal: React.FC<CreatePollModalProps> = ({ chatId, onClos
                     value={opt}
                     onChange={(e) => handleOptionChange(idx, e.target.value)}
                     placeholder={`Option ${idx + 1}`}
-                    className="flex-1 px-3 py-2 bg-[#0f1822] border border-[rgba(255,255,255,0.08)] rounded-xl text-white text-xs focus:border-[#2f88ff]"
+                    className="flex-1 px-3 py-2 bg-theme-deep border border-theme rounded-xl text-white text-xs focus:border-[#2f88ff]"
                   />
 
                   {options.length > 2 && (
                     <button
                       type="button"
                       onClick={() => handleRemoveOption(idx)}
-                      className="p-2 text-[#7f91a4] hover:text-red-400"
+                      className="p-2 text-theme-secondary hover:text-red-400"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
@@ -186,10 +186,10 @@ export const CreatePollModal: React.FC<CreatePollModalProps> = ({ chatId, onClos
 
           {/* Settings / Toggles */}
           <div className="space-y-2 pt-2 border-t border-[rgba(255,255,255,0.06)]">
-            <div className="p-3 rounded-2xl bg-[#0f1822] border border-[rgba(255,255,255,0.06)] flex items-center justify-between">
+            <div className="p-3 rounded-2xl bg-theme-deep border border-[rgba(255,255,255,0.06)] flex items-center justify-between">
               <div>
                 <div className="text-xs font-semibold text-white">Anonymous Voting</div>
-                <div className="text-[10px] text-[#7f91a4]">Hide voter identities from results</div>
+                <div className="text-[10px] text-theme-secondary">Hide voter identities from results</div>
               </div>
               <input
                 type="checkbox"
@@ -199,10 +199,10 @@ export const CreatePollModal: React.FC<CreatePollModalProps> = ({ chatId, onClos
               />
             </div>
 
-            <div className="p-3 rounded-2xl bg-[#0f1822] border border-[rgba(255,255,255,0.06)] flex items-center justify-between">
+            <div className="p-3 rounded-2xl bg-theme-deep border border-[rgba(255,255,255,0.06)] flex items-center justify-between">
               <div>
                 <div className="text-xs font-semibold text-white">Quiz Mode</div>
-                <div className="text-[10px] text-[#7f91a4]">Has one correct answer with explanation</div>
+                <div className="text-[10px] text-theme-secondary">Has one correct answer with explanation</div>
               </div>
               <input
                 type="checkbox"
@@ -213,14 +213,14 @@ export const CreatePollModal: React.FC<CreatePollModalProps> = ({ chatId, onClos
             </div>
 
             {isQuiz && (
-              <div className="p-3 rounded-2xl bg-[#0f1822] border border-[rgba(255,255,255,0.06)] space-y-1">
-                <label className="text-[11px] font-semibold text-[#7f91a4]">Explanation (Shown after voting)</label>
+              <div className="p-3 rounded-2xl bg-theme-deep border border-[rgba(255,255,255,0.06)] space-y-1">
+                <label className="text-[11px] font-semibold text-theme-secondary">Explanation (Shown after voting)</label>
                 <input
                   type="text"
                   value={explanation}
                   onChange={(e) => setExplanation(e.target.value)}
                   placeholder="Explain why this answer is correct..."
-                  className="w-full px-3 py-1.5 bg-[#17212b] border border-[rgba(255,255,255,0.08)] rounded-xl text-white text-xs"
+                  className="w-full px-3 py-1.5 bg-theme-secondary border border-theme rounded-xl text-white text-xs"
                 />
               </div>
             )}

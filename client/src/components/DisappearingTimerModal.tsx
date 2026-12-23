@@ -49,20 +49,20 @@ export const DisappearingTimerModal: React.FC<DisappearingTimerModalProps> = ({
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md pointer-events-none">
       <div className="w-full max-w-md glass-modal rounded-3xl overflow-hidden shadow-2xl border border-[rgba(255,255,255,0.12)] pointer-events-auto">
         {/* Header */}
-        <div className="p-4 px-6 bg-[#17212b] border-b border-[rgba(255,255,255,0.06)] flex items-center justify-between">
+        <div className="p-4 px-6 bg-theme-secondary border-b border-[rgba(255,255,255,0.06)] flex items-center justify-between">
           <div className="flex items-center space-x-2.5">
             <div className="p-2 rounded-xl bg-orange-500/15 border border-orange-500/30 text-orange-400">
               <Flame className="w-5 h-5 animate-pulse" />
             </div>
             <div>
               <h3 className="text-sm font-bold text-white">Disappearing Messages</h3>
-              <p className="text-[11px] text-[#7f91a4]">Auto-Delete Messages from All Devices</p>
+              <p className="text-[11px] text-theme-secondary">Auto-Delete Messages from All Devices</p>
             </div>
           </div>
 
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg text-[#7f91a4] hover:text-white hover:bg-[#242f3d]"
+            className="p-1.5 rounded-lg text-theme-secondary hover:text-white hover:bg-theme-input"
           >
             <X className="w-5 h-5" />
           </button>
@@ -80,20 +80,20 @@ export const DisappearingTimerModal: React.FC<DisappearingTimerModalProps> = ({
                 className={`w-full p-3 rounded-2xl border flex items-center justify-between text-left transition-all ${
                   isSelected
                     ? 'border-orange-500 bg-orange-500/10 shadow-md'
-                    : 'border-[rgba(255,255,255,0.06)] bg-[#0f1822] hover:bg-[#162230]'
+                    : 'border-[rgba(255,255,255,0.06)] bg-theme-deep hover:bg-[#162230]'
                 }`}
               >
                 <div className="flex items-center space-x-3">
                   <div
                     className={`p-2 rounded-xl ${
-                      isSelected ? 'bg-orange-500 text-white' : 'bg-[#17212b] text-[#7f91a4]'
+                      isSelected ? 'bg-orange-500 text-white' : 'bg-theme-secondary text-theme-secondary'
                     }`}
                   >
                     <Timer className="w-4 h-4" />
                   </div>
                   <div>
                     <div className="text-xs font-bold text-white">{t.label}</div>
-                    <div className="text-[10px] text-[#7f91a4]">{t.desc}</div>
+                    <div className="text-[10px] text-theme-secondary">{t.desc}</div>
                   </div>
                 </div>
 

@@ -84,20 +84,20 @@ export const MultiDeviceLinkModal: React.FC<MultiDeviceLinkModalProps> = ({
     >
       <div className="w-full max-w-md glass-modal rounded-3xl overflow-hidden shadow-2xl border border-[rgba(255,255,255,0.12)]">
         {/* Header */}
-        <div className="p-4 px-6 bg-[#17212b] border-b border-[rgba(255,255,255,0.06)] flex items-center justify-between">
+        <div className="p-4 px-6 bg-theme-secondary border-b border-[rgba(255,255,255,0.06)] flex items-center justify-between">
           <div className="flex items-center space-x-2.5">
             <div className="p-2 rounded-xl bg-blue-500/15 border border-blue-500/30 text-blue-400">
               <Laptop className="w-5 h-5" />
             </div>
             <div>
               <h3 className="text-sm font-bold text-white">Linked Devices</h3>
-              <p className="text-[11px] text-[#7f91a4]">Multi-Device E2EE Key Management</p>
+              <p className="text-[11px] text-theme-secondary">Multi-Device E2EE Key Management</p>
             </div>
           </div>
 
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg text-[#7f91a4] hover:text-white hover:bg-[#242f3d]"
+            className="p-1.5 rounded-lg text-theme-secondary hover:text-white hover:bg-theme-input"
           >
             <X className="w-5 h-5" />
           </button>
@@ -106,12 +106,12 @@ export const MultiDeviceLinkModal: React.FC<MultiDeviceLinkModalProps> = ({
         {/* Body */}
         <div className="p-6 space-y-4">
           {/* How a device is actually linked */}
-          <div className="p-3 rounded-2xl bg-[#0f1822] border border-[rgba(255,255,255,0.06)] text-xs text-left space-y-1">
+          <div className="p-3 rounded-2xl bg-theme-deep border border-[rgba(255,255,255,0.06)] text-xs text-left space-y-1">
             <div className="flex items-center space-x-2 text-white font-medium">
               <ShieldCheck className="w-4 h-4 text-blue-400" />
               <span>How a device is linked</span>
             </div>
-            <p className="text-[11px] text-[#7f91a4] leading-relaxed">
+            <p className="text-[11px] text-theme-secondary leading-relaxed">
               Sign in with the same account on the other device. The server gives that
               installation its own device id and it publishes its own Signal identity key and
               pre-key bundle. Private keys never leave a device, so there is nothing to copy
@@ -122,13 +122,13 @@ export const MultiDeviceLinkModal: React.FC<MultiDeviceLinkModalProps> = ({
           {/* The real device list */}
           <div>
             <div className="flex items-center justify-between mb-2">
-              <h4 className="text-xs font-bold text-[#7f91a4] uppercase tracking-wider">
+              <h4 className="text-xs font-bold text-theme-secondary uppercase tracking-wider">
                 Devices of this account
               </h4>
               <button
                 onClick={loadDevices}
                 disabled={loading}
-                className="p-1.5 rounded-lg text-[#7f91a4] hover:text-white hover:bg-[#242f3d] disabled:opacity-50"
+                className="p-1.5 rounded-lg text-theme-secondary hover:text-white hover:bg-theme-input disabled:opacity-50"
                 title="Reload the device list"
                aria-label="Reload the device list">
                 <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
@@ -136,9 +136,9 @@ export const MultiDeviceLinkModal: React.FC<MultiDeviceLinkModalProps> = ({
             </div>
 
             {loading ? (
-              <div className="py-6 text-center text-xs text-[#7f91a4]">Loading devices…</div>
+              <div className="py-6 text-center text-xs text-theme-secondary">Loading devices…</div>
             ) : devices.length === 0 ? (
-              <div className="py-6 text-center text-xs text-[#7f91a4]">
+              <div className="py-6 text-center text-xs text-theme-secondary">
                 No devices are registered for this account yet.
               </div>
             ) : (
@@ -148,10 +148,10 @@ export const MultiDeviceLinkModal: React.FC<MultiDeviceLinkModalProps> = ({
                   return (
                     <div
                       key={device.deviceId}
-                      className="p-3 rounded-2xl bg-[#0f1822] border border-[rgba(255,255,255,0.06)] flex items-center justify-between gap-3"
+                      className="p-3 rounded-2xl bg-theme-deep border border-[rgba(255,255,255,0.06)] flex items-center justify-between gap-3"
                     >
                       <div className="flex items-center space-x-3 min-w-0">
-                        <div className="p-2 rounded-xl bg-[#17212b] text-blue-400 border border-[rgba(255,255,255,0.04)] flex-shrink-0">
+                        <div className="p-2 rounded-xl bg-theme-secondary text-blue-400 border border-[rgba(255,255,255,0.04)] flex-shrink-0">
                           <Smartphone className="w-4 h-4" />
                         </div>
                         <div className="min-w-0">
@@ -170,7 +170,7 @@ export const MultiDeviceLinkModal: React.FC<MultiDeviceLinkModalProps> = ({
                               </span>
                             )}
                           </div>
-                          <div className="text-[10px] text-[#7f91a4] mt-0.5">
+                          <div className="text-[10px] text-theme-secondary mt-0.5">
                             Device #{device.deviceId} · last seen {formatDate(device.lastSeenAt)}
                           </div>
                         </div>
@@ -201,7 +201,7 @@ export const MultiDeviceLinkModal: React.FC<MultiDeviceLinkModalProps> = ({
             </div>
           )}
 
-          <div className="p-3 rounded-2xl bg-[#0f1822] border border-[rgba(255,255,255,0.06)] text-[11px] text-[#7f91a4] flex items-start space-x-2">
+          <div className="p-3 rounded-2xl bg-theme-deep border border-[rgba(255,255,255,0.06)] text-[11px] text-theme-secondary flex items-start space-x-2">
             <Link2 className="w-4 h-4 flex-shrink-0 mt-0.5" />
             <span>
               A revoked device keeps its id but is refused by the server: it can no longer
@@ -213,7 +213,7 @@ export const MultiDeviceLinkModal: React.FC<MultiDeviceLinkModalProps> = ({
           {onBack && (
             <button
               onClick={onBack}
-              className="w-full py-2.5 bg-[#1e2a38] hover:bg-[#28384b] text-white font-semibold text-xs rounded-xl border border-[rgba(255,255,255,0.08)]"
+              className="w-full py-2.5 bg-theme-elevated hover:bg-[#28384b] text-white font-semibold text-xs rounded-xl border border-theme"
             >
               Back to Settings
             </button>

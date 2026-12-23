@@ -39,12 +39,12 @@ export const LoRaBridgeModal: React.FC<LoRaBridgeModalProps> = ({ onClose, onBac
     >
       <div className="w-full max-w-lg glass-modal rounded-3xl overflow-hidden shadow-2xl border border-[rgba(255,255,255,0.12)]">
         {/* Header */}
-        <div className="p-4 px-6 bg-[#17212b] border-b border-[rgba(255,255,255,0.06)] flex items-center justify-between">
+        <div className="p-4 px-6 bg-theme-secondary border-b border-[rgba(255,255,255,0.06)] flex items-center justify-between">
           <div className="flex items-center space-x-2.5">
             {onBack && (
               <button
                 onClick={onBack}
-                className="p-1.5 rounded-lg text-[#7f91a4] hover:text-white hover:bg-[#242f3d] mr-1"
+                className="p-1.5 rounded-lg text-theme-secondary hover:text-white hover:bg-theme-input mr-1"
                 title="Back to Mesh Radar"
                aria-label="Back to Mesh Radar">
                 <ArrowLeft className="w-5 h-5" />
@@ -55,13 +55,13 @@ export const LoRaBridgeModal: React.FC<LoRaBridgeModalProps> = ({ onClose, onBac
             </div>
             <div>
               <h3 className="text-sm font-bold text-white">Meshtastic LoRa Radio Bridge</h3>
-              <p className="text-[11px] text-[#7f91a4]">Long-Range 915/868 MHz Off-Grid Hardware Serial</p>
+              <p className="text-[11px] text-theme-secondary">Long-Range 915/868 MHz Off-Grid Hardware Serial</p>
             </div>
           </div>
 
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg text-[#7f91a4] hover:text-white hover:bg-[#242f3d]"
+            className="p-1.5 rounded-lg text-theme-secondary hover:text-white hover:bg-theme-input"
           >
             <X className="w-5 h-5" />
           </button>
@@ -83,16 +83,16 @@ export const LoRaBridgeModal: React.FC<LoRaBridgeModalProps> = ({ onClose, onBac
           </div>
 
           {/* Hardware Connection Card */}
-          <div className="p-4 rounded-2xl bg-[#0f1822] border border-[rgba(255,255,255,0.06)] flex items-center justify-between">
+          <div className="p-4 rounded-2xl bg-theme-deep border border-[rgba(255,255,255,0.06)] flex items-center justify-between">
             <div className="flex items-center space-x-3">
-              <div className="p-2.5 rounded-xl bg-[#17212b] text-[#3fc5f0] border border-[rgba(255,255,255,0.04)]">
+              <div className="p-2.5 rounded-xl bg-theme-secondary text-[#3fc5f0] border border-[rgba(255,255,255,0.04)]">
                 <Cpu className="w-5 h-5 text-amber-400" />
               </div>
               <div>
                 <div className="text-xs font-bold text-white">
                   {config.isConnected ? config.portName : 'No LoRa Radio Connected'}
                 </div>
-                <div className="text-[10px] text-[#7f91a4]">
+                <div className="text-[10px] text-theme-secondary">
                   {config.isConnected
                     ? 'Serial port open — no Meshtastic protocol on it yet'
                     : 'Plug in Heltec V3, T-Beam, or RAK LoRa board'}
@@ -120,7 +120,7 @@ export const LoRaBridgeModal: React.FC<LoRaBridgeModalProps> = ({ onClose, onBac
 
           {/* What the pairing really did */}
           {outcome && (
-            <div className="p-3 rounded-2xl bg-[#0f1822] border border-[rgba(255,255,255,0.06)] text-[11px] text-[#7f91a4]">
+            <div className="p-3 rounded-2xl bg-theme-deep border border-[rgba(255,255,255,0.06)] text-[11px] text-theme-secondary">
               {outcome.status === 'port-open' && (
                 <span>
                   The serial port is open. Twine cannot send or receive Meshtastic packets
@@ -137,13 +137,13 @@ export const LoRaBridgeModal: React.FC<LoRaBridgeModalProps> = ({ onClose, onBac
           {/* Configuration Parameters */}
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-[11px] font-medium text-[#7f91a4] mb-1">
+              <label className="block text-[11px] font-medium text-theme-secondary mb-1">
                 Frequency Band
               </label>
               <select
                 value={selectedFreq}
                 onChange={(e) => setSelectedFreq(parseFloat(e.target.value))}
-                className="w-full px-3 py-2 bg-[#0f1822] border border-[rgba(255,255,255,0.08)] rounded-xl text-white text-xs focus:border-[#2f88ff]"
+                className="w-full px-3 py-2 bg-theme-deep border border-theme rounded-xl text-white text-xs focus:border-[#2f88ff]"
               >
                 <option value={915.0}>915.0 MHz (US / Americas)</option>
                 <option value={868.0}>868.0 MHz (Europe / UK)</option>
@@ -152,13 +152,13 @@ export const LoRaBridgeModal: React.FC<LoRaBridgeModalProps> = ({ onClose, onBac
             </div>
 
             <div>
-              <label className="block text-[11px] font-medium text-[#7f91a4] mb-1">
+              <label className="block text-[11px] font-medium text-theme-secondary mb-1">
                 UART Baud Rate
               </label>
               <select
                 value={selectedBaud}
                 onChange={(e) => setSelectedBaud(parseInt(e.target.value))}
-                className="w-full px-3 py-2 bg-[#0f1822] border border-[rgba(255,255,255,0.08)] rounded-xl text-white text-xs focus:border-[#2f88ff]"
+                className="w-full px-3 py-2 bg-theme-deep border border-theme rounded-xl text-white text-xs focus:border-[#2f88ff]"
               >
                 <option value={115200}>115200 bps (Standard)</option>
                 <option value={921600}>921600 bps (High Speed)</option>
@@ -168,18 +168,18 @@ export const LoRaBridgeModal: React.FC<LoRaBridgeModalProps> = ({ onClose, onBac
           </div>
 
           {/* Modem Preset Info */}
-          <div className="p-3.5 rounded-2xl bg-[#0f1822] border border-[rgba(255,255,255,0.06)] text-xs space-y-1.5">
+          <div className="p-3.5 rounded-2xl bg-theme-deep border border-[rgba(255,255,255,0.06)] text-xs space-y-1.5">
             <div className="flex items-center justify-between">
-              <span className="text-[#7f91a4]">Modem Preset:</span>
+              <span className="text-theme-secondary">Modem Preset:</span>
               <span className="font-semibold text-[#3fc5f0]">LongFast (Primary)</span>
             </div>
             <div className="flex items-center justify-between">
-              <span className="text-[#7f91a4]">Range:</span>
-              <span className="font-semibold text-[#7f91a4]">Not measurable — no protocol</span>
+              <span className="text-theme-secondary">Range:</span>
+              <span className="font-semibold text-theme-secondary">Not measurable — no protocol</span>
             </div>
             <div className="flex items-center justify-between">
-              <span className="text-[#7f91a4]">E2EE over LoRa:</span>
-              <span className="font-semibold text-[#7f91a4]">Not implemented</span>
+              <span className="text-theme-secondary">E2EE over LoRa:</span>
+              <span className="font-semibold text-theme-secondary">Not implemented</span>
             </div>
           </div>
         </div>

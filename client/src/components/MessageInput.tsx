@@ -327,7 +327,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     };
 
     return (
-        <div className="w-full bg-[#0e1621] px-4 pb-4 pt-1 flex justify-center select-none">
+        <div className="w-full bg-theme-primary px-4 pb-4 pt-1 flex justify-center select-none">
             <div className="w-full max-w-3xl relative">
                 {/* Hidden File Picker Input */}
                 <input
@@ -339,18 +339,18 @@ export const MessageInput: React.FC<MessageInputProps> = ({
 
                 {/* Reply Banner */}
                 {replyToMessage && (
-                    <div className="flex items-center justify-between px-3.5 py-2 mb-2 bg-[#17212b] border-l-2 border-[#3fc5f0] rounded-r-xl border border-[rgba(255,255,255,0.06)] shadow-sm">
+                    <div className="flex items-center justify-between px-3.5 py-2 mb-2 bg-theme-secondary border-l-2 border-[#3fc5f0] rounded-r-xl border border-[rgba(255,255,255,0.06)] shadow-sm">
                         <div className="text-xs min-w-0">
                             <div className="font-semibold text-[#3fc5f0]">
                                 Replying to {replyToMessage.sender?.display_name || 'User'}
                             </div>
-                            <div className="text-[#7f91a4] truncate">
+                            <div className="text-theme-secondary truncate">
                                 {replyToMessage.content_text}
                             </div>
                         </div>
                         <button
                             onClick={onClearReply}
-                            className="p-1 text-[#7f91a4] hover:text-white rounded-lg"
+                            className="p-1 text-theme-secondary hover:text-white rounded-lg"
                         >
                             <X className="w-4 h-4" />
                         </button>
@@ -359,14 +359,14 @@ export const MessageInput: React.FC<MessageInputProps> = ({
 
                 {/* Editing Banner */}
                 {editingMessage && (
-                    <div className="flex items-center justify-between px-3.5 py-2 mb-2 bg-[#17212b] border-l-2 border-amber-400 rounded-r-xl border border-[rgba(255,255,255,0.06)] shadow-sm">
+                    <div className="flex items-center justify-between px-3.5 py-2 mb-2 bg-theme-secondary border-l-2 border-amber-400 rounded-r-xl border border-[rgba(255,255,255,0.06)] shadow-sm">
                         <div className="text-xs min-w-0 flex items-center space-x-2">
                             <Edit3 className="w-3.5 h-3.5 text-amber-400" />
                             <span className="font-semibold text-amber-400">{savingEdit ? 'Saving edit…' : 'Editing Message'}</span>
                         </div>
                         <button
                             onClick={onClearEdit}
-                            className="p-1 text-[#7f91a4] hover:text-white rounded-lg"
+                            className="p-1 text-theme-secondary hover:text-white rounded-lg"
                         >
                             <X className="w-4 h-4" />
                         </button>
@@ -375,7 +375,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
 
                 {/* Emoji Picker Popover */}
                 {showEmojiPicker && (
-                    <div className="absolute bottom-16 left-2 z-20 p-3 bg-[#1e2a38] border border-[rgba(255,255,255,0.1)] rounded-2xl shadow-2xl flex flex-wrap gap-2 max-w-[300px]">
+                    <div className="absolute bottom-16 left-2 z-20 p-3 bg-theme-elevated border border-[rgba(255,255,255,0.1)] rounded-2xl shadow-2xl flex flex-wrap gap-2 max-w-[300px]">
                         {COMMON_EMOJIS.map((emoji) => (
                             <button
                                 key={emoji}
@@ -393,7 +393,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
 
                 {/* Schedule-Send Popover */}
                 {!sealed && showSchedulePicker && (
-                    <div className="absolute bottom-16 right-2 z-20 p-3 bg-[#1e2a38] border border-[rgba(255,255,255,0.1)] rounded-2xl shadow-2xl w-64 space-y-2">
+                    <div className="absolute bottom-16 right-2 z-20 p-3 bg-theme-elevated border border-[rgba(255,255,255,0.1)] rounded-2xl shadow-2xl w-64 space-y-2">
                         <p className="text-xs font-bold text-white flex items-center space-x-1.5">
                             <Clock className="w-3.5 h-3.5 text-[#3fc5f0]" />
                             <span>Schedule Message</span>
@@ -403,7 +403,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                             value={scheduleAt}
                             min={new Date(Date.now() + 60000).toISOString().slice(0, 16)}
                             onChange={(e) => setScheduleAt(e.target.value)}
-                            className="w-full px-2.5 py-1.5 text-xs rounded-lg bg-[#0e1621] border border-[rgba(255,255,255,0.1)] text-white [color-scheme:dark]"
+                            className="w-full px-2.5 py-1.5 text-xs rounded-lg bg-theme-primary border border-[rgba(255,255,255,0.1)] text-white [color-scheme:dark]"
                         />
                         <button
                             onClick={handleSchedule}
@@ -417,17 +417,17 @@ export const MessageInput: React.FC<MessageInputProps> = ({
 
                 {/* Attachment Popover */}
                 {!sealed && showAttachMenu && (
-                    <div className="absolute bottom-16 left-10 z-20 p-2 bg-[#1e2a38] border border-[rgba(255,255,255,0.1)] rounded-2xl shadow-2xl space-y-1 w-48">
+                    <div className="absolute bottom-16 left-10 z-20 p-2 bg-theme-elevated border border-[rgba(255,255,255,0.1)] rounded-2xl shadow-2xl space-y-1 w-48">
                         <button
                             onClick={() => fileInputRef.current?.click()}
-                            className="w-full flex items-center space-x-2.5 px-3 py-2 text-xs text-white hover:bg-[#2b5278] rounded-xl transition-colors text-left"
+                            className="w-full flex items-center space-x-2.5 px-3 py-2 text-xs text-white hover:bg-theme-active rounded-xl transition-colors text-left"
                         >
                             <Image className="w-4 h-4 text-[#3fc5f0]" />
                             <span>Photo or Video</span>
                         </button>
                         <button
                             onClick={() => fileInputRef.current?.click()}
-                            className="w-full flex items-center space-x-2.5 px-3 py-2 text-xs text-white hover:bg-[#2b5278] rounded-xl transition-colors text-left"
+                            className="w-full flex items-center space-x-2.5 px-3 py-2 text-xs text-white hover:bg-theme-active rounded-xl transition-colors text-left"
                         >
                             <FileText className="w-4 h-4 text-amber-400" />
                             <span>Document / File</span>
@@ -443,7 +443,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                                 setText('🤖 @ai summarize this thread');
                                 setShowAttachMenu(false);
                             }}
-                            className="w-full flex items-center space-x-2.5 px-3 py-2 text-xs text-white hover:bg-[#2b5278] rounded-xl transition-colors text-left"
+                            className="w-full flex items-center space-x-2.5 px-3 py-2 text-xs text-white hover:bg-theme-active rounded-xl transition-colors text-left"
                         >
                             <Sparkles className="w-4 h-4 text-[#3fc5f0]" />
                             <span>Ask Twine AI</span>
@@ -458,7 +458,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                         onRecordingComplete={handleSendVoiceNote}
                     />
                 ) : (
-                    <div className="flex items-center space-x-2 bg-[#17212b] border border-[rgba(255,255,255,0.08)] rounded-2xl p-1.5 shadow-lg">
+                    <div className="flex items-center space-x-2 bg-theme-secondary border border-theme rounded-2xl p-1.5 shadow-lg">
                         <button
                             onClick={() => {
                                 setShowEmojiPicker(!showEmojiPicker);
@@ -466,8 +466,8 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                             }}
                             className={`p-2.5 rounded-xl transition-all ${
                                 showEmojiPicker
-                                    ? 'text-[#3fc5f0] bg-[#242f3d]'
-                                    : 'text-[#7f91a4] hover:text-white hover:bg-[#242f3d]'
+                                    ? 'text-[#3fc5f0] bg-theme-input'
+                                    : 'text-theme-secondary hover:text-white hover:bg-theme-input'
                             }`}
                             title="Emojis"
                          aria-label="Emojis">
@@ -481,8 +481,8 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                             }}
                             className={`p-2.5 rounded-xl transition-all ${
                                 showAttachMenu
-                                    ? 'text-[#3fc5f0] bg-[#242f3d]'
-                                    : 'text-[#7f91a4] hover:text-white hover:bg-[#242f3d]'
+                                    ? 'text-[#3fc5f0] bg-theme-input'
+                                    : 'text-theme-secondary hover:text-white hover:bg-theme-input'
                             }`}
                             title="Attach file, image, or AI copilot"
                          aria-label="Attach file, image, or AI copilot">
@@ -518,8 +518,8 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                                 }}
                                 className={`p-2.5 rounded-xl transition-all flex-shrink-0 ${
                                     showSchedulePicker
-                                        ? 'text-[#3fc5f0] bg-[#242f3d]'
-                                        : 'text-[#7f91a4] hover:text-white hover:bg-[#242f3d]'
+                                        ? 'text-[#3fc5f0] bg-theme-input'
+                                        : 'text-theme-secondary hover:text-white hover:bg-theme-input'
                                 }`}
                                 title="Schedule Message"
                              aria-label="Schedule Message">
@@ -541,7 +541,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                         ) : !sealed && (
                             <button
                                 onClick={() => setIsVoiceRecording(true)}
-                                className="p-2.5 text-[#7f91a4] hover:text-[#3fc5f0] hover:bg-[#242f3d] rounded-xl transition-colors flex-shrink-0"
+                                className="p-2.5 text-theme-secondary hover:text-[#3fc5f0] hover:bg-theme-input rounded-xl transition-colors flex-shrink-0"
                                 title="Record Voice Note"
                              aria-label="Record Voice Note">
                                 <Mic className="w-5 h-5" />

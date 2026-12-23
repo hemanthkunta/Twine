@@ -212,10 +212,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess, onClose }) => {
           <button
             type="button"
             onClick={onClose}
-            className="absolute top-3.5 right-3.5 z-30 p-2 rounded-xl bg-[#17212b] hover:bg-[#243242] text-white border border-white/15 transition-all shadow-lg"
+            className="absolute top-3.5 right-3.5 z-30 p-2 rounded-xl bg-theme-secondary hover:bg-[#243242] text-white border border-white/15 transition-all shadow-lg"
             title="Close"
            aria-label="Close">
-            <X className="w-5 h-5 text-[#7f91a4] hover:text-white" />
+            <X className="w-5 h-5 text-theme-secondary hover:text-white" />
           </button>
         )}
 
@@ -227,17 +227,17 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess, onClose }) => {
           <h2 className="text-xl sm:text-2xl font-black text-white tracking-tight bg-gradient-to-r from-[#ff007f] via-[#ff758c] to-[#b829ea] bg-clip-text text-transparent">
             Twine Messenger
           </h2>
-          <p className="text-xs text-[#7f91a4] mt-1 font-normal flex items-center justify-center space-x-1">
+          <p className="text-xs text-theme-secondary mt-1 font-normal flex items-center justify-center space-x-1">
             <Sparkles className="w-3.5 h-3.5 text-pink-400" />
             <span>Private Real-Time Messenger for Couples & Friends</span>
           </p>
 
           {/* Navigation Tabs (Sign In & Register) */}
-          <div className="flex bg-[#0f1822] p-1 rounded-xl mt-3.5 border border-[rgba(255,255,255,0.06)]">
+          <div className="flex bg-theme-deep p-1 rounded-xl mt-3.5 border border-[rgba(255,255,255,0.06)]">
             <button
               onClick={() => { setTab('login'); setError(null); }}
               className={`flex-1 py-2 text-xs font-bold rounded-lg transition-all ${
-                tab === 'login' ? 'bg-[#2b5278] text-white shadow' : 'text-[#7f91a4] hover:text-white'
+                tab === 'login' ? 'bg-theme-active text-white shadow' : 'text-theme-secondary hover:text-white'
               }`}
             >
               Sign In
@@ -245,7 +245,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess, onClose }) => {
             <button
               onClick={() => { setTab('register'); setError(null); }}
               className={`flex-1 py-2 text-xs font-bold rounded-lg transition-all ${
-                tab === 'register' ? 'bg-[#2b5278] text-white shadow' : 'text-[#7f91a4] hover:text-white'
+                tab === 'register' ? 'bg-theme-active text-white shadow' : 'text-theme-secondary hover:text-white'
               }`}
             >
               Register
@@ -253,7 +253,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess, onClose }) => {
             <button
               onClick={() => { setTab('phone'); setError(null); }}
               className={`flex-1 py-2 text-xs font-bold rounded-lg transition-all ${
-                tab === 'phone' ? 'bg-[#2b5278] text-white shadow' : 'text-[#7f91a4] hover:text-white'
+                tab === 'phone' ? 'bg-theme-active text-white shadow' : 'text-theme-secondary hover:text-white'
               }`}
             >
               Phone or Email
@@ -273,31 +273,31 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess, onClose }) => {
           {tab === 'login' && (
             <form onSubmit={handleCustomLogin} className="space-y-3.5">
               <div>
-                <label className="block text-xs font-medium text-[#7f91a4] mb-1.5">Username or Phone</label>
+                <label className="block text-xs font-medium text-theme-secondary mb-1.5">Username or Phone</label>
                 <div className="relative">
-                  <UserIcon className="w-4 h-4 text-[#7f91a4] absolute left-3.5 top-3.5" />
+                  <UserIcon className="w-4 h-4 text-theme-secondary absolute left-3.5 top-3.5" />
                   <input
                     type="text"
                     required
                     value={identifier}
                     onChange={(e) => setIdentifier(e.target.value)}
                     placeholder="Username (e.g. alice or bob)"
-                    className="w-full pl-10 pr-4 py-2.5 bg-[#0f1822] border border-[rgba(255,255,255,0.1)] rounded-xl text-white text-sm focus:border-[#2f88ff] focus:ring-1 focus:ring-[#2f88ff] transition-all"
+                    className="w-full pl-10 pr-4 py-2.5 bg-theme-deep border border-[rgba(255,255,255,0.1)] rounded-xl text-white text-sm focus:border-[#2f88ff] focus:ring-1 focus:ring-[#2f88ff] transition-all"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-[#7f91a4] mb-1.5">Password</label>
+                <label className="block text-xs font-medium text-theme-secondary mb-1.5">Password</label>
                 <div className="relative">
-                  <Lock className="w-4 h-4 text-[#7f91a4] absolute left-3.5 top-3.5" />
+                  <Lock className="w-4 h-4 text-theme-secondary absolute left-3.5 top-3.5" />
                   <input
                     type="password"
                     required
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="Password"
-                    className="w-full pl-10 pr-4 py-2.5 bg-[#0f1822] border border-[rgba(255,255,255,0.1)] rounded-xl text-white text-sm focus:border-[#2f88ff] focus:ring-1 focus:ring-[#2f88ff] transition-all"
+                    className="w-full pl-10 pr-4 py-2.5 bg-theme-deep border border-[rgba(255,255,255,0.1)] rounded-xl text-white text-sm focus:border-[#2f88ff] focus:ring-1 focus:ring-[#2f88ff] transition-all"
                   />
                 </div>
               </div>
@@ -325,40 +325,40 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess, onClose }) => {
           {tab === 'register' && (
             <form onSubmit={handleRegister} className="space-y-3">
               <div>
-                <label className="block text-xs font-medium text-[#7f91a4] mb-1">Display Name</label>
+                <label className="block text-xs font-medium text-theme-secondary mb-1">Display Name</label>
                 <input
                   type="text"
                   required
                   value={displayName}
                   onChange={(e) => setDisplayName(e.target.value)}
                   placeholder="e.g. Alice Walker"
-                  className="w-full px-3.5 py-2.5 bg-[#0f1822] border border-[rgba(255,255,255,0.1)] rounded-xl text-white text-sm focus:border-[#2f88ff]"
+                  className="w-full px-3.5 py-2.5 bg-theme-deep border border-[rgba(255,255,255,0.1)] rounded-xl text-white text-sm focus:border-[#2f88ff]"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-[#7f91a4] mb-1">Username</label>
+                <label className="block text-xs font-medium text-theme-secondary mb-1">Username</label>
                 <input
                   type="text"
                   required
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
                   placeholder="e.g. alice_walker"
-                  className="w-full px-3.5 py-2.5 bg-[#0f1822] border border-[rgba(255,255,255,0.1)] rounded-xl text-white text-sm focus:border-[#2f88ff]"
+                  className="w-full px-3.5 py-2.5 bg-theme-deep border border-[rgba(255,255,255,0.1)] rounded-xl text-white text-sm focus:border-[#2f88ff]"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-[#7f91a4] mb-1">Phone Number</label>
+                <label className="block text-xs font-medium text-theme-secondary mb-1">Phone Number</label>
                 <div className="relative">
-                  <Smartphone className="w-4 h-4 text-[#7f91a4] absolute left-3 top-3" />
+                  <Smartphone className="w-4 h-4 text-theme-secondary absolute left-3 top-3" />
                   <input
                     type="tel"
                     required
                     value={phoneNumber}
                     onChange={(e) => {setPhoneNumber(e.target.value); setRegCode(''); setCodeSent(false);}}
                     placeholder="+12345678901"
-                    className="w-full pl-9 pr-3.5 py-2.5 bg-[#0f1822] border border-[rgba(255,255,255,0.1)] rounded-xl text-white text-sm focus:border-[#2f88ff]"
+                    className="w-full pl-9 pr-3.5 py-2.5 bg-theme-deep border border-[rgba(255,255,255,0.1)] rounded-xl text-white text-sm focus:border-[#2f88ff]"
                   />
                 </div>
               </div>
@@ -377,16 +377,16 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess, onClose }) => {
                 <input aria-label="SMS verification code" autoComplete="one-time-code" inputMode="numeric" required
                   className="w-full rounded-xl p-2 mb-2 bg-slate-800 text-white" placeholder="SMS verification code"
                   value={regCode} onChange={e=>setRegCode(e.target.value)} />
-                <label className="block text-xs font-medium text-[#7f91a4] mb-1">Password</label>
+                <label className="block text-xs font-medium text-theme-secondary mb-1">Password</label>
                 <div className="relative">
-                  <Lock className="w-4 h-4 text-[#7f91a4] absolute left-3.5 top-3" />
+                  <Lock className="w-4 h-4 text-theme-secondary absolute left-3.5 top-3" />
                   <input
                     type="password"
                     required
                     value={regPassword}
                     onChange={(e) => setRegPassword(e.target.value)}
                     placeholder="Create a password"
-                    className="w-full pl-10 pr-4 py-2.5 bg-[#0f1822] border border-[rgba(255,255,255,0.1)] rounded-xl text-white text-sm focus:border-[#2f88ff]"
+                    className="w-full pl-10 pr-4 py-2.5 bg-theme-deep border border-[rgba(255,255,255,0.1)] rounded-xl text-white text-sm focus:border-[#2f88ff]"
                   />
                 </div>
               </div>
@@ -404,11 +404,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess, onClose }) => {
           {tab === 'phone' && (
             <form onSubmit={otpSent ? handleVerifyOTP : handleRequestOTP} className="space-y-3.5">
               <div>
-                <label className="block text-xs font-medium text-[#7f91a4] mb-1.5">
+                <label className="block text-xs font-medium text-theme-secondary mb-1.5">
                   Phone Number or Email Address
                 </label>
                 <div className="relative">
-                  <Smartphone className="w-4 h-4 text-[#7f91a4] absolute left-3.5 top-3.5" />
+                  <Smartphone className="w-4 h-4 text-theme-secondary absolute left-3.5 top-3.5" />
                   <input
                     type="text"
                     required
@@ -420,10 +420,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess, onClose }) => {
                     disabled={otpSending || loading}
                     placeholder="+12345678901 or you@example.com"
                     autoComplete="username"
-                    className="w-full pl-10 pr-4 py-2.5 bg-[#0f1822] border border-[rgba(255,255,255,0.1)] rounded-xl text-white text-sm focus:border-[#2f88ff] focus:ring-1 focus:ring-[#2f88ff] transition-all disabled:opacity-60"
+                    className="w-full pl-10 pr-4 py-2.5 bg-theme-deep border border-[rgba(255,255,255,0.1)] rounded-xl text-white text-sm focus:border-[#2f88ff] focus:ring-1 focus:ring-[#2f88ff] transition-all disabled:opacity-60"
                   />
                 </div>
-                <p className="text-[11px] text-[#7f91a4] mt-1.5 leading-relaxed">
+                <p className="text-[11px] text-theme-secondary mt-1.5 leading-relaxed">
                   An email address is delivered by email — no paid SMS gateway
                   involved. A phone number is delivered by SMS.
                 </p>
@@ -440,15 +440,15 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess, onClose }) => {
                 </button>
               ) : (
                 <>
-                  <p className="text-[11px] text-[#7f91a4] leading-relaxed">
+                  <p className="text-[11px] text-theme-secondary leading-relaxed">
                     We sent a 6-digit code to <span className="text-[#3fc5f0]">{otpIdentifier.trim()}</span>
                     {otpChannel === 'email' ? ' by email' : ' by SMS'}.
                   </p>
 
                   <div>
-                    <label className="block text-xs font-medium text-[#7f91a4] mb-1.5">Verification Code</label>
+                    <label className="block text-xs font-medium text-theme-secondary mb-1.5">Verification Code</label>
                     <div className="relative">
-                      <KeyRound className="w-4 h-4 text-[#7f91a4] absolute left-3.5 top-3.5" />
+                      <KeyRound className="w-4 h-4 text-theme-secondary absolute left-3.5 top-3.5" />
                       <input
                         type="text"
                         inputMode="numeric"
@@ -459,14 +459,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess, onClose }) => {
                         value={otpCode}
                         onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
                         placeholder="123456"
-                        className="w-full pl-10 pr-4 py-2.5 bg-[#0f1822] border border-[rgba(255,255,255,0.1)] rounded-xl text-white text-sm font-mono tracking-[0.45em] focus:border-[#2f88ff] focus:ring-1 focus:ring-[#2f88ff] transition-all"
+                        className="w-full pl-10 pr-4 py-2.5 bg-theme-deep border border-[rgba(255,255,255,0.1)] rounded-xl text-white text-sm font-mono tracking-[0.45em] focus:border-[#2f88ff] focus:ring-1 focus:ring-[#2f88ff] transition-all"
                       />
                     </div>
                   </div>
 
                   {devOtpCode ? (
-                    <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[#0f1822] border border-[#3fc5f0]/30">
-                      <span className="text-[11px] text-[#7f91a4]">
+                    <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-theme-deep border border-[#3fc5f0]/30">
+                      <span className="text-[11px] text-theme-secondary">
                         Dev code:{' '}
                         <span className="font-mono text-[#3fc5f0] tracking-[0.25em]">
                           {devOtpCode}
@@ -482,7 +482,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess, onClose }) => {
                     </div>
                   ) : (
                     import.meta.env.DEV && (
-                      <p className="text-[11px] text-[#7f91a4] leading-relaxed">
+                      <p className="text-[11px] text-theme-secondary leading-relaxed">
                         Dev mode: the 6-digit code is printed in the backend server console.
                       </p>
                     )
@@ -501,7 +501,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess, onClose }) => {
                     <button
                       type="button"
                       onClick={() => { setOtpSent(false); setOtpCode(''); setDevOtpCode(null); setError(null); }}
-                      className="text-[11px] font-medium text-[#7f91a4] hover:text-white transition-colors"
+                      className="text-[11px] font-medium text-theme-secondary hover:text-white transition-colors"
                     >
                       ← Use a different number or email
                     </button>
@@ -509,7 +509,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess, onClose }) => {
                       type="button"
                       disabled={resendCountdown > 0 || otpSending}
                       onClick={() => sendOTPCode()}
-                      className="text-[11px] font-medium text-[#3fc5f0] hover:text-[#7fd8f7] transition-colors disabled:text-[#7f91a4] disabled:cursor-not-allowed"
+                      className="text-[11px] font-medium text-[#3fc5f0] hover:text-[#7fd8f7] transition-colors disabled:text-theme-secondary disabled:cursor-not-allowed"
                     >
                       {resendCountdown > 0 ? `Resend code in ${resendCountdown}s` : 'Resend code'}
                     </button>
@@ -520,7 +520,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess, onClose }) => {
           )}
 
           {/* Install the web app on this device */}
-          <div className="pt-2 border-t border-[rgba(255,255,255,0.08)]">
+          <div className="pt-2 border-t border-theme">
             <div className="p-3 bg-gradient-to-r from-[#1a0a20] via-[#1b102b] to-[#0f111a] border border-[#ff007f]/30 rounded-2xl flex items-center justify-between shadow-md">
               <div className="flex items-center space-x-2.5 min-w-0 mr-2">
                 <div className="p-2 rounded-xl bg-gradient-to-tr from-[#ff007f]/20 to-[#b829ea]/20 border border-[#ff007f]/30 text-[#ff758c] flex-shrink-0">
@@ -533,7 +533,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess, onClose }) => {
                       Web app
                     </span>
                   </div>
-                  <p className="text-[11px] text-[#7f91a4] truncate">
+                  <p className="text-[11px] text-theme-secondary truncate">
                     Add Twine to this device's home screen
                   </p>
                 </div>

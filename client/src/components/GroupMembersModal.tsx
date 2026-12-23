@@ -43,7 +43,7 @@ type Mode = 'members' | 'add' | 'bans';
 const ROLE_STYLE: Record<UserRole, { label: string; className: string }> = {
   OWNER: { label: 'Owner', className: 'text-amber-300 bg-amber-500/15 border-amber-500/40' },
   ADMIN: { label: 'Admin', className: 'text-blue-300 bg-blue-500/15 border-blue-500/40' },
-  MEMBER: { label: 'Member', className: 'text-[#7f91a4] bg-white/5 border-white/10' },
+  MEMBER: { label: 'Member', className: 'text-theme-secondary bg-white/5 border-white/10' },
 };
 
 /**
@@ -401,7 +401,7 @@ export const GroupMembersModal: React.FC<GroupMembersModalProps> = ({
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md">
       <div className="w-full max-w-lg glass-modal rounded-3xl overflow-hidden shadow-2xl border border-[rgba(255,255,255,0.12)] flex flex-col max-h-[85vh]">
         {/* Top Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-[rgba(255,255,255,0.06)] bg-[#17212b] flex-shrink-0">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-[rgba(255,255,255,0.06)] bg-theme-secondary flex-shrink-0">
           <div className="flex items-center space-x-2.5 min-w-0">
             {isChannel ? (
               <Radio className="w-5 h-5 text-purple-400 flex-shrink-0" />
@@ -412,7 +412,7 @@ export const GroupMembersModal: React.FC<GroupMembersModalProps> = ({
               <h3 className="text-base font-bold text-white truncate">
                 {isChannel ? 'Channel members' : 'Group members'}
               </h3>
-              <p className="text-[10px] text-[#7f91a4]">
+              <p className="text-[10px] text-theme-secondary">
                 {members.length} {members.length === 1 ? 'person' : 'people'}
                 {ownRole ? ` · you are the ${ROLE_STYLE[ownRole].label.toLowerCase()}` : ''}
               </p>
@@ -420,7 +420,7 @@ export const GroupMembersModal: React.FC<GroupMembersModalProps> = ({
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg text-[#7f91a4] hover:text-white hover:bg-[#242f3d] flex-shrink-0"
+            className="p-1.5 rounded-lg text-theme-secondary hover:text-white hover:bg-theme-input flex-shrink-0"
             title="Close"
            aria-label="Close">
             <X className="w-5 h-5" />
@@ -430,7 +430,7 @@ export const GroupMembersModal: React.FC<GroupMembersModalProps> = ({
         {/* Body */}
         <div className="p-6 space-y-4 overflow-y-auto">
           {isChannel && (
-            <p className="text-[11px] leading-relaxed text-[#7f91a4] bg-[#0f1822] border border-[rgba(255,255,255,0.06)] rounded-xl px-3 py-2">
+            <p className="text-[11px] leading-relaxed text-theme-secondary bg-theme-deep border border-[rgba(255,255,255,0.06)] rounded-xl px-3 py-2">
               A channel is broadcast-only: the owner and the admins post, everybody else reads.
             </p>
           )}
@@ -448,7 +448,7 @@ export const GroupMembersModal: React.FC<GroupMembersModalProps> = ({
               </div>
               {invite && <label>Expires in 24 hours · Requires approval
                 <input aria-label="Invite link" readOnly value={invite} onFocus={e => e.target.select()}
-                  className="w-full rounded bg-[#242f3d] p-2" />
+                  className="w-full rounded bg-theme-input p-2" />
               </label>}
               {pending?.length === 0 && <p>No pending requests</p>}
               {pending?.map(person => (
@@ -468,7 +468,7 @@ export const GroupMembersModal: React.FC<GroupMembersModalProps> = ({
           {canAdminister && !isChannel && mode === 'members' && slowMode !== null && (
             <label className="flex items-center justify-between gap-2 text-sm text-white">
               Slow mode for members
-              <select className="rounded-lg p-2 bg-[#242f3d]" value={slowMode} disabled={savingMode}
+              <select className="rounded-lg p-2 bg-theme-input" value={slowMode} disabled={savingMode}
                 onChange={async event => {
                   setSavingMode(true);
                   try {
@@ -498,7 +498,7 @@ export const GroupMembersModal: React.FC<GroupMembersModalProps> = ({
               ) : (
                 <div className="space-y-1">
                   {members.length === 0 && (
-                    <p className="text-xs text-[#7f91a4] text-center py-6">
+                    <p className="text-xs text-theme-secondary text-center py-6">
                       Nobody is in this chat yet.
                     </p>
                   )}
@@ -524,7 +524,7 @@ export const GroupMembersModal: React.FC<GroupMembersModalProps> = ({
                           <div className="min-w-0">
                             <div className="text-xs font-semibold text-white truncate">
                               {name}
-                              {isSelf && <span className="text-[#7f91a4] font-normal"> (you)</span>}
+                              {isSelf && <span className="text-theme-secondary font-normal"> (you)</span>}
                             </div>
                             <div className="flex items-center space-x-1.5 mt-0.5">
                               <span
@@ -533,7 +533,7 @@ export const GroupMembersModal: React.FC<GroupMembersModalProps> = ({
                                 {role.label}
                               </span>
                               {member.user?.username && (
-                                <span className="text-[10px] text-[#7f91a4] truncate">
+                                <span className="text-[10px] text-theme-secondary truncate">
                                   @{member.user.username}
                                 </span>
                               )}
@@ -619,7 +619,7 @@ export const GroupMembersModal: React.FC<GroupMembersModalProps> = ({
                         setCandidates([]);
                         setQuery('');
                       }}
-                      className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#3fc5f0] bg-[#2b5278] hover:bg-[#35618a] rounded-xl transition-colors"
+                      className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#3fc5f0] bg-theme-active hover:bg-[#35618a] rounded-xl transition-colors"
                     >
                       <UserPlus className="w-3.5 h-3.5" />
                       <span>Add people</span>
@@ -652,7 +652,7 @@ export const GroupMembersModal: React.FC<GroupMembersModalProps> = ({
                   </button>
                 )}
                 {isOwner && (
-                  <span className="text-[10px] text-[#7f91a4] text-right">
+                  <span className="text-[10px] text-theme-secondary text-right">
                     Hand over the ownership before you can leave.
                   </span>
                 )}
@@ -663,7 +663,7 @@ export const GroupMembersModal: React.FC<GroupMembersModalProps> = ({
             <>
               <div className="flex items-center gap-2">
                 <div className="relative flex-1">
-                  <Search className="w-4 h-4 text-[#7f91a4] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <Search className="w-4 h-4 text-theme-secondary absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
                     value={query}
@@ -675,22 +675,22 @@ export const GroupMembersModal: React.FC<GroupMembersModalProps> = ({
                       }
                     }}
                     placeholder="Search for a person"
-                    className="w-full pl-9 pr-3.5 py-2.5 bg-[#0f1822] border border-[rgba(255,255,255,0.08)] rounded-xl text-white text-sm focus:border-[#2f88ff]"
+                    className="w-full pl-9 pr-3.5 py-2.5 bg-theme-deep border border-theme rounded-xl text-white text-sm focus:border-[#2f88ff]"
                   />
                 </div>
                 <button
                   onClick={search}
                   disabled={searching}
-                  className="px-3.5 py-2.5 text-xs font-semibold text-white bg-[#2b5278] hover:bg-[#35618a] rounded-xl transition-colors disabled:opacity-50"
+                  className="px-3.5 py-2.5 text-xs font-semibold text-white bg-theme-active hover:bg-[#35618a] rounded-xl transition-colors disabled:opacity-50"
                 >
                   {searching ? 'Searching...' : 'Search'}
                 </button>
               </div>
 
               {candidates.length > 0 && (
-                <div className="max-h-56 overflow-y-auto space-y-1 p-2 bg-[#0f1822] rounded-xl border border-[rgba(255,255,255,0.06)]">
+                <div className="max-h-56 overflow-y-auto space-y-1 p-2 bg-theme-deep rounded-xl border border-[rgba(255,255,255,0.06)]">
                   {addable.length === 0 && (
-                    <p className="text-xs text-[#7f91a4] text-center py-3">
+                    <p className="text-xs text-theme-secondary text-center py-3">
                       Everybody here is already in the chat.
                     </p>
                   )}
@@ -714,7 +714,7 @@ export const GroupMembersModal: React.FC<GroupMembersModalProps> = ({
                             <div className="text-xs font-semibold text-white truncate">
                               {user.display_name}
                             </div>
-                            <div className="text-[10px] text-[#7f91a4] truncate">@{user.username}</div>
+                            <div className="text-[10px] text-theme-secondary truncate">@{user.username}</div>
                           </div>
                         </div>
                         <div
@@ -743,7 +743,7 @@ export const GroupMembersModal: React.FC<GroupMembersModalProps> = ({
                     setCandidates([]);
                     setQuery('');
                   }}
-                  className="px-3 py-2 text-xs font-semibold text-[#7f91a4] hover:text-white hover:bg-[#242f3d] rounded-xl transition-colors"
+                  className="px-3 py-2 text-xs font-semibold text-theme-secondary hover:text-white hover:bg-theme-input rounded-xl transition-colors"
                 >
                   Back
                 </button>
@@ -760,14 +760,14 @@ export const GroupMembersModal: React.FC<GroupMembersModalProps> = ({
           ) : (
             /* ── Banned people ──────────────────────────────────────────── */
             <>
-              <p className="text-[11px] leading-relaxed text-[#7f91a4] bg-[#0f1822] border border-[rgba(255,255,255,0.06)] rounded-xl px-3 py-2">
+              <p className="text-[11px] leading-relaxed text-theme-secondary bg-theme-deep border border-[rgba(255,255,255,0.06)] rounded-xl px-3 py-2">
                 A banned person is out of the chat and cannot be added back until
                 the ban is lifted. Lifting the ban does not add them back — that is
                 the "add people" action.
               </p>
 
               {bans.length === 0 ? (
-                <p className="text-xs text-[#7f91a4] text-center py-6">
+                <p className="text-xs text-theme-secondary text-center py-6">
                   Nobody is banned from this chat.
                 </p>
               ) : (
@@ -799,7 +799,7 @@ export const GroupMembersModal: React.FC<GroupMembersModalProps> = ({
                                 Banned
                               </span>
                               {banEntry.reason && (
-                                <span className="text-[10px] text-[#7f91a4] truncate">
+                                <span className="text-[10px] text-theme-secondary truncate">
                                   {banEntry.reason}
                                 </span>
                               )}
@@ -834,13 +834,13 @@ export const GroupMembersModal: React.FC<GroupMembersModalProps> = ({
                     setError(null);
                   }}
                   data-testid="bans-back"
-                  className="px-3 py-2 text-xs font-semibold text-[#7f91a4] hover:text-white hover:bg-[#242f3d] rounded-xl transition-colors"
+                  className="px-3 py-2 text-xs font-semibold text-theme-secondary hover:text-white hover:bg-theme-input rounded-xl transition-colors"
                 >
                   Back
                 </button>
                 <button
                   onClick={() => loadBans()}
-                  className="px-3 py-2 text-xs font-semibold text-[#7f91a4] hover:text-white hover:bg-[#242f3d] rounded-xl transition-colors"
+                  className="px-3 py-2 text-xs font-semibold text-theme-secondary hover:text-white hover:bg-theme-input rounded-xl transition-colors"
                 >
                   Refresh
                 </button>

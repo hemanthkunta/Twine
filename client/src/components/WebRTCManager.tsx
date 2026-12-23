@@ -1567,7 +1567,7 @@ export const WebRTCManager: React.FC<WebRTCManagerProps> = ({
                         <h3 className="text-xl font-black text-white mt-2 truncate max-w-[280px]">
                             {peer.display_name}
                         </h3>
-                        <p className="text-xs text-[#7f91a4] truncate">
+                        <p className="text-xs text-theme-secondary truncate">
                             @{peer.username} is calling you on Twine
                         </p>
                     </div>
@@ -1619,7 +1619,7 @@ export const WebRTCManager: React.FC<WebRTCManagerProps> = ({
                 /* --- 2. ACTIVE / OUTGOING / CONNECTING CALL MODAL (Premium Glassmorphism Design) --- */
                 <div className="w-full h-full sm:h-auto sm:max-w-2xl bg-gradient-to-b from-[#182533]/95 via-[#0e1621]/98 to-[#090e14]/99 sm:rounded-3xl rounded-none shadow-[0_25px_60px_-15px_rgba(0,0,0,0.85)] border-0 sm:border sm:border-white/10 flex flex-col min-h-[100dvh] sm:min-h-[520px] max-h-[100dvh] sm:max-h-[85vh] justify-between overflow-hidden">
                     {/* Top Call Info Bar */}
-                    <div className="p-3.5 sm:p-4 bg-[#17212b]/85 backdrop-blur-md border-b border-white/10 flex items-center justify-between flex-shrink-0 min-w-0 pt-[max(0.75rem,env(safe-area-inset-top))]">
+                    <div className="p-3.5 sm:p-4 bg-theme-secondary/85 backdrop-blur-md border-b border-white/10 flex items-center justify-between flex-shrink-0 min-w-0 pt-[max(0.75rem,env(safe-area-inset-top))]">
                         <div className="flex items-center space-x-2.5 sm:space-x-3 min-w-0 flex-1 mr-2">
                             <UserAvatar
                                 name={peer.display_name}
@@ -1708,30 +1708,30 @@ export const WebRTCManager: React.FC<WebRTCManagerProps> = ({
                     {/* Diagnostic Stats Overlay Card */}
                     {showStatsModal && stats && (
                         <div className="p-3 bg-[#0d1620]/90 backdrop-blur-md border-b border-white/10 grid grid-cols-3 sm:grid-cols-6 gap-2 text-center text-xs animate-in slide-in-from-top-2">
-                            <div className="p-1.5 bg-[#17212b] rounded-lg">
-                                <div className="text-[10px] text-[#7f91a4]">RTT (Latency)</div>
+                            <div className="p-1.5 bg-theme-secondary rounded-lg">
+                                <div className="text-[10px] text-theme-secondary">RTT (Latency)</div>
                                 <div className="font-bold text-white">{stats.rttMs} ms</div>
                             </div>
-                            <div className="p-1.5 bg-[#17212b] rounded-lg">
-                                <div className="text-[10px] text-[#7f91a4]">Packet Loss</div>
+                            <div className="p-1.5 bg-theme-secondary rounded-lg">
+                                <div className="text-[10px] text-theme-secondary">Packet Loss</div>
                                 <div className="font-bold text-white">
                                     {stats.packetLossPercent}%
                                 </div>
                             </div>
-                            <div className="p-1.5 bg-[#17212b] rounded-lg">
-                                <div className="text-[10px] text-[#7f91a4]">Jitter</div>
+                            <div className="p-1.5 bg-theme-secondary rounded-lg">
+                                <div className="text-[10px] text-theme-secondary">Jitter</div>
                                 <div className="font-bold text-white">{stats.jitterMs} ms</div>
                             </div>
-                            <div className="p-1.5 bg-[#17212b] rounded-lg">
-                                <div className="text-[10px] text-[#7f91a4]">Bitrate</div>
+                            <div className="p-1.5 bg-theme-secondary rounded-lg">
+                                <div className="text-[10px] text-theme-secondary">Bitrate</div>
                                 <div className="font-bold text-white">{stats.bitrateKbps} kbps</div>
                             </div>
-                            <div className="p-1.5 bg-[#17212b] rounded-lg">
-                                <div className="text-[10px] text-[#7f91a4]">Resolution</div>
+                            <div className="p-1.5 bg-theme-secondary rounded-lg">
+                                <div className="text-[10px] text-theme-secondary">Resolution</div>
                                 <div className="font-bold text-white">{stats.resolution}</div>
                             </div>
-                            <div className="p-1.5 bg-[#17212b] rounded-lg">
-                                <div className="text-[10px] text-[#7f91a4]">Framerate</div>
+                            <div className="p-1.5 bg-theme-secondary rounded-lg">
+                                <div className="text-[10px] text-theme-secondary">Framerate</div>
                                 <div className="font-bold text-white">
                                     {stats.fps > 0 ? `${stats.fps} fps` : 'N/A'}
                                 </div>
@@ -1802,7 +1802,7 @@ export const WebRTCManager: React.FC<WebRTCManagerProps> = ({
                                                 <p className="text-base sm:text-lg font-bold text-white">
                                                     {peer.display_name}
                                                 </p>
-                                                <p className="text-xs text-[#7f91a4]">
+                                                <p className="text-xs text-theme-secondary">
                                                     Connecting camera feed...
                                                 </p>
                                             </div>
@@ -1812,7 +1812,7 @@ export const WebRTCManager: React.FC<WebRTCManagerProps> = ({
 
                                 {/* 2. WhatsApp/FaceTime Style Floating PiP Thumbnail (Your Own Self-Camera Preview) */}
                                 <div
-                                    className={`absolute bottom-4 right-4 sm:bottom-6 sm:right-6 z-30 w-28 h-40 sm:w-40 sm:h-52 rounded-2xl overflow-hidden shadow-[0_12px_36px_rgba(0,0,0,0.7)] border-2 border-white/25 bg-[#17212b] transition-all duration-300 ${
+                                    className={`absolute bottom-4 right-4 sm:bottom-6 sm:right-6 z-30 w-28 h-40 sm:w-40 sm:h-52 rounded-2xl overflow-hidden shadow-[0_12px_36px_rgba(0,0,0,0.7)] border-2 border-white/25 bg-theme-secondary transition-all duration-300 ${
                                         isVideoActive || isScreenSharing
                                             ? 'scale-100 opacity-100'
                                             : 'scale-95 opacity-0 pointer-events-none'
@@ -1877,7 +1877,7 @@ export const WebRTCManager: React.FC<WebRTCManagerProps> = ({
                                     <p className="text-lg sm:text-2xl font-bold text-white tracking-wide truncate">
                                         {peer.display_name}
                                     </p>
-                                    <p className="text-xs text-[#7f91a4] font-medium">
+                                    <p className="text-xs text-theme-secondary font-medium">
                                         {callStatus === 'connected'
                                             ? 'HD Voice Stream Active • Opus 48kHz'
                                             : callStatus === 'reconnecting'
@@ -1892,7 +1892,7 @@ export const WebRTCManager: React.FC<WebRTCManagerProps> = ({
                     </div>
 
                     {/* Controls Bar (Mobile touch-friendly >= 48px touch targets, bottom safe-area) */}
-                    <div className="p-3.5 sm:p-4 bg-[#17212b]/85 backdrop-blur-md border-t border-white/10 flex items-center justify-center space-x-3 sm:space-x-5 flex-shrink-0 pb-[max(0.85rem,env(safe-area-inset-bottom))]">
+                    <div className="p-3.5 sm:p-4 bg-theme-secondary/85 backdrop-blur-md border-t border-white/10 flex items-center justify-center space-x-3 sm:space-x-5 flex-shrink-0 pb-[max(0.85rem,env(safe-area-inset-bottom))]">
                         {/* Microphone Toggle */}
                         <button
                             type="button"
@@ -1900,7 +1900,7 @@ export const WebRTCManager: React.FC<WebRTCManagerProps> = ({
                             className={`w-12 h-12 sm:w-13 sm:h-13 rounded-full flex items-center justify-center transition-all ${
                                 isMuted
                                     ? 'bg-red-500 text-white shadow-lg shadow-red-500/30'
-                                    : 'bg-[#242f3d] text-white hover:bg-[#2f3f52]'
+                                    : 'bg-theme-input text-white hover:bg-[#2f3f52]'
                             }`}
                             title={isMuted ? 'Unmute microphone' : 'Mute microphone'}
                         >
@@ -1917,8 +1917,8 @@ export const WebRTCManager: React.FC<WebRTCManagerProps> = ({
                             onClick={toggleVideo}
                             className={`w-12 h-12 sm:w-13 sm:h-13 rounded-full flex items-center justify-center transition-all ${
                                 !isVideoActive
-                                    ? 'bg-[#242f3d] text-white/50 hover:bg-[#2f3f52]'
-                                    : 'bg-[#2b5278] text-white hover:bg-[#356391]'
+                                    ? 'bg-theme-input text-white/50 hover:bg-[#2f3f52]'
+                                    : 'bg-theme-active text-white hover:bg-[#356391]'
                             }`}
                             title={isVideoActive ? 'Turn off camera' : 'Turn on camera'}
                         >
@@ -1936,7 +1936,7 @@ export const WebRTCManager: React.FC<WebRTCManagerProps> = ({
                             className={`w-12 h-12 sm:w-13 sm:h-13 rounded-full flex items-center justify-center transition-all ${
                                 isSpeakerMuted
                                     ? 'bg-amber-600 text-white'
-                                    : 'bg-[#242f3d] text-white hover:bg-[#2f3f52]'
+                                    : 'bg-theme-input text-white hover:bg-[#2f3f52]'
                             }`}
                             title={isSpeakerMuted ? 'Unmute speaker' : 'Mute speaker'}
                         >
@@ -1954,7 +1954,7 @@ export const WebRTCManager: React.FC<WebRTCManagerProps> = ({
                             className={`w-12 h-12 sm:w-13 sm:h-13 rounded-full flex items-center justify-center transition-all ${
                                 isScreenSharing
                                     ? 'bg-gradient-to-r from-cyan-500 to-blue-500 text-white font-bold shadow-lg shadow-cyan-500/40 ring-2 ring-cyan-400 animate-pulse'
-                                    : 'bg-[#242f3d] text-white hover:bg-[#2f3f52]'
+                                    : 'bg-theme-input text-white hover:bg-[#2f3f52]'
                             }`}
                             title={isScreenSharing ? 'Stop sharing screen' : 'Share screen'}
                         >

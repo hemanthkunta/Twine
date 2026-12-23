@@ -38,7 +38,7 @@ export const MeshRadarModal: React.FC<MeshRadarModalProps> = ({ onClose, onOpenL
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
       <div className="w-full max-w-xl glass-modal rounded-3xl overflow-hidden shadow-2xl border border-[rgba(255,255,255,0.12)] flex flex-col">
         {/* Header */}
-        <div className="p-4 px-6 bg-[#17212b] border-b border-[rgba(255,255,255,0.06)] flex items-center justify-between">
+        <div className="p-4 px-6 bg-theme-secondary border-b border-[rgba(255,255,255,0.06)] flex items-center justify-between">
           <div className="flex items-center space-x-2.5">
             <div className="p-2 rounded-xl bg-purple-500/15 border border-purple-500/30 text-purple-400">
               <Compass className="w-5 h-5 animate-spin" style={{ animationDuration: '10s' }} />
@@ -50,7 +50,7 @@ export const MeshRadarModal: React.FC<MeshRadarModalProps> = ({ onClose, onOpenL
                   {peers.length} Nodes In Range
                 </span>
               </h3>
-              <p className="text-[11px] text-[#7f91a4]">
+              <p className="text-[11px] text-theme-secondary">
                 Off-Grid Bluetooth LE & LoRa Radio Hop Network
               </p>
             </div>
@@ -58,7 +58,7 @@ export const MeshRadarModal: React.FC<MeshRadarModalProps> = ({ onClose, onOpenL
 
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg text-[#7f91a4] hover:text-white hover:bg-[#242f3d]"
+            className="p-1.5 rounded-lg text-theme-secondary hover:text-white hover:bg-theme-input"
           >
             <X className="w-5 h-5" />
           </button>
@@ -80,7 +80,7 @@ export const MeshRadarModal: React.FC<MeshRadarModalProps> = ({ onClose, onOpenL
           </div>
 
           {/* Trust Anchor Badge */}
-          <div className="p-3 rounded-2xl bg-[#0f1822] border border-[rgba(255,255,255,0.06)] flex items-center justify-between text-xs">
+          <div className="p-3 rounded-2xl bg-theme-deep border border-[rgba(255,255,255,0.06)] flex items-center justify-between text-xs">
             <div className="flex items-center space-x-2">
               <Shield className="w-4 h-4 text-emerald-400" />
               <div>
@@ -88,7 +88,7 @@ export const MeshRadarModal: React.FC<MeshRadarModalProps> = ({ onClose, onOpenL
                 <span className="ml-1 text-[#3fc5f0] font-mono">{myPubkey}</span>
               </div>
             </div>
-            <span className="text-[10px] text-[#7f91a4]">Safety No. Preserved</span>
+            <span className="text-[10px] text-theme-secondary">Safety No. Preserved</span>
           </div>
 
           {/* Action Bar */}
@@ -104,7 +104,7 @@ export const MeshRadarModal: React.FC<MeshRadarModalProps> = ({ onClose, onOpenL
 
             <button
               onClick={onOpenLoRa}
-              className="py-2.5 px-4 bg-[#1e2a38] hover:bg-[#28384b] text-white font-semibold text-xs rounded-xl border border-[rgba(255,255,255,0.08)] flex items-center space-x-2 transition-all active:scale-95"
+              className="py-2.5 px-4 bg-theme-elevated hover:bg-[#28384b] text-white font-semibold text-xs rounded-xl border border-theme flex items-center space-x-2 transition-all active:scale-95"
             >
               <Radio className="w-4 h-4 text-amber-400" />
               <span>LoRa Bridge</span>
@@ -113,7 +113,7 @@ export const MeshRadarModal: React.FC<MeshRadarModalProps> = ({ onClose, onOpenL
 
           {/* What the scan really found */}
           {scanResult && (
-            <div className="p-3 rounded-2xl bg-[#0f1822] border border-[rgba(255,255,255,0.06)] text-[11px] text-[#7f91a4]">
+            <div className="p-3 rounded-2xl bg-theme-deep border border-[rgba(255,255,255,0.06)] text-[11px] text-theme-secondary">
               {scanResult.status === 'no-transport' && (
                 <span>
                   The browser handed over “{scanResult.deviceName}”. Twine cannot exchange
@@ -130,12 +130,12 @@ export const MeshRadarModal: React.FC<MeshRadarModalProps> = ({ onClose, onOpenL
 
           {/* Discovered Nodes List */}
           <div>
-            <h4 className="text-xs font-bold text-[#7f91a4] uppercase tracking-wider mb-2">
+            <h4 className="text-xs font-bold text-theme-secondary uppercase tracking-wider mb-2">
               Active Mesh Nodes & Relay Paths
             </h4>
 
             {peers.length === 0 ? (
-              <div className="py-6 text-center text-xs text-[#7f91a4]">
+              <div className="py-6 text-center text-xs text-theme-secondary">
                 No peers. Nothing can be discovered until a radio transport exists.
               </div>
             ) : (
@@ -145,10 +145,10 @@ export const MeshRadarModal: React.FC<MeshRadarModalProps> = ({ onClose, onOpenL
                   return (
                     <div
                       key={peer.id}
-                      className="p-3 rounded-2xl bg-[#0f1822] border border-[rgba(255,255,255,0.06)] flex items-center justify-between hover:border-[rgba(255,255,255,0.15)] transition-all"
+                      className="p-3 rounded-2xl bg-theme-deep border border-[rgba(255,255,255,0.06)] flex items-center justify-between hover:border-[rgba(255,255,255,0.15)] transition-all"
                     >
                       <div className="flex items-center space-x-3">
-                        <div className="p-2 rounded-xl bg-[#17212b] text-purple-400 border border-[rgba(255,255,255,0.04)]">
+                        <div className="p-2 rounded-xl bg-theme-secondary text-purple-400 border border-[rgba(255,255,255,0.04)]">
                           {peer.transport === 'BLE' ? (
                             <Bluetooth className="w-4 h-4 text-[#3fc5f0]" />
                           ) : peer.transport === 'LORA_RADIO' ? (
@@ -163,7 +163,7 @@ export const MeshRadarModal: React.FC<MeshRadarModalProps> = ({ onClose, onOpenL
                             <span>{peer.name}</span>
                             <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
                           </div>
-                          <div className="text-[10px] text-[#7f91a4] flex items-center space-x-2 mt-0.5">
+                          <div className="text-[10px] text-theme-secondary flex items-center space-x-2 mt-0.5">
                             <span>Transport: {peer.transport}</span>
                             <span>•</span>
                             <span className="font-mono text-purple-300">
@@ -177,7 +177,7 @@ export const MeshRadarModal: React.FC<MeshRadarModalProps> = ({ onClose, onOpenL
                         <div className={`text-xs font-mono font-bold ${sig.color}`}>
                           {peer.rssi} dBm
                         </div>
-                        <div className="text-[10px] text-[#7f91a4]">{sig.label} Signal</div>
+                        <div className="text-[10px] text-theme-secondary">{sig.label} Signal</div>
                       </div>
                     </div>
                   );

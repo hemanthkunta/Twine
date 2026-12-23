@@ -111,7 +111,7 @@ export const UserAvatar: React.FC<UserAvatarProps> = ({
         <img
           src={resolvedAvatarUrl}
           alt={name}
-          className={`${sizeClasses[size]} rounded-full object-cover shadow-sm bg-[#1e2a38] border border-[rgba(255,255,255,0.08)]`}
+          className={`${sizeClasses[size]} rounded-full object-cover shadow-sm bg-theme-elevated border border-theme`}
           onError={(e) => {
             // Fallback to gradient if image fails
             (e.target as HTMLElement).style.display = 'none';

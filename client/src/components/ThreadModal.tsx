@@ -61,22 +61,22 @@ export const ThreadModal: React.FC<ThreadModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-end bg-black/75 backdrop-blur-sm">
-      <div className="w-full max-w-lg h-full glass-modal bg-[#111923] border-l border-[rgba(255,255,255,0.08)] flex flex-col shadow-2xl">
+      <div className="w-full max-w-lg h-full glass-modal bg-[#111923] border-l border-theme flex flex-col shadow-2xl">
         {/* Header */}
-        <div className="h-16 px-6 bg-[#17212b] border-b border-[rgba(255,255,255,0.06)] flex items-center justify-between flex-shrink-0">
+        <div className="h-16 px-6 bg-theme-secondary border-b border-[rgba(255,255,255,0.06)] flex items-center justify-between flex-shrink-0">
           <div className="flex items-center space-x-2.5">
             <div className="p-2 rounded-xl bg-[#2f88ff]/15 border border-[#2f88ff]/30 text-[#3fc5f0]">
               <MessageSquare className="w-5 h-5" />
             </div>
             <div>
               <h3 className="text-sm font-bold text-white">Thread Replies</h3>
-              <p className="text-[11px] text-[#7f91a4]">{threadMessages.length} replies</p>
+              <p className="text-[11px] text-theme-secondary">{threadMessages.length} replies</p>
             </div>
           </div>
 
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg text-[#7f91a4] hover:text-white hover:bg-[#242f3d]"
+            className="p-1.5 rounded-lg text-theme-secondary hover:text-white hover:bg-theme-input"
           >
             <X className="w-5 h-5" />
           </button>
@@ -85,7 +85,7 @@ export const ThreadModal: React.FC<ThreadModalProps> = ({
         {/* Thread Stream */}
         <div className="flex-1 overflow-y-auto p-4 space-y-4">
           {/* Root Parent Message Card */}
-          <div className="p-3.5 rounded-2xl bg-[#17212b] border border-[rgba(255,255,255,0.08)] shadow-sm space-y-2">
+          <div className="p-3.5 rounded-2xl bg-theme-secondary border border-theme shadow-sm space-y-2">
             <div className="flex items-center space-x-2">
               <UserAvatar
                 name={parentMessage.sender?.display_name || 'User'}
@@ -96,7 +96,7 @@ export const ThreadModal: React.FC<ThreadModalProps> = ({
                 <div className="text-xs font-bold text-white">
                   {parentMessage.sender?.display_name || 'User'}
                 </div>
-                <div className="text-[10px] text-[#7f91a4]">
+                <div className="text-[10px] text-theme-secondary">
                   {new Date(parentMessage.created_at).toLocaleTimeString([], {
                     hour: '2-digit',
                     minute: '2-digit',
@@ -110,16 +110,16 @@ export const ThreadModal: React.FC<ThreadModalProps> = ({
             </p>
           </div>
 
-          <div className="flex items-center space-x-2 text-xs text-[#7f91a4] px-2">
+          <div className="flex items-center space-x-2 text-xs text-theme-secondary px-2">
             <CornerDownRight className="w-4 h-4 text-[#3fc5f0]" />
             <span className="font-semibold uppercase tracking-wider text-[10px]">Replies in Thread</span>
           </div>
 
           {/* Reply Messages */}
           {loading ? (
-            <div className="py-12 text-center text-xs text-[#7f91a4]">Loading thread discussion...</div>
+            <div className="py-12 text-center text-xs text-theme-secondary">Loading thread discussion...</div>
           ) : threadMessages.length === 0 ? (
-            <div className="py-12 text-center text-xs text-[#7f91a4]">
+            <div className="py-12 text-center text-xs text-theme-secondary">
               No replies yet. Be the first to start the thread discussion!
             </div>
           ) : (
@@ -130,12 +130,12 @@ export const ThreadModal: React.FC<ThreadModalProps> = ({
                   avatarUrl={msg.sender?.avatar_url}
                   size="sm"
                 />
-                <div className="flex-1 p-3 rounded-2xl bg-[#0f1822] border border-[rgba(255,255,255,0.06)]">
+                <div className="flex-1 p-3 rounded-2xl bg-theme-deep border border-[rgba(255,255,255,0.06)]">
                   <div className="flex items-center justify-between mb-1">
                     <span className="text-xs font-bold text-[#3fc5f0]">
                       {msg.sender?.display_name || 'User'}
                     </span>
-                    <span className="text-[10px] text-[#7f91a4]">
+                    <span className="text-[10px] text-theme-secondary">
                       {new Date(msg.created_at).toLocaleTimeString([], {
                         hour: '2-digit',
                         minute: '2-digit',
@@ -152,14 +152,14 @@ export const ThreadModal: React.FC<ThreadModalProps> = ({
         {/* Input Bar */}
         <form
           onSubmit={handleSubmit}
-          className="p-4 bg-[#17212b] border-t border-[rgba(255,255,255,0.06)] flex items-center space-x-2 flex-shrink-0"
+          className="p-4 bg-theme-secondary border-t border-[rgba(255,255,255,0.06)] flex items-center space-x-2 flex-shrink-0"
         >
           <input
             type="text"
             value={replyText}
             onChange={(e) => setReplyText(e.target.value)}
             placeholder="Reply to thread..."
-            className="flex-1 px-3.5 py-2.5 bg-[#0f1822] border border-[rgba(255,255,255,0.08)] rounded-xl text-white text-xs focus:border-[#2f88ff] focus:outline-none"
+            className="flex-1 px-3.5 py-2.5 bg-theme-deep border border-theme rounded-xl text-white text-xs focus:border-[#2f88ff] focus:outline-none"
           />
           <button
             type="submit"

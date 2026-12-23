@@ -298,17 +298,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         {/* Header */}
         <div className="p-4 sm:p-5 border-b border-[rgba(255,255,255,0.06)] flex items-center justify-between">
           <div className="flex items-center space-x-2.5">
-            <div className="p-2 rounded-xl bg-[#2b5278]/40 border border-[#2b5278]/60 text-[#3fc5f0]">
+            <div className="p-2 rounded-xl bg-theme-active/40 border border-[#2b5278]/60 text-[#3fc5f0]">
               <Settings className="w-5 h-5" />
             </div>
             <div>
               <h2 className="text-base font-bold text-white">Settings & Privacy</h2>
-              <p className="text-xs text-[#7f91a4]">Account, appearance and security options</p>
+              <p className="text-xs text-theme-secondary">Account, appearance and security options</p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="p-2 rounded-xl text-[#7f91a4] hover:text-white hover:bg-[#202b36] transition-colors"
+            className="p-2 rounded-xl text-theme-secondary hover:text-white hover:bg-theme-hover transition-colors"
           >
             <X className="w-5 h-5" />
           </button>
@@ -320,8 +320,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             onClick={() => setTab('profile')}
             className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center space-x-1.5 transition-all flex-shrink-0 ${
               tab === 'profile'
-                ? 'bg-[#2b5278] text-white shadow'
-                : 'text-[#7f91a4] hover:text-white hover:bg-[#242f3d]'
+                ? 'bg-theme-active text-white shadow'
+                : 'text-theme-secondary hover:text-white hover:bg-theme-input'
             }`}
           >
             <UserIcon className="w-3.5 h-3.5" />
@@ -332,8 +332,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             onClick={() => setTab('blocked')}
             className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center space-x-1.5 transition-all flex-shrink-0 ${
               tab === 'blocked'
-                ? 'bg-[#2b5278] text-white shadow'
-                : 'text-[#7f91a4] hover:text-white hover:bg-[#242f3d]'
+                ? 'bg-theme-active text-white shadow'
+                : 'text-theme-secondary hover:text-white hover:bg-theme-input'
             }`}
           >
             <Ban className="w-3.5 h-3.5 text-red-400" />
@@ -344,8 +344,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             onClick={() => setTab('security')}
             className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center space-x-1.5 transition-all flex-shrink-0 ${
               tab === 'security'
-                ? 'bg-[#2b5278] text-white shadow'
-                : 'text-[#7f91a4] hover:text-white hover:bg-[#242f3d]'
+                ? 'bg-theme-active text-white shadow'
+                : 'text-theme-secondary hover:text-white hover:bg-theme-input'
             }`}
           >
             <Shield className="w-3.5 h-3.5" />
@@ -356,8 +356,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             onClick={() => setTab('notifications')}
             className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center space-x-1.5 transition-all flex-shrink-0 ${
               tab === 'notifications'
-                ? 'bg-[#2b5278] text-white shadow'
-                : 'text-[#7f91a4] hover:text-white hover:bg-[#242f3d]'
+                ? 'bg-theme-active text-white shadow'
+                : 'text-theme-secondary hover:text-white hover:bg-theme-input'
             }`}
           >
             <Bell className="w-3.5 h-3.5" />
@@ -368,8 +368,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             onClick={() => setTab('appearance')}
             className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center space-x-1.5 transition-all flex-shrink-0 ${
               tab === 'appearance'
-                ? 'bg-[#2b5278] text-white shadow'
-                : 'text-[#7f91a4] hover:text-white hover:bg-[#242f3d]'
+                ? 'bg-theme-active text-white shadow'
+                : 'text-theme-secondary hover:text-white hover:bg-theme-input'
             }`}
           >
             <Palette className="w-3.5 h-3.5" />
@@ -380,8 +380,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             onClick={() => setTab('sessions')}
             className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center space-x-1.5 transition-all flex-shrink-0 ${
               tab === 'sessions'
-                ? 'bg-[#2b5278] text-white shadow'
-                : 'text-[#7f91a4] hover:text-white hover:bg-[#242f3d]'
+                ? 'bg-theme-active text-white shadow'
+                : 'text-theme-secondary hover:text-white hover:bg-theme-input'
             }`}
           >
             <Laptop className="w-3.5 h-3.5" />
@@ -437,18 +437,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     type="button"
                     disabled={avatarUploading}
                     onClick={() => avatarInputRef.current?.click()}
-                    className="px-3.5 py-2 bg-[#2b5278] hover:bg-[#34618f] disabled:opacity-50 rounded-xl text-white text-xs font-semibold transition-all"
+                    className="px-3.5 py-2 bg-theme-active hover:bg-[#34618f] disabled:opacity-50 rounded-xl text-white text-xs font-semibold transition-all"
                   >
                     {avatarUploading ? 'Uploading...' : 'Change photo'}
                   </button>
-                  <p className="text-[10px] text-[#7f91a4] mt-1.5">
+                  <p className="text-[10px] text-theme-secondary mt-1.5">
                     JPG/PNG/GIF, uploaded to your account immediately.
                   </p>
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-[#7f91a4] uppercase tracking-wider mb-1.5">
+                <label className="block text-xs font-bold text-theme-secondary uppercase tracking-wider mb-1.5">
                   Display Name
                 </label>
                 <input
@@ -456,12 +456,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   required
                   value={displayName}
                   onChange={(e) => setDisplayName(e.target.value)}
-                  className="w-full px-3.5 py-2.5 bg-[#0f1822] border border-[rgba(255,255,255,0.08)] rounded-xl text-white text-xs focus:border-[#2f88ff]"
+                  className="w-full px-3.5 py-2.5 bg-theme-deep border border-theme rounded-xl text-white text-xs focus:border-[#2f88ff]"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-[#7f91a4] uppercase tracking-wider mb-1.5">
+                <label className="block text-xs font-bold text-theme-secondary uppercase tracking-wider mb-1.5">
                   Username (@handle)
                 </label>
                 <input
@@ -469,12 +469,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   required
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
-                  className="w-full px-3.5 py-2.5 bg-[#0f1822] border border-[rgba(255,255,255,0.08)] rounded-xl text-white text-xs focus:border-[#2f88ff]"
+                  className="w-full px-3.5 py-2.5 bg-theme-deep border border-theme rounded-xl text-white text-xs focus:border-[#2f88ff]"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-[#7f91a4] uppercase tracking-wider mb-1.5">
+                <label className="block text-xs font-bold text-theme-secondary uppercase tracking-wider mb-1.5">
                   Bio
                 </label>
                 <textarea
@@ -482,7 +482,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   value={bio}
                   onChange={(e) => setBio(e.target.value)}
                   placeholder="A few words about yourself..."
-                  className="w-full px-3.5 py-2.5 bg-[#0f1822] border border-[rgba(255,255,255,0.08)] rounded-xl text-white text-xs focus:border-[#2f88ff] resize-none"
+                  className="w-full px-3.5 py-2.5 bg-theme-deep border border-theme rounded-xl text-white text-xs focus:border-[#2f88ff] resize-none"
                 />
               </div>
 
@@ -498,20 +498,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
           {tab === 'notifications' && (
             <div className="space-y-4">
-              <div className="p-3.5 rounded-2xl bg-[#0f1822] border border-[rgba(255,255,255,0.06)] text-xs text-[#7f91a4] leading-relaxed">
+              <div className="p-3.5 rounded-2xl bg-theme-deep border border-[rgba(255,255,255,0.06)] text-xs text-theme-secondary leading-relaxed">
                 A push is sent when a message arrives for you while you are offline. The server
                 needs its VAPID keys configured for delivery to work, and nothing else is pushed
                 today — calls and mentions are not.
               </div>
 
-              <div className="p-4 bg-[#0f1822] border border-[rgba(255,255,255,0.06)] rounded-2xl flex items-center justify-between">
+              <div className="p-4 bg-theme-deep border border-[rgba(255,255,255,0.06)] rounded-2xl flex items-center justify-between">
                 <div className="flex items-center space-x-3 min-w-0 mr-2">
                   <div className="p-2.5 rounded-xl bg-[#2f88ff]/20 text-[#3fc5f0] flex-shrink-0">
                     {pushPermission === 'granted' ? <BellRing className="w-5 h-5 text-emerald-400" /> : <Bell className="w-5 h-5" />}
                   </div>
                   <div className="min-w-0">
                     <p className="text-xs font-bold text-white">Browser Push Notifications</p>
-                    <p className="text-[11px] text-[#7f91a4]">
+                    <p className="text-[11px] text-theme-secondary">
                       {pushRegistered
                         ? 'Subscription registered for this browser. Delivery needs push credentials on the server.'
                         : pushPermission === 'denied'
@@ -540,14 +540,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
 
               {/* Sounds & Notifications */}
-              <div className="p-4 bg-[#0f1822] border border-[rgba(255,255,255,0.06)] rounded-2xl space-y-3">
+              <div className="p-4 bg-theme-deep border border-[rgba(255,255,255,0.06)] rounded-2xl space-y-3">
                 <div className="flex items-center space-x-2.5">
                   <div className="p-2 rounded-xl bg-[#2f88ff]/20 text-[#3fc5f0] flex-shrink-0">
                     <Volume2 className="w-4 h-4" />
                   </div>
                   <div className="min-w-0">
                     <p className="text-xs font-bold text-white">Sounds & Notifications</p>
-                    <p className="text-[11px] text-[#7f91a4]">
+                    <p className="text-[11px] text-theme-secondary">
                       Pick the tone played for incoming messages. Per-chat overrides live in each chat's header.
                     </p>
                   </div>
@@ -561,8 +561,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         key={s.id}
                         className={`flex items-center justify-between px-3 py-2 rounded-xl border transition-all ${
                           isSelected
-                            ? 'bg-[#17212b] border-[#3fc5f0] ring-1 ring-[#3fc5f0]/40'
-                            : 'bg-[#0f1822] border-[rgba(255,255,255,0.06)] hover:border-[rgba(255,255,255,0.15)]'
+                            ? 'bg-theme-secondary border-[#3fc5f0] ring-1 ring-[#3fc5f0]/40'
+                            : 'bg-theme-deep border-[rgba(255,255,255,0.06)] hover:border-[rgba(255,255,255,0.15)]'
                         }`}
                       >
                         <button
@@ -579,14 +579,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           </span>
                           <span className="min-w-0">
                             <span className="block text-xs font-semibold text-white">{s.name}</span>
-                            <span className="block text-[10px] text-[#7f91a4] truncate">{s.description}</span>
+                            <span className="block text-[10px] text-theme-secondary truncate">{s.description}</span>
                           </span>
                         </button>
                         <button
                           type="button"
                           onClick={() => sounds.previewSound(s.id)}
                           title={`Preview ${s.name}`}
-                          className="p-1.5 ml-2 rounded-lg text-[#7f91a4] hover:text-white hover:bg-[#242f3d] transition-colors flex-shrink-0"
+                          className="p-1.5 ml-2 rounded-lg text-theme-secondary hover:text-white hover:bg-theme-input transition-colors flex-shrink-0"
                         >
                           <Play className="w-3.5 h-3.5" />
                         </button>
@@ -600,7 +600,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <AtSign className="w-4 h-4 text-[#3fc5f0] flex-shrink-0" />
                     <div className="min-w-0">
                       <p className="text-xs font-semibold text-white">Notify on mentions only</p>
-                      <p className="text-[10px] text-[#7f91a4] leading-relaxed">
+                      <p className="text-[10px] text-theme-secondary leading-relaxed">
                         Only play a sound when someone @mentions you or replies to your message.
                       </p>
                     </div>
@@ -628,7 +628,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
           {tab === 'blocked' && (
             <div className="space-y-4">
-              <div className="p-3.5 rounded-2xl bg-[#0f1822] border border-[rgba(255,255,255,0.06)] text-xs text-[#7f91a4] leading-relaxed">
+              <div className="p-3.5 rounded-2xl bg-theme-deep border border-[rgba(255,255,255,0.06)] text-xs text-theme-secondary leading-relaxed">
                 Blocked users cannot send you messages, see your online presence, or start voice & video calls with you.
               </div>
 
@@ -638,7 +638,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <UserCheck className="w-6 h-6" />
                   </div>
                   <p className="text-sm font-semibold text-white">No Blocked Contacts</p>
-                  <p className="text-xs text-[#7f91a4]">
+                  <p className="text-xs text-theme-secondary">
                     You can block unwanted contacts anytime using the 3-dots menu inside any direct chat.
                   </p>
                 </div>
@@ -649,13 +649,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     return (
                       <div
                         key={userId}
-                        className="p-3 bg-[#0f1822] border border-[rgba(255,255,255,0.06)] rounded-2xl flex items-center justify-between"
+                        className="p-3 bg-theme-deep border border-[rgba(255,255,255,0.06)] rounded-2xl flex items-center justify-between"
                       >
                         <div className="flex items-center space-x-3">
                           <UserAvatar name={user?.display_name || 'User'} avatarUrl={user?.avatar_url} size="sm" />
                           <div>
                             <p className="text-xs font-bold text-white">{user?.display_name || userId}</p>
-                            <p className="text-[11px] text-[#7f91a4]">@{user?.username || 'user'}</p>
+                            <p className="text-[11px] text-theme-secondary">@{user?.username || 'user'}</p>
                           </div>
                         </div>
                         <button
@@ -691,19 +691,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     {label}
                   </label>)}
               </fieldset>}
-              <div className="p-3.5 rounded-2xl bg-[#0f1822] border border-[rgba(255,255,255,0.06)] text-xs text-[#7f91a4] leading-relaxed">
+              <div className="p-3.5 rounded-2xl bg-theme-deep border border-[rgba(255,255,255,0.06)] text-xs text-theme-secondary leading-relaxed">
                 Two-factor authentication adds a second step to sign-in: a 6-digit code from your
                 authenticator app, or one of your single-use backup codes.
               </div>
 
-              <div className="p-4 bg-[#0f1822] border border-[rgba(255,255,255,0.06)] rounded-2xl flex items-center justify-between">
+              <div className="p-4 bg-theme-deep border border-[rgba(255,255,255,0.06)] rounded-2xl flex items-center justify-between">
                 <div className="flex items-center space-x-3 min-w-0 mr-2">
-                  <div className="p-2.5 rounded-xl bg-[#2b5278]/40 border border-[#2b5278]/60 text-[#3fc5f0] flex-shrink-0">
+                  <div className="p-2.5 rounded-xl bg-theme-active/40 border border-[#2b5278]/60 text-[#3fc5f0] flex-shrink-0">
                     <Shield className="w-5 h-5" />
                   </div>
                   <div className="min-w-0">
                     <p className="text-xs font-bold text-white">Two-Factor Authentication</p>
-                    <p className="text-[11px] text-[#7f91a4]">
+                    <p className="text-[11px] text-theme-secondary">
                       {!twoFactorStatus
                         ? 'Loading status...'
                         : twoFactorStatus.enabled
@@ -724,7 +724,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40'
                       : twoFactorStatus?.pending
                       ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
-                      : 'bg-[#1c2836] text-[#7f91a4] border border-[rgba(255,255,255,0.08)]'
+                      : 'bg-[#1c2836] text-theme-secondary border border-theme'
                   }`}
                 >
                   {twoFactorStatus?.enabled
@@ -749,7 +749,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   type="button"
                   onClick={() => setTwoFactorModal('disable')}
                   disabled={!twoFactorStatus?.enabled}
-                  className="w-full py-2.5 bg-[#2b5278] hover:bg-[#34618f] disabled:opacity-50 disabled:cursor-not-allowed font-semibold text-white rounded-xl text-xs transition-all"
+                  className="w-full py-2.5 bg-theme-active hover:bg-[#34618f] disabled:opacity-50 disabled:cursor-not-allowed font-semibold text-white rounded-xl text-xs transition-all"
                 >
                   Disable Two-Factor Authentication
                 </button>
@@ -758,7 +758,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   type="button"
                   onClick={() => setTwoFactorModal('backup-codes')}
                   disabled={!twoFactorStatus?.enabled}
-                  className="w-full py-2.5 bg-[#0f1822] border border-[rgba(255,255,255,0.08)] hover:border-[rgba(255,255,255,0.15)] disabled:opacity-50 disabled:cursor-not-allowed font-semibold text-white rounded-xl text-xs transition-all"
+                  className="w-full py-2.5 bg-theme-deep border border-theme hover:border-[rgba(255,255,255,0.15)] disabled:opacity-50 disabled:cursor-not-allowed font-semibold text-white rounded-xl text-xs transition-all"
                 >
                   Regenerate Backup Codes
                 </button>
@@ -769,13 +769,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {tab === 'sessions' && (
             <div className="space-y-3">
               <div className="flex items-center justify-between mb-2">
-                <span className="text-xs font-bold text-[#7f91a4] uppercase tracking-wider">
+                <span className="text-xs font-bold text-theme-secondary uppercase tracking-wider">
                   Active Devices & Web Sessions
                 </span>
                 {onOpenLinkDevice && (
                   <button
                     onClick={onOpenLinkDevice}
-                    className="px-3 py-1 bg-[#2b5278] hover:bg-[#356391] text-white text-xs font-semibold rounded-lg transition-colors flex items-center space-x-1"
+                    className="px-3 py-1 bg-theme-active hover:bg-[#356391] text-white text-xs font-semibold rounded-lg transition-colors flex items-center space-x-1"
                   >
                     <Smartphone className="w-3.5 h-3.5" />
                     <span>Link New Device</span>
@@ -786,7 +786,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {sessions.map((s) => (
                 <div
                   key={s.id}
-                  className="p-3.5 bg-[#0f1822] border border-[rgba(255,255,255,0.06)] rounded-2xl flex items-center justify-between"
+                  className="p-3.5 bg-theme-deep border border-[rgba(255,255,255,0.06)] rounded-2xl flex items-center justify-between"
                 >
                   <div className="flex items-center space-x-3">
                     <div className="p-2 rounded-xl bg-[#1c2836] text-[#3fc5f0]">
@@ -803,7 +803,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           </span>
                         )}
                       </div>
-                      <div className="text-[11px] text-[#7f91a4] flex items-center space-x-1.5 mt-0.5">
+                      <div className="text-[11px] text-theme-secondary flex items-center space-x-1.5 mt-0.5">
                         <span>{s.ip_address || '127.0.0.1'}</span>
                         <span>•</span>
                         <span>{new Date(s.created_at).toLocaleDateString()}</span>
@@ -814,7 +814,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   {!s.is_current && (
                     <button
                       onClick={() => handleRevokeSession(s.id)}
-                      className="p-2 text-[#7f91a4] hover:text-[#ff3b30] hover:bg-[#ff3b30]/10 rounded-xl transition-all"
+                      className="p-2 text-theme-secondary hover:text-[#ff3b30] hover:bg-[#ff3b30]/10 rounded-xl transition-all"
                       title="Terminate Session"
                      aria-label="Terminate Session">
                       <Trash2 className="w-4 h-4" />
@@ -828,7 +828,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {tab === 'appearance' && (
             <div className="space-y-4">
               <div>
-                <label className="block text-xs font-bold text-[#7f91a4] uppercase tracking-wider mb-2.5">
+                <label className="block text-xs font-bold text-theme-secondary uppercase tracking-wider mb-2.5">
                   Select Visual Theme
                 </label>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -840,8 +840,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         onClick={() => onThemeChange(t.id)}
                         className={`p-3 rounded-2xl border text-left transition-all ${
                           isSelected
-                            ? 'bg-[#17212b] border-[#3fc5f0] ring-1 ring-[#3fc5f0]/40 shadow-lg'
-                            : 'bg-[#0f1822] border-[rgba(255,255,255,0.06)] hover:border-[rgba(255,255,255,0.15)]'
+                            ? 'bg-theme-secondary border-[#3fc5f0] ring-1 ring-[#3fc5f0]/40 shadow-lg'
+                            : 'bg-theme-deep border-[rgba(255,255,255,0.06)] hover:border-[rgba(255,255,255,0.15)]'
                         }`}
                       >
                         <div className="flex items-center justify-between mb-2">
@@ -866,7 +866,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           {isSelected && <Check className="w-4 h-4 text-[#3fc5f0]" />}
                         </div>
 
-                        <p className="text-[10px] text-[#7f91a4] leading-relaxed line-clamp-2">
+                        <p className="text-[10px] text-theme-secondary leading-relaxed line-clamp-2">
                           {t.description}
                         </p>
                       </button>
@@ -878,7 +878,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {/* Live Couples Wallpaper */}
               <div>
                 <div className="flex items-center justify-between mb-2.5">
-                  <label className="flex items-center space-x-1.5 text-xs font-bold text-[#7f91a4] uppercase tracking-wider">
+                  <label className="flex items-center space-x-1.5 text-xs font-bold text-theme-secondary uppercase tracking-wider">
                     <Heart className="w-3.5 h-3.5 text-[#ff7aa2]" />
                     <span>Live Chat Wallpaper</span>
                   </label>
@@ -913,7 +913,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         className={`p-3 rounded-2xl border text-left transition-all ${
                           isSel
                             ? 'border-[#ff7aa2] ring-1 ring-[#ff7aa2]/40 shadow-lg'
-                            : 'bg-[#0f1822] border-[rgba(255,255,255,0.06)] hover:border-[rgba(255,255,255,0.15)]'
+                            : 'bg-theme-deep border-[rgba(255,255,255,0.06)] hover:border-[rgba(255,255,255,0.15)]'
                         }`}
                         style={isSel ? { background: w.gradient } : undefined}
                       >
@@ -935,7 +935,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         </div>
                         <p
                           className={`text-[10px] leading-relaxed line-clamp-2 ${
-                            isSel ? 'text-white/80' : 'text-[#7f91a4]'
+                            isSel ? 'text-white/80' : 'text-theme-secondary'
                           }`}
                         >
                           {w.description}
@@ -947,12 +947,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
 
               {/* Liquid Glass Bubbles */}
-              <div className="p-3.5 rounded-2xl bg-[#0f1822] border border-[rgba(255,255,255,0.06)] flex items-center justify-between">
+              <div className="p-3.5 rounded-2xl bg-theme-deep border border-[rgba(255,255,255,0.06)] flex items-center justify-between">
                 <div className="flex items-center space-x-2.5 min-w-0">
                   <Sparkles className="w-4 h-4 text-[#ff7aa2] flex-shrink-0" />
                   <div className="min-w-0">
                     <div className="text-xs font-semibold text-white">Liquid Glass Bubbles</div>
-                    <div className="text-[10px] text-[#7f91a4] leading-relaxed">
+                    <div className="text-[10px] text-theme-secondary leading-relaxed">
                       Frosted, translucent message bubbles with a drifting sheen — best with a live wallpaper behind them.
                     </div>
                   </div>
@@ -976,14 +976,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
 
               {/* Synthesized Audio */}
-              <div className="p-3.5 rounded-2xl bg-[#0f1822] border border-[rgba(255,255,255,0.06)] flex items-center justify-between">
+              <div className="p-3.5 rounded-2xl bg-theme-deep border border-[rgba(255,255,255,0.06)] flex items-center justify-between">
                 <div className="flex items-center space-x-2.5">
                   <Volume2 className="w-4 h-4 text-[#3fc5f0]" />
                   <div>
                     <div className="text-xs font-semibold text-white">
                       Synthesized Audio Effects
                     </div>
-                    <div className="text-[10px] text-[#7f91a4]">
+                    <div className="text-[10px] text-theme-secondary">
                       Subtle sound synthesis on sent & received messages
                     </div>
                   </div>

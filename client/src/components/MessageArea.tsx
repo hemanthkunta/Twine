@@ -629,7 +629,7 @@ export const MessageArea: React.FC<MessageAreaProps> = ({
                                 onClick={() => void requestOlder()}
                                 disabled={loadingOlder}
                                 data-testid="load-older-messages"
-                                className="text-xs text-[#7f91a4] hover:text-white px-3 py-1 rounded-lg bg-[#17212b]/80 hover:bg-[#242f3d] border border-[rgba(255,255,255,0.08)] disabled:opacity-60 disabled:cursor-wait"
+                                className="text-xs text-theme-secondary hover:text-white px-3 py-1 rounded-lg bg-theme-secondary/80 hover:bg-theme-input border border-theme disabled:opacity-60 disabled:cursor-wait"
                             >
                                 {loadingOlder ? 'Loading older messages…' : 'Load older messages'}
                             </button>
@@ -637,7 +637,7 @@ export const MessageArea: React.FC<MessageAreaProps> = ({
                     )}
                     {/* Pinned Message Top Banner */}
                     {pinnedMessage && (
-                        <div className="sticky top-2 z-20 w-full mb-3 p-2.5 px-4 rounded-2xl bg-[#17212b]/95 backdrop-blur-md border border-[rgba(255,255,255,0.08)] flex items-center justify-between shadow-lg">
+                        <div className="sticky top-2 z-20 w-full mb-3 p-2.5 px-4 rounded-2xl bg-theme-secondary/95 backdrop-blur-md border border-theme flex items-center justify-between shadow-lg">
                             <div className="flex items-center space-x-2.5 min-w-0">
                                 <Pin className="w-4 h-4 text-[#3fc5f0] flex-shrink-0" />
                                 <div className="text-xs min-w-0">
@@ -649,7 +649,7 @@ export const MessageArea: React.FC<MessageAreaProps> = ({
                             </div>
                             <button
                                 onClick={() => onPin(pinnedMessage.id, false)}
-                                className="text-[11px] text-[#7f91a4] hover:text-white ml-2 px-2 py-0.5 rounded-lg hover:bg-[#242f3d]"
+                                className="text-[11px] text-theme-secondary hover:text-white ml-2 px-2 py-0.5 rounded-lg hover:bg-theme-input"
                             >
                                 Unpin
                             </button>
@@ -664,7 +664,7 @@ export const MessageArea: React.FC<MessageAreaProps> = ({
                             <p className="text-sm font-semibold text-white">
                                 No messages here yet...
                             </p>
-                            <p className="text-xs text-[#7f91a4]">
+                            <p className="text-xs text-theme-secondary">
                                 Send a message to start the conversation!
                             </p>
                         </div>
@@ -673,7 +673,7 @@ export const MessageArea: React.FC<MessageAreaProps> = ({
                             <div key={group.date} className="space-y-2.5">
                                 {/* Centered Date Badge */}
                                 <div className="flex justify-center my-2">
-                                    <span className="px-3.5 py-1 bg-[#17212b]/85 backdrop-blur-md border border-[rgba(255,255,255,0.06)] rounded-full text-[11px] font-semibold text-[#8e9aa8] shadow-sm">
+                                    <span className="px-3.5 py-1 bg-theme-secondary/85 backdrop-blur-md border border-[rgba(255,255,255,0.06)] rounded-full text-[11px] font-semibold text-[#8e9aa8] shadow-sm">
                                         {group.date}
                                     </span>
                                 </div>
@@ -688,7 +688,7 @@ export const MessageArea: React.FC<MessageAreaProps> = ({
                                                 key={msg.id}
                                                 className="flex justify-center my-1.5"
                                             >
-                                                <span className="px-3 py-1 rounded-full bg-[#182533]/85 text-[#7f91a4] text-xs font-medium border border-[rgba(255,255,255,0.04)] shadow-sm">
+                                                <span className="px-3 py-1 rounded-full bg-[#182533]/85 text-theme-secondary text-xs font-medium border border-[rgba(255,255,255,0.04)] shadow-sm">
                                                     {msg.content_text}
                                                 </span>
                                             </div>
@@ -704,7 +704,7 @@ export const MessageArea: React.FC<MessageAreaProps> = ({
                                             <div
                                                 className={`absolute -top-7 ${
                                                     isOut ? 'right-1' : 'left-1'
-                                                } z-30 flex items-center space-x-1 p-1 rounded-xl bg-[#1e2a38] border border-[rgba(255,255,255,0.12)] shadow-xl opacity-0 pointer-events-none transition-opacity group-hover:opacity-100 group-hover:pointer-events-auto focus-within:opacity-100 focus-within:pointer-events-auto`}
+                                                } z-30 flex items-center space-x-1 p-1 rounded-xl bg-theme-elevated border border-[rgba(255,255,255,0.12)] shadow-xl opacity-0 pointer-events-none transition-opacity group-hover:opacity-100 group-hover:pointer-events-auto focus-within:opacity-100 focus-within:pointer-events-auto`}
                                             >
                                                     {REACTION_EMOJIS.slice(0, 3).map((emoji) => (
                                                         <button
@@ -718,7 +718,7 @@ export const MessageArea: React.FC<MessageAreaProps> = ({
 
                                                      <button
                                                         onClick={() => onReply(msg)}
-                                                        className="p-1 text-[#7f91a4] hover:text-white rounded hover:bg-[#28384b]"
+                                                        className="p-1 text-theme-secondary hover:text-white rounded hover:bg-[#28384b]"
                                                         title="Reply"
                                                      aria-label="Reply">
                                                         <Reply className="w-3.5 h-3.5" />
@@ -727,7 +727,7 @@ export const MessageArea: React.FC<MessageAreaProps> = ({
                                                     {onForward && !isSystem && (
                                                         <button
                                                             onClick={() => onForward(msg)}
-                                                            className="p-1 text-[#7f91a4] hover:text-[#3fc5f0] rounded hover:bg-[#28384b]"
+                                                            className="p-1 text-theme-secondary hover:text-[#3fc5f0] rounded hover:bg-[#28384b]"
                                                             title="Forward"
                                                          aria-label="Forward">
                                                             <Forward className="w-3.5 h-3.5" />
@@ -737,7 +737,7 @@ export const MessageArea: React.FC<MessageAreaProps> = ({
                                                     {isOut && (
                                                         <button
                                                             onClick={() => onEdit(msg)}
-                                                            className="p-1 text-[#7f91a4] hover:text-white rounded hover:bg-[#28384b]"
+                                                            className="p-1 text-theme-secondary hover:text-white rounded hover:bg-[#28384b]"
                                                             title="Edit"
                                                          aria-label="Edit">
                                                             <Edit3 className="w-3.5 h-3.5" />
@@ -748,7 +748,7 @@ export const MessageArea: React.FC<MessageAreaProps> = ({
                                                         onClick={() =>
                                                             onPin(msg.id, !msg.is_pinned)
                                                         }
-                                                        className="p-1 text-[#7f91a4] hover:text-amber-400 rounded hover:bg-[#28384b]"
+                                                        className="p-1 text-theme-secondary hover:text-amber-400 rounded hover:bg-[#28384b]"
                                                         title={msg.is_pinned ? 'Unpin' : 'Pin'}
                                                     >
                                                         <Pin className="w-3.5 h-3.5" />
@@ -769,7 +769,7 @@ export const MessageArea: React.FC<MessageAreaProps> = ({
                                                                     ? 'delete-message'
                                                                     : 'moderate-delete-message'
                                                             }
-                                                            className="p-1 text-[#7f91a4] hover:text-red-400 rounded hover:bg-[#28384b]"
+                                                            className="p-1 text-theme-secondary hover:text-red-400 rounded hover:bg-[#28384b]"
                                                             title={
                                                                 isOut
                                                                     ? 'Delete'
@@ -785,7 +785,7 @@ export const MessageArea: React.FC<MessageAreaProps> = ({
                                             <div
                                                 className={`msg-bubble relative min-w-[130px] max-w-[85%] md:max-w-[560px] rounded-2xl px-3.5 py-2.5 shadow-md transition-all ${
                                                     isOut
-                                                        ? 'msg-bubble-out bg-[#2b5278] text-white rounded-br-xs'
+                                                        ? 'msg-bubble-out bg-theme-active text-white rounded-br-xs'
                                                         : 'msg-bubble-in bg-[#182533] text-white rounded-bl-xs border border-[rgba(255,255,255,0.05)]'
                                                 }`}
                                             >

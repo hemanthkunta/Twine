@@ -16,7 +16,7 @@ export type TwoFactorModalProps =
     | { mode: 'backup-codes'; onClose: () => void; onSuccess: () => void };
 
 const inputClass =
-    'w-full px-3.5 py-2.5 bg-[#0f1822] border border-[rgba(255,255,255,0.1)] rounded-xl text-white text-sm focus:border-[#2f88ff] focus:ring-1 focus:ring-[#2f88ff] transition-all';
+    'w-full px-3.5 py-2.5 bg-theme-deep border border-[rgba(255,255,255,0.1)] rounded-xl text-white text-sm focus:border-[#2f88ff] focus:ring-1 focus:ring-[#2f88ff] transition-all';
 const codeInputClass = `${inputClass} font-mono tracking-[0.35em]`;
 const primaryButtonClass =
     'w-full py-2.5 bg-gradient-to-r from-[#2f88ff] to-[#3fc5f0] hover:opacity-95 font-bold text-white rounded-xl text-xs shadow-md transition-all disabled:opacity-50';
@@ -36,18 +36,18 @@ const ModalShell: React.FC<ModalShellProps> = ({ title, subtitle, onClose, child
         <div className="w-full max-w-md glass-modal rounded-3xl overflow-hidden shadow-2xl border border-[rgba(255,255,255,0.12)] flex flex-col">
             <div className="p-4 sm:p-5 border-b border-[rgba(255,255,255,0.06)] flex items-center justify-between">
                 <div className="flex items-center space-x-2.5 min-w-0">
-                    <div className="p-2 rounded-xl bg-[#2b5278]/40 border border-[#2b5278]/60 text-[#3fc5f0] flex-shrink-0">
+                    <div className="p-2 rounded-xl bg-theme-active/40 border border-[#2b5278]/60 text-[#3fc5f0] flex-shrink-0">
                         <Shield className="w-5 h-5" />
                     </div>
                     <div className="min-w-0">
                         <h2 className="text-base font-bold text-white truncate">{title}</h2>
-                        {subtitle && <p className="text-[11px] text-[#7f91a4]">{subtitle}</p>}
+                        {subtitle && <p className="text-[11px] text-theme-secondary">{subtitle}</p>}
                     </div>
                 </div>
                 <button
                     type="button"
                     onClick={onClose}
-                    className="p-2 rounded-xl text-[#7f91a4] hover:text-white hover:bg-[#202b36] transition-colors flex-shrink-0"
+                    className="p-2 rounded-xl text-theme-secondary hover:text-white hover:bg-theme-hover transition-colors flex-shrink-0"
                     title="Close"
                  aria-label="Close">
                     <X className="w-5 h-5" />
@@ -128,7 +128,7 @@ const SetupView: React.FC<SetupViewProps> = ({ onClose, onSuccess }) => {
                         <ShieldCheck className="w-4 h-4 flex-shrink-0 mt-0.5" />
                         <span>Two-factor authentication is now active for your account.</span>
                     </div>
-                    <div className="p-3.5 rounded-2xl bg-[#0f1822] border border-[rgba(255,255,255,0.06)] text-xs text-[#7f91a4] leading-relaxed">
+                    <div className="p-3.5 rounded-2xl bg-theme-deep border border-[rgba(255,255,255,0.06)] text-xs text-theme-secondary leading-relaxed">
                         <p className="font-bold text-white mb-1.5">Store your backup codes</p>
                         <p>
                             Open Settings → Security → Regenerate backup codes and save the codes somewhere
@@ -158,7 +158,7 @@ const SetupView: React.FC<SetupViewProps> = ({ onClose, onSuccess }) => {
                 )}
 
                 {loading && (
-                    <div className="py-6 text-center text-xs text-[#7f91a4]">
+                    <div className="py-6 text-center text-xs text-theme-secondary">
                         Preparing your secure key...
                     </div>
                 )}
@@ -174,24 +174,24 @@ const SetupView: React.FC<SetupViewProps> = ({ onClose, onSuccess }) => {
                         </div>
 
                         <div>
-                            <label className="block text-xs font-bold text-[#7f91a4] uppercase tracking-wider mb-1.5">
+                            <label className="block text-xs font-bold text-theme-secondary uppercase tracking-wider mb-1.5">
                                 Setup key
                             </label>
-                            <code className="block select-all break-all px-3.5 py-2.5 bg-[#0f1822] border border-[rgba(255,255,255,0.08)] rounded-xl text-white text-xs font-mono">
+                            <code className="block select-all break-all px-3.5 py-2.5 bg-theme-deep border border-theme rounded-xl text-white text-xs font-mono">
                                 {setup.secret}
                             </code>
-                            <p className="text-[10px] text-[#7f91a4] mt-1.5 leading-relaxed">
+                            <p className="text-[10px] text-theme-secondary mt-1.5 leading-relaxed">
                                 Can&apos;t scan? Enter this key manually in your authenticator app.
                             </p>
                         </div>
 
                         <form onSubmit={handleConfirm} className="space-y-3">
                             <div>
-                                <label className="block text-xs font-bold text-[#7f91a4] uppercase tracking-wider mb-1.5">
+                                <label className="block text-xs font-bold text-theme-secondary uppercase tracking-wider mb-1.5">
                                     Verification Code
                                 </label>
                                 <div className="relative">
-                                    <KeyRound className="w-4 h-4 text-[#7f91a4] absolute left-3.5 top-3.5" />
+                                    <KeyRound className="w-4 h-4 text-theme-secondary absolute left-3.5 top-3.5" />
                                     <input
                                         type="text"
                                         inputMode="numeric"
@@ -265,11 +265,11 @@ const ChallengeView: React.FC<ChallengeViewProps> = ({ challengeId, method, onCl
                 )}
 
                 <div>
-                    <label className="block text-xs font-bold text-[#7f91a4] uppercase tracking-wider mb-1.5">
+                    <label className="block text-xs font-bold text-theme-secondary uppercase tracking-wider mb-1.5">
                         {useBackup ? 'Backup Code' : 'Verification Code'}
                     </label>
                     <div className="relative">
-                        <KeyRound className="w-4 h-4 text-[#7f91a4] absolute left-3.5 top-3.5" />
+                        <KeyRound className="w-4 h-4 text-theme-secondary absolute left-3.5 top-3.5" />
                         <input
                             type="text"
                             inputMode={useBackup ? 'text' : 'numeric'}
@@ -358,11 +358,11 @@ const DisableView: React.FC<DisableViewProps> = ({ onClose, onSuccess }) => {
                 </div>
 
                 <div>
-                    <label className="block text-xs font-bold text-[#7f91a4] uppercase tracking-wider mb-1.5">
+                    <label className="block text-xs font-bold text-theme-secondary uppercase tracking-wider mb-1.5">
                         Verification Code
                     </label>
                     <div className="relative">
-                        <KeyRound className="w-4 h-4 text-[#7f91a4] absolute left-3.5 top-3.5" />
+                        <KeyRound className="w-4 h-4 text-theme-secondary absolute left-3.5 top-3.5" />
                         <input
                             type="text"
                             inputMode="numeric"
@@ -376,7 +376,7 @@ const DisableView: React.FC<DisableViewProps> = ({ onClose, onSuccess }) => {
                             className={`${codeInputClass} pl-10`}
                         />
                     </div>
-                    <p className="text-[10px] text-[#7f91a4] mt-1.5">A 6-digit authenticator code or one of your backup codes.</p>
+                    <p className="text-[10px] text-theme-secondary mt-1.5">A 6-digit authenticator code or one of your backup codes.</p>
                 </div>
 
                 <button type="submit" disabled={submitting} className={primaryButtonClass}>
@@ -445,7 +445,7 @@ const BackupCodesView: React.FC<BackupCodesViewProps> = ({ onClose, onSuccess })
                         {codes.map((backupCode) => (
                             <code
                                 key={backupCode}
-                                className="px-3 py-2 bg-[#0f1822] border border-[rgba(255,255,255,0.08)] rounded-xl text-center text-white text-xs font-mono tracking-[0.15em] select-all"
+                                className="px-3 py-2 bg-theme-deep border border-theme rounded-xl text-center text-white text-xs font-mono tracking-[0.15em] select-all"
                             >
                                 {backupCode}
                             </code>
@@ -456,7 +456,7 @@ const BackupCodesView: React.FC<BackupCodesViewProps> = ({ onClose, onSuccess })
                         <button
                             type="button"
                             onClick={handleCopy}
-                            className="flex-1 py-2.5 bg-[#2b5278] hover:bg-[#34618f] font-bold text-white rounded-xl text-xs transition-all flex items-center justify-center space-x-1.5"
+                            className="flex-1 py-2.5 bg-theme-active hover:bg-[#34618f] font-bold text-white rounded-xl text-xs transition-all flex items-center justify-center space-x-1.5"
                         >
                             {copied ? (
                                 <>
@@ -493,11 +493,11 @@ const BackupCodesView: React.FC<BackupCodesViewProps> = ({ onClose, onSuccess })
                 )}
 
                 <div>
-                    <label className="block text-xs font-bold text-[#7f91a4] uppercase tracking-wider mb-1.5">
+                    <label className="block text-xs font-bold text-theme-secondary uppercase tracking-wider mb-1.5">
                         Verification Code
                     </label>
                     <div className="relative">
-                        <KeyRound className="w-4 h-4 text-[#7f91a4] absolute left-3.5 top-3.5" />
+                        <KeyRound className="w-4 h-4 text-theme-secondary absolute left-3.5 top-3.5" />
                         <input
                             type="text"
                             inputMode="numeric"
@@ -511,7 +511,7 @@ const BackupCodesView: React.FC<BackupCodesViewProps> = ({ onClose, onSuccess })
                             className={`${codeInputClass} pl-10`}
                         />
                     </div>
-                    <p className="text-[10px] text-[#7f91a4] mt-1.5">
+                    <p className="text-[10px] text-theme-secondary mt-1.5">
                         Generating new codes invalidates your previous backup codes.
                     </p>
                 </div>

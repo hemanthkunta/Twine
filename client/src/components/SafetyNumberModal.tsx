@@ -149,20 +149,20 @@ export const SafetyNumberModal: React.FC<SafetyNumberModalProps> = ({ peer, myUs
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md pointer-events-none">
       <div className="w-full max-w-md glass-modal rounded-3xl overflow-hidden shadow-2xl border border-[rgba(255,255,255,0.12)] pointer-events-auto">
         {/* Header */}
-        <div className="p-4 px-6 bg-[#17212b] border-b border-[rgba(255,255,255,0.06)] flex items-center justify-between">
+        <div className="p-4 px-6 bg-theme-secondary border-b border-[rgba(255,255,255,0.06)] flex items-center justify-between">
           <div className="flex items-center space-x-2.5">
             <div className="p-2 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400">
               <ShieldCheck className="w-5 h-5" />
             </div>
             <div>
               <h3 className="text-sm font-bold text-white">Verify Safety Number</h3>
-              <p className="text-[11px] text-[#7f91a4]">End-to-End Encryption Trust Anchor</p>
+              <p className="text-[11px] text-theme-secondary">End-to-End Encryption Trust Anchor</p>
             </div>
           </div>
 
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg text-[#7f91a4] hover:text-white hover:bg-[#242f3d]"
+            className="p-1.5 rounded-lg text-theme-secondary hover:text-white hover:bg-theme-input"
           >
             <X className="w-5 h-5" />
           </button>
@@ -179,7 +179,7 @@ export const SafetyNumberModal: React.FC<SafetyNumberModalProps> = ({ peer, myUs
 
           {!error && (
             <>
-              <p className="text-xs text-[#7f91a4] leading-relaxed">
+              <p className="text-xs text-theme-secondary leading-relaxed">
                 Compare this 60-digit number with <strong className="text-white font-semibold">{peer.display_name}</strong> in person or scan their QR code to verify no third party is intercepting your secret chat.
               </p>
 
@@ -198,11 +198,11 @@ export const SafetyNumberModal: React.FC<SafetyNumberModalProps> = ({ peer, myUs
               </div>
 
               {/* 60-Digit Numbers Grid */}
-              <div className="bg-[#0f1822] p-3.5 rounded-2xl border border-[rgba(255,255,255,0.06)] grid grid-cols-3 gap-2">
+              <div className="bg-theme-deep p-3.5 rounded-2xl border border-[rgba(255,255,255,0.06)] grid grid-cols-3 gap-2">
                 {chunks.map((chunk, idx) => (
                   <div
                     key={idx}
-                    className="py-1.5 px-2 bg-[#17212b] rounded-lg text-xs font-mono font-bold text-emerald-300 tracking-wider"
+                    className="py-1.5 px-2 bg-theme-secondary rounded-lg text-xs font-mono font-bold text-emerald-300 tracking-wider"
                   >
                     {chunk}
                   </div>
@@ -213,7 +213,7 @@ export const SafetyNumberModal: React.FC<SafetyNumberModalProps> = ({ peer, myUs
               <div className="flex space-x-2 pt-1">
                 <button
                   onClick={handleCopy}
-                  className="flex-1 py-2.5 bg-[#1e2a38] hover:bg-[#28384b] text-white font-semibold text-xs rounded-xl border border-[rgba(255,255,255,0.08)] flex items-center justify-center space-x-1.5 transition-all"
+                  className="flex-1 py-2.5 bg-theme-elevated hover:bg-[#28384b] text-white font-semibold text-xs rounded-xl border border-theme flex items-center justify-center space-x-1.5 transition-all"
                 >
                   {copied ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
                   <span>{copied ? 'Copied!' : 'Copy Numbers'}</span>

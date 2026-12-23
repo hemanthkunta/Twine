@@ -182,7 +182,7 @@ export const ChatList: React.FC<ChatListProps> = ({
 
         {chats.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-48 text-center px-4">
-            <p className="text-xs text-[#7f91a4] mb-2">
+            <p className="text-xs text-theme-secondary mb-2">
               {searching
                 ? 'Searching…'
                 : search.trim()
@@ -224,7 +224,7 @@ export const ChatList: React.FC<ChatListProps> = ({
                 key={chat.id}
                 onClick={() => onSelectChat(chat.id)}
                 className={`flex items-center space-x-3.5 p-3.5 cursor-pointer interactive-card transition-colors ${
-                  isSelected ? 'bg-[#2b5278]' : 'hover:bg-[#202b36]'
+                  isSelected ? 'bg-theme-active' : 'hover:bg-theme-hover'
                 }`}
               >
                 {isSaved ? (

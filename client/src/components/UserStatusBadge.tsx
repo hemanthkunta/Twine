@@ -54,7 +54,7 @@ export const UserStatusBadge: React.FC<UserStatusBadgeProps> = ({
   };
 
   return (
-    <span className={`text-xs text-[#7f91a4] font-normal ${className}`}>
+    <span className={`text-xs text-theme-secondary font-normal ${className}`}>
       {formatLastSeen(lastSeenAt)}
     </span>
   );

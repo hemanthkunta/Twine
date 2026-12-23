@@ -63,20 +63,20 @@ export const AIModerationModal: React.FC<AIModerationModalProps> = ({ chatTitle,
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
       <div className="w-full max-w-lg glass-modal rounded-3xl overflow-hidden shadow-2xl border border-[rgba(255,255,255,0.12)]">
         {/* Header */}
-        <div className="p-4 px-6 bg-[#17212b] border-b border-[rgba(255,255,255,0.06)] flex items-center justify-between">
+        <div className="p-4 px-6 bg-theme-secondary border-b border-[rgba(255,255,255,0.06)] flex items-center justify-between">
           <div className="flex items-center space-x-2.5">
             <div className="p-2 rounded-xl bg-purple-500/15 border border-purple-500/30 text-purple-400">
               <Bot className="w-5 h-5" />
             </div>
             <div>
               <h3 className="text-sm font-bold text-white">Content Moderation Check</h3>
-              <p className="text-[11px] text-[#7f91a4]">{chatTitle}</p>
+              <p className="text-[11px] text-theme-secondary">{chatTitle}</p>
             </div>
           </div>
 
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg text-[#7f91a4] hover:text-white hover:bg-[#242f3d]"
+            className="p-1.5 rounded-lg text-theme-secondary hover:text-white hover:bg-theme-input"
           >
             <X className="w-5 h-5" />
           </button>
@@ -99,7 +99,7 @@ export const AIModerationModal: React.FC<AIModerationModalProps> = ({ chatTitle,
 
           {/* Sensitivity Selector */}
           <div>
-            <label className="block text-xs font-bold text-[#7f91a4] uppercase tracking-wider mb-2">
+            <label className="block text-xs font-bold text-theme-secondary uppercase tracking-wider mb-2">
               Sensitivity
             </label>
             <div className="grid grid-cols-3 gap-2">
@@ -115,11 +115,11 @@ export const AIModerationModal: React.FC<AIModerationModalProps> = ({ chatTitle,
                   className={`p-3 rounded-2xl border text-center transition-all ${
                     sensitivity === s.id
                       ? 'border-purple-500 bg-purple-500/15 shadow-md'
-                      : 'border-[rgba(255,255,255,0.06)] bg-[#0f1822] hover:bg-[#17212b]'
+                      : 'border-[rgba(255,255,255,0.06)] bg-theme-deep hover:bg-theme-secondary'
                   }`}
                 >
                   <div className="text-xs font-bold text-white mb-0.5">{s.label}</div>
-                  <div className="text-[10px] text-[#7f91a4]">{s.desc}</div>
+                  <div className="text-[10px] text-theme-secondary">{s.desc}</div>
                 </button>
               ))}
             </div>
@@ -127,7 +127,7 @@ export const AIModerationModal: React.FC<AIModerationModalProps> = ({ chatTitle,
 
           {/* The text to classify */}
           <div>
-            <label className="block text-xs font-bold text-[#7f91a4] uppercase tracking-wider mb-2">
+            <label className="block text-xs font-bold text-theme-secondary uppercase tracking-wider mb-2">
               Message to check
             </label>
             <textarea
@@ -135,7 +135,7 @@ export const AIModerationModal: React.FC<AIModerationModalProps> = ({ chatTitle,
               onChange={(e) => setText(e.target.value)}
               rows={4}
               placeholder="Paste the message you want the classifier to look at"
-              className="w-full px-3 py-2 bg-[#0f1822] border border-[rgba(255,255,255,0.08)] rounded-xl text-white text-xs placeholder-[#55677a] focus:border-purple-500/50 outline-none resize-y"
+              className="w-full px-3 py-2 bg-theme-deep border border-theme rounded-xl text-white text-xs placeholder-[#55677a] focus:border-purple-500/50 outline-none resize-y"
             />
           </div>
 
@@ -159,7 +159,7 @@ export const AIModerationModal: React.FC<AIModerationModalProps> = ({ chatTitle,
 
           {/* The classifier's answer */}
           {result && (
-            <div className="p-3 rounded-2xl bg-[#0f1822] border border-[rgba(255,255,255,0.06)] space-y-2">
+            <div className="p-3 rounded-2xl bg-theme-deep border border-[rgba(255,255,255,0.06)] space-y-2">
               <div className="flex items-center justify-between">
                 <div className="flex items-center space-x-2 text-xs font-bold text-white">
                   {result.action === 'ALLOW' ? (
@@ -179,9 +179,9 @@ export const AIModerationModal: React.FC<AIModerationModalProps> = ({ chatTitle,
                 </span>
               </div>
               {result.reason ? (
-                <p className="text-[11px] text-[#7f91a4] leading-relaxed">{result.reason}</p>
+                <p className="text-[11px] text-theme-secondary leading-relaxed">{result.reason}</p>
               ) : (
-                <p className="text-[11px] text-[#7f91a4] leading-relaxed">
+                <p className="text-[11px] text-theme-secondary leading-relaxed">
                   The classifier found no pattern to flag.
                 </p>
               )}
@@ -199,7 +199,7 @@ export const AIModerationModal: React.FC<AIModerationModalProps> = ({ chatTitle,
 
           <button
             onClick={onClose}
-            className="w-full py-2.5 bg-[#1e2a38] hover:bg-[#28384b] text-white font-semibold text-xs rounded-xl border border-[rgba(255,255,255,0.08)]"
+            className="w-full py-2.5 bg-theme-elevated hover:bg-[#28384b] text-white font-semibold text-xs rounded-xl border border-theme"
           >
             Close
           </button>

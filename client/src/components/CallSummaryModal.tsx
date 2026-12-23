@@ -28,20 +28,20 @@ export const CallSummaryModal: React.FC<CallSummaryModalProps> = ({ summaryData,
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
       <div className="w-full max-w-lg glass-modal rounded-3xl overflow-hidden shadow-2xl border border-[rgba(255,255,255,0.12)]">
         {/* Header */}
-        <div className="p-4 px-6 bg-[#17212b] border-b border-[rgba(255,255,255,0.06)] flex items-center justify-between">
+        <div className="p-4 px-6 bg-theme-secondary border-b border-[rgba(255,255,255,0.06)] flex items-center justify-between">
           <div className="flex items-center space-x-2.5">
             <div className="p-2 rounded-xl bg-[#3fc5f0]/15 border border-[#3fc5f0]/30 text-[#3fc5f0]">
               <Sparkles className="w-5 h-5" />
             </div>
             <div>
               <h3 className="text-sm font-bold text-white">{summaryData.title}</h3>
-              <p className="text-[11px] text-[#7f91a4]">Call Summary</p>
+              <p className="text-[11px] text-theme-secondary">Call Summary</p>
             </div>
           </div>
 
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg text-[#7f91a4] hover:text-white hover:bg-[#242f3d]"
+            className="p-1.5 rounded-lg text-theme-secondary hover:text-white hover:bg-theme-input"
           >
             <X className="w-5 h-5" />
           </button>
@@ -49,11 +49,11 @@ export const CallSummaryModal: React.FC<CallSummaryModalProps> = ({ summaryData,
 
         {/* Body */}
         <div className="p-6 space-y-4">
-          <div className="p-3.5 rounded-2xl bg-[#0f1822] border border-[rgba(255,255,255,0.06)] text-xs text-white/90 leading-relaxed">
+          <div className="p-3.5 rounded-2xl bg-theme-deep border border-[rgba(255,255,255,0.06)] text-xs text-white/90 leading-relaxed">
             {summaryData.summary}
           </div>
 
-          <div className="flex items-center space-x-2 text-xs text-[#7f91a4]">
+          <div className="flex items-center space-x-2 text-xs text-theme-secondary">
             <Clock className="w-4 h-4" />
             <span>Duration: {summaryData.durationFormatted}</span>
           </div>
@@ -91,7 +91,7 @@ export const CallSummaryModal: React.FC<CallSummaryModalProps> = ({ summaryData,
           )}
 
           {!hasDecisions && !hasActions && (
-            <div className="p-3 rounded-2xl bg-[#0f1822] border border-[rgba(255,255,255,0.06)] text-[11px] text-[#7f91a4] flex items-start space-x-2">
+            <div className="p-3 rounded-2xl bg-theme-deep border border-[rgba(255,255,255,0.06)] text-[11px] text-theme-secondary flex items-start space-x-2">
               <Info className="w-4 h-4 flex-shrink-0 mt-0.5" />
               <span>
                 No transcript was captured, so there are no decisions or action items to report.
@@ -99,7 +99,7 @@ export const CallSummaryModal: React.FC<CallSummaryModalProps> = ({ summaryData,
             </div>
           )}
 
-          <div className="p-3 rounded-2xl bg-[#0f1822] border border-[rgba(255,255,255,0.06)] text-[11px] text-[#7f91a4] flex items-start space-x-2">
+          <div className="p-3 rounded-2xl bg-theme-deep border border-[rgba(255,255,255,0.06)] text-[11px] text-theme-secondary flex items-start space-x-2">
             <Phone className="w-4 h-4 flex-shrink-0 mt-0.5" />
             <span>
               Calls are peer-to-peer and are not stored on the server, so this summary is

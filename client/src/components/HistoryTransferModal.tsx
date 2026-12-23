@@ -647,7 +647,7 @@ export const HistoryTransferModal: React.FC<HistoryTransferModalProps> = ({ onCl
           <div className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold transition-all ${
             ['source_init', 'source_waiting', 'dest_scan', 'dest_verify', 'dest_approve', 'transferring', 'complete'].indexOf(step) >= i
               ? 'bg-emerald-500 text-white'
-              : 'bg-[#1e2a38] text-[#7f91a4] border border-[rgba(255,255,255,0.1)]'
+              : 'bg-theme-elevated text-theme-secondary border border-[rgba(255,255,255,0.1)]'
           }`}>
             {i + 1}
           </div>
@@ -655,7 +655,7 @@ export const HistoryTransferModal: React.FC<HistoryTransferModalProps> = ({ onCl
             <div className={`w-12 h-0.5 transition-all ${
               ['source_init', 'source_waiting', 'dest_scan', 'dest_verify', 'dest_approve', 'transferring', 'complete'].indexOf(step) > i
                 ? 'bg-emerald-500'
-                : 'bg-[#1e2a38] border border-[rgba(255,255,255,0.1)]'
+                : 'bg-theme-elevated border border-[rgba(255,255,255,0.1)]'
             }`} />
 )}
         </React.Fragment>
@@ -666,17 +666,17 @@ export const HistoryTransferModal: React.FC<HistoryTransferModalProps> = ({ onCl
     return (
       <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
         <div className="w-full max-w-md glass-modal rounded-3xl overflow-hidden shadow-2xl border border-[rgba(255,255,255,0.12)]">
-          <div className="p-4 px-6 bg-[#17212b] border-b border-[rgba(255,255,255,0.06)] flex items-center justify-between">
+          <div className="p-4 px-6 bg-theme-secondary border-b border-[rgba(255,255,255,0.06)] flex items-center justify-between">
             <div className="flex items-center space-x-2.5">
               <div className="p-2 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400">
                 <RotateCcw className="w-5 h-5" />
               </div>
               <div>
                 <h3 className="text-sm font-bold text-white">Transfer Message History</h3>
-                <p className="text-[11px] text-[#7f91a4]">Securely move your encrypted messages to a new device</p>
+                <p className="text-[11px] text-theme-secondary">Securely move your encrypted messages to a new device</p>
               </div>
             </div>
-            <button onClick={handleClose} className="p-1.5 rounded-lg text-[#7f91a4] hover:text-white hover:bg-[#242f3d]">
+            <button onClick={handleClose} className="p-1.5 rounded-lg text-theme-secondary hover:text-white hover:bg-theme-input">
               <X className="w-5 h-5" />
             </button>
           </div>
@@ -685,19 +685,19 @@ export const HistoryTransferModal: React.FC<HistoryTransferModalProps> = ({ onCl
             <div className="flex space-x-4">
               <button
                 onClick={() => { setRole('source'); setStep('source_init'); loadDevices(); }}
-                className="flex-1 py-4 bg-[#1e2a38] hover:bg-[#28384b] text-white font-semibold text-xs rounded-xl border border-[rgba(255,255,255,0.08)] flex flex-col items-center space-y-2 transition-all"
+                className="flex-1 py-4 bg-theme-elevated hover:bg-[#28384b] text-white font-semibold text-xs rounded-xl border border-theme flex flex-col items-center space-y-2 transition-all"
               >
                 <Smartphone className="w-8 h-8 text-emerald-400" />
                 <span>This Device (Source)</span>
-                <span className="text-[10px] text-[#7f91a4]">Send history to another device</span>
+                <span className="text-[10px] text-theme-secondary">Send history to another device</span>
               </button>
               <button
                 onClick={() => { setRole('dest'); setStep('dest_scan'); }}
-                className="flex-1 py-4 bg-[#1e2a38] hover:bg-[#28384b] text-white font-semibold text-xs rounded-xl border border-[rgba(255,255,255,0.08)] flex flex-col items-center space-y-2 transition-all"
+                className="flex-1 py-4 bg-theme-elevated hover:bg-[#28384b] text-white font-semibold text-xs rounded-xl border border-theme flex flex-col items-center space-y-2 transition-all"
               >
                 <ScanLine className="w-8 h-8 text-[#2f88ff]" />
                 <span>New Device (Destination)</span>
-                <span className="text-[10px] text-[#7f91a4]">Receive history from existing device</span>
+                <span className="text-[10px] text-theme-secondary">Receive history from existing device</span>
               </button>
             </div>
           </div>
@@ -710,18 +710,18 @@ export const HistoryTransferModal: React.FC<HistoryTransferModalProps> = ({ onCl
     return (
       <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
         <div className="w-full max-w-md glass-modal rounded-3xl overflow-hidden shadow-2xl border border-[rgba(255,255,255,0.12)]">
-          <div className="p-4 px-6 bg-[#17212b] border-b border-[rgba(255,255,255,0.06)] flex items-center justify-between">
+          <div className="p-4 px-6 bg-theme-secondary border-b border-[rgba(255,255,255,0.06)] flex items-center justify-between">
             {renderStepIndicator()}
-            <button onClick={handleClose} className="p-1.5 rounded-lg text-[#7f91a4] hover:text-white hover:bg-[#242f3d]"><X className="w-5 h-5" /></button>
+            <button onClick={handleClose} className="p-1.5 rounded-lg text-theme-secondary hover:text-white hover:bg-theme-input"><X className="w-5 h-5" /></button>
           </div>
           <div className="p-6 space-y-4">
             <h3 className="text-sm font-bold text-white">Select Source Device</h3>
-            <p className="text-xs text-[#7f91a4]">Choose which of your devices will send the history</p>
+            <p className="text-xs text-theme-secondary">Choose which of your devices will send the history</p>
 
             <div className="space-y-2 max-h-60 overflow-y-auto">
 {sourceDevices.length === 0 ? (
                 <>
-                  <p className="text-center text-[#7f91a4] py-4">No active devices found</p>
+                  <p className="text-center text-theme-secondary py-4">No active devices found</p>
                 </>
               ) : (
                 <>
@@ -732,7 +732,7 @@ export const HistoryTransferModal: React.FC<HistoryTransferModalProps> = ({ onCl
                       className={`w-full p-3 rounded-xl border transition-all text-left ${
                         selectedSourceDevice === device.deviceId
                           ? 'bg-emerald-500/15 border-emerald-500/30'
-                          : 'bg-[#17212b] border-[rgba(255,255,255,0.06)] hover:border-emerald-500/30'
+                          : 'bg-theme-secondary border-[rgba(255,255,255,0.06)] hover:border-emerald-500/30'
                       }`}
                     >
                       <div className="flex items-center justify-between">
@@ -742,7 +742,7 @@ export const HistoryTransferModal: React.FC<HistoryTransferModalProps> = ({ onCl
                           </div>
                           <div>
                             <p className="text-sm font-medium text-white">{device.deviceName || `Device ${device.deviceId}`}</p>
-                            <p className="text-[11px] text-[#7f91a4]">Device ID: {device.deviceId}</p>
+                            <p className="text-[11px] text-theme-secondary">Device ID: {device.deviceId}</p>
                           </div>
                         </div>
                         {selectedSourceDevice === device.deviceId && (
@@ -757,18 +757,18 @@ export const HistoryTransferModal: React.FC<HistoryTransferModalProps> = ({ onCl
 
             <div className="pt-2">
               <div className="space-y-2">
-                <label className="text-xs text-[#7f91a4]">Destination user ID</label>
+                <label className="text-xs text-theme-secondary">Destination user ID</label>
                 <div className="flex space-x-2">
                   <input
                     value={destUserId}
                     onChange={(e) => { setDestUserId(e.target.value.trim()); setDestDevices([]); setSelectedDestDevice(null); }}
                     placeholder="usr_alice_001"
-                    className="flex-1 bg-[#0f1822] border border-[rgba(255,255,255,0.1)] rounded-xl px-3 py-2 text-xs text-white placeholder-[#55677a] focus:outline-none focus:border-emerald-500/40"
+                    className="flex-1 bg-theme-deep border border-[rgba(255,255,255,0.1)] rounded-xl px-3 py-2 text-xs text-white placeholder-[#55677a] focus:outline-none focus:border-emerald-500/40"
                   />
                   <button
                     onClick={loadDestDevices}
                     disabled={!destUserId.trim() || loading}
-                    className="px-3 py-2 bg-[#1e2a38] hover:bg-[#28384b] disabled:opacity-50 text-white font-semibold text-xs rounded-xl border border-[rgba(255,255,255,0.08)]"
+                    className="px-3 py-2 bg-theme-elevated hover:bg-[#28384b] disabled:opacity-50 text-white font-semibold text-xs rounded-xl border border-theme"
                   >
                     Find
                   </button>
@@ -782,7 +782,7 @@ export const HistoryTransferModal: React.FC<HistoryTransferModalProps> = ({ onCl
                         className={`w-full p-3 rounded-xl border transition-all text-left ${
                           selectedDestDevice === device.deviceId
                             ? 'bg-blue-500/15 border-blue-500/30'
-                            : 'bg-[#17212b] border-[rgba(255,255,255,0.06)] hover:border-blue-500/30'
+                            : 'bg-theme-secondary border-[rgba(255,255,255,0.06)] hover:border-blue-500/30'
                         }`}
                       >
                         <div className="flex items-center justify-between">
@@ -792,7 +792,7 @@ export const HistoryTransferModal: React.FC<HistoryTransferModalProps> = ({ onCl
                             </div>
                             <div>
                               <p className="text-sm font-medium text-white">{device.deviceName || `Device ${device.deviceId}`}</p>
-                              <p className="text-[11px] text-[#7f91a4]">Device ID: {device.deviceId}</p>
+                              <p className="text-[11px] text-theme-secondary">Device ID: {device.deviceId}</p>
                             </div>
                           </div>
                           {selectedDestDevice === device.deviceId && (
@@ -807,7 +807,7 @@ export const HistoryTransferModal: React.FC<HistoryTransferModalProps> = ({ onCl
 
               <button
                 onClick={() => { setStep('dest_scan'); setRole('dest'); }}
-                className="w-full py-2.5 mt-3 bg-[#1e2a38] hover:bg-[#28384b] text-white font-semibold text-xs rounded-xl border border-[rgba(255,255,255,0.08)] flex items-center justify-center space-x-1.5 transition-all"
+                className="w-full py-2.5 mt-3 bg-theme-elevated hover:bg-[#28384b] text-white font-semibold text-xs rounded-xl border border-theme flex items-center justify-center space-x-1.5 transition-all"
               >
                 <RotateCcw className="w-4 h-4" />
                 <span>I'm setting up a new device instead</span>
@@ -819,7 +819,7 @@ export const HistoryTransferModal: React.FC<HistoryTransferModalProps> = ({ onCl
                 className={`w-full py-2.5 font-semibold text-xs rounded-xl flex items-center justify-center space-x-1.5 transition-all ${
                   selectedSourceDevice && selectedDestDevice && destUserId.trim() && !loading
                     ? 'bg-gradient-to-r from-[#2f88ff] to-[#3fc5f0] hover:opacity-95 text-white shadow-lg shadow-[#2f88ff]/25'
-                    : 'bg-[#1e2a38] text-[#7f91a4] border border-[rgba(255,255,255,0.08)]'
+                    : 'bg-theme-elevated text-theme-secondary border border-theme'
                 }`}
               >
                 <RotateCcw className="w-4 h-4" />
@@ -836,16 +836,16 @@ export const HistoryTransferModal: React.FC<HistoryTransferModalProps> = ({ onCl
     return (
       <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
         <div className="w-full max-w-lg glass-modal rounded-3xl overflow-hidden shadow-2xl border border-[rgba(255,255,255,0.12)]">
-          <div className="p-4 px-6 bg-[#17212b] border-b border-[rgba(255,255,255,0.06)] flex items-center justify-between">
+          <div className="p-4 px-6 bg-theme-secondary border-b border-[rgba(255,255,255,0.06)] flex items-center justify-between">
             {renderStepIndicator()}
-            <button onClick={handleCancel} className="p-1.5 rounded-lg text-[#7f91a4] hover:text-white hover:bg-[#242f3d]"><X className="w-5 h-5" /></button>
+            <button onClick={handleCancel} className="p-1.5 rounded-lg text-theme-secondary hover:text-white hover:bg-theme-input"><X className="w-5 h-5" /></button>
           </div>
           <div className="p-6 space-y-4 text-center">
             <div className="p-2 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 w-fit mx-auto">
               <RotateCcw className="w-6 h-6" />
             </div>
             <h3 className="text-sm font-bold text-white">Waiting for Authorization</h3>
-            <p className="text-xs text-[#7f91a4] leading-relaxed">
+            <p className="text-xs text-theme-secondary leading-relaxed">
               Scan the QR code with your new device, or copy the transfer code below and
               paste it there. The code expires in 10 minutes.
             </p>
@@ -855,35 +855,35 @@ export const HistoryTransferModal: React.FC<HistoryTransferModalProps> = ({ onCl
                 {qrPayload ? (
                   <canvas ref={qrCodeRef} className="w-64 h-64 bg-white rounded-lg p-2" width={256} height={256} />
                 ) : (
-                  <div className="w-64 h-64 rounded-lg bg-[#0f1822] border border-[rgba(255,255,255,0.1)] flex items-center justify-center text-center px-4 text-xs text-[#7f91a4]">
+                  <div className="w-64 h-64 rounded-lg bg-theme-deep border border-[rgba(255,255,255,0.1)] flex items-center justify-center text-center px-4 text-xs text-theme-secondary">
                     Preparing transfer code...
                   </div>
                 )}
               </div>
 
-              <div className="flex-1 min-w-0 bg-[#0f1822] p-3 rounded-xl space-y-2">
+              <div className="flex-1 min-w-0 bg-theme-deep p-3 rounded-xl space-y-2">
                 <div>
-                  <p className="text-[10px] uppercase tracking-wide text-[#7f91a4]">Transfer ID</p>
+                  <p className="text-[10px] uppercase tracking-wide text-theme-secondary">Transfer ID</p>
                   <p className="text-xs font-mono text-white break-all select-all">{transferId}</p>
                 </div>
                 <div>
-                  <p className="text-[10px] uppercase tracking-wide text-[#7f91a4]">Challenge</p>
+                  <p className="text-[10px] uppercase tracking-wide text-theme-secondary">Challenge</p>
                   <p className="text-xs font-mono text-white break-all select-all">{challenge}</p>
                 </div>
                 <div>
-                  <p className="text-[10px] uppercase tracking-wide text-[#7f91a4]">Expires</p>
+                  <p className="text-[10px] uppercase tracking-wide text-theme-secondary">Expires</p>
                   <p className="text-xs font-mono text-white">{formatExpiry(expiresAt)}</p>
                 </div>
                 {fingerprint && (
                   <div>
-                    <p className="text-[10px] uppercase tracking-wide text-[#7f91a4]">Transfer fingerprint</p>
+                    <p className="text-[10px] uppercase tracking-wide text-theme-secondary">Transfer fingerprint</p>
                     <p className="text-xs font-mono text-emerald-300 break-all select-all">{fingerprint}</p>
-                    <p className="text-[10px] text-[#7f91a4]">
+                    <p className="text-[10px] text-theme-secondary">
                       The new device shows the same fingerprint. Check that they match before you approve there.
                     </p>
                   </div>
                 )}
-                <p className="text-[10px] text-[#7f91a4]">If the QR code cannot be scanned, enter these values on the destination device.</p>
+                <p className="text-[10px] text-theme-secondary">If the QR code cannot be scanned, enter these values on the destination device.</p>
               </div>
             </div>
 
@@ -891,7 +891,7 @@ export const HistoryTransferModal: React.FC<HistoryTransferModalProps> = ({ onCl
             {qrPayload && (
               <div className="space-y-1.5 text-left">
                 <div className="flex items-center justify-between">
-                  <p className="text-[10px] uppercase tracking-wide text-[#7f91a4]">
+                  <p className="text-[10px] uppercase tracking-wide text-theme-secondary">
                     Transfer code (copy this)
                   </p>
                   <button
@@ -901,7 +901,7 @@ export const HistoryTransferModal: React.FC<HistoryTransferModalProps> = ({ onCl
                         .then(() => setTransferCodeCopied(true))
                         .catch(() => setTransferCodeCopied(false));
                     }}
-                    className="px-2.5 py-1 rounded-lg bg-[#1e2a38] hover:bg-[#28384b] text-white text-[10px] font-semibold border border-[rgba(255,255,255,0.08)]"
+                    className="px-2.5 py-1 rounded-lg bg-theme-elevated hover:bg-[#28384b] text-white text-[10px] font-semibold border border-theme"
                   >
                     {transferCodeCopied ? 'Copied' : 'Copy'}
                   </button>
@@ -911,7 +911,7 @@ export const HistoryTransferModal: React.FC<HistoryTransferModalProps> = ({ onCl
                   value={qrPayload}
                   rows={4}
                   spellCheck={false}
-                  className="w-full px-3 py-2 bg-[#0f1822] border border-[rgba(255,255,255,0.08)] rounded-xl text-white text-[10px] font-mono focus:border-[#2f88ff] outline-none resize-y"
+                  className="w-full px-3 py-2 bg-theme-deep border border-theme rounded-xl text-white text-[10px] font-mono focus:border-[#2f88ff] outline-none resize-y"
                 />
               </div>
             )}
@@ -923,10 +923,10 @@ export const HistoryTransferModal: React.FC<HistoryTransferModalProps> = ({ onCl
             )}
 
             <div className="flex space-x-2 pt-2">
-              <button onClick={handleCancel} className="flex-1 py-2.5 bg-[#1e2a38] hover:bg-[#28384b] text-white font-semibold text-xs rounded-xl border border-[rgba(255,255,255,0.08)]">
+              <button onClick={handleCancel} className="flex-1 py-2.5 bg-theme-elevated hover:bg-[#28384b] text-white font-semibold text-xs rounded-xl border border-theme">
                 Cancel Transfer
               </button>
-              <button onClick={() => setStep('source_init')} className="flex-1 py-2.5 bg-[#1e2a38] hover:bg-[#28384b] text-white font-semibold text-xs rounded-xl border border-[rgba(255,255,255,0.08)]">
+              <button onClick={() => setStep('source_init')} className="flex-1 py-2.5 bg-theme-elevated hover:bg-[#28384b] text-white font-semibold text-xs rounded-xl border border-theme">
                 Change Device
               </button>
             </div>
@@ -940,16 +940,16 @@ export const HistoryTransferModal: React.FC<HistoryTransferModalProps> = ({ onCl
     return (
       <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
         <div className="w-full max-w-md glass-modal rounded-3xl overflow-hidden shadow-2xl border border-[rgba(255,255,255,0.12)]">
-          <div className="p-4 px-6 bg-[#17212b] border-b border-[rgba(255,255,255,0.06)] flex items-center justify-between">
+          <div className="p-4 px-6 bg-theme-secondary border-b border-[rgba(255,255,255,0.06)] flex items-center justify-between">
             {renderStepIndicator()}
-            <button onClick={handleClose} className="p-1.5 rounded-lg text-[#7f91a4] hover:text-white hover:bg-[#242f3d]"><X className="w-5 h-5" /></button>
+            <button onClick={handleClose} className="p-1.5 rounded-lg text-theme-secondary hover:text-white hover:bg-theme-input"><X className="w-5 h-5" /></button>
           </div>
           <div className="p-6 space-y-4 text-center">
             <div className="p-2 rounded-xl bg-[#2f88ff]/15 border border-[#2f88ff]/30 text-[#2f88ff] w-fit mx-auto">
               <ScanLine className="w-6 h-6" />
             </div>
             <h3 className="text-sm font-bold text-white">Paste the transfer code</h3>
-            <p className="text-xs text-[#7f91a4] leading-relaxed">
+            <p className="text-xs text-theme-secondary leading-relaxed">
               The source device shows a QR code and the code behind it. This build has no
               camera scanner, so copy that code on the source device and paste it here.
             </p>
@@ -960,7 +960,7 @@ export const HistoryTransferModal: React.FC<HistoryTransferModalProps> = ({ onCl
               rows={5}
               spellCheck={false}
               placeholder='{"type":"history_transfer_auth","version":1,…}'
-              className="w-full px-3 py-2 bg-[#0f1822] border border-[rgba(255,255,255,0.08)] rounded-xl text-white text-[11px] font-mono focus:border-[#2f88ff] outline-none resize-y text-left"
+              className="w-full px-3 py-2 bg-theme-deep border border-theme rounded-xl text-white text-[11px] font-mono focus:border-[#2f88ff] outline-none resize-y text-left"
             />
 
             <button
@@ -972,7 +972,7 @@ export const HistoryTransferModal: React.FC<HistoryTransferModalProps> = ({ onCl
               <span>{loading ? 'Checking the code…' : 'Continue with this code'}</span>
             </button>
 
-            <button onClick={() => { setStep('idle'); setRole(null); }} className="w-full py-2.5 bg-[#1e2a38] hover:bg-[#28384b] text-white font-semibold text-xs rounded-xl border border-[rgba(255,255,255,0.08)]">
+            <button onClick={() => { setStep('idle'); setRole(null); }} className="w-full py-2.5 bg-theme-elevated hover:bg-[#28384b] text-white font-semibold text-xs rounded-xl border border-theme">
               Cancel
             </button>
           </div>
@@ -985,45 +985,45 @@ export const HistoryTransferModal: React.FC<HistoryTransferModalProps> = ({ onCl
     return (
       <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
         <div className="w-full max-w-md glass-modal rounded-3xl overflow-hidden shadow-2xl border border-[rgba(255,255,255,0.12)]">
-          <div className="p-4 px-6 bg-[#17212b] border-b border-[rgba(255,255,255,0.06)] flex items-center justify-between">
+          <div className="p-4 px-6 bg-theme-secondary border-b border-[rgba(255,255,255,0.06)] flex items-center justify-between">
             {renderStepIndicator()}
-            <button onClick={handleClose} className="p-1.5 rounded-lg text-[#7f91a4] hover:text-white hover:bg-[#242f3d]"><X className="w-5 h-5" /></button>
+            <button onClick={handleClose} className="p-1.5 rounded-lg text-theme-secondary hover:text-white hover:bg-theme-input"><X className="w-5 h-5" /></button>
           </div>
           <div className="p-6 space-y-4 text-center">
             <div className="p-2 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-400 w-fit mx-auto">
               <AlertTriangle className="w-6 h-6" />
             </div>
             <h3 className="text-sm font-bold text-white">Check the transfer</h3>
-            <p className="text-xs text-[#7f91a4] leading-relaxed">
+            <p className="text-xs text-theme-secondary leading-relaxed">
               <strong className="text-white">{destUser?.display_name || 'The other device'}</strong> is sending its
               message history to this device. When you approve, this device signs the server's
               challenge with its own identity key and the sender's signature is checked against
               the key directory - a sender that cannot prove who it is is refused.
             </p>
 
-            <div className="bg-[#0f1822] p-3 rounded-xl space-y-1 text-left">
+            <div className="bg-theme-deep p-3 rounded-xl space-y-1 text-left">
               {fingerprint && (
                 <div>
-                  <p className="text-[10px] uppercase tracking-wide text-[#7f91a4]">Transfer fingerprint</p>
+                  <p className="text-[10px] uppercase tracking-wide text-theme-secondary">Transfer fingerprint</p>
                   <p className="text-xs font-mono text-emerald-300 break-all select-all">{fingerprint}</p>
                 </div>
               )}
               <div>
-                <p className="text-[10px] uppercase tracking-wide text-[#7f91a4]">Transfer ID</p>
+                <p className="text-[10px] uppercase tracking-wide text-theme-secondary">Transfer ID</p>
                 <p className="text-xs font-mono text-white break-all select-all">{transferId}</p>
               </div>
               <div>
-                <p className="text-[10px] uppercase tracking-wide text-[#7f91a4]">Expires</p>
+                <p className="text-[10px] uppercase tracking-wide text-theme-secondary">Expires</p>
                 <p className="text-xs font-mono text-white">{formatExpiry(expiresAt)}</p>
               </div>
             </div>
 
-            <p className="text-[11px] text-[#7f91a4]">
+            <p className="text-[11px] text-theme-secondary">
               Compare the fingerprint with the one on the sending device. If they differ, do not approve.
             </p>
 
             <div className="flex space-x-2 pt-2">
-              <button onClick={handleClose} className="flex-1 py-2.5 bg-[#1e2a38] hover:bg-[#28384b] text-white font-semibold text-xs rounded-xl border border-[rgba(255,255,255,0.08)]">
+              <button onClick={handleClose} className="flex-1 py-2.5 bg-theme-elevated hover:bg-[#28384b] text-white font-semibold text-xs rounded-xl border border-theme">
                 Cancel
               </button>
               <button onClick={handleDestApprove} disabled={loading} className="flex-1 py-2.5 bg-gradient-to-r from-emerald-500 to-emerald-600 hover:opacity-95 disabled:opacity-50 text-white font-semibold text-sm rounded-xl flex items-center justify-center space-x-1.5 shadow-lg shadow-emerald-500/25 transition-all">
@@ -1042,9 +1042,9 @@ export const HistoryTransferModal: React.FC<HistoryTransferModalProps> = ({ onCl
     return (
       <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
         <div className="w-full max-w-md glass-modal rounded-3xl overflow-hidden shadow-2xl border border-[rgba(255,255,255,0.12)]">
-          <div className="p-4 px-6 bg-[#17212b] border-b border-[rgba(255,255,255,0.06)] flex items-center justify-between">
+          <div className="p-4 px-6 bg-theme-secondary border-b border-[rgba(255,255,255,0.06)] flex items-center justify-between">
             {renderStepIndicator()}
-            <button onClick={handleCancel} className="p-1.5 rounded-lg text-[#7f91a4] hover:text-white hover:bg-[#242f3d]"><X className="w-5 h-5" /></button>
+            <button onClick={handleCancel} className="p-1.5 rounded-lg text-theme-secondary hover:text-white hover:bg-theme-input"><X className="w-5 h-5" /></button>
           </div>
           <div className="p-6 space-y-4 text-center">
             <div className="p-2 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 w-fit mx-auto">
@@ -1053,23 +1053,23 @@ export const HistoryTransferModal: React.FC<HistoryTransferModalProps> = ({ onCl
             <h3 className="text-sm font-bold text-white">
               {isSource ? 'Sending History' : 'Receiving History'}
             </h3>
-            <p className="text-xs text-[#7f91a4]">
+            <p className="text-xs text-theme-secondary">
               {totalBatches > 0
                 ? `Batch ${Math.min(currentBatch + (isSource ? 1 : 0), totalBatches)} of ${totalBatches}`
                 : 'Waiting for the first batch…'}
             </p>
 
-            <div className="w-full bg-[#0f1822] rounded-xl h-2 overflow-hidden">
+            <div className="w-full bg-theme-deep rounded-xl h-2 overflow-hidden">
               <div
                 className="h-full bg-gradient-to-r from-emerald-500 to-emerald-400 transition-all duration-300"
                 style={{ width: `${transferProgress}%` }}
               />
             </div>
 
-            <p className="text-xs text-[#7f91a4]">{Math.round(transferProgress)}% complete</p>
+            <p className="text-xs text-theme-secondary">{Math.round(transferProgress)}% complete</p>
 
             {!isSource && receivedMessages > 0 && (
-              <p className="text-xs text-[#7f91a4]">{receivedMessages} message(s) received</p>
+              <p className="text-xs text-theme-secondary">{receivedMessages} message(s) received</p>
             )}
 
             {isSource && skippedMessages > 0 && (
@@ -1094,14 +1094,14 @@ export const HistoryTransferModal: React.FC<HistoryTransferModalProps> = ({ onCl
     return (
       <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
         <div className="w-full max-w-md glass-modal rounded-3xl overflow-hidden shadow-2xl border border-[rgba(255,255,255,0.12)]">
-          <div className="p-4 px-6 bg-[#17212b] border-b border-[rgba(255,255,255,0.06)] flex items-center justify-between">
+          <div className="p-4 px-6 bg-theme-secondary border-b border-[rgba(255,255,255,0.06)] flex items-center justify-between">
             <div className="flex items-center space-x-2.5">
               <div className="p-2 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400">
                 <Check className="w-5 h-5" />
               </div>
               <div>
                 <h3 className="text-sm font-bold text-white">Transfer Complete</h3>
-                <p className="text-[11px] text-[#7f91a4]">
+                <p className="text-[11px] text-theme-secondary">
                   {isSource ? 'Your message history has been transferred' : 'The message history is now on this device'}
                 </p>
               </div>
@@ -1112,7 +1112,7 @@ export const HistoryTransferModal: React.FC<HistoryTransferModalProps> = ({ onCl
               <Check className="w-8 h-8" />
             </div>
             <h3 className="text-sm font-bold text-white">All Done!</h3>
-            <p className="text-xs text-[#7f91a4] leading-relaxed">
+            <p className="text-xs text-theme-secondary leading-relaxed">
               {isSource ? (
                 <>
                   Successfully transferred <strong className="text-white">{totalBatches}</strong> batch(es)
@@ -1132,7 +1132,7 @@ export const HistoryTransferModal: React.FC<HistoryTransferModalProps> = ({ onCl
               </div>
             )}
 
-            <div className="bg-[#0f1822] p-3 rounded-xl text-xs text-[#7f91a4]">
+            <div className="bg-theme-deep p-3 rounded-xl text-xs text-theme-secondary">
               Transfer ID: {transferId.slice(0, 8)}...
             </div>
 
@@ -1153,14 +1153,14 @@ export const HistoryTransferModal: React.FC<HistoryTransferModalProps> = ({ onCl
     return (
       <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
         <div className="w-full max-w-md glass-modal rounded-3xl overflow-hidden shadow-2xl border border-[rgba(255,255,255,0.12)]">
-          <div className="p-4 px-6 bg-[#17212b] border-b border-[rgba(255,255,255,0.06)] flex items-center justify-between">
+          <div className="p-4 px-6 bg-theme-secondary border-b border-[rgba(255,255,255,0.06)] flex items-center justify-between">
             <div className="flex items-center space-x-2.5">
               <div className="p-2 rounded-xl bg-red-500/15 border border-red-500/30 text-red-400">
                 <AlertCircle className="w-5 h-5" />
               </div>
               <div>
                 <h3 className="text-sm font-bold text-white">Transfer Failed</h3>
-                <p className="text-[11px] text-[#7f91a4]">An error occurred during transfer</p>
+                <p className="text-[11px] text-theme-secondary">An error occurred during transfer</p>
               </div>
             </div>
           </div>
@@ -1169,7 +1169,7 @@ export const HistoryTransferModal: React.FC<HistoryTransferModalProps> = ({ onCl
               <AlertCircle className="w-6 h-6" />
             </div>
             <h3 className="text-sm font-bold text-white">Transfer Failed</h3>
-            <p className="text-xs text-[#7f91a4] leading-relaxed">
+            <p className="text-xs text-theme-secondary leading-relaxed">
               {transferError || 'An unknown error occurred'}
             </p>
 
@@ -1178,7 +1178,7 @@ export const HistoryTransferModal: React.FC<HistoryTransferModalProps> = ({ onCl
                 <RotateCcw className="w-4 h-4" />
                 <span>Retry</span>
               </button>
-              <button onClick={handleClose} className="flex-1 py-2.5 bg-[#1e2a38] hover:bg-[#28384b] text-white font-semibold text-xs rounded-xl border border-[rgba(255,255,255,0.08)]">
+              <button onClick={handleClose} className="flex-1 py-2.5 bg-theme-elevated hover:bg-[#28384b] text-white font-semibold text-xs rounded-xl border border-theme">
                 Close
               </button>
             </div>

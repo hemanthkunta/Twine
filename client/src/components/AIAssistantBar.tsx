@@ -67,7 +67,7 @@ export const AIAssistantBar: React.FC<AIAssistantBarProps> = ({
 
   return (
     <>
-      <div className="w-full bg-[#0e1621] px-4 py-1.5 flex justify-center select-none">
+      <div className="w-full bg-theme-primary px-4 py-1.5 flex justify-center select-none">
         <div className="w-full max-w-3xl flex items-center justify-between overflow-x-auto space-x-2">
           {/* Smart reply pills */}
           <div className="flex items-center space-x-1.5 min-w-0 overflow-x-auto py-0.5">
@@ -80,14 +80,14 @@ export const AIAssistantBar: React.FC<AIAssistantBarProps> = ({
               <button
                 key={idx}
                 onClick={() => onSelectReply(reply)}
-                className="px-3 py-1 rounded-full bg-[#182533] hover:bg-[#2b5278] text-white/90 hover:text-white text-xs whitespace-nowrap transition-all border border-[rgba(255,255,255,0.06)] shadow-sm active:scale-95 flex-shrink-0"
+                className="px-3 py-1 rounded-full bg-[#182533] hover:bg-theme-active text-white/90 hover:text-white text-xs whitespace-nowrap transition-all border border-[rgba(255,255,255,0.06)] shadow-sm active:scale-95 flex-shrink-0"
               >
                 {reply}
               </button>
             ))}
 
             {smartReplies.length === 0 && (
-              <span className="text-[11px] text-[#7f91a4] italic whitespace-nowrap">
+              <span className="text-[11px] text-theme-secondary italic whitespace-nowrap">
                 {smartReplyEmptyReason(reason)}
               </span>
             )}
@@ -109,14 +109,14 @@ export const AIAssistantBar: React.FC<AIAssistantBarProps> = ({
       {showSummary && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md">
           <div className="w-full max-w-lg glass-modal rounded-3xl overflow-hidden shadow-2xl border border-[rgba(255,255,255,0.12)]">
-            <div className="flex items-center justify-between px-6 py-4 border-b border-[rgba(255,255,255,0.06)] bg-[#17212b]">
+            <div className="flex items-center justify-between px-6 py-4 border-b border-[rgba(255,255,255,0.06)] bg-theme-secondary">
               <div className="flex items-center space-x-2">
                 <Sparkles className="w-5 h-5 text-[#3fc5f0]" />
                 <h3 className="text-base font-bold text-white">AI Conversation Summary</h3>
               </div>
               <button
                 onClick={() => setShowSummary(false)}
-                className="p-1 rounded-lg text-[#7f91a4] hover:text-white hover:bg-[#242f3d]"
+                className="p-1 rounded-lg text-theme-secondary hover:text-white hover:bg-theme-input"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -124,13 +124,13 @@ export const AIAssistantBar: React.FC<AIAssistantBarProps> = ({
 
             <div className="p-6 space-y-4">
               {loadingSummary ? (
-                <div className="py-12 text-center text-xs text-[#7f91a4] flex flex-col items-center space-y-2">
+                <div className="py-12 text-center text-xs text-theme-secondary flex flex-col items-center space-y-2">
                   <span className="animate-spin text-xl">✨</span>
                   <span>Generating intelligent conversation summary...</span>
                 </div>
               ) : summaryData ? (
                 <>
-                  <div className="p-3.5 rounded-2xl bg-[#0f1822] border border-[rgba(255,255,255,0.06)] text-xs text-white/90 leading-relaxed">
+                  <div className="p-3.5 rounded-2xl bg-theme-deep border border-[rgba(255,255,255,0.06)] text-xs text-white/90 leading-relaxed">
                     {summaryData.summary}
                   </div>
 

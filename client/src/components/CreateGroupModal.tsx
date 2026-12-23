@@ -62,7 +62,7 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({ onClose, onC
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md pointer-events-none">
       <div className="w-full max-w-lg glass-modal rounded-3xl overflow-hidden shadow-2xl border border-[rgba(255,255,255,0.12)] pointer-events-auto">
         {/* Top Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-[rgba(255,255,255,0.06)] bg-[#17212b]">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-[rgba(255,255,255,0.06)] bg-theme-secondary">
           <div className="flex items-center space-x-2.5">
             {chatType === 'CHANNEL' ? (
               <Radio className="w-5 h-5 text-[#3fc5f0]" />
@@ -75,7 +75,7 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({ onClose, onC
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg text-[#7f91a4] hover:text-white hover:bg-[#242f3d]"
+            className="p-1.5 rounded-lg text-theme-secondary hover:text-white hover:bg-theme-input"
           >
             <X className="w-5 h-5" />
           </button>
@@ -90,14 +90,14 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({ onClose, onC
           )}
 
           {/* Type Selector */}
-          <div className="flex bg-[#0f1822] p-1 rounded-xl border border-[rgba(255,255,255,0.06)]">
+          <div className="flex bg-theme-deep p-1 rounded-xl border border-[rgba(255,255,255,0.06)]">
             <button
               type="button"
               onClick={() => setChatType('SUPERGROUP')}
               className={`flex-1 py-2 text-xs font-semibold rounded-lg flex items-center justify-center space-x-1.5 transition-all ${
                 chatType === 'SUPERGROUP'
-                  ? 'bg-[#2b5278] text-white shadow'
-                  : 'text-[#7f91a4] hover:text-white'
+                  ? 'bg-theme-active text-white shadow'
+                  : 'text-theme-secondary hover:text-white'
               }`}
             >
               <Users className="w-3.5 h-3.5" />
@@ -108,8 +108,8 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({ onClose, onC
               onClick={() => setChatType('CHANNEL')}
               className={`flex-1 py-2 text-xs font-semibold rounded-lg flex items-center justify-center space-x-1.5 transition-all ${
                 chatType === 'CHANNEL'
-                  ? 'bg-[#2b5278] text-white shadow'
-                  : 'text-[#7f91a4] hover:text-white'
+                  ? 'bg-theme-active text-white shadow'
+                  : 'text-theme-secondary hover:text-white'
               }`}
             >
               <Radio className="w-3.5 h-3.5" />
@@ -118,7 +118,7 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({ onClose, onC
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-[#7f91a4] mb-1">
+            <label className="block text-xs font-medium text-theme-secondary mb-1">
               {chatType === 'CHANNEL' ? 'Channel Name' : 'Group Name'}
             </label>
             <input
@@ -127,27 +127,27 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({ onClose, onC
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder={chatType === 'CHANNEL' ? 'e.g. 📢 Tech Trends & Announcements' : 'e.g. 🚀 Core Dev Team'}
-              className="w-full px-3.5 py-2.5 bg-[#0f1822] border border-[rgba(255,255,255,0.08)] rounded-xl text-white text-sm focus:border-[#2f88ff]"
+              className="w-full px-3.5 py-2.5 bg-theme-deep border border-theme rounded-xl text-white text-sm focus:border-[#2f88ff]"
             />
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-[#7f91a4] mb-1">Description (Optional)</label>
+            <label className="block text-xs font-medium text-theme-secondary mb-1">Description (Optional)</label>
             <textarea
               rows={2}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               placeholder="What is this group or channel about?"
-              className="w-full px-3.5 py-2 bg-[#0f1822] border border-[rgba(255,255,255,0.08)] rounded-xl text-white text-xs focus:border-[#2f88ff] resize-none"
+              className="w-full px-3.5 py-2 bg-theme-deep border border-theme rounded-xl text-white text-xs focus:border-[#2f88ff] resize-none"
             />
           </div>
 
           {/* Member Picker */}
           <div>
-            <label className="block text-xs font-medium text-[#7f91a4] mb-2">
+            <label className="block text-xs font-medium text-theme-secondary mb-2">
               Add Members ({selectedUserIds.size} selected)
             </label>
-            <div className="max-h-40 overflow-y-auto space-y-1 p-2 bg-[#0f1822] rounded-xl border border-[rgba(255,255,255,0.06)] divide-y divide-[rgba(255,255,255,0.03)]">
+            <div className="max-h-40 overflow-y-auto space-y-1 p-2 bg-theme-deep rounded-xl border border-[rgba(255,255,255,0.06)] divide-y divide-[rgba(255,255,255,0.03)]">
               {availableUsers.map((user) => {
                 const isSelected = selectedUserIds.has(user.id);
                 return (
@@ -160,7 +160,7 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({ onClose, onC
                       <UserAvatar name={user.display_name} avatarUrl={user.avatar_url} size="sm" isOnline={user.is_online} />
                       <div>
                         <div className="text-xs font-semibold text-white">{user.display_name}</div>
-                        <div className="text-[10px] text-[#7f91a4]">@{user.username}</div>
+                        <div className="text-[10px] text-theme-secondary">@{user.username}</div>
                       </div>
                     </div>
                     <div
