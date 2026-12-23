@@ -27,6 +27,7 @@
     "test:agents:parallel": "node run-agent-tests.js parallel-runner",
     "test:agents:all": "node run-agent-tests.js all",
     "verify:deploy": "node scripts/verify-deploy-config.mjs && node scripts/verify-production-seed.mjs",
+    "verify:shared": "node scripts/check-shared-drift.mjs",
     "sync": "node scripts/sync.mjs"
   },
   "devDependencies": {
