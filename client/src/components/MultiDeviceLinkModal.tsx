@@ -130,7 +130,7 @@ export const MultiDeviceLinkModal: React.FC<MultiDeviceLinkModalProps> = ({
                 disabled={loading}
                 className="p-1.5 rounded-lg text-[#7f91a4] hover:text-white hover:bg-[#242f3d] disabled:opacity-50"
                 title="Reload the device list"
-              >
+               aria-label="Reload the device list">
                 <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
               </button>
             </div>
@@ -182,7 +182,7 @@ export const MultiDeviceLinkModal: React.FC<MultiDeviceLinkModalProps> = ({
                           disabled={revokingId === device.deviceId}
                           className="px-2.5 py-1.5 rounded-xl bg-red-500/15 hover:bg-red-500/25 text-red-300 text-[10px] font-semibold border border-red-500/25 flex items-center space-x-1 flex-shrink-0 disabled:opacity-50"
                           title="Revoke this device — it can no longer exchange messages"
-                        >
+                         aria-label="Revoke this device — it can no longer exchange messages">
                           <Trash2 className="w-3 h-3" />
                           <span>{revokingId === device.deviceId ? 'Revoking…' : 'Revoke'}</span>
                         </button>

@@ -1593,7 +1593,7 @@ export const WebRTCManager: React.FC<WebRTCManagerProps> = ({
                                 onClick={handleDeclineCall}
                                 className="w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-red-600 hover:bg-red-700 text-white flex items-center justify-center shadow-lg shadow-red-600/40 transition-transform active:scale-90"
                                 title="Decline Call"
-                            >
+                             aria-label="Decline Call">
                                 <PhoneOff className="w-6 h-6 sm:w-7 sm:h-7" />
                                 <span className="sr-only">Decline</span>
                             </button>
@@ -1607,7 +1607,7 @@ export const WebRTCManager: React.FC<WebRTCManagerProps> = ({
                                 onClick={handleAcceptCall}
                                 className="w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-emerald-500 hover:bg-emerald-600 text-white flex items-center justify-center shadow-lg shadow-emerald-500/50 transition-transform active:scale-90 animate-pulse"
                                 title="Accept Call"
-                            >
+                             aria-label="Accept Call">
                                 <Phone className="w-6 h-6 sm:w-7 sm:h-7" />
                                 <span className="sr-only">Accept</span>
                             </button>
@@ -1678,7 +1678,7 @@ export const WebRTCManager: React.FC<WebRTCManagerProps> = ({
                                               : 'bg-red-500/15 text-red-400 border-red-500/40 animate-pulse'
                                     }`}
                                     title="Click to view real-time WebRTC quality metrics"
-                                >
+                                 aria-label="Click to view real-time WebRTC quality metrics">
                                     <Activity className="w-3 h-3" />
                                     <span>{stats.rttMs}ms</span>
                                     {stats.packetLossPercent > 0 && (
@@ -1971,7 +1971,7 @@ export const WebRTCManager: React.FC<WebRTCManagerProps> = ({
                             onClick={handleHangup}
                             className="w-13 h-13 sm:w-15 sm:h-15 rounded-full bg-red-600 hover:bg-red-700 text-white flex items-center justify-center shadow-lg shadow-red-600/40 transition-transform active:scale-95 ml-1"
                             title="End Call"
-                        >
+                         aria-label="End Call">
                             <PhoneOff className="w-6 h-6 sm:w-7 sm:h-7" />
                             <span className="sr-only">End Call</span>
                         </button>

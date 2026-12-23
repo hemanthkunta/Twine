@@ -145,7 +145,7 @@ export const CreatePollModal: React.FC<CreatePollModalProps> = ({ chatId, onClos
                           : 'border-white/20 text-transparent hover:border-emerald-500'
                       }`}
                       title="Set as correct answer"
-                    >
+                     aria-label="Set as correct answer">
                       <Check className="w-3.5 h-3.5" />
                     </button>
                   )}

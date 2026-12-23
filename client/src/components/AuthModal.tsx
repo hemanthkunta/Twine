@@ -214,7 +214,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess, onClose }) => {
             onClick={onClose}
             className="absolute top-3.5 right-3.5 z-30 p-2 rounded-xl bg-[#17212b] hover:bg-[#243242] text-white border border-white/15 transition-all shadow-lg"
             title="Close"
-          >
+           aria-label="Close">
             <X className="w-5 h-5 text-[#7f91a4] hover:text-white" />
           </button>
         )}

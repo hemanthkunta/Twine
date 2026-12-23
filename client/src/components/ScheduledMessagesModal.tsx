@@ -98,7 +98,7 @@ export const ScheduledMessagesModal: React.FC<ScheduledMessagesModalProps> = ({
                   onClick={() => cancel(m.id)}
                   title="Cancel scheduled message"
                   className="p-1.5 ml-3 flex-shrink-0 rounded-lg text-[#7f91a4] hover:text-red-400 hover:bg-[#242f3d]"
-                >
+                 aria-label="Cancel scheduled message">
                   <Trash2 className="w-4 h-4" />
                 </button>
               </div>

@@ -816,7 +816,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       onClick={() => handleRevokeSession(s.id)}
                       className="p-2 text-[#7f91a4] hover:text-[#ff3b30] hover:bg-[#ff3b30]/10 rounded-xl transition-all"
                       title="Terminate Session"
-                    >
+                     aria-label="Terminate Session">
                       <Trash2 className="w-4 h-4" />
                     </button>
                   )}

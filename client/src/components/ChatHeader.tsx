@@ -164,7 +164,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
             onClick={onBackMobile}
             className="md:hidden p-2 -ml-1 rounded-xl text-[#7f91a4] hover:text-white hover:bg-[#202b36] transition-colors flex-shrink-0"
             title="Back to Chats"
-          >
+           aria-label="Back to Chats">
             <ArrowLeft className="w-5 h-5" />
           </button>
         )}
@@ -276,7 +276,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
             onClick={onOpenMembers}
             className="hidden lg:flex p-2 rounded-xl hover:text-[#3fc5f0] hover:bg-[#202b36] transition-all"
             title="Members & Administration"
-          >
+           aria-label="Members & Administration">
             <Users className="w-4 h-4" />
           </button>
         )}
@@ -286,7 +286,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
             onClick={onOpenCreatePoll}
             className="hidden lg:flex p-2 rounded-xl hover:text-[#3fc5f0] hover:bg-[#202b36] transition-all"
             title="Create Poll or Quiz"
-          >
+           aria-label="Create Poll or Quiz">
             <BarChart3 className="w-4 h-4" />
           </button>
         )}
@@ -296,7 +296,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
             onClick={onOpenChannelDashboard}
             className="hidden lg:flex p-2 rounded-xl hover:text-purple-400 hover:bg-[#202b36] transition-all"
             title="Channel Analytics & Admin Dashboard"
-          >
+           aria-label="Channel Analytics & Admin Dashboard">
             <Radio className="w-4 h-4" />
           </button>
         )}
@@ -306,7 +306,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
             onClick={onOpenAIModeration}
             className="hidden md:flex p-2 rounded-xl text-purple-400 hover:bg-[#202b36] hover:text-purple-300 transition-all"
             title="Configure AI Moderation Bot"
-          >
+           aria-label="Configure AI Moderation Bot">
             <Bot className="w-4 h-4" />
           </button>
         )}
@@ -320,7 +320,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
               : 'hover:text-orange-400 hover:bg-[#202b36]'
           }`}
           title="Disappearing Messages Timer"
-        >
+         aria-label="Disappearing Messages Timer">
           <Flame className="w-4 h-4" />
         </button>
 
@@ -330,14 +330,14 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
             onClick={onOpenSafetyNumber}
             className="hidden sm:flex p-2 rounded-xl hover:text-emerald-400 hover:bg-[#202b36] transition-all"
             title="Verify Safety Number & QR Code"
-          >
+           aria-label="Verify Safety Number & QR Code">
             <ShieldCheck className="w-4 h-4" />
           </button>
         )}
 
         {/* Voice & Video Call Buttons (Disabled if contact is blocked) */}
         {isGroup &&
-          <button title="Join group video room" className="p-2 text-[#3fc5f0]" onClick={() => onStartCall('video')}>
+          <button title="Join group video room" className="p-2 text-[#3fc5f0]" onClick={() => onStartCall('video')} aria-label="Join group video room">
             <Video className="w-4 h-4" />
           </button>}
         {isDirect && !isBot && (
@@ -462,7 +462,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
                   onClick={() => sounds.previewSound(NotificationPrefs.getGlobalSound())}
                   title="Preview global default"
                   className="p-1 rounded-lg text-[#7f91a4] hover:text-white hover:bg-[#242f3d] transition-colors flex-shrink-0"
-                >
+                 aria-label="Preview global default">
                   <Play className="w-3 h-3" />
                 </button>
               </div>
@@ -506,7 +506,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
           onClick={onOpenSearch}
           className="p-2 sm:p-2.5 rounded-xl hover:text-white hover:bg-[#202b36] transition-all"
           title="Search messages"
-        >
+         aria-label="Search messages">
           <Search className="w-4 h-4" />
         </button>
 
@@ -518,7 +518,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
               showMoreMenu ? 'text-white bg-[#2b5278]' : 'hover:text-white hover:bg-[#202b36]'
             }`}
             title="More options (Search, Block, Clear, E2EE)"
-          >
+           aria-label="More options (Search, Block, Clear, E2EE)">
             <MoreVertical className="w-4 h-4" />
           </button>
 

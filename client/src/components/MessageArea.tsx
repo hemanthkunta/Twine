@@ -720,7 +720,7 @@ export const MessageArea: React.FC<MessageAreaProps> = ({
                                                         onClick={() => onReply(msg)}
                                                         className="p-1 text-[#7f91a4] hover:text-white rounded hover:bg-[#28384b]"
                                                         title="Reply"
-                                                    >
+                                                     aria-label="Reply">
                                                         <Reply className="w-3.5 h-3.5" />
                                                     </button>
 
@@ -729,7 +729,7 @@ export const MessageArea: React.FC<MessageAreaProps> = ({
                                                             onClick={() => onForward(msg)}
                                                             className="p-1 text-[#7f91a4] hover:text-[#3fc5f0] rounded hover:bg-[#28384b]"
                                                             title="Forward"
-                                                        >
+                                                         aria-label="Forward">
                                                             <Forward className="w-3.5 h-3.5" />
                                                         </button>
                                                     )}
@@ -739,7 +739,7 @@ export const MessageArea: React.FC<MessageAreaProps> = ({
                                                             onClick={() => onEdit(msg)}
                                                             className="p-1 text-[#7f91a4] hover:text-white rounded hover:bg-[#28384b]"
                                                             title="Edit"
-                                                        >
+                                                         aria-label="Edit">
                                                             <Edit3 className="w-3.5 h-3.5" />
                                                         </button>
                                                     )}
@@ -946,7 +946,7 @@ export const MessageArea: React.FC<MessageAreaProps> = ({
                                                                     onClick={cycleSpeed}
                                                                     className="px-1.5 py-0.5 rounded bg-black/30 text-[10px] font-mono font-bold text-white hover:bg-black/50 transition-colors"
                                                                     title="Change playback speed"
-                                                                >
+                                                                 aria-label="Change playback speed">
                                                                     {playbackSpeed}x
                                                                 </button>
                                                             </div>
@@ -975,7 +975,7 @@ export const MessageArea: React.FC<MessageAreaProps> = ({
                                                             bg-black/70 hover:bg-black/90
                                                             text-white flex items-center justify-center
                                                             transition-colors backdrop-blur-sm"
-                                                            >
+                                                             aria-label="Download image">
                                                                 <Download className="w-4 h-4" />
                                                             </button>
                                                         </div>
@@ -1007,7 +1007,7 @@ export const MessageArea: React.FC<MessageAreaProps> = ({
                                                             bg-black/70 hover:bg-black/90
                                                             text-white flex items-center justify-center
                                                             transition-colors backdrop-blur-sm"
-                                                            >
+                                                             aria-label="Download video">
                                                                 <Download className="w-4 h-4" />
                                                             </button>
                                                         </div>
@@ -1090,7 +1090,7 @@ export const MessageArea: React.FC<MessageAreaProps> = ({
                                                                 text-[#3fc5f0]
                                                                 flex items-center justify-center
                                                                 transition-colors flex-shrink-0"
-                                                                >
+                                                                 aria-label="Download file">
                                                                     <Download className="w-4 h-4" />
                                                                 </button>
                                                             </div>

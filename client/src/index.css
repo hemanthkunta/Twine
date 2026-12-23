@@ -12,12 +12,18 @@
         --bg-active: #2b5278;
         --bg-bubble-in: #182533;
         --bg-bubble-out: #2b5278;
+        --bg-elevated: #1e2a38;
+        --bg-deep: #0f1822;
         --border-color: rgba(255, 255, 255, 0.08);
         --text-primary: #ffffff;
         --text-secondary: #7f91a4;
         --text-muted: #5e6d7d;
+        --text-on-accent: #ffffff;
         --accent-primary: #2f88ff;
         --accent-secondary: #3fc5f0;
+        --status-online: #22c55e;
+        --status-danger: #ef4444;
+        --status-warning: #f59e0b;
     }
 
     * {
@@ -25,6 +31,11 @@
         padding: 0;
         box-sizing: border-box;
         -webkit-tap-highlight-color: transparent;
+    }
+
+    :is(button, a, input, textarea, select, [role='button']):focus-visible {
+        outline: 2px solid var(--accent-primary);
+        outline-offset: 2px;
     }
 
     body {
@@ -101,9 +112,18 @@
 .bg-theme-bubble-out {
     background-color: var(--bg-bubble-out);
 }
+.bg-theme-elevated {
+    background-color: var(--bg-elevated);
+}
+.bg-theme-deep {
+    background-color: var(--bg-deep);
+}
 
 .text-theme-primary {
     color: var(--text-primary);
+}
+.text-theme-on-accent {
+    color: var(--text-on-accent);
 }
 .text-theme-secondary {
     color: var(--text-secondary);

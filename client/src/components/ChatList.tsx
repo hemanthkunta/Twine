@@ -102,21 +102,21 @@ export const ChatList: React.FC<ChatListProps> = ({
             onClick={onOpenSettings}
             className="p-2 rounded-xl text-theme-secondary hover:text-[#3fc5f0] hover:bg-theme-hover transition-all"
             title="Settings & Preferences"
-          >
+           aria-label="Settings & Preferences">
             <Settings className="w-4 h-4" />
           </button>
           <button
             onClick={onSwitchAccount}
             className="p-2 rounded-xl text-theme-secondary hover:text-[#3fc5f0] hover:bg-theme-hover transition-all"
             title="Switch User Account"
-          >
+           aria-label="Switch User Account">
             <Sparkles className="w-4 h-4" />
           </button>
           <button
             onClick={onLogout}
             className="p-2 rounded-xl text-theme-secondary hover:text-red-400 hover:bg-theme-hover transition-all"
             title="Log Out"
-          >
+           aria-label="Log Out">
             <LogOut className="w-4 h-4" />
           </button>
         </div>
@@ -140,7 +140,7 @@ export const ChatList: React.FC<ChatListProps> = ({
             onClick={onNewGroup}
             className="p-2 bg-theme-input hover:bg-theme-hover text-[#3fc5f0] rounded-xl border border-theme transition-all"
             title="New Group / Channel"
-          >
+           aria-label="New Group / Channel">
             <Users className="w-4 h-4" />
           </button>
 
@@ -148,7 +148,7 @@ export const ChatList: React.FC<ChatListProps> = ({
             onClick={onNewChat}
             className="p-2 bg-[#2f88ff] hover:bg-[#2575dc] text-white rounded-xl shadow-md shadow-[#2f88ff]/20 transition-transform active:scale-95"
             title="New Direct Message"
-          >
+           aria-label="New Direct Message">
             <Plus className="w-4 h-4" />
           </button>
         </div>

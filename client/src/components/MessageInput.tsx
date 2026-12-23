@@ -470,7 +470,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                                     : 'text-[#7f91a4] hover:text-white hover:bg-[#242f3d]'
                             }`}
                             title="Emojis"
-                        >
+                         aria-label="Emojis">
                             <Smile className="w-5 h-5" />
                         </button>
 
@@ -485,7 +485,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                                     : 'text-[#7f91a4] hover:text-white hover:bg-[#242f3d]'
                             }`}
                             title="Attach file, image, or AI copilot"
-                        >
+                         aria-label="Attach file, image, or AI copilot">
                             <Paperclip className="w-5 h-5" />
                         </button>}
 
@@ -522,7 +522,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                                         : 'text-[#7f91a4] hover:text-white hover:bg-[#242f3d]'
                                 }`}
                                 title="Schedule Message"
-                            >
+                             aria-label="Schedule Message">
                                 <Clock className="w-5 h-5" />
                             </button>
                         )}
@@ -543,7 +543,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                                 onClick={() => setIsVoiceRecording(true)}
                                 className="p-2.5 text-[#7f91a4] hover:text-[#3fc5f0] hover:bg-[#242f3d] rounded-xl transition-colors flex-shrink-0"
                                 title="Record Voice Note"
-                            >
+                             aria-label="Record Voice Note">
                                 <Mic className="w-5 h-5" />
                             </button>
                         )}

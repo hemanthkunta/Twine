@@ -464,7 +464,7 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({ onRecordingComplet
                 onClick={cancelRecording}
                 className="w-10 h-10 rounded-full flex items-center justify-center text-white/70 hover:text-white hover:bg-white/10"
                 title="Cancel recording"
-            >
+             aria-label="Cancel recording">
                 <X className="w-5 h-5" />
             </button>
 
@@ -511,7 +511,7 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({ onRecordingComplet
                 disabled={!isRecording}
                 className="w-11 h-11 rounded-full bg-[#3fc5f0] text-black flex items-center justify-center shadow-md hover:opacity-90 disabled:opacity-50"
                 title="Send voice note"
-            >
+             aria-label="Send voice note">
                 <Send className="w-5 h-5" />
             </button>
         </div>

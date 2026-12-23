@@ -46,7 +46,7 @@ export const LoRaBridgeModal: React.FC<LoRaBridgeModalProps> = ({ onClose, onBac
                 onClick={onBack}
                 className="p-1.5 rounded-lg text-[#7f91a4] hover:text-white hover:bg-[#242f3d] mr-1"
                 title="Back to Mesh Radar"
-              >
+               aria-label="Back to Mesh Radar">
                 <ArrowLeft className="w-5 h-5" />
               </button>
             )}

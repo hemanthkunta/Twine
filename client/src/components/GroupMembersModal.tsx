@@ -422,7 +422,7 @@ export const GroupMembersModal: React.FC<GroupMembersModalProps> = ({
             onClick={onClose}
             className="p-1.5 rounded-lg text-[#7f91a4] hover:text-white hover:bg-[#242f3d] flex-shrink-0"
             title="Close"
-          >
+           aria-label="Close">
             <X className="w-5 h-5" />
           </button>
         </div>
@@ -554,7 +554,7 @@ export const GroupMembersModal: React.FC<GroupMembersModalProps> = ({
                                   onClick={() => transferOwnership(member)}
                                   className="p-1.5 rounded-lg text-amber-400 hover:bg-amber-500/15 transition-colors"
                                   title="Hand over the ownership"
-                                >
+                                 aria-label="Hand over the ownership">
                                   <Crown className="w-4 h-4" />
                                 </button>
                               )}
@@ -579,7 +579,7 @@ export const GroupMembersModal: React.FC<GroupMembersModalProps> = ({
                                   onClick={() => remove(member)}
                                   className="p-1.5 rounded-lg text-red-400 hover:bg-red-500/15 transition-colors"
                                   title="Remove from the chat"
-                                >
+                                 aria-label="Remove from the chat">
                                   <UserMinus className="w-4 h-4" />
                                 </button>
                               )}
@@ -589,7 +589,7 @@ export const GroupMembersModal: React.FC<GroupMembersModalProps> = ({
                                   data-testid={`ban-member-${member.user_id}`}
                                   className="p-1.5 rounded-lg text-orange-400 hover:bg-orange-500/15 transition-colors"
                                   title="Ban from the chat (cannot be added back)"
-                                >
+                                 aria-label="Ban from the chat (cannot be added back)">
                                   <Ban className="w-4 h-4" />
                                 </button>
                               )}
@@ -633,7 +633,7 @@ export const GroupMembersModal: React.FC<GroupMembersModalProps> = ({
                       data-testid="show-banned-people"
                       className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-orange-300 hover:bg-orange-500/15 rounded-xl transition-colors"
                       title="The people who are banned from this chat"
-                    >
+                     aria-label="The people who are banned from this chat">
                       <ShieldOff className="w-3.5 h-3.5" />
                       <span>Banned{bans.length > 0 ? ` (${bans.length})` : ''}</span>
                     </button>
@@ -816,7 +816,7 @@ export const GroupMembersModal: React.FC<GroupMembersModalProps> = ({
                               data-testid={`unban-member-${banEntry.user_id}`}
                               className="px-2.5 py-1.5 text-[10px] font-semibold text-emerald-300 hover:bg-emerald-500/15 rounded-lg transition-colors"
                               title="Lift the ban"
-                            >
+                             aria-label="Lift the ban">
                               Lift ban
                             </button>
                           )}

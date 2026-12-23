@@ -98,7 +98,7 @@ export const AIAssistantBar: React.FC<AIAssistantBarProps> = ({
             onClick={handleFetchSummary}
             className="px-3 py-1 rounded-xl bg-[#2f88ff]/15 hover:bg-[#2f88ff]/25 text-[#3fc5f0] text-xs font-semibold flex items-center space-x-1.5 flex-shrink-0 transition-colors border border-[#2f88ff]/20"
             title="Summarize conversation with AI"
-          >
+           aria-label="Summarize conversation with AI">
             <FileText className="w-3.5 h-3.5" />
             <span>Summarize</span>
           </button>

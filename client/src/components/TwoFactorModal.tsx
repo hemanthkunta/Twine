@@ -49,7 +49,7 @@ const ModalShell: React.FC<ModalShellProps> = ({ title, subtitle, onClose, child
                     onClick={onClose}
                     className="p-2 rounded-xl text-[#7f91a4] hover:text-white hover:bg-[#202b36] transition-colors flex-shrink-0"
                     title="Close"
-                >
+                 aria-label="Close">
                     <X className="w-5 h-5" />
                 </button>
             </div>
