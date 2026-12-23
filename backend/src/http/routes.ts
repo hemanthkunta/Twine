@@ -2,6 +2,7 @@ import { OTPService } from '../services/otp.service.js';
 import { classifyIdentifier } from '../services/identifier.service.js';
 import { pgLifetime, sqliteLifetime } from '../services/releasePolicy.js';
 import { Router, Request, Response, NextFunction } from 'express';
+import { opsRouter } from './routes/ops.routes.js';
 import { postgresAdmin } from '../services/postgresAdmin.js';
 import { PostgresDevices } from '../services/postgresDevices.js';
 import { gatewayStore } from '../db/gatewayStore.js';
@@ -2449,32 +2450,7 @@ router.post('/links/preview', authMiddleware, async (req: Request, res: Response
 });
 
 // 14. Health & Readiness Probes & Prometheus Metrics
-router.get('/health', (_req: Request, res: Response) => {
-    res.json({
-        status: 'ok',
-        timestamp: new Date().toISOString(),
-        onlineUsersCount: PresenceService.getOnlineUserIds().length,
-    });
-});
-
-router.get('/ready', async (_req: Request, res: Response) => {
-    const dbOk = gatewayStore
-        ? await gatewayStore.query('SELECT 1 FROM chat_members LIMIT 1',[]).then(()=>true,()=>false)
-        : checkDbHealth();
-    if (dbOk) {
-        res.json({
-            status: 'ready',
-            database: 'connected',
-            timestamp: new Date().toISOString(),
-        });
-    } else {
-        res.status(503).json({
-            status: 'not_ready',
-            database: 'disconnected',
-            timestamp: new Date().toISOString(),
-        });
-    }
-});
+router.use(opsRouter);
 
 // =============================================================================
 // History Transfer API
@@ -2743,17 +2719,6 @@ router.get('/history-transfer/list', authMiddleware, asyncRoute(async (req: Requ
     const userId = (req as any).user.id;
     res.json({ transfers: await HistoryTransferService.listActiveTransfers(userId) });
 }));
-
-router.get('/metrics', (req: Request, res: Response) => {
-    const secret = process.env.METRICS_TOKEN;
-    const token = Buffer.from(req.headers.authorization || '');
-    const expected = Buffer.from('Bearer ' + secret);
-    if (!secret || secret.length < 32 || token.length !== expected.length || !timingSafeEqual(token, expected)) {
-        return res.sendStatus(403);
-    }
-    res.setHeader('Content-Type', 'text/plain; version=0.0.4');
-    res.send(MetricsService.getMetricsText());
-});
 
 // The requester is always the signed-in account. No message bodies, credentials
 // or attachments go into the moderation queue. Completion requires human review.
