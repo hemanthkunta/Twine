@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import {
   TestAgent,
-  DEMO_USERS,
+  signInPeers,
   BASE_URL,
   SELECTORS,
 } from './base';
@@ -36,6 +36,10 @@ test.describe('E2EE Incognito Browser Context Tests', () => {
 
     alice = new TestAgent(alicePage, aliceContext, 'alice-incognito');
     bob = new TestAgent(bobPage, bobContext, 'bob-incognito');
+
+    // A filtered group test must start with authenticated peers even when
+    // the separate login assertion is not part of the run.
+    await signInPeers(alice, bob);
   });
 
   test.afterAll(async () => {
@@ -44,15 +48,9 @@ test.describe('E2EE Incognito Browser Context Tests', () => {
   });
 
   test('Alice and Bob login in separate incognito contexts', async () => {
-    // Alice logs in
-    await alice.navigateToApp();
-    await alice.login('alice');
     await expect(alicePage.locator(SELECTORS.chatList)).toBeVisible({ timeout: 45000 });
     await expect(alicePage.locator(SELECTORS.composer)).toBeVisible({ timeout: 15000 });
 
-    // Bob logs in
-    await bob.navigateToApp();
-    await bob.login('bob');
     await expect(bobPage.locator(SELECTORS.chatList)).toBeVisible({ timeout: 45000 });
     await expect(bobPage.locator(SELECTORS.composer)).toBeVisible({ timeout: 15000 });
 

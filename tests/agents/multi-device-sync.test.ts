@@ -84,13 +84,12 @@ test.describe('Multi-Device E2EE Tests (one device per installation)', () => {
     const [alice1, alice2, bob] = agents;
 
     try {
-      await alice1.navigateToApp();
-      await alice2.navigateToApp();
-      await bob.navigateToApp();
-
-      await alice1.login('alice');
-      await alice2.login('alice');
-      await bob.login('bob');
+      await Promise.all(agents.map(agent => agent.navigateToApp()));
+      // Register Alice's installations in order while Bob signs in independently.
+      await Promise.all([
+        alice1.login('alice').then(() => alice2.login('alice')),
+        bob.login('bob'),
+      ]);
 
       await Promise.all(agents.map((a) => a.waitForWebSocketConnection()));
 
@@ -106,9 +105,7 @@ test.describe('Multi-Device E2EE Tests (one device per installation)', () => {
       await bob['page'].waitForSelector(`text=${groupName}`, { timeout: 25000 });
       await expect(bob['page'].locator(`text=${groupName}`).first()).toBeVisible();
     } finally {
-      for (const agent of agents) {
-        await agent.close();
-      }
+      await Promise.all(agents.map(agent => agent.close()));
     }
   });
 

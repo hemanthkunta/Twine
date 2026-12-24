@@ -75,9 +75,9 @@ export const ThreadModal: React.FC<ThreadModalProps> = ({
             </div>
           </div>
 
-          <button
+          <button type="button" aria-label="Close"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-[#7f91a4] hover:text-white hover:bg-[#242f3d]"
+            className="min-w-9 min-h-9 grid place-items-center shrink-0 rounded-lg text-[#7f91a4] hover:text-white hover:bg-[#242f3d]"
           >
             <X className="w-5 h-5" />
           </button>
@@ -162,7 +162,7 @@ export const ThreadModal: React.FC<ThreadModalProps> = ({
             placeholder="Reply to thread..."
             className="flex-1 px-3.5 py-2.5 bg-[#0f1822] border border-[rgba(255,255,255,0.08)] rounded-xl text-white text-xs focus:border-[#2f88ff] focus:outline-none"
           />
-          <button
+          <button aria-label="Send reply"
             type="submit"
             disabled={!replyText.trim()}
             className="p-2.5 rounded-xl bg-gradient-to-r from-[#2f88ff] to-[#3fc5f0] text-white disabled:opacity-40 transition-opacity"

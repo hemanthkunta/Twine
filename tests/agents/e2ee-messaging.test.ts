@@ -4,7 +4,7 @@ import {
   DEMO_USERS,
   BASE_URL,
   SELECTORS,
-  createTestAgents,
+  signInPeers,
 } from './base';
 
 test.describe.configure({ mode: 'serial' });
@@ -22,6 +22,7 @@ test.describe('E2EE Browser Acceptance Tests', () => {
     bobPage = await context2.newPage();
     alice = new TestAgent(alicePage, context1, 'alice-e2ee');
     bob = new TestAgent(bobPage, context2, 'bob-e2ee');
+    await signInPeers(alice, bob);
   });
 
   test.afterAll(async () => {
@@ -30,12 +31,6 @@ test.describe('E2EE Browser Acceptance Tests', () => {
   });
 
   test('Alice and Bob can login and establish E2EE session', async () => {
-    await alice.navigateToApp();
-    await alice.login('alice');
-    
-    await bob.navigateToApp();
-    await bob.login('bob');
-
     await expect(alicePage.locator(SELECTORS.chatList)).toBeVisible();
     await expect(bobPage.locator(SELECTORS.chatList)).toBeVisible();
 

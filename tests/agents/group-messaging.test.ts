@@ -1,21 +1,22 @@
 import { test, expect } from '@playwright/test';
 import { TestAgent, DEMO_USERS, SELECTORS, createTestAgents } from './base';
 
+// Each demo user has a separate context and can sign in independently.
+async function signInMembers(agents: TestAgent[]) {
+  await Promise.all(agents.map(async agent => {
+    await agent.navigateToApp();
+    await agent.login(agent.getName());
+    await agent.waitForWebSocketConnection();
+  }));
+}
+
 test.describe('Group Messaging Tests', () => {
   test('alice creates group with bob and charlie', async ({ browser }) => {
     const agents = await createTestAgents(browser, 3, ['alice', 'bob', 'charlie']);
     const [alice, bob, charlie] = agents;
     
     try {
-      await alice.navigateToApp();
-      await bob.navigateToApp();
-      await charlie.navigateToApp();
-      
-      await alice.login('alice');
-      await bob.login('bob');
-      await charlie.login('charlie');
-      
-      await Promise.all(agents.map(a => a.waitForWebSocketConnection()));
+      await signInMembers(agents);
       
       const groupName = `Test Group ${Date.now()}`;
       await alice.createGroup(groupName, ['Bob Vance', 'Charlie Smith']);
@@ -39,20 +40,11 @@ test.describe('Group Messaging Tests', () => {
     const [alice, bob, charlie] = agents;
     
     try {
-      await alice.navigateToApp();
-      await bob.navigateToApp();
-      await charlie.navigateToApp();
-      
-      await alice.login('alice');
-      await bob.login('bob');
-      await charlie.login('charlie');
-      
-      await Promise.all(agents.map(a => a.waitForWebSocketConnection()));
+      await signInMembers(agents);
       
       const groupName = `Fanout Group ${Date.now()}`;
       await alice.createGroup(groupName, ['Bob Vance', 'Charlie Smith']);
-      await bob.selectGroup(groupName);
-      await charlie.selectGroup(groupName);
+      await Promise.all([bob.selectGroup(groupName), charlie.selectGroup(groupName)]);
       
       const message = `Group message ${Date.now()}`;
       await alice.sendMessage(message);
@@ -92,23 +84,14 @@ test.describe('Group Messaging Tests', () => {
     const [alice, bob, charlie] = agents;
     
     try {
-      await alice.navigateToApp();
-      await bob.navigateToApp();
-      await charlie.navigateToApp();
-      
-      await alice.login('alice');
-      await bob.login('bob');
-      await charlie.login('charlie');
-      
-      await Promise.all(agents.map(a => a.waitForWebSocketConnection()));
+      await signInMembers(agents);
       
       const groupName = `Reply Group ${Date.now()}`;
       await alice.createGroup(groupName, ['Bob Vance', 'Charlie Smith']);
       
       await alice.sendMessage(`Alice starts ${Date.now()}`);
       
-      await bob.selectGroup(groupName);
-      await charlie.selectGroup(groupName);
+      await Promise.all([bob.selectGroup(groupName), charlie.selectGroup(groupName)]);
       
       const reply = `Bob replies ${Date.now()}`;
       await bob.sendMessage(reply);
@@ -130,15 +113,7 @@ test.describe('Group Messaging Tests', () => {
     const [alice, bob, charlie, diana] = agents;
     
     try {
-      for (const agent of agents) {
-        await agent.navigateToApp();
-      }
-      await alice.login('alice');
-      await bob.login('bob');
-      await charlie.login('charlie');
-      await diana.login('diana');
-      
-      await Promise.all(agents.map(a => a.waitForWebSocketConnection()));
+      await signInMembers(agents);
       
       const group1 = `Group One ${Date.now()}`;
       const group2 = `Group Two ${Date.now()}`;
@@ -168,20 +143,11 @@ test.describe('Group Messaging Tests', () => {
     const [alice, bob, charlie] = agents;
     
     try {
-      await alice.navigateToApp();
-      await bob.navigateToApp();
-      await charlie.navigateToApp();
-      
-      await alice.login('alice');
-      await bob.login('bob');
-      await charlie.login('charlie');
-      
-      await Promise.all(agents.map(a => a.waitForWebSocketConnection()));
+      await signInMembers(agents);
       
       const groupName = `Receipt Group ${Date.now()}`;
       await alice.createGroup(groupName, ['Bob Vance', 'Charlie Smith']);
-      await bob.selectGroup(groupName);
-      await charlie.selectGroup(groupName);
+      await Promise.all([bob.selectGroup(groupName), charlie.selectGroup(groupName)]);
       
       const message = `Receipt test ${Date.now()}`;
       await alice.sendMessage(message);
@@ -267,12 +233,7 @@ test.describe('Group Messaging Tests', () => {
     const [alice, charlie] = agents;
 
     try {
-      for (const agent of agents) {
-        await agent.navigateToApp();
-      }
-      await alice.login('alice');
-      await charlie.login('charlie');
-      await Promise.all(agents.map(a => a.waitForWebSocketConnection()));
+      await signInMembers(agents);
 
       const groupName = `Broadcast Group ${Date.now()}`;
       await alice.createGroup(groupName, ['Bob Vance', 'Charlie Smith']);

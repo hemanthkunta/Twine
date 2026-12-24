@@ -66,9 +66,9 @@ export const ScheduledMessagesModal: React.FC<ScheduledMessagesModalProps> = ({
               <p className="text-[11px] text-[#7f91a4]">Delivery Queued on the Server</p>
             </div>
           </div>
-          <button
+          <button type="button" aria-label="Close"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-[#7f91a4] hover:text-white hover:bg-[#242f3d]"
+            className="min-w-9 min-h-9 grid place-items-center shrink-0 rounded-lg text-[#7f91a4] hover:text-white hover:bg-[#242f3d]"
           >
             <X className="w-5 h-5" />
           </button>

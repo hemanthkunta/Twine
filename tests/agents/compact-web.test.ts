@@ -1,6 +1,30 @@
 import { test, expect } from '@playwright/test';
 import { createTestAgents, SELECTORS } from './base';
 
+test('compact account switcher keeps the phone tab clear of the close button', async ({ browser }) => {
+  const [alice] = await createTestAgents(browser, 1, ['alice']);
+  const page = alice['page'];
+  try {
+    await alice.navigateToApp();
+    await alice.login('alice');
+    await page.getByTitle('Switch User Account').click();
+    const close = page.getByTitle('Close', { exact: true });
+    const phone = page.getByRole('button', { name: 'Phone or Email', exact: true });
+    for (const viewport of [{ width: 320, height: 568 }, { width: 667, height: 320 }]) {
+      await page.setViewportSize(viewport);
+      await expect(phone).toBeInViewport({ ratio: 0.99 });
+      const [a, b] = await Promise.all([close.boundingBox(), phone.boundingBox()]);
+      expect(a && b && (a.y + a.height <= b.y || b.x + b.width <= a.x)).toBeTruthy();
+    }
+    await phone.click();
+    await expect(phone).toHaveAttribute('aria-pressed', 'true');
+    await close.click();
+    await expect(phone).toBeHidden();
+  } finally {
+    await alice.close();
+  }
+});
+
 test('compact group picker supports keyboard selection and the radar fits a narrow screen', async ({ browser }) => {
   const [alice] = await createTestAgents(browser, 1, ['alice']);
   const page = alice['page'];

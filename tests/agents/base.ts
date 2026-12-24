@@ -310,6 +310,7 @@ export class TestAgent {
           );
           return Boolean(chatList || welcome || composer);
         },
+        undefined,
         { timeout: 45000 }
       );
     } catch (error) {
@@ -319,7 +320,7 @@ export class TestAgent {
       const authError = await this.page
         .locator('div:has-text("failed"), div:has-text("Invalid")')
         .first()
-        .textContent()
+        .textContent({ timeout: 1000 })
         .catch(() => null);
       throw new Error(
         `Login for "${username}" did not reach the app shell. Auth error: ${authError || 'none'}. Body: ${bodyText}`
@@ -714,6 +715,15 @@ export class MultiAgentTestRunner {
   }
 }
 
+export async function signInPeers(alice: TestAgent, bob: TestAgent) {
+  const connect = async (agent: TestAgent, username: string) => {
+    await agent.navigateToApp();
+    await agent.login(username);
+    await agent.waitForWebSocketConnection();
+  };
+  await Promise.all([connect(alice, 'alice'), connect(bob, 'bob')]);
+}
+
 export async function createTestAgents(
   browser: any,
   count: number,
@@ -726,7 +736,7 @@ export async function createTestAgents(
     // Keep multiple software-rendered WebKit peers within a laptop's GPU budget.
     const context = await browser.newContext(chromium ? options : {
       serviceWorkers: options?.serviceWorkers,
-      ...(captureBrowsers.has(browser) && {
+      ...((captureBrowsers.has(browser) || (count >= 3 && browser.browserType().name() === 'webkit')) && {
         viewport: { width: 1024, height: 720 },
         deviceScaleFactor: 1,
         reducedMotion: 'reduce' as const,

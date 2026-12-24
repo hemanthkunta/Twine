@@ -676,7 +676,7 @@ export const HistoryTransferModal: React.FC<HistoryTransferModalProps> = ({ onCl
                 <p className="text-[11px] text-[#7f91a4]">Securely move your encrypted messages to a new device</p>
               </div>
             </div>
-            <button onClick={handleClose} className="p-1.5 rounded-lg text-[#7f91a4] hover:text-white hover:bg-[#242f3d]">
+            <button type="button" aria-label="Close" onClick={handleClose} className="min-w-9 min-h-9 grid place-items-center shrink-0 rounded-lg text-[#7f91a4] hover:text-white hover:bg-[#242f3d]">
               <X className="w-5 h-5" />
             </button>
           </div>
@@ -712,7 +712,7 @@ export const HistoryTransferModal: React.FC<HistoryTransferModalProps> = ({ onCl
         <div className="w-full max-w-md glass-modal rounded-3xl max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain shadow-2xl border border-[rgba(255,255,255,0.12)]">
           <div className="p-4 px-6 bg-[#17212b] border-b border-[rgba(255,255,255,0.06)] flex items-center justify-between">
             {renderStepIndicator()}
-            <button onClick={handleClose} className="p-1.5 rounded-lg text-[#7f91a4] hover:text-white hover:bg-[#242f3d]"><X className="w-5 h-5" /></button>
+            <button type="button" aria-label="Close" onClick={handleClose} className="min-w-9 min-h-9 grid place-items-center shrink-0 rounded-lg text-[#7f91a4] hover:text-white hover:bg-[#242f3d]"><X className="w-5 h-5" /></button>
           </div>
           <div className="p-6 space-y-4">
             <h3 className="text-sm font-bold text-white">Select Source Device</h3>
@@ -838,7 +838,7 @@ export const HistoryTransferModal: React.FC<HistoryTransferModalProps> = ({ onCl
         <div className="w-full max-w-lg glass-modal rounded-3xl max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain shadow-2xl border border-[rgba(255,255,255,0.12)]">
           <div className="p-4 px-6 bg-[#17212b] border-b border-[rgba(255,255,255,0.06)] flex items-center justify-between">
             {renderStepIndicator()}
-            <button onClick={handleCancel} className="p-1.5 rounded-lg text-[#7f91a4] hover:text-white hover:bg-[#242f3d]"><X className="w-5 h-5" /></button>
+            <button type="button" aria-label="Cancel transfer" onClick={handleCancel} className="min-w-9 min-h-9 grid place-items-center shrink-0 rounded-lg text-[#7f91a4] hover:text-white hover:bg-[#242f3d]"><X className="w-5 h-5" /></button>
           </div>
           <div className="p-6 space-y-4 text-center">
             <div className="p-2 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 w-fit mx-auto">
@@ -942,7 +942,7 @@ export const HistoryTransferModal: React.FC<HistoryTransferModalProps> = ({ onCl
         <div className="w-full max-w-md glass-modal rounded-3xl max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain shadow-2xl border border-[rgba(255,255,255,0.12)]">
           <div className="p-4 px-6 bg-[#17212b] border-b border-[rgba(255,255,255,0.06)] flex items-center justify-between">
             {renderStepIndicator()}
-            <button onClick={handleClose} className="p-1.5 rounded-lg text-[#7f91a4] hover:text-white hover:bg-[#242f3d]"><X className="w-5 h-5" /></button>
+            <button type="button" aria-label="Close" onClick={handleClose} className="min-w-9 min-h-9 grid place-items-center shrink-0 rounded-lg text-[#7f91a4] hover:text-white hover:bg-[#242f3d]"><X className="w-5 h-5" /></button>
           </div>
           <div className="p-6 space-y-4 text-center">
             <div className="p-2 rounded-xl bg-[#2f88ff]/15 border border-[#2f88ff]/30 text-[#2f88ff] w-fit mx-auto">
@@ -987,7 +987,7 @@ export const HistoryTransferModal: React.FC<HistoryTransferModalProps> = ({ onCl
         <div className="w-full max-w-md glass-modal rounded-3xl max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain shadow-2xl border border-[rgba(255,255,255,0.12)]">
           <div className="p-4 px-6 bg-[#17212b] border-b border-[rgba(255,255,255,0.06)] flex items-center justify-between">
             {renderStepIndicator()}
-            <button onClick={handleClose} className="p-1.5 rounded-lg text-[#7f91a4] hover:text-white hover:bg-[#242f3d]"><X className="w-5 h-5" /></button>
+            <button type="button" aria-label="Close" onClick={handleClose} className="min-w-9 min-h-9 grid place-items-center shrink-0 rounded-lg text-[#7f91a4] hover:text-white hover:bg-[#242f3d]"><X className="w-5 h-5" /></button>
           </div>
           <div className="p-6 space-y-4 text-center">
             <div className="p-2 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-400 w-fit mx-auto">
@@ -1044,7 +1044,7 @@ export const HistoryTransferModal: React.FC<HistoryTransferModalProps> = ({ onCl
         <div className="w-full max-w-md glass-modal rounded-3xl max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain shadow-2xl border border-[rgba(255,255,255,0.12)]">
           <div className="p-4 px-6 bg-[#17212b] border-b border-[rgba(255,255,255,0.06)] flex items-center justify-between">
             {renderStepIndicator()}
-            <button onClick={handleCancel} className="p-1.5 rounded-lg text-[#7f91a4] hover:text-white hover:bg-[#242f3d]"><X className="w-5 h-5" /></button>
+            <button type="button" aria-label="Cancel transfer" onClick={handleCancel} className="min-w-9 min-h-9 grid place-items-center shrink-0 rounded-lg text-[#7f91a4] hover:text-white hover:bg-[#242f3d]"><X className="w-5 h-5" /></button>
           </div>
           <div className="p-6 space-y-4 text-center">
             <div className="p-2 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 w-fit mx-auto">

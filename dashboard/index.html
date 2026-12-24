@@ -6,7 +6,7 @@
     <title>Aether Messaging Platform - Project Dashboard</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script>
-        tailwind.config = {
+        if (window.tailwind) window.tailwind.config = {
             theme: {
                 extend: {
                     colors: {
@@ -22,6 +22,34 @@
     </script>
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
     <style>
+        /* Keep project status readable when the external stylesheet is unavailable. */
+        body { overflow-wrap: anywhere; }
+        body.offline-styles {
+            background: #f4f7fb;
+            color: #17243a;
+            font: 1rem/1.5 system-ui, sans-serif;
+            margin: 0;
+        }
+        .offline-styles .container { max-width: 76rem; margin: auto; padding: 1rem; }
+        .offline-styles h1 { font-size: clamp(1.5rem, 4vw, 2rem); line-height: 1.2; }
+        .offline-styles h2 { font-size: 1.125rem; margin: 0 0 1rem; }
+        .offline-styles section {
+            margin-block: 1.5rem;
+            padding: 1rem;
+            background: white;
+            border: 1px solid #dce4ef;
+            border-radius: 1rem;
+        }
+        .offline-styles .grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+            gap: 1rem;
+        }
+        .offline-styles .metric-card { background: #f4f7fb; border-radius: .75rem; padding: 1rem; }
+        .offline-styles p { margin: .25rem 0; }
+        .offline-styles .font-medium { font-weight: 600; }
+        .offline-styles .text-sm, .offline-styles .text-xs { font-size: .875rem; color: #475569; }
+        .offline-styles .hidden { display: none; }
         .metric-card {
             transition: transform 0.2s ease, box-shadow 0.2s ease;
         }
@@ -55,6 +83,7 @@
     </style>
 </head>
 <body class="bg-gray-50 min-h-screen">
+    <script>if (!window.tailwind) document.body.classList.add('offline-styles');</script>
     <div class="container mx-auto px-4 py-8">
         <header class="mb-8">
             <h1 class="text-3xl font-bold text-gray-800 flex items-center">

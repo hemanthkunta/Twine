@@ -556,9 +556,15 @@ html.glass-bubbles .msg-bubble-in {
     .auth-brand > :is(div:first-child, p) { display: none; }
     .auth-brand > div:last-child { margin-top: 0.35rem; }
     .auth-brand h2 { font-size: 1rem; line-height: 1.2; }
+    /* In account switching mode the close button sits above the tabs. */
+    button + .auth-brand { padding-top: 1rem; }
+    button + .auth-brand h2 { padding-inline: 3rem; }
+    button + .auth-brand > div:last-child { margin-top: 1.25rem; }
 }
 @media (max-height: 380px) {
     .auth-brand h2 { display: none; }
+    button + .auth-brand { padding-top: 0.5rem; padding-right: 3.75rem; }
+    button + .auth-brand > div:last-child { margin-top: 0; }
 }
 
 .live-note {
@@ -589,4 +595,15 @@ html.glass-bubbles .msg-bubble-in {
 /* Native select controls otherwise use a light surface in WebKit. */
 select {
   color-scheme: dark;
+}
+
+/* Keep keyboard focus visible even inside clipped panels and scrolling lists. */
+:is(button, a[href], input, textarea, select, summary, [role="button"]):focus-visible {
+  outline: 2px solid #80dfff;
+  outline-offset: -2px;
+}
+@media (forced-colors: active) {
+  :is(button, a[href], input, textarea, select, summary, [role="button"]):focus-visible {
+    outline-color: Highlight;
+  }
 }

@@ -421,10 +421,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-[#7f91a4] uppercase tracking-wider mb-1.5">
+                <label htmlFor="profile-display-name" className="block text-xs font-bold text-[#7f91a4] uppercase tracking-wider mb-1.5">
                   Display Name
                 </label>
                 <input
+                  id="profile-display-name"
                   type="text"
                   required
                   value={displayName}
@@ -434,10 +435,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-[#7f91a4] uppercase tracking-wider mb-1.5">
+                <label htmlFor="profile-username" className="block text-xs font-bold text-[#7f91a4] uppercase tracking-wider mb-1.5">
                   Username (@handle)
                 </label>
                 <input
+                  id="profile-username"
                   type="text"
                   required
                   value={username}
@@ -447,10 +449,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-[#7f91a4] uppercase tracking-wider mb-1.5">
+                <label htmlFor="profile-bio" className="block text-xs font-bold text-[#7f91a4] uppercase tracking-wider mb-1.5">
                   Bio
                 </label>
                 <textarea
+                  id="profile-bio"
                   rows={2}
                   value={bio}
                   onChange={(e) => setBio(e.target.value)}

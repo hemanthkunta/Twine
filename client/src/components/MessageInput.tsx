@@ -490,7 +490,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                                 {decodeSketch(replyToMessage.content_text) ? 'Shared sketch' : replyToMessage.content_text}
                             </div>
                         </div>
-                        <button
+                        <button type="button" aria-label="Cancel reply"
                             onClick={onClearReply}
                             className="p-1 text-[#7f91a4] hover:text-white rounded-lg"
                         >
@@ -506,7 +506,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                             <Edit3 className="w-3.5 h-3.5 text-amber-400" />
                             <span className="font-semibold text-amber-400">{savingEdit ? 'Saving edit…' : 'Editing Message'}</span>
                         </div>
-                        <button
+                        <button type="button" aria-label="Cancel edit"
                             onClick={onClearEdit}
                             className="p-1 text-[#7f91a4] hover:text-white rounded-lg"
                         >
