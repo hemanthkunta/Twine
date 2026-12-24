@@ -237,7 +237,12 @@ export class ThemeService {
   private static activeThemeId = 'classic_dark';
 
   static init() {
-    const saved = localStorage.getItem('aerogram_theme_id') || 'classic_dark';
+    let saved = 'classic_dark';
+    try {
+      saved = localStorage.getItem('aerogram_theme_id') || saved;
+    } catch {
+      // Storage can be blocked in private browsing.
+    }
     this.applyTheme(saved);
   }
 
@@ -251,7 +256,11 @@ export class ThemeService {
   static applyTheme(themeId: string): ThemeDefinition {
     const theme = THEME_PRESETS.find((t) => t.id === themeId) || THEME_PRESETS[0];
     this.activeThemeId = theme.id;
-    localStorage.setItem('aerogram_theme_id', theme.id);
+    try {
+      localStorage.setItem('aerogram_theme_id', theme.id);
+    } catch {
+      // Still apply the theme for this page when storage is unavailable.
+    }
 
     const root = document.documentElement;
     root.setAttribute('data-theme', theme.id);

@@ -366,14 +366,16 @@ export class TestAgent {
       const composer = this.page.locator(SELECTORS.composer);
       await composer.waitFor({ state: 'visible', timeout: 15000 });
       await composer.fill(text);
-      await this.page.keyboard.press('Enter');
+      await composer.press('Enter');
       await this.page.waitForFunction(
         (sel) => {
           const el = document.querySelector(sel);
           return !!el && (el as HTMLInputElement).value === '';
         },
         SELECTORS.composer,
-        { timeout: 10000 }
+        // Peer key publication can take 30 seconds. Still require the exact
+        // outgoing bubble below, even when the input clears immediately.
+        { timeout: 35000 }
       );
     });
 

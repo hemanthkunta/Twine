@@ -204,6 +204,8 @@ function proxyHttp(req, res) {
             port: target.port || 80,
             path: target.pathname + target.search,
             method: req.method,
+            // Avoid reusing a closing idle socket for a non-replayable sign-in.
+            agent: target.pathname === '/api/auth/login' ? false : undefined,
             headers: { ...headers, host: target.host },
         },
         (upstreamRes) => {

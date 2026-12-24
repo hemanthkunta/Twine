@@ -1,6 +1,60 @@
 import { test, expect } from '@playwright/test';
 import { createTestAgents, SELECTORS } from './base';
 
+test('settings preserves rejected edits and applies every theme on a narrow screen', async ({ browser }) => {
+  const [alice] = await createTestAgents(browser, 1, ['alice'], { serviceWorkers: 'block' });
+  const page = alice['page'];
+  try {
+    await page.route('**/api/users/profile', route => route.request().method() === 'PUT'
+      ? route.fulfill({ status: 503, json: { error: 'Temporary outage' } })
+      : route.continue());
+    await alice.navigateToApp();
+    await alice.login('alice');
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.getByTitle('Settings & Preferences').click();
+    const field = page.locator('#profile-bio');
+    await field.fill('Unsaved profile');
+    await page.getByRole('button', { name: 'Save Profile Changes' }).click();
+    await expect(page.getByRole('alert')).toBeVisible();
+    await expect(field).toHaveValue('Unsaved profile');
+    await page.getByText('Themes', { exact: true }).click();
+    const themes = [
+      ['Midnight OLED', 'midnight_oled'], ['Cyberpunk Neon Cyan', 'cyberpunk_cyan'],
+      ['Obsidian Emerald', 'obsidian_emerald'], ['Solar Sunset', 'solar_sunset'],
+      ['Arctic Snow Light', 'snow_light'], ['Aerogram Classic Dark', 'classic_dark'],
+    ];
+    for (const [name, id] of themes) {
+      const button = page.getByRole('button', { name: new RegExp(name) });
+      await button.click();
+      await expect(button).toHaveAttribute('aria-pressed', 'true');
+      await expect(page.locator('html')).toHaveAttribute('data-theme', id);
+      expect(await button.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    }
+    await page.getByRole('button', { name: /Arctic Snow Light/ }).click();
+    await page.reload();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'snow_light');
+    await page.getByTitle('Settings & Preferences').click();
+    for (const [tab, endpoint, empty, response] of [
+      ['Blocked', 'blocked', 'No Blocked Contacts', { blockedUserIds: [] }],
+      ['Sessions', 'sessions', 'No active sessions found.', { sessions: [] }],
+    ] as const) {
+      let rejected = true;
+      await page.route('**/api/users/' + endpoint, route => rejected
+        ? route.fulfill({ status: 503, json: { error: 'Unavailable' } })
+        : route.fulfill({ json: response }));
+      await page.getByRole('button', { name: tab, exact: true }).click();
+      await expect(page.getByRole('alert')).toContainText('Could not load');
+      await expect(page.getByText(empty, { exact: true })).toHaveCount(0);
+      rejected = false;
+      await page.getByRole('alert').getByRole('button', { name: 'Retry' }).click();
+      await expect(page.getByText(empty, { exact: true })).toBeVisible();
+      await expect(page.getByRole('alert')).toHaveCount(0);
+    }
+  } finally {
+    await alice.close();
+  }
+});
+
 test('compact account switcher keeps the phone tab clear of the close button', async ({ browser }) => {
   const [alice] = await createTestAgents(browser, 1, ['alice']);
   const page = alice['page'];

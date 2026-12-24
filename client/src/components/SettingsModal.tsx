@@ -66,6 +66,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const avatarInputRef = React.useRef<HTMLInputElement | null>(null);
   const [loading, setLoading] = useState(false);
   const [sessions, setSessions] = useState<UserSession[]>([]);
+  const [listState, setListState] = useState<'loading' | 'ready' | 'failed'>('loading');
+  const [retryList, setRetryList] = useState(0);
   const [blockedUserIds, setBlockedUserIds] = useState<string[]>([]);
   const [allUsers, setAllUsers] = useState<UserSummary[]>([]);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
@@ -158,21 +160,34 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   useEffect(() => {
-    if (tab === 'sessions') {
-      ApiService.getSessions()
-        .then((res) => setSessions(res.sessions))
-        .catch(() => setErrorMsg('Could not load sessions. Reopen Sessions to retry.'));
-    } else if (tab === 'blocked') {
-      ApiService.getBlockedUsers()
-        .then((res) => setBlockedUserIds(res.blockedUserIds || []))
-        .catch(() => {});
+    let active = true;
+    setListState('loading');
+    if (tab === 'sessions' || tab === 'blocked') {
+      const request = tab === 'sessions'
+        ? ApiService.getSessions().then(res => { if (active) setSessions(res.sessions); })
+        : ApiService.getBlockedUsers().then(res => { if (active) setBlockedUserIds(res.blockedUserIds); });
+      request.then(
+        () => { if (active) setListState('ready'); },
+        () => { if (active) setListState('failed'); }
+      );
+    }
+    if (tab === 'blocked') {
       ApiService.getDemoUsers()
-        .then((res) => setAllUsers(res.users || []))
+        .then((res) => { if (active) setAllUsers(res.users || []); })
         .catch(() => {});
     } else if (tab === 'security') {
       loadTwoFactorStatus();
     }
-  }, [tab]);
+    return () => { active = false; };
+  }, [tab, retryList]);
+
+  const listStatus = listState === 'failed' ? (
+    <div role="alert" className="text-sm text-red-300">
+      Could not load {tab === 'sessions' ? 'sessions' : 'blocked users'}.
+      <button type="button" className="p-2 text-sky-300 underline"
+        onClick={() => setRetryList(value => value + 1)}>Retry</button>
+    </div>
+  ) : <p role="status" className="text-sm text-slate-300">Loading…</p>;
 
   const handleProfileSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -323,7 +338,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             }`}
           >
             <Ban className="w-3.5 h-3.5 text-red-400" />
-            <span>Blocked ({blockedUserIds.length})</span>
+            <span>Blocked{tab === 'blocked' && listState === 'ready' ? ` (${blockedUserIds.length})` : ''}</span>
           </button>
 
           <button
@@ -384,7 +399,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           )}
           {errorMsg && (
-            <div className="mb-4 p-3 bg-red-500/15 border border-red-500/30 text-red-300 text-xs rounded-xl">
+            <div role="alert" className="mb-4 p-3 bg-red-500/15 border border-red-500/30 text-red-300 text-xs rounded-xl break-words">
               {errorMsg}
             </div>
           )}
@@ -608,7 +623,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 Blocked users cannot send you messages, see your online presence, or start voice & video calls with you.
               </div>
 
-              {blockedUserIds.length === 0 ? (
+              {listState !== 'ready' ? listStatus : blockedUserIds.length === 0 ? (
                 <div className="py-8 text-center space-y-2">
                   <div className="w-12 h-12 rounded-full bg-[#1c2836] mx-auto flex items-center justify-center text-emerald-400">
                     <UserCheck className="w-6 h-6" />
@@ -762,7 +777,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 )}
               </div>
 
-              {sessions.map((s) => (
+              {listState !== 'ready' ? listStatus : sessions.length === 0 ? (
+                <p role="status" className="text-sm text-slate-300">No active sessions found.</p>
+              ) : sessions.map((s) => (
                 <div
                   key={s.id}
                   className="p-3.5 bg-[#0f1822] border border-[rgba(255,255,255,0.06)] rounded-2xl flex items-center justify-between"
@@ -829,6 +846,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     return (
                       <button
                         key={t.id}
+                        type="button"
+                        aria-pressed={isSelected}
                         onClick={() => onThemeChange(t.id)}
                         className={`p-3 rounded-2xl border text-left transition-all ${
                           isSelected

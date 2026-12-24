@@ -2166,7 +2166,7 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
                 <SettingsModal
                     currentUser={currentUser}
                     currentTheme={currentTheme}
-                    onThemeChange={(theme) => setCurrentTheme(theme)}
+                    onThemeChange={(theme) => setCurrentTheme(ThemeService.applyTheme(theme).id)}
                     onClose={() => setShowSettingsModal(false)}
                     onProfileUpdated={(updated) => setCurrentUser(updated)}
                     onOpenLinkDevice={() => {

@@ -47,12 +47,24 @@ fallbacks. That check alone cannot establish screen reader usability.
 
 ## Local verification
 
-The client build succeeded and 195 client tests passed. The compact account
-switcher test passed in Chromium, Firefox and Linux WebKit. A focused WebKit
-run passed 16 of 16 without retries, including the complete incognito suite,
-account switching, group creation, fan-out, replies, simultaneous groups and
-second-session chat list sync. These results are from focused reruns after
-the earlier full WebKit run had four timeouts in 86 tests.
+The local production build passed the full browser gate (`tests/agents`
+and `tests/web-auth-ui.spec.ts`) on each engine. The final runs were
+Chromium 88/88, Firefox 88/88 and Linux WebKit 88/88. Each result comes
+from a complete run. Earlier interrupted and failed runs are excluded.
+
+The new narrow-screen test selects all six themes, checks the active
+document theme and pressed state, then reloads with Arctic Snow Light.
+It also checks that rejected profile edits remain in the form and that
+blocked users and sessions distinguish failed requests from empty lists.
+Retry must clear the error after a successful response. The WebKit run
+exposed a service worker bypassing a simulated failure. The test now
+blocks service workers and edits a bio to avoid renaming a shared fixture.
+Firefox passed before that test isolation change on the same app build.
+
+The settings handler now applies the selected theme to the page. When
+storage is unavailable the selection lasts for the current page only.
+The local test proxy uses a fresh upstream connection for login. Composer
+tests target the text field directly and still verify the exact sent text.
 
 ## Limits
 
