@@ -232,15 +232,16 @@ export async function handleSendMessage(
     if (isAssistantChat || (hasAITrigger && !chatIsSealed)) {
         setTimeout(() => {
             // Send typing indicator from AI bot
-            PresenceService.broadcastTyping(message.chat_id, AI_BOT_USER_ID, memberIds, true);
+            void PresenceService.broadcastTyping(message.chat_id, AI_BOT_USER_ID, memberIds, true)
+                .catch(() => console.warn('Assistant typing notification unavailable'));
 
             setTimeout(async () => {
-                PresenceService.broadcastTyping(
+                void PresenceService.broadcastTyping(
                     message.chat_id,
                     AI_BOT_USER_ID,
                     memberIds,
                     false
-                );
+                ).catch(() => console.warn('Assistant typing notification unavailable'));
                 try {
                     const viewerId = clientSession.userId;
                     const history = (await MessageService.getChatMessagesPage(message.chat_id, 10, {viewerId})).messages;

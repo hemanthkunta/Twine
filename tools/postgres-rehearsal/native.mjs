@@ -23,7 +23,7 @@ const {writePostgresMessage}=await dbModule('messageWrites')
 const {SCHEMA_SQL,SCHEMA_MIGRATIONS}=await dbModule('schema')
 const privateSchema = runtime || (args.length === 1 && args[0] === '--private')
 if (args.length && !privateSchema && !browserTest && !cutover && !failover && !encrypted && (args.length !== 2 || args[0] !== '--sqlite' || !args[1])) {
-  throw Error('Usage: node native.mjs [--private | --browser | --cutover | --failover | --encrypted | --sqlite path-to-existing.db]')
+  throw Error('Usage: node native.mjs [--runtime | --private | --browser | --cutover | --failover | --encrypted | --sqlite path-to-existing.db]')
 }
 const inputFile = args[1]
 const windows=process.platform==='win32'
@@ -64,7 +64,9 @@ async function rehearse() {
   writeFileSync(pw, password, { mode: 0o600 })
   run('initdb', ['-D', data, '-U', 'twine', '--pwfile', pw, '-A', 'scram-sha-256', '--locale=C', '-E', 'UTF8'])
   if (runtime) {
-    execFileSync('openssl',['req','-new','-x509','-newkey','rsa:2048','-nodes','-days','1',
+    const gitSsl = windows && process.env.ProgramFiles && join(process.env.ProgramFiles,'Git','usr','bin','openssl.exe')
+    const openssl = gitSsl && existsSync(gitSsl) ? gitSsl : 'openssl'
+    execFileSync(openssl,['req','-new','-x509','-newkey','rsa:2048','-nodes','-days','1',
       '-subj','/CN=localhost','-addext','subjectAltName=IP:127.0.0.1,DNS:localhost',
       '-out','server.crt','-keyout','server.key'],{cwd:data,stdio:'ignore'})
   }

@@ -191,39 +191,7 @@ export class PresenceService extends BaseService {
 
     static sendToUser(userId: string, frame: WSFrame) {
         clusterBroker.publish('delivery', 'frame', { userIds: [userId], frame });
-        const clients = this.connections.get(userId);
-        if (!clients || clients.size === 0) {
-            logger.debug('No active client connections');
-            return;
-        }
-
-        const data = JSON.stringify(frame);
-        let sentCount = 0;
-        for (const client of Array.from(clients)) {
-            // A revoked installation must not receive direct delivery either.
-            // `broadcastToUsers` already enforced this; `sendToUser` is used by
-            // targeted routes such as WebRTC signalling and had no such check.
-            if (client.e2eeDeviceId !== undefined && this.isDeviceRevoked(userId, client.e2eeDeviceId)) {
-                continue;
-            }
-
-            if (client.socket.readyState === WebSocket.OPEN) {
-                try {
-                    client.socket.send(data);
-                    sentCount++;
-                } catch (err) {
-                    // Socket closed between readyState check and send
-                    logger.warn('Socket closed during delivery');
-                    clients.delete(client);
-                }
-            } else {
-                clients.delete(client);
-            }
-        }
-        if (clients.size === 0) {
-            this.connections.delete(userId);
-        }
-        logger.debug({sentCount}, 'Presence delivery complete');
+        this.deliverLocal([userId], frame);
     }
 
     static broadcastToUsers(userIds: string[], frame: WSFrame, exclude?: string | WebSocket) {
@@ -280,7 +248,51 @@ export class PresenceService extends BaseService {
         return () => { clearInterval(timer); stopRevocations(); stopFrames(); };
     }
 
+    private static pendingDelivery = new WeakMap<ConnectedClient, Promise<number>>();
+
     static deliverLocal(userIds: string[], frame: WSFrame, exclude?: string | WebSocket) {
+        const store = gatewayStore;
+        if (!store) return this.sendChecked(userIds, frame, exclude);
+        // Snapshot recipients before the asynchronous lookup. A later socket
+        // must never inherit the previous installation's authorization.
+        const targets = new Set<ConnectedClient>();
+        const pending = new Set<Promise<number>>();
+        const users = [...new Set(userIds)].filter(id => {
+            const clients = this.connections.get(id);
+            if (!clients?.size) return false;
+            for (const client of clients) {
+                targets.add(client);
+                const previous = this.pendingDelivery.get(client);
+                if (previous) pending.add(previous);
+            }
+            return true;
+        });
+        if (!users.length) return 0;
+        // Overlapping broadcasts must retain frame order even if the pool
+        // completes queries out of order. Unrelated sockets remain independent.
+        const delivery = Promise.all(pending).then(async () => {
+            for (let i = 0; i < users.length; i += 400) {
+                const rows = await store.queryIn<{user_id:string;device_id:number}>(
+                    'SELECT user_id,device_id FROM devices WHERE is_revoked=1 AND user_id IN ({{IN}})',
+                    users.slice(i, i + 400)
+                );
+                for (const row of rows) {
+                    for (const client of this.connections.get(row.user_id) ?? []) {
+                        if (client.e2eeDeviceId === Number(row.device_id)) targets.delete(client);
+                    }
+                }
+            }
+            return this.sendChecked(users, frame, exclude, targets);
+        }).catch(() => {
+            logger.warn('PostgreSQL device verification failed, withholding delivery');
+            return 0;
+        });
+        for (const client of targets) this.pendingDelivery.set(client, delivery);
+        return delivery;
+    }
+
+    private static sendChecked(userIds: string[], frame: WSFrame, exclude?: string | WebSocket,
+                               targets?: Set<ConnectedClient>) {
         let sent = 0;
         const data = JSON.stringify(frame);
         // A remote gateway negotiated with its own sockets. Keep its replay
@@ -307,7 +319,7 @@ export class PresenceService extends BaseService {
                 // Skip revoked devices. The numeric E2EE device id is the one
                 // the key directory knows; the transport-level id is a
                 // free-form string and cannot be looked up there.
-                if (client.e2eeDeviceId !== undefined && this.isDeviceRevoked(userId, client.e2eeDeviceId)) {
+                if (targets ? !targets.has(client) : client.e2eeDeviceId !== undefined && this.isDeviceRevoked(userId, client.e2eeDeviceId)) {
                     continue;
                 }
 
@@ -349,26 +361,13 @@ export class PresenceService extends BaseService {
     }
 
     static broadcastToAll(frame: WSFrame, excludeUserId?: string) {
-        const data = JSON.stringify(frame);
-        for (const [userId, clients] of this.connections.entries()) {
-            if (excludeUserId && userId === excludeUserId) continue;
-            for (const client of clients) {
-                if (client.e2eeDeviceId !== undefined && this.isDeviceRevoked(userId, client.e2eeDeviceId)) {
-                    continue;
-                }
-                if (client.socket.readyState === WebSocket.OPEN) {
-                    try {
-                        client.socket.send(data);
-                    } catch (err) {
-                        logger.warn('Socket closed during broadcast');
-                        clients.delete(client);
-                    }
-                }
-            }
-            if (clients.size === 0) {
-                this.connections.delete(userId);
-            }
-        }
+        this.deliverLocal([...this.connections.keys()], frame, excludeUserId);
+    }
+
+    static heartbeat(user: string) {
+        if (!gatewayStore) return AuthService.updateLastSeen(user);
+        void gatewayStore.query('UPDATE users SET last_seen_at=$1 WHERE id=$2',
+            [new Date().toISOString(), user]).catch(() => logger.warn('Heartbeat persistence failed'));
     }
 
     private static pendingPresence = new Map<string, Promise<void>>();
@@ -517,13 +516,13 @@ export class PresenceService extends BaseService {
         return cleaned;
     }
 
-    static broadcastTyping(
+    static async broadcastTyping(
         chatId: string,
         senderId: string,
         memberIds: string[],
         isTyping: boolean
     ) {
-        const sender = AuthService.getUserById(senderId);
+        const sender = await AuthService.profile(senderId);
         if (!sender) return;
 
         const payload: WSUserTypingPayload = {

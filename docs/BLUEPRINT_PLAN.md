@@ -1,5 +1,13 @@
 # Twine blueprint completion plan
 
+## Local PostgreSQL release checks
+
+- Run `npm --prefix tools/postgres-rehearsal run test:browser` with a built web client. The Chromium rehearsal now seeds PostgreSQL directly and fails on SQLite access. Earlier browser results alone could not establish which database served the browser.
+- The gateway rehearsal checks membership before reactions and pins, reloads reactions from history, replaces and removes pins, and checks ordered offline delivery. PostgreSQL delivery checks device revocation before writing to a socket.
+- Run `npm --prefix tools/postgres-rehearsal run test:runtime` with OpenSSL, restic and compatible pg_dump and pg_restore available. The local WSL drill verified restricted production startup, encrypted scheduled backup, duplicate suppression and restoration of media and 34 application tables.
+
+These checks use disposable data. They do not validate the live database, an off-site backup schedule, regional failover or the full cross-browser suite on PostgreSQL.
+
 ## Release checks on 14–15 December 2026
 
 Keep the current production database and deployment unchanged. These results use synthetic data.

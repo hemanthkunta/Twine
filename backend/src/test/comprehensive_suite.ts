@@ -313,9 +313,9 @@ async function runTests() {
         }
 
         // Test 4: Toggle Emoji Reaction
-        const react1 = MessageService.toggleReaction(msg.id, 'usr_bob_002', '🔥');
+        const react1 = await MessageService.toggleReaction(msg.id, 'usr_bob_002', '🔥');
         assert(react1.reactions['🔥'].includes('usr_bob_002'), 'Reaction added');
-        const react2 = MessageService.toggleReaction(msg.id, 'usr_bob_002', '🔥');
+        const react2 = await MessageService.toggleReaction(msg.id, 'usr_bob_002', '🔥');
         assert(
             !react2.reactions['🔥'] || !react2.reactions['🔥'].includes('usr_bob_002'),
             'Reaction toggled off'

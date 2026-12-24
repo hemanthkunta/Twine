@@ -614,59 +614,43 @@ export class MessageService {
         };
     }
 
-    static toggleReaction(
-        messageId: string,
-        userId: string,
-        emoji: string
-    ): { chatId: string; reactions: Record<string, string[]> } {
-        const msg = BaseService.queryOne<{ chat_id: string }>(
-            'SELECT chat_id FROM messages WHERE id = ?',
-            [messageId]
-        );
-        if (!msg) throw new Error('Message not found');
-
-        const existing = BaseService.queryOne<{ id: string }>(
-            `
-        SELECT id FROM message_reactions WHERE message_id = ? AND user_id = ? AND emoji = ?
-      `,
-            [messageId, userId, emoji]
-        );
-
-        if (existing) {
-            BaseService.execute(`DELETE FROM message_reactions WHERE id = ?`, [existing.id]);
-
-            // Emit dashboard event for reaction removed
-            DashboardEventService.emitMessageFlowMetricsUpdate({
-                event: 'reaction_removed',
-                messageId: messageId,
-                userId: userId,
-                emoji: emoji,
-                timestamp: new Date().toISOString()
-            });
-        } else {
-            const id = `re_${crypto.randomUUID().slice(0, 12)}`;
-            BaseService.execute(
-                `
-            INSERT INTO message_reactions (id, message_id, user_id, emoji)
-            VALUES (?, ?, ?, ?)
-          `,
-                [id, messageId, userId, emoji]
-            );
-
-            // Emit dashboard event for reaction added
-            DashboardEventService.emitMessageFlowMetricsUpdate({
-                event: 'reaction_added',
-                messageId: messageId,
-                userId: userId,
-                emoji: emoji,
-                timestamp: new Date().toISOString()
-            });
-        }
-
-        return {
-            chatId: msg.chat_id,
-            reactions: this.getMessageReactions(messageId),
-        };
+    static async toggleReaction(messageId: string, userId: string, emoji: string) {
+        if (typeof emoji !== 'string' || !emoji.trim() || emoji.length > 64 ||
+            Object.hasOwn(Object.prototype, emoji)) throw Error('Invalid reaction');
+        const id = 're_' + crypto.randomUUID();
+        const result = gatewayStore ? await gatewayStore.adminTransaction(async query => {
+            const [message] = await query(`SELECT m.chat_id FROM messages m
+                JOIN chat_members cm ON cm.chat_id=m.chat_id AND cm.user_id=$2
+                WHERE m.id=$1 AND m.is_deleted=0
+                AND (m.expires_at IS NULL OR m.expires_at::timestamptz>now())
+                FOR UPDATE OF m,cm`, [messageId,userId]);
+            if (!message) throw Error('Message unavailable');
+            const removed = await query(`DELETE FROM message_reactions
+                WHERE message_id=$1 AND user_id=$2 AND emoji=$3 RETURNING id`, [messageId,userId,emoji]);
+            if (!removed.length) await query(`INSERT INTO message_reactions(id,message_id,user_id,emoji,created_at)
+                VALUES ($1,$2,$3,$4,$5)`, [id,messageId,userId,emoji,new Date().toISOString()]);
+            const rows = await query('SELECT emoji,user_id FROM message_reactions WHERE message_id=$1',[messageId]);
+            return { chatId: message.chat_id as string, removed: !!removed.length, rows };
+        }) : BaseService.transaction(conn => {
+            const message = conn.prepare(`SELECT m.chat_id FROM messages m
+                JOIN chat_members cm ON cm.chat_id=m.chat_id AND cm.user_id=?
+                WHERE m.id=? AND m.is_deleted=0
+                AND (m.expires_at IS NULL OR datetime(m.expires_at)>datetime('now'))`).get(userId,messageId);
+            if (!message) throw Error('Message unavailable');
+            const removed = conn.prepare(`DELETE FROM message_reactions
+                WHERE message_id=? AND user_id=? AND emoji=?`).run(messageId,userId,emoji).changes;
+            if (!removed) conn.prepare('INSERT INTO message_reactions(id,message_id,user_id,emoji) VALUES (?,?,?,?)')
+                .run(id,messageId,userId,emoji);
+            const rows = conn.prepare('SELECT emoji,user_id FROM message_reactions WHERE message_id=?').all(messageId);
+            return {chatId: message.chat_id as string, removed: !!removed, rows};
+        }, true);
+        DashboardEventService.emitMessageFlowMetricsUpdate({
+            event: result.removed ? 'reaction_removed' : 'reaction_added',
+            messageId, userId, emoji, timestamp: new Date().toISOString()
+        });
+        const reactions: Record<string, string[]> = Object.create(null);
+        for (const row of result.rows) (reactions[String(row.emoji)] ??= []).push(String(row.user_id));
+        return {chatId: result.chatId, reactions};
     }
 
     static getMessageReactions(messageId: string): Record<string, string[]> {
@@ -677,7 +661,7 @@ export class MessageService {
             [messageId]
         ) as { emoji: string; user_id: string }[];
 
-        const result: Record<string, string[]> = {};
+        const result: Record<string, string[]> = Object.create(null);
         for (const r of rows) {
             if (!result[r.emoji]) result[r.emoji] = [];
             result[r.emoji].push(r.user_id);
@@ -1251,7 +1235,7 @@ export class MessageService {
         )) {
             let entry = ctx.reactions.get(reaction.message_id);
             if (!entry) {
-                entry = {};
+                entry = Object.create(null) as Record<string, string[]>;
                 ctx.reactions.set(reaction.message_id, entry);
             }
             if (!entry[reaction.emoji]) entry[reaction.emoji] = [];

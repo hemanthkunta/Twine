@@ -109,6 +109,7 @@ try {
         assert.equal(response.status, 200);
         return await response.json() as {
             messages: Array<{id:string; content_text:string; status:string; views_count:number; reply_to?:{id:string};
+                reactions: Record<string,string[]>;
                 thread_message_count:number; poll?:{question:string;total_votes:number}}>;
             has_more:boolean; next_cursor:string;
         };
@@ -118,8 +119,8 @@ try {
     const replayMessage={type:'chat:new_message',timestamp:Date.now(),payload:{...sample,message:{id:'sample'}}};
     const replayReceipt={type:'chat:receipt_update',timestamp:Date.now(),payload:sample};
     for (const frame of [replayMessage,replayReceipt]) {
-        assert.equal(PresenceService.deliverLocal([bob],frame),1);
-        assert.equal(PresenceService.deliverLocal([bob],frame),0);
+        assert.equal(await PresenceService.deliverLocal([bob],frame),1);
+        assert.equal(await PresenceService.deliverLocal([bob],frame),0);
     }
     const samples=()=>first.frames.filter(f=>f.payload?.message_id==='sample');
     await until(()=>samples().length===2,'distinct legacy message and receipt');
@@ -127,7 +128,7 @@ try {
     assert.ok(samples().every(f=>!('replay_id' in f.payload)));
     await disconnect(first.socket);
     const reconnected=await connect(token);
-    assert.equal(PresenceService.deliverLocal([bob],replayMessage),1);
+    assert.equal(await PresenceService.deliverLocal([bob],replayMessage),1);
     await until(()=>reconnected.messages().includes('sample'),'fresh socket replay');
     await disconnect(reconnected.socket);
     console.log('PASS legacy retries isolated by frame type and connection');
@@ -185,6 +186,23 @@ try {
     }
     assert.equal(await pending(), 2);
     assert.deepEqual((await page()).messages.map(m => [m.id,m.status]),[[a,'SENT'],[b,'SENT']]);
+    const {MessageService: reactions} = await import('../services/message.service.js');
+    await assert.rejects(reactions.toggleReaction(a,'not-a-member','ok'), /unavailable/);
+    assert.deepEqual((await reactions.toggleReaction(a,bob,'ok')).reactions.ok,[bob]);
+    assert.deepEqual((await page()).messages[0].reactions.ok,[bob]);
+    assert.equal((await reactions.toggleReaction(a,bob,'ok')).reactions.ok,undefined);
+    assert.equal((await page()).messages[0].reactions.ok,undefined);
+    console.log('PASS reactions require membership and toggle atomically');
+    const {GroupService} = await import('../services/group.service.js');
+    assert.equal(await GroupService.changePin(chat,bob,a),true);
+    assert.equal(await GroupService.changePin(chat,'not-a-member',b),false);
+    assert.equal(await GroupService.changePin(chat,bob,'missing-message'),false);
+    assert.equal((await GroupService.getPinnedMessage(chat))?.id,a);
+    assert.equal(await GroupService.changePin(chat,bob,b),true);
+    assert.equal((await GroupService.getPinnedMessage(chat))?.id,b);
+    assert.equal(await GroupService.changePin(chat,bob,null),true);
+    assert.equal(await GroupService.getPinnedMessage(chat),null);
+    console.log('PASS pin membership, message checks, replacement and removal');
     if (gatewayStore && !postgresOnlyTest) assert.equal(db.prepare('SELECT id FROM messages WHERE id=?').get(a),undefined);
     const second = await connect(token);
     await until(() => second.messages().length >= 2, 'replay');

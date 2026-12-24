@@ -1,3 +1,4 @@
+import { gatewayStore } from '../../db/gatewayStore.js';
 import { WebSocket } from 'ws';
 import { MessageService } from '../../services/message.service.js';
 import { ChatService } from '../../services/chat.service.js';
@@ -6,13 +7,13 @@ import { ConnectedClient } from '../../services/presence.service.js';
 import { WSReactPayload } from '../../types/protocol.js';
 import { safeSend, createFrame } from './frameUtils.js';
 
-export function handleReaction(
+export async function handleReaction(
     socket: WebSocket,
     payload: WSReactPayload,
     clientSession: { userId: string; deviceId?: string } | null,
     registeredClient: ConnectedClient | null,
     correlationId: string
-): { clientSession: { userId: string; deviceId?: string } | null; registeredClient: ConnectedClient | null } {
+): Promise<{ clientSession: { userId: string; deviceId?: string } | null; registeredClient: ConnectedClient | null }> {
     const sendFrame = (type: string, payload: unknown) => {
         safeSend(socket, createFrame(type, payload, correlationId));
     };
@@ -28,13 +29,13 @@ export function handleReaction(
         return { clientSession, registeredClient };
     }
 
-    const { chatId, reactions } = MessageService.toggleReaction(
+    const { chatId, reactions } = await MessageService.toggleReaction(
         reactPayload.message_id,
         clientSession.userId,
         reactPayload.emoji
     );
 
-    const memberIds = ChatService.getChatMemberIds(chatId);
+    const memberIds = gatewayStore ? await gatewayStore.memberIds(chatId) : ChatService.getChatMemberIds(chatId);
     const frame = {
         type: 'chat:reaction_updated',
         payload: {

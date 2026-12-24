@@ -162,25 +162,40 @@ export class GroupService {
         }, true);
     }
 
-    static pinMessage(chatId: string, messageId: string, pinnedByUserId: string) {
-        BaseService.execute(
-            `
-      INSERT INTO pinned_messages (chat_id, message_id, pinned_by, created_at)
-      VALUES (?, ?, ?, datetime('now'))
-      ON CONFLICT(chat_id) DO UPDATE SET message_id = excluded.message_id, pinned_by = excluded.pinned_by, created_at = datetime('now')
-    `,
-            [chatId, messageId, pinnedByUserId]
-        );
-
-        BaseService.execute(`UPDATE messages SET is_pinned = 1 WHERE id = ?`, [messageId]);
-    }
-
-    static unpinMessage(chatId: string) {
-        BaseService.execute(`DELETE FROM pinned_messages WHERE chat_id = ?`, [chatId]);
+    static async changePin(chat: string, actor: string, message: string | null): Promise<boolean> {
+        const now = new Date().toISOString();
+        if (gatewayStore) return gatewayStore.adminTransaction(async query => {
+            // Serialize competing pins, including when the chat has no pin yet.
+            const membership = await query(`SELECT c.id FROM chats c JOIN chat_members cm ON cm.chat_id=c.id
+                WHERE c.id=$1 AND cm.user_id=$2 FOR UPDATE OF c,cm`, [chat,actor]);
+            if (!membership.length) return false;
+            if (message !== null && !(await query(`SELECT id FROM messages WHERE chat_id=$1 AND id=$2
+                AND is_deleted=0 AND (expires_at IS NULL OR expires_at::timestamptz>now()) FOR UPDATE`, [chat,message])).length) return false;
+            await query('UPDATE messages SET is_pinned=0 WHERE chat_id=$1 AND is_pinned=1',[chat]);
+            await query('DELETE FROM pinned_messages WHERE chat_id=$1',[chat]);
+            if (message !== null) {
+                await query('INSERT INTO pinned_messages(chat_id,message_id,pinned_by,created_at) VALUES ($1,$2,$3,$4)',[chat,message,actor,now]);
+                await query('UPDATE messages SET is_pinned=1 WHERE chat_id=$1 AND id=$2',[chat,message]);
+            }
+            return true;
+        });
+        return BaseService.transaction(conn => {
+            if (!conn.prepare('SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?').get(chat,actor)) return false;
+            if (message !== null && !conn.prepare(`SELECT id FROM messages WHERE chat_id=? AND id=?
+                AND is_deleted=0 AND (expires_at IS NULL OR datetime(expires_at)>datetime('now'))`).get(chat,message)) return false;
+            conn.prepare('UPDATE messages SET is_pinned=0 WHERE chat_id=? AND is_pinned=1').run(chat);
+            conn.prepare('DELETE FROM pinned_messages WHERE chat_id=?').run(chat);
+            if (message !== null) {
+                conn.prepare('INSERT INTO pinned_messages(chat_id,message_id,pinned_by,created_at) VALUES (?,?,?,?)').run(chat,message,actor,now);
+                conn.prepare('UPDATE messages SET is_pinned=1 WHERE chat_id=? AND id=?').run(chat,message);
+            }
+            return true;
+        }, true);
     }
 
     static async getPinnedMessage(chatId: string): Promise<Message | null> {
-        const row = BaseService.queryOne<{ message_id: string }>(
+        const row = gatewayStore ? (await gatewayStore.query(
+            'SELECT message_id FROM pinned_messages WHERE chat_id=$1',[chatId])).rows[0] : BaseService.queryOne<{ message_id: string }>(
             `SELECT message_id FROM pinned_messages WHERE chat_id = ?`,
             [chatId]
         );

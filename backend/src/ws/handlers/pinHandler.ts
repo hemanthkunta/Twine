@@ -1,4 +1,5 @@
 import { WebSocket } from 'ws';
+import { gatewayStore } from '../../db/gatewayStore.js';
 import { ChatService } from '../../services/chat.service.js';
 import { GroupService } from '../../services/group.service.js';
 import { MessageService } from '../../services/message.service.js';
@@ -32,25 +33,18 @@ export async function handlePinMessage(
         return { clientSession, registeredClient };
     }
 
-    if (
-        !pinPayload.chat_id ||
-        !ChatService.isChatMember(pinPayload.chat_id, clientSession.userId)
-    ) {
-        sendError('FORBIDDEN', 'You are not a member of this chat');
+    if (!pinPayload.chat_id || typeof pinPayload.is_pinned !== 'boolean' ||
+        (pinPayload.is_pinned && !pinPayload.message_id)) {
+        sendError('INVALID_PAYLOAD', 'Invalid pin request');
         return { clientSession, registeredClient };
     }
-
-    if (pinPayload.is_pinned) {
-        GroupService.pinMessage(
-            pinPayload.chat_id,
-            pinPayload.message_id,
-            clientSession.userId
-        );
-    } else {
-        GroupService.unpinMessage(pinPayload.chat_id);
+    if (!await GroupService.changePin(pinPayload.chat_id, clientSession.userId,
+        pinPayload.is_pinned ? pinPayload.message_id : null)) {
+        sendError('FORBIDDEN', 'Chat or message unavailable');
+        return { clientSession, registeredClient };
     }
-
-    const memberIds = ChatService.getChatMemberIds(pinPayload.chat_id);
+    const memberIds = gatewayStore ? await gatewayStore.memberIds(pinPayload.chat_id)
+        : ChatService.getChatMemberIds(pinPayload.chat_id);
     // Must be awaited: getMessageById is async, and an un-awaited promise
     // serialises to {} in the broadcast frame below.
     const pinnedMsg = pinPayload.is_pinned

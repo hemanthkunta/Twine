@@ -1,3 +1,4 @@
+import { gatewayStore } from '../../db/gatewayStore.js';
 import { BaseService } from '../../services/base.service.js';
 import { MetricsService } from '../../services/metrics.service.js';
 import { WebSocket } from 'ws';
@@ -51,7 +52,9 @@ export async function handleRequestPreKeyBundle(
         }
 
         // Check if target user exists
-        const targetUser = BaseService.queryOne(
+        const targetUser = gatewayStore
+            ? (await gatewayStore.query('SELECT id FROM users WHERE id=$1',[targetUserId])).rows[0]
+            : BaseService.queryOne(
             'SELECT id FROM users WHERE id = ?',
             [targetUserId]
         );

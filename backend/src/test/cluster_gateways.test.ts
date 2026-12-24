@@ -58,8 +58,8 @@ async function worker() {
         }
         if (command!=='pause-after-send' && command!=='pause-after-receipt') return;
         const deliver=PresenceService.deliverLocal.bind(PresenceService);
-        PresenceService.deliverLocal=(users,frame,exclude)=>{
-            const count=deliver(users,frame,exclude);
+        PresenceService.deliverLocal=async (users,frame,exclude)=>{
+            const count=await deliver(users,frame,exclude);
             const pauseHere=command==='pause-after-send'
                 ? frame.type==='chat:new_message' && users.includes(bob)
                 : frame.type==='chat:receipt_update' && users.includes(alice) && frame.payload.chat_id==='chat_alice_bob_101';

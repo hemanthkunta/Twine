@@ -104,7 +104,7 @@ async function replayReceipts(users:string[]) {
             chat_id:row.chat_id,message_id:row.message_id,user_id:row.recipient_user_id,
             status:'DELIVERED',timestamp:new Date().toISOString(),
         }};
-        if (!PresenceService.deliverLocal([row.sender_id],frame)) continue;
+        if (!await PresenceService.deliverLocal([row.sender_id],frame)) continue;
         clusterBroker.publish('delivery','frame',{userIds:[row.sender_id],frame});
         if (needsAck) continue;
         if (gatewayStore) await gatewayStore.remove(row.id);
@@ -182,7 +182,7 @@ export async function replayPending(user: string) {
                     payload:{chat_id:message.chat_id,...(needsAck ? {replay_id:row.id} : {}),
                         message:{...message,status:needsAck?'SENT':'DELIVERED'}},
                 };
-                if (!PresenceService.deliverLocal([user],frame)) break;
+                if (!await PresenceService.deliverLocal([user],frame)) break;
                 if (clustered()) {
                     clusterBroker.publish('delivery','frame',{userIds:[user],frame});
                     if (needsAck) break;

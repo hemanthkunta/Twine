@@ -2,7 +2,8 @@
 import {chromium} from 'playwright';
 import express from 'express';
 import {once} from 'node:events';
-import {mkdtempSync,rmSync} from 'node:fs';
+import {existsSync,mkdtempSync,rmSync} from 'node:fs';
+import bcrypt from 'bcryptjs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import assert from 'node:assert/strict';
@@ -11,17 +12,19 @@ import {WebSocket} from 'ws';
 const root=mkdtempSync(join(tmpdir(),'twine-browser-'));
 Object.assign(process.env,{NODE_ENV:'test',DB_PATH:join(root,'test.db'),UPLOADS_DIR:root,
     REDIS_HOST:'127.0.0.1',REDIS_PORT:'1',SMS_PROVIDER:'test',EMAIL_PROVIDER:'test'});
-const {db,initDatabase}=await import('../dist/db/index.js');
+const database=await import('../dist/db/index.js');
+const {db,initDatabase}=database;
 const {router}=await import('../dist/http/routes.js');
 const {setupWebSocketGateway}=await import('../dist/ws/gateway.js');
 const {PresenceService}=await import('../dist/services/presence.service.js');
-initDatabase();
 const {gatewayStore}=await import('../dist/db/gatewayStore.js');
+if (!gatewayStore) initDatabase();
 if (gatewayStore) {
-    for (const id of ['usr_alice_001','usr_bob_002']) {
-        const user=db.prepare('SELECT id,username,display_name,password_hash FROM users WHERE id=?').get(id);
+    assert.equal(database.postgresOnlyTest,true);
+    const hash=await bcrypt.hash('password123',12);
+    for (const [id,username,name] of [['usr_alice_001','alice','Alice Walker'],['usr_bob_002','bob','Bob Vance']]) {
         await gatewayStore.query('INSERT INTO users(id,username,display_name,password_hash) VALUES ($1,$2,$3,$4)',
-            [id,user.username,user.display_name,user.password_hash]);
+            [id,username,name,hash]);
     }
     await gatewayStore.query(`INSERT INTO chats(id,type,title,is_e2ee) VALUES ('chat_alice_bob_101','DIRECT','Alice & Bob',0);
         INSERT INTO chat_members(id,chat_id,user_id) VALUES
@@ -115,7 +118,7 @@ try {
     await ready();
     const before=await snapshot();
     const retry=async()=>{
-        assert.equal(deliver(['usr_bob_002'],frame),1);
+        assert.equal(await deliver(['usr_bob_002'],frame),1);
         await page.waitForTimeout(600);
         return snapshot();
     };
@@ -141,7 +144,7 @@ try {
         const receipts=await gatewayStore.query(`SELECT 1 FROM message_receipts
             WHERE message_id=$1 AND user_id='usr_bob_002' AND status='READ'`,[saved.rows[0].id]);
         assert.equal(receipts.rowCount,1);
-        assert.equal(db.prepare('SELECT 1 FROM messages WHERE content_text=?').get(content),undefined);
+        assert.equal(database.sqliteAttempts,0);
         console.log('PASS Chromium replay persisted once in PostgreSQL and never in SQLite');
     }
     assert.equal(reloaded.unread,first.unread);
@@ -344,13 +347,19 @@ try {
     assert.equal(await historical.count(),1);
     assert.equal(await visible.count(),1);
     console.log('PASS live delivery survives delayed history with tied timestamps');
+    if (gatewayStore) {
+        assert.equal(database.sqliteAttempts,0);
+        assert.equal(existsSync(process.env.DB_PATH),false);
+        console.log('PASS PostgreSQL browser replay without SQLite');
+    }
 } catch(error) {console.error(error);failed=true}
 finally {
     await browser?.close();
     for(const socket of gateway.clients)socket.terminate();
     gateway.close();
     server.close();
-    db.close();
+    if (gatewayStore) await gatewayStore.close();
+    else db.close();
     rmSync(root,{recursive:true,force:true,maxRetries:3});
 }
 process.exit(failed?1:0);

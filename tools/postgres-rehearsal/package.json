@@ -22,6 +22,8 @@
     "test": "node --test integrity.test.mjs sqlite-file.test.mjs && node legacy.mjs --fixture-only && node smoke.mjs",
     "pretest:native": "npm --prefix ../../backend run build",
     "test:native": "node native.mjs",
+    "pretest:runtime": "npm --prefix ../../backend run build",
+    "test:runtime": "node native.mjs --runtime",
     "pretest:failover": "npm --prefix ../../backend run build",
     "test:failover": "node native.mjs --failover",
     "test:encrypted": "node native.mjs --encrypted",

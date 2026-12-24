@@ -471,7 +471,7 @@ router.get('/auth/2fa/status', authMiddleware, async (req: Request, res: Respons
 });
 
 
-router.get('/auth/demo-users', authRateLimiter, (_req: Request, res: Response) => {
+router.get('/auth/demo-users', authRateLimiter, async (_req: Request, res: Response, next) => {
     if (config.isProduction) {
         res.status(403).json({
             error: 'Demo user directory is disabled in production environments',
@@ -480,7 +480,12 @@ router.get('/auth/demo-users', authRateLimiter, (_req: Request, res: Response) =
         return;
     }
 
-    const users = AuthService.getAllDemoUsers();
+    let users;
+    try {
+        users = gatewayStore ? (await gatewayStore.query(
+            'SELECT id,username,display_name,avatar_url,last_seen_at,false AS is_bot FROM users WHERE is_bot=0 ORDER BY created_at,id', []
+        )).rows : AuthService.getAllDemoUsers();
+    } catch (error) { return next(error); }
     const enhanced = users.map((u) => ({
         ...u,
         is_online: u.is_bot ? true : PresenceService.isUserOnline(u.id),
@@ -2051,7 +2056,7 @@ function parseDeviceId(value: unknown): number | null {
     return Number.isSafeInteger(deviceId) ? deviceId : null;
 }
 
-router.post('/keys/publish', authMiddleware, (req: Request, res: Response) => {
+router.post('/keys/publish', authMiddleware, async (req: Request, res: Response) => {
     const userId = (req as any).user.id;
     const body = readBody(res, KEY_PUBLISH_BODY, req.body);
     if (!body) return;
@@ -2063,7 +2068,11 @@ router.post('/keys/publish', authMiddleware, (req: Request, res: Response) => {
         return;
     }
     try {
-        const stored = KeyDirectoryService.publish(userId, publicKey);
+        const stored = gatewayStore ? (await gatewayStore.query(
+            `INSERT INTO identity_keys(user_id,public_key,created_at,updated_at) VALUES ($1,$2,$3,$3)
+             ON CONFLICT(user_id) DO UPDATE SET public_key=excluded.public_key, updated_at=excluded.updated_at
+             RETURNING user_id,public_key`, [userId, publicKey, new Date().toISOString()]
+        )).rows[0] : KeyDirectoryService.publish(userId, publicKey);
         res.json({ user_id: stored.user_id, public_key: stored.public_key });
     } catch (err: any) {
         console.error('[Key Publish Error]', err);
@@ -2071,8 +2080,13 @@ router.post('/keys/publish', authMiddleware, (req: Request, res: Response) => {
     }
 });
 
-router.get('/keys/:userId', authMiddleware, (req: Request, res: Response) => {
-    const stored = KeyDirectoryService.get(req.params.userId);
+router.get('/keys/:userId', authMiddleware, async (req: Request, res: Response, next) => {
+    let stored;
+    try {
+        stored = gatewayStore ? (await gatewayStore.query(
+            'SELECT user_id,public_key FROM identity_keys WHERE user_id=$1',[req.params.userId]
+        )).rows[0] : KeyDirectoryService.get(req.params.userId);
+    } catch (error) { return next(error); }
     if (!stored) {
         res.status(404).json({ error: 'No identity key published for this user', code: 'KEYS_404' });
         return;

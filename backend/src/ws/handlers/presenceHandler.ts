@@ -1,6 +1,5 @@
 import { WebSocket } from 'ws';
-import { AuthService } from '../../services/auth.service.js';
-import { ConnectedClient } from '../../services/presence.service.js';
+import { ConnectedClient, PresenceService } from '../../services/presence.service.js';
 import { WSHeartbeatPayload } from '../../types/protocol.js';
 import { safeSend, createFrame } from './frameUtils.js';
 
@@ -24,7 +23,7 @@ export function handlePresenceHeartbeat(
         return { clientSession, registeredClient };
     }
 
-    AuthService.updateLastSeen(clientSession.userId);
+    PresenceService.heartbeat(clientSession.userId);
     sendFrame('presence:ack', { timestamp: Date.now() }, correlationId);
     return { clientSession, registeredClient };
 }
