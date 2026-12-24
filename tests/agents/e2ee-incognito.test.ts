@@ -185,7 +185,10 @@ test.describe('E2EE Incognito Browser Context Tests', () => {
       await charlie.login('charlie');
       await expect(charliePage.locator(SELECTORS.chatList)).toBeVisible({ timeout: 45000 });
 
-      // Alice sends the message we will forward, in the current (Bob) conversation.
+      // A focused rerun does not inherit the earlier test's active conversation.
+      await alice.selectChat('Bob Vance');
+      await alice.waitForWebSocketConnection();
+      await charlie.waitForWebSocketConnection();
       const forwardMessage = `Forward test ${Date.now()}`;
       await alice.sendMessage(forwardMessage);
       await alice.waitForMessage(forwardMessage);
@@ -193,7 +196,7 @@ test.describe('E2EE Incognito Browser Context Tests', () => {
       // The forward picker only lists chats that already exist, so make sure Alice
       // has a direct chat with Charlie before opening it. Creating it switches the
       // active chat, so come back to Bob's conversation afterwards.
-      await alice.selectChat('Charlie Smith');
+      await alice.startDirectChat('Charlie Smith');
       await alice.selectChat('Bob Vance');
       await alice.waitForMessage(forwardMessage, 30000);
 
