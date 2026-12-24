@@ -16,14 +16,15 @@ const browserTest = args.length === 1 && args[0] === '--browser'
 const cutover = args.length === 1 && args[0] === '--cutover'
 const failover = args.length === 1 && args[0] === '--failover'
 const encrypted = args.length === 1 && args[0] === '--encrypted'
-const runtime = args.length === 1 && args[0] === '--runtime'
+const project = args.length === 1 && /^--web-(chromium|firefox|webkit)$/.test(args[0]) ? args[0].slice(6) : null
+const runtime = !!project || args.length === 1 && args[0] === '--runtime'
 const dbModule=name=>import(runtime ? '../../backend/dist/db/'+name+'.js' : '../../backend/src/db/'+name+'.ts')
 const {readMessagePage}=await dbModule('messagePage')
 const {writePostgresMessage}=await dbModule('messageWrites')
 const {SCHEMA_SQL,SCHEMA_MIGRATIONS}=await dbModule('schema')
 const privateSchema = runtime || (args.length === 1 && args[0] === '--private')
 if (args.length && !privateSchema && !browserTest && !cutover && !failover && !encrypted && (args.length !== 2 || args[0] !== '--sqlite' || !args[1])) {
-  throw Error('Usage: node native.mjs [--runtime | --private | --browser | --cutover | --failover | --encrypted | --sqlite path-to-existing.db]')
+  throw Error('Usage: node native.mjs [--web-chromium | --web-firefox | --web-webkit | --runtime | --private | --browser | --cutover | --failover | --encrypted | --sqlite path-to-existing.db]')
 }
 const inputFile = args[1]
 const windows=process.platform==='win32'
@@ -142,6 +143,10 @@ async function rehearse() {
       })
     }
   })
+  if (project) {
+    const {runWeb}=await import('./web.mjs')
+    return await runWeb({project,data,host,port,withClient})
+  }
   if (runtime) {
     const {checkRuntime}=await import('./runtime.mjs')
     return await checkRuntime({root,data,host,port,password,withClient,expected})

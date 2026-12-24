@@ -213,6 +213,36 @@ export class ChatService {
         //
         // The rule is about the *peer*, not about the caller: one of the two
         // users may be the assistant.
+        if (gatewayStore) {
+            const chatId = await gatewayStore.adminTransaction(async query => {
+                // Opposite-direction requests take the same locks in the same order.
+                const peers = await query(
+                    'SELECT id,is_bot FROM users WHERE id IN ($1,$2) ORDER BY id FOR UPDATE',
+                    [userAId,userBId]
+                );
+                if (peers.length !== 2) throw Error('User not found');
+                const bot = peers.some(peer => Number(peer.is_bot) === 1);
+                const [existing] = await query(`SELECT c.id FROM chats c
+                    JOIN chat_members a ON a.chat_id=c.id AND a.user_id=$1
+                    JOIN chat_members b ON b.chat_id=c.id AND b.user_id=$2
+                    WHERE c.type='DIRECT' ORDER BY c.updated_at DESC,c.id LIMIT 1`,
+                    [userAId,userBId]);
+                if (existing) {
+                    if (bot) await query('UPDATE chats SET is_e2ee=0 WHERE id=$1 AND is_e2ee=1',[existing.id]);
+                    return existing.id as string;
+                }
+                const id = this.directChatId(userAId,userBId);
+                await query("INSERT INTO chats(id,type,is_e2ee) VALUES ($1,'DIRECT',$2)",[id,bot?'0':'1']);
+                for (const user of [userAId,userBId]) {
+                    await query("INSERT INTO chat_members(id,chat_id,user_id,role) VALUES ($1,$2,$3,'MEMBER')",
+                        [`cm_${id}_${user}`,id,user]);
+                }
+                return id;
+            });
+            const chat = await this.getUserChatById(chatId,userAId);
+            if (!chat) throw Error('Chat unavailable');
+            return chat;
+        }
         const peerIsBot = BaseService.queryOne<{ is_bot: number }>(
             'SELECT is_bot FROM users WHERE id IN (?, ?) AND is_bot = 1 LIMIT 1',
             [userAId, userBId]
@@ -1053,26 +1083,7 @@ export class ChatService {
      * handed to somebody who cannot see the chat.
      */
     static async getUserChatById(chatId: string, userId: string): Promise<Chat | null> {
-        const rows = BaseService.query<ChatListRow>(
-            `SELECT c.id AS id, c.type AS type, c.title AS title,
-                    c.description AS description, c.avatar_url AS avatar_url,
-                    c.creator_id AS creator_id, c.is_e2ee AS is_e2ee,
-                    c.disappearing_ttl_seconds AS disappearing_ttl_seconds,
-                    c.created_at AS created_at, c.updated_at AS updated_at,
-                    (SELECT COUNT(*) FROM chat_members mc WHERE mc.chat_id = c.id) AS member_count,
-                    (SELECT pm.message_id FROM pinned_messages pm WHERE pm.chat_id = c.id LIMIT 1) AS pinned_message_id,
-                    cm.is_muted AS is_muted,
-                    cm.role AS viewer_role
-             FROM chats c
-             JOIN chat_members cm ON c.id = cm.chat_id AND cm.user_id = ?
-             WHERE c.id = ?`,
-            [userId, chatId]
-        );
-
-        if (rows.length === 0) return null;
-
-        const chats = await this.buildChats(rows, userId);
-        return chats[0] ?? null;
+        return (await this.buildChatsByIds([chatId], userId))[0] ?? null;
     }
 
     static async getUserChats(
@@ -1080,9 +1091,10 @@ export class ChatService {
         options: { type?: ChatType } = {}
     ): Promise<Chat[]> {
         // Ensure Saved Messages chat exists
-        await this.getOrCreateSavedMessagesChat(userId);
+        if (gatewayStore) await gatewayStore.ensureSaved(userId);
+        else await this.getOrCreateSavedMessagesChat(userId);
 
-        const idRows = BaseService.query<{ id: string }>(
+        const idRows = await listRows<{ id: string }>(
             `
       SELECT c.id
       FROM chats c
@@ -1094,27 +1106,7 @@ export class ChatService {
             options.type ? [userId, options.type] : [userId]
         );
 
-        if (idRows.length === 0) return [];
-
-        const rows = BaseService.queryIn<ChatListRow>(
-            `SELECT c.id AS id, c.type AS type, c.title AS title,
-                    c.description AS description, c.avatar_url AS avatar_url,
-                    c.creator_id AS creator_id, c.is_e2ee AS is_e2ee,
-                    c.disappearing_ttl_seconds AS disappearing_ttl_seconds,
-                    c.created_at AS created_at, c.updated_at AS updated_at,
-                    (SELECT COUNT(*) FROM chat_members mc WHERE mc.chat_id = c.id) AS member_count,
-                    (SELECT pm.message_id FROM pinned_messages pm WHERE pm.chat_id = c.id LIMIT 1) AS pinned_message_id,
-                    cm.is_muted AS is_muted,
-                    cm.role AS viewer_role
-             FROM chats c
-             JOIN chat_members cm ON c.id = cm.chat_id AND cm.user_id = ?
-             WHERE c.id IN ({{IN}})
-             ORDER BY (c.type = 'SAVED') DESC, c.updated_at DESC, c.id ASC`,
-            idRows.map((r) => r.id),
-            [userId]
-        );
-
-        return await this.buildChats(rows, userId);
+        return this.buildChatsByIds(idRows.map(row => row.id), userId);
     }
 
     static getChatMemberIds(chatId: string): string[] {
@@ -1180,6 +1172,9 @@ export class ChatService {
      * @returns Safety number string or null if not a direct chat or E2EE not enabled
      */
     static async getSafetyNumber(chatId: string, userId: string): Promise<string | null> {
+        // The PostgreSQL runtime has no server-owned Signal identity. Device
+        // verification uses the peer's published identity on the client.
+        if (gatewayStore) return null;
         // Resolve the chat shape with a direct query instead of getChatById(): that
         // call already computes the safety number, so delegating to it created a
         // cycle (getChatById -> getSafetyNumber -> getChatById) that never settled.
@@ -1214,7 +1209,7 @@ export class ChatService {
         isE2EE: boolean,
         peerUserId?: string
     ): Promise<string | null> {
-        if (chatType !== 'DIRECT' || !isE2EE || !peerUserId) {
+        if (gatewayStore || chatType !== 'DIRECT' || !isE2EE || !peerUserId) {
             return null;
         }
 

@@ -1,5 +1,20 @@
 # Twine web checks, 17 December 2026
 
+## PostgreSQL production bundle
+
+Run `npm --prefix tools/postgres-rehearsal run test:web` on Linux with Playwright browsers,
+PostgreSQL binaries and OpenSSL available. It builds both packages and runs the
+three engines serially with retries disabled. The command stops on failure.
+To run a single project against existing builds, use
+`node tools/postgres-rehearsal/native.mjs --web-chromium`, `--web-firefox`
+or `--web-webkit` from the repository root. Use the Linux media setup below for WebKit calls.
+
+Each run creates a disposable loopback cluster with synthetic accounts, imports
+the private schema and starts the compiled backend using a restricted TLS role.
+The browser projects use ports 3101–3103 and API ports 4277–4279 respectively.
+Set `TWINE_WEB_DIST` to test another build directory relative to the repository root.
+Set `TWINE_WEB_GREP` only for focused reruns. Unset it before a full run.
+
 Local production builds, isolated databases and synthetic accounts on Windows.
 The full runs preceded the fixes. Reruns below cover affected cases only.
 

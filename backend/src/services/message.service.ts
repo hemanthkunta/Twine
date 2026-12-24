@@ -218,6 +218,10 @@ export class MessageService {
                 // Client did the encryption - preserve their work
                 contentToStore = ''; // Keep content empty as client sent it
                 ciphertextToStore = params.ciphertextPayload;
+            } else if (params.type === 'POLL' && params.poll) {
+                // The structured poll already holds the question. Never feed a
+                // duplicate preview through the server's legacy Signal store.
+                contentToStore = '';
             } else if (params.contentText) {
                 // Server needs to encrypt (e.g., bot messages, system messages)
                 contentToStore = await SignalProtocolService.encryptMessage(

@@ -1155,7 +1155,14 @@ router.get('/chats/:id/messages', authMiddleware, async (req: Request, res: Resp
     const userId = (req as any).user.id;
     const chatId = req.params.id;
 
-    if (gatewayStore ? !await gatewayStore.isMember(chatId,userId) : !ChatService.isChatMember(chatId,userId)) {
+    let member;
+    try {
+        member = gatewayStore ? await gatewayStore.isMember(chatId,userId) : ChatService.isChatMember(chatId,userId);
+    } catch {
+        res.status(503).json({error:'Chat access check temporarily unavailable'});
+        return;
+    }
+    if (!member) {
         res.status(403).json({
             error: 'You are not a member of this chat',
         });

@@ -98,6 +98,13 @@ try {
     const sender = await connect(aliceToken);
     const firstConnectedAt = performance.now();
     const token = await login(bob);
+    const detail = (id:string) => fetch('http://' + host + '/api/chats/' + id,
+        {headers:{Authorization:'Bearer ' + token}});
+    const opened = await detail(chat);
+    assert.equal(opened.status, 200);
+    assert.equal(((await opened.json()) as {chat:{id:string}}).chat.id, chat);
+    assert.equal((await detail('missing-chat')).status,404);
+    console.log('PASS chat detail opens on the active database and hides missing chats');
     async function history(cursor?: string, access = token) {
         const url = new URL('http://' + host + '/api/chats/' + chat + '/messages');
         url.searchParams.set('limit','2');
@@ -1060,6 +1067,18 @@ try {
             PushNotificationService.notifyMobile = originalMobile;
             await gatewayStore.query("DELETE FROM push_subscriptions WHERE id='test-job'",[]);
         }
+    }
+    if (gatewayStore) {
+        const {ChatService} = await import('../services/chat.service.js');
+        const [left,right] = await Promise.all([
+            ChatService.getOrCreateDirectChat(bob,charlie),
+            ChatService.getOrCreateDirectChat(charlie,bob),
+        ]);
+        assert.equal(left.id,right.id);
+        assert.equal(left.is_e2ee,true);
+        assert.equal(await ChatService.getUserChatById(left.id,'usr_alice_001'),null);
+        assert.equal((await ChatService.getOrCreateDirectChat(bob,'usr_alice_001')).id,chat);
+        console.log('PASS concurrent direct creation, nonmember exclusion and legacy chat reuse');
     }
 } catch (error) {
     failed = true;

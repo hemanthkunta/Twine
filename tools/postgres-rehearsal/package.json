@@ -32,6 +32,7 @@
     "test:cutover": "node native.mjs --cutover",
     "test:file": "node native.mjs --sqlite",
     "pretest:browser": "npm --prefix ../../backend run build",
+    "test:web": "npm --prefix ../../backend run build && npm --prefix ../../client run build && node native.mjs --web-chromium && node native.mjs --web-firefox && node native.mjs --web-webkit",
     "test:browser": "node native.mjs --browser",
     "pretest:redis": "npm --prefix ../../backend run build",
     "test:redis": "node with-redis.mjs"

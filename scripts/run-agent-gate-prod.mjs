@@ -140,8 +140,10 @@ console.log(`[agent-gate] static     ${HOST_ORIGIN} -> ${args.dist}`);
 // ------------------------------------------------------------------ servers
 
 const children = [];
+let stopping = false;
 
 function killAll() {
+    stopping = true;
     for (const child of children) {
         if (child.exitCode === null && child.signalCode === null) {
             try {
@@ -174,6 +176,10 @@ function start(label, command, commandArgs, env, cwd) {
     relay(child.stderr, process.stderr);
     child.on('exit', (code, signal) => {
         console.log(`${prefix}exited (code=${code} signal=${signal})`);
+        if (!stopping) {
+            killAll();
+            fail(`${label} stopped during the browser gate`);
+        }
     });
     children.push(child);
     return child;
