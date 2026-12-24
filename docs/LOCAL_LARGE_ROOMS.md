@@ -38,3 +38,25 @@ closes. Stop all workers before changing volumes, switching databases or
 disabling this feature. A lost database connection during a filesystem write
 does not fence the old writer. This pilot is unsuitable for failover across
 hosts, network partitions or object storage.
+
+## Local gateway monitor
+
+For loopback development gateways only, set the same dedicated random
+`TWINE_LOCAL_MONITOR_KEY` of at least 32 characters on each gateway and
+the monitor. Set `TWINE_LOCAL_PORTS` to a comma-separated list of trusted
+Twine API ports, for example `4000,4001`. The monitor sends the key to
+each chosen port on 127.0.0.1. Never point it at unrelated services.
+
+`npm run monitor:local` prints a JSON sample per gateway every 15 seconds
+and labels alert and recovery transitions. It reports aggregate outbox
+counts, notification age, Redis availability, database query latency and
+the encrypted recovery worker's most recent result. The monitor flags
+five-minute notification backlogs, exhausted attempts, database queries
+taking at least two seconds and overdue or failed backup checks. A sample
+has a five-second deadline. No customer identifiers or content are needed.
+
+Recovery timestamps reset with the process. A missing verified restore
+timestamp means no new restore has been observed on that worker. A
+successful duplicate-suppression check does not count as a new restore.
+An explicitly disabled backup worker is reported as disabled. This tool
+does not configure live alert delivery or assess independent backup storage.

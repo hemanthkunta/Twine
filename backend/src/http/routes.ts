@@ -13,6 +13,7 @@ import { privateMediaUrl } from '../services/mediaCdn.js';
 import { refreshRoom } from '../ws/groupRoom.js';
 import { joinLargeRoom, reconcileLargeRooms } from '../services/largeRoom.js';
 import { clusterBroker } from '../services/cluster.service.js';
+import { localOperations } from '../services/localOperations.js';
 import path from 'node:path';
 import { AuthService } from '../services/auth.service.js';
 import { ChatService, InvalidChatCursorError } from '../services/chat.service.js';
@@ -2637,6 +2638,17 @@ router.post('/links/preview', authMiddleware, async (req: Request, res: Response
 });
 
 // 14. Health & Readiness Probes & Prometheus Metrics
+router.get('/local-operations', async (req,res) => {
+    const secret=process.env.TWINE_LOCAL_MONITOR_KEY;
+    if (process.env.NODE_ENV==='production' || process.env.TWINE_LOOPBACK_ONLY!=='1' ||
+        !secret || secret.length<32 || req.get('authorization')!=='Bearer '+secret) {
+        return res.sendStatus(404);
+    }
+    res.set('Cache-Control','no-store');
+    try { res.json(await localOperations()); }
+    catch { res.status(503).json({issues:['database-unavailable']}); }
+});
+
 router.get('/health', (_req: Request, res: Response) => {
     res.json({
         status: 'ok',

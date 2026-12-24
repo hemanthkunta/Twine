@@ -7,6 +7,7 @@ import { config } from './config/index.js';
 import { db } from './db/index.js';
 import { initDatabase, postgresOnlyTest, postgresConfigured } from './db/index.js';
 import { largeRoomsEnabled, reconcileLargeRooms } from './services/largeRoom.js';
+import { recordRecoveryCheck } from './services/localOperations.js';
 import { connectConfiguredStore, gatewayStore } from './db/gatewayStore.js';
 import { setupWebSocketGateway } from './ws/gateway.js';
 import { dirname, resolve, join } from 'node:path';
@@ -57,6 +58,7 @@ if (process.env.TWINE_ENCRYPTED_BACKUPS === '1') {
                 inProgress = false;
                 let result: {ok?: boolean; created?: boolean} | undefined;
                 try { result = JSON.parse(stdout); } catch { /* missing worker result */ }
+                recordRecoveryCheck(!error && result?.ok===true,result?.created===true);
                 if (error || result?.ok !== true) console.error('Encrypted backup check failed');
                 else if (result.created) console.info('Encrypted backup restored and verified');
                 resolveBackup(!error && result?.ok === true);
