@@ -85,7 +85,7 @@ export async function postgresAdmin(chat: string, actor: string, action: Action)
                 ) SELECT count(*)::int AS found,count(ban)::int AS banned FROM valid`,
                     [chat,batch,new Date().toISOString()]);
                 if (counts.found !== ids.length) throw new ChatAdminError('USER_NOT_FOUND','Unknown user');
-                if (counts.banned) throw new ChatAdminError('USER_IS_BANNED','Lift the ban before adding this user');
+                if (counts.banned) throw new ChatAdminError('USER_IS_BANNED','This user is banned. Lift the ban before adding them.');
                 return [];
             }
             case 'lift': {

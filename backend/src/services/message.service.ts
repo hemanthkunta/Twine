@@ -694,22 +694,24 @@ export class MessageService {
             throw new Error('Cannot forward to more than 100 chats at once');
         }
 
-        const source = BaseService.queryOne<RawMessageRow>(
-            `SELECT * FROM messages WHERE id = ? AND is_deleted = 0`,
-            [messageId]
-        );
+        const sourceSql = `SELECT m.* FROM messages m
+            JOIN chat_members cm ON cm.chat_id=m.chat_id AND cm.user_id=?
+            WHERE m.id=? AND m.is_deleted=0 AND m.created_at > COALESCE(cm.cleared_at,'')
+              AND (m.expires_at IS NULL OR m.expires_at > ${gatewayStore
+                  ? "to_char(statement_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS')"
+                  : "datetime('now')"})`;
+        const source: RawMessageRow | undefined = gatewayStore
+            ? (await gatewayStore.query(sourceSql.replace('?','$1').replace('?','$2'),[userId,messageId])).rows[0]
+            : BaseService.queryOne<RawMessageRow>(sourceSql,[userId,messageId]) ?? undefined;
         if (!source) {
             throw new Error('Message not found');
-        }
-        if (!ChatService.isChatMember(source.chat_id, userId)) {
-            throw new Error('You are not a member of the source chat');
         }
 
         const targets = [...new Set(targetChatIds)];
         // Validate every destination before creating any copies.
         for (const targetChatId of targets) {
             if (typeof targetChatId !== 'string') throw new Error('Invalid target chat');
-            if (!ChatService.isChatMember(targetChatId, userId)) {
+            if (gatewayStore ? !await gatewayStore.isMember(targetChatId,userId) : !ChatService.isChatMember(targetChatId, userId)) {
                 throw new Error(`You are not a member of chat ${targetChatId}`);
             }
             if (!await ChatService.isAllowedToSend(targetChatId, userId)) {
@@ -741,10 +743,11 @@ export class MessageService {
 
             // Fan out exactly like a normal send: recipients receive
             // chat:new_message with the forwardedFrom field populated.
-            const memberIds = ChatService.getChatMemberIds(targetChatId);
+            const memberIds = gatewayStore ? await gatewayStore.memberIds(targetChatId) : ChatService.getChatMemberIds(targetChatId);
             for (const memberId of memberIds) {
                 if (memberId !== userId && PresenceService.isUserOnline(memberId)) {
-                    this.updateReceipt(msg.id, memberId, 'DELIVERED');
+                    if (gatewayStore) await gatewayStore.delivered(msg.id, memberId);
+                    else this.updateReceipt(msg.id, memberId, 'DELIVERED');
                     msg.status = 'DELIVERED';
                 }
             }
