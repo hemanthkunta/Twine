@@ -4,6 +4,7 @@ import {mkdir, readdir, rename, rm, stat, statfs, truncate, writeFile} from 'nod
 import {join} from 'node:path';
 import {MediaService, UPLOADS_DIR} from './media.service.js';
 import {getMediaStorage} from './media-storage.service.js';
+import {sharedSpool,withSpool} from './sharedSpool.js';
 
 const MiB = 1024 ** 2;
 const part = 4 * MiB;
@@ -26,6 +27,10 @@ async function info(file:string) {
 }
 
 export async function pruneLargeUploads() {
+    return withSpool('large',pruneFiles);
+}
+
+async function pruneFiles() {
     const entries = await readdir(staging).catch(error=>{
         if (error.code==='ENOENT') return [];
         throw error;
@@ -43,7 +48,7 @@ export async function pruneLargeUploads() {
 }
 
 // Reserve declared lengths, including work resumed after a restart. One
-// gateway owns the volume. No user-provided names become filesystem paths.
+// gateway at a time owns the volume. No user-provided names become filesystem paths.
 async function reserve(owner:string,file:string,length:number) {
     const previous = admission;
     let release!:()=>void;
@@ -74,7 +79,11 @@ async function reserve(owner:string,file:string,length:number) {
 }
 
 export async function largeUpload(account:string,input:any,register:(url:string)=>Promise<void>) {
-    if (getMediaStorage().backend!=='local' || process.env.GATEWAY_CLUSTER_NAMESPACE ||
+    return withSpool('large',()=>appendLarge(account,input,register));
+}
+
+async function appendLarge(account:string,input:any,register:(url:string)=>Promise<void>) {
+    if (getMediaStorage().backend!=='local' || (process.env.GATEWAY_CLUSTER_NAMESPACE && !sharedSpool) ||
         (process.env.NODE_ENV==='production' && process.env.TWINE_LARGE_UPLOADS!=='1'))
         throw new LargeUploadError('Large uploads are unavailable on this server.',503);
     const {length,digest,fileName,mimeType,offset,data,checksum} = input ?? {};

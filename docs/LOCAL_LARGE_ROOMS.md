@@ -19,3 +19,22 @@ Clustered QR approval uses a shared 90-second window and a 500-request limit. Pa
 Call invitations consult shared presence. Both push paths check remote presence before notifying offline users. Redis presence is lease-based, so stale presence and temporary missed alerts remain possible during outages. This does not replicate media storage or the existing peer room.
 
 Stop the local launcher to return to ordinary development. Leave the SFU flags unset. No production rollout or load validation has been performed.
+
+## Resuming uploads on another local gateway
+
+For a single-host PostgreSQL cluster with a shared filesystem, set
+`TWINE_SHARED_SPOOL=1` on every development worker. Set identical absolute
+`TWINE_PARTS_DIR` and `UPLOADS_DIR` paths on all workers. Choose two separate,
+private directories with no symlinks or junctions. Use a dedicated database
+and local media storage. The flag requires loopback-only operation, a gateway
+namespace and PostgreSQL. An ordinary server must not share those directories.
+
+The ordinary part endpoint reloads committed offsets from disk on each
+request. The large endpoint keeps its existing 4 MiB parts and final digest.
+PostgreSQL grants one transaction lock per upload class for cooperating
+workers. A conflict returns HTTP 503 with Retry-After. Reselect the original
+file to resume. A worker crash releases its lock when the database connection
+closes. Stop all workers before changing volumes, switching databases or
+disabling this feature. A lost database connection during a filesystem write
+does not fence the old writer. This pilot is unsuitable for failover across
+hosts, network partitions or object storage.

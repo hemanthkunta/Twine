@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import { createHash, randomBytes, randomInt } from 'node:crypto';
 import { acceptPart } from '../services/uploadParts.js';
 import { largeUpload, LargeUploadError } from '../services/largeUpload.js';
+import { SpoolBusy } from '../services/sharedSpool.js';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { privateMediaUrl } from '../services/mediaCdn.js';
@@ -1638,6 +1639,7 @@ router.post('/media/large', authMiddleware, uploadRateLimiter, async (req,res) =
         });
         res.json(result);
     } catch(error) {
+        if (error instanceof SpoolBusy) return res.set('Retry-After','1').status(503).json({error:'Upload busy. Resume shortly.'});
         if (error instanceof LargeUploadError) return res.status(error.status).json({error:error.message});
         res.status(503).json({error:'Upload interrupted. Select the same file to resume.'});
     }
@@ -1657,6 +1659,7 @@ router.post('/media/part', authMiddleware, uploadRateLimiter, async (req, res) =
         res.json(part);
     } catch (error) {
         if (res.headersSent) return;
+        if (error instanceof SpoolBusy) return res.set('Retry-After','1').status(503).json({error:'Upload busy. Resume shortly.'});
         res.status(400).json({ error: 'Upload interrupted or invalid. Select the same file to resume.' });
     }
 });

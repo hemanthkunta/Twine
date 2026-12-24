@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, readdir, stat, truncate, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { sharedSpool, withSpool } from './sharedSpool.js';
 
 const partSize = 2 * 1024 * 1024; // Base64 characters, aligned to a quartet.
 const maxLength = Math.ceil(50 * 1024 * 1024 / 3) * 4;
@@ -10,7 +11,7 @@ const pending = new Map<string, Pending>();
 const busy = new Set<string>();
 const ttl = 30 * 60_000;
 const hash = (value:string) => createHash('sha256').update(value).digest('hex');
-// Private, single-gateway spool, separate from the directory that serves media.
+// Private spool, separate from the directory that serves media.
 const root = process.env.TWINE_PARTS_DIR || join(homedir(), '.twine', 'parts',
     hash(resolve(process.env.DB_PATH || 'messaging.db')));
 
@@ -36,7 +37,7 @@ async function recover() {
         pending.set(user, { file, digest, length, offset, expires });
     }
 }
-const ready = recover().then(() => true, () => {
+const ready = sharedSpool ? Promise.resolve(true) : recover().then(() => true, () => {
     console.warn('Partial upload recovery unavailable');
     return false;
 });
@@ -47,6 +48,13 @@ async function discard(user: string, entry: Pending) {
 }
 
 setInterval(() => {
+    if (sharedSpool) {
+        void withSpool('parts',async ()=>{
+            pending.clear();
+            await recover();
+        }).catch(()=>console.warn('Shared upload cleanup deferred'));
+        return;
+    }
     for (const [user, entry] of pending) {
         if (busy.has(user) || entry.expires > Date.now()) continue;
         busy.add(user);
@@ -57,6 +65,17 @@ setInterval(() => {
 // One bounded partial upload per account. A retry asks for its committed
 // offset, so a disconnected response never causes the same bytes to append twice.
 export async function acceptPart<T>(account: string, input: any, publish: (body: string) => Promise<T>) {
+    if (!sharedSpool) return appendPart(account,input,publish);
+    return withSpool('parts',async ()=>{
+        // Another process may have committed or canceled since this worker's
+        // previous request. Never trust its cached offsets.
+        pending.clear();
+        await recover();
+        return appendPart(account,input,publish);
+    });
+}
+
+async function appendPart<T>(account:string,input:any,publish:(body:string)=>Promise<T>) {
     if (!await ready) throw Error('Partial storage unavailable');
     const user = hash(account);
     const { digest, length, offset, data } = input ?? {};
