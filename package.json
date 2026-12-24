@@ -4,6 +4,7 @@
   "type": "module",
   "description": "Twine — Telegram-grade real-time messaging platform with WebSockets, WebRTC, AI copilot, and multi-device sync",
   "scripts": {
+    "dev:large-room": "node scripts/local-large-room.mjs",
     "test:regions": "node --test scripts/region-routing.test.mjs",
     "test:renditions": "node --test scripts/local-renditions.test.mjs",
     "dev": "concurrently -n \"BACKEND,CLIENT\" -c \"cyan,magenta\" \"npm --prefix backend run dev\" \"npm --prefix client run dev\"",

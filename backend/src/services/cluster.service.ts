@@ -32,6 +32,78 @@ export class PubSubClusterBroker {
   get connectedForPresence() { return !!this.publisher; }
   get readyForDelivery() { return this.publisher?.status==='ready' && this.subscriber?.status==='ready'; }
 
+  // Reserve one attempt before checking a factor. A lost worker costs one
+  // attempt, and its short lease cannot authorize a later completion.
+  async loginChallenge(id:string, action:'create'|'claim'|'release'|'consume', value:string, ttl=0) {
+    if (!this.publisher || this.publisher.status!=='ready') throw Error('Challenge store unavailable');
+    if (!/^[a-f0-9-]{36}$/.test(id)) return null;
+    const prefix = this.topic+':{factor-'+id+'}';
+    const result = await this.publisher.eval(`
+      if ARGV[1]=='create' then
+        if redis.call('EXISTS',KEYS[1])==1 then return nil end
+        redis.call('HSET',KEYS[1],'body',ARGV[2],'attempts',0)
+        redis.call('PEXPIRE',KEYS[1],ARGV[3])
+        return 'ok'
+      end
+      local body=redis.call('HGET',KEYS[1],'body')
+      if not body then return nil end
+      if ARGV[1]=='claim' then
+        if redis.call('EXISTS',KEYS[2])==1 then return nil end
+        local attempts=redis.call('HINCRBY',KEYS[1],'attempts',1)
+        if attempts>tonumber(cjson.decode(body).maxAttempts) then
+          redis.call('DEL',KEYS[1])
+          return nil
+        end
+        redis.call('SET',KEYS[2],ARGV[2],'PX',30000)
+        return cjson.encode({body=body,attempts=attempts})
+      end
+      if redis.call('GET',KEYS[2])~=ARGV[2] then return nil end
+      redis.call('DEL',KEYS[2])
+      if ARGV[1]=='consume' then redis.call('DEL',KEYS[1]) end
+      return 'ok'
+    `,2,prefix+':state',prefix+':lease',action,value,ttl);
+    return typeof result==='string' ? result : null;
+  }
+
+  // The sorted set enforces one cluster-wide limit. Keep public request IDs
+  // and hashed polling secrets off the delivery pub/sub channel.
+  async deviceLink(action:'start'|'approve'|'poll',id:string,value:string,extra='',session='') {
+    if (!this.publisher || this.publisher.status !== 'ready') throw Error('Pairing unavailable');
+    if (!/^[a-f0-9]{48}$/.test(id)) return 'gone';
+    const prefix = this.topic+':{links}:';
+    const result = await this.publisher.eval(`
+      local t=redis.call('TIME')
+      local now=t[1]*1000+math.floor(t[2]/1000)
+      local function discard()
+        redis.call('DEL',KEYS[1])
+        redis.call('ZREM',KEYS[2],ARGV[2])
+      end
+      if ARGV[1]=='start' then
+        redis.call('ZREMRANGEBYSCORE',KEYS[2],'-inf',now)
+        if redis.call('ZCARD',KEYS[2])>=500 or redis.call('EXISTS',KEYS[1])==1 then return 'full' end
+        redis.call('HSET',KEYS[1],'hash',ARGV[3],'number',ARGV[4])
+        redis.call('PEXPIRE',KEYS[1],90000)
+        redis.call('ZADD',KEYS[2],now+90000,ARGV[2])
+        redis.call('PEXPIRE',KEYS[2],91000)
+        return 'started'
+      end
+      local row=redis.call('HMGET',KEYS[1],'hash','number','user','session')
+      if not row[1] then return 'gone' end
+      if ARGV[1]=='approve' then
+        if row[3] then return 'gone' end
+        if row[2]~=ARGV[3] then discard() return 'wrong' end
+        redis.call('HSET',KEYS[1],'user',ARGV[4],'session',ARGV[5])
+        redis.call('HDEL',KEYS[1],'number')
+        return 'approved'
+      end
+      if row[1]~=ARGV[3] then return 'gone' end
+      if not row[3] or not row[4] then return 'pending' end
+      discard()
+      return cjson.encode({user=row[3],session=row[4]})
+    `,2,prefix+id,prefix+'index',action,id,value,extra,session);
+    return String(result);
+  }
+
   // One renewable lease per gateway holding at least one local connection.
   // The index contains the last expiry of each account. A sweep and a fresh
   // heartbeat race safely because both recalculate the result inside Redis.

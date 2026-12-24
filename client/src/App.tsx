@@ -49,6 +49,9 @@ import { CreateGroupModal } from './components/CreateGroupModal';
 import { SettingsModal } from './components/SettingsModal';
 import { GlobalSearchModal } from './components/GlobalSearchModal';
 import { GroupRoom } from './components/GroupRoom';
+const LargeRoom = React.lazy(() => import('./components/LargeRoom'));
+const localRooms = import.meta.env.DEV && import.meta.env.VITE_TWINE_LOCAL_SFU === '1'
+    && ['localhost','127.0.0.1'].includes(window.location.hostname);
 import { WebRTCManager } from './components/WebRTCManager';
 import { AIAssistantBar } from './components/AIAssistantBar';
 import { deviceDigest } from './services/deviceDigest';
@@ -245,6 +248,7 @@ export function App() {
     const [showSettingsModal, setShowSettingsModal] = useState(false);
     const [showGlobalSearchModal, setShowGlobalSearchModal] = useState(false);
     const [roomId, setRoomId] = useState<string | null>(null);
+    const [roomMode,setRoomMode] = useState<'choose'|'mesh'|'large'>('mesh');
     useEffect(() => { setRoomId(null); }, [activeChatId, currentUser?.id]);
     // ChatId the search modal is scoped to (null = global search everywhere).
     const [searchScopeChatId, setSearchScopeChatId] = useState<string | null>(null);
@@ -1935,6 +1939,7 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
                                     onClearChat={() => handleClearChat(activeChat.id)}
                                     onStartCall={(type) => {
                                         if (activeChat.type === 'GROUP' || activeChat.type === 'SUPERGROUP') {
+                                            setRoomMode(localRooms ? 'choose' : 'mesh');
                                             setRoomId(activeChat.id);
                                             return;
                                         }
@@ -2176,7 +2181,19 @@ const [showMultiDeviceModal, setShowMultiDeviceModal] = useState(false);
                 />
             )}
 
-            {roomId && currentUser && roomId === activeChatId && <GroupRoom chat={roomId} close={() => setRoomId(null)} />}
+            {roomId && currentUser && roomId === activeChatId && (
+                roomMode === 'choose' ? <div className="fixed inset-0 z-[100] grid place-items-center bg-black/70 p-4">
+                    <section role="dialog" aria-modal="true" aria-label="Choose group call" className="max-w-sm rounded-2xl bg-slate-900 text-white p-5 grid gap-4">
+                        <h2 className="font-bold">Choose a group call</h2>
+                        <button className="rounded-lg bg-blue-700 p-3" onClick={()=>setRoomMode('mesh')}>Peer room · up to 8</button>
+                        <p>Large rooms use a local server that can access the media. Join with your microphone and camera off.</p>
+                        <button className="rounded-lg bg-blue-700 p-3" onClick={()=>setRoomMode('large')}>Local server room · up to 32</button>
+                        <button autoFocus onClick={()=>setRoomId(null)}>Cancel</button>
+                    </section>
+                </div> : roomMode === 'large' ? <React.Suspense fallback={<button className="fixed inset-0 z-[100] bg-black text-white" onClick={()=>setRoomId(null)}>Loading room · Cancel</button>}>
+                    <LargeRoom chat={roomId} close={()=>setRoomId(null)}/>
+                </React.Suspense> : <GroupRoom chat={roomId} close={()=>setRoomId(null)} />
+            )}
             {showGlobalSearchModal && (
                 <GlobalSearchModal
                     scopeChatId={searchScopeChatId}

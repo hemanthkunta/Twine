@@ -35,7 +35,7 @@ async function deliver(job:Job) {
         AND NOT EXISTS (SELECT 1 FROM blocked_users b WHERE
           (b.user_id=c.user_id AND b.blocked_user_id=m.sender_id) OR
           (b.user_id=m.sender_id AND b.blocked_user_id=c.user_id))`,[job.id,job.attempts]);
-    if (!allowed || PresenceService.isUserOnline(user)) return;
+    if (!allowed || await PresenceService.onlineAcrossGateways(user)) return;
     if (job.status === 'PUSH_MOBILE') {
         await PushNotificationService.notifyMobile(user);
     } else {

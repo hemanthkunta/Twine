@@ -166,6 +166,12 @@ export class PresenceService extends BaseService {
         return clients.length>0 && clients.every(c=>c.replayAcks);
     }
 
+    static async onlineAcrossGateways(userId: string): Promise<boolean> {
+        if (this.isUserOnline(userId)) return true;
+        if (!clusterBroker.readyForDelivery) return false;
+        return (await clusterBroker.onlineAmong([userId])).has(userId);
+    }
+
     static isUserOnline(userId: string): boolean {
         const clients = this.connections.get(userId);
         if (!clients) return false;

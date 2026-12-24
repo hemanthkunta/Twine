@@ -58,7 +58,8 @@ export async function handleWebRtcCallUser(
         return { clientSession, registeredClient };
     }
 
-    const targetOnline = PresenceService.isUserOnline(payload.target_user_id);
+    const targetOnline = await PresenceService.onlineAcrossGateways(payload.target_user_id)
+        .catch(() => false);
 
     if (!targetOnline) {
         sendFrame('webrtc:call_ended', {

@@ -6,6 +6,7 @@ import { router } from './http/routes.js';
 import { config } from './config/index.js';
 import { db } from './db/index.js';
 import { initDatabase, postgresOnlyTest, postgresConfigured } from './db/index.js';
+import { largeRoomsEnabled, reconcileLargeRooms } from './services/largeRoom.js';
 import { connectConfiguredStore, gatewayStore } from './db/gatewayStore.js';
 import { setupWebSocketGateway } from './ws/gateway.js';
 import { dirname, resolve, join } from 'node:path';
@@ -145,6 +146,11 @@ if (process.env.GATEWAY_CLUSTER_NAMESPACE) {
     startClusterReplay();
 }
 export const server = app.listen({port:config.port,host:postgresOnlyTest || process.env.TWINE_LOOPBACK_ONLY==='1' ? '127.0.0.1' : undefined}, () => {
+    if (largeRoomsEnabled) {
+        const timer = setInterval(reconcileLargeRooms, 5000);
+        timer.unref();
+        server.once('close', () => clearInterval(timer));
+    }
     console.log(`🚀 Server running on http://localhost:${config.port}`);
 
     // Emit dashboard event for server started

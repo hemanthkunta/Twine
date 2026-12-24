@@ -3,6 +3,7 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { db } from '../db/index.js';
 import { gatewayStore } from '../db/gatewayStore.js';
+import { clusterBroker } from './cluster.service.js';
 import { BaseService } from './base.service.js';
 import { OTPService, OtpChannel } from './otp.service.js';
 import { classifyIdentifier, displayNameFor } from './identifier.service.js';
@@ -1165,10 +1166,8 @@ export class AuthService {
     /**
      * Pending second-factor challenges.
      *
-     * Held in memory on purpose: a challenge is a short-lived, single-use
-     * bearer of "the password was already checked". A multi-instance
-     * deployment would need a shared store (Redis) for this to work across
-     * processes.
+     * Single-gateway challenges stay in memory. Clustered HTTP responses
+     * transfer state to Redis before disclosing the request identifier.
      */
     private static challenges: Map<string, TwoFactorChallengeState> = new Map();
     private static readonly CHALLENGE_TTL_MS = 5 * 60 * 1000;
@@ -1230,8 +1229,29 @@ export class AuthService {
      * limit; after too many wrong codes the challenge is invalidated and the
      * user has to sign in again.
      */
+    static async publishChallenge(publicPart:TwoFactorChallenge) {
+        if (!process.env.GATEWAY_CLUSTER_NAMESPACE) return publicPart;
+        const id = publicPart.challengeId;
+        const state = this.challenges.get(id);
+        this.challenges.delete(id);
+        if (!state || state.expiresAt <= Date.now() ||
+            !await clusterBroker.loginChallenge(id,'create',JSON.stringify(state),state.expiresAt-Date.now())) {
+            throw Error('Challenge unavailable');
+        }
+        return publicPart;
+    }
+
     static async completeTwoFactorChallenge(challengeId: string, token: string): Promise<SessionSignIn> {
-        const challenge = this.challenges.get(challengeId);
+        const lease = process.env.GATEWAY_CLUSTER_NAMESPACE ? crypto.randomUUID() : null;
+        let challenge = this.challenges.get(challengeId);
+        if (lease) {
+            const claimed = await clusterBroker.loginChallenge(challengeId,'claim',lease);
+            if (!claimed) throw Error('Two-factor challenge expired or already used');
+            const {body,attempts} = JSON.parse(claimed);
+            const data:TwoFactorChallengeState = JSON.parse(body);
+            if (data.challengeId !== challengeId) throw Error('Invalid challenge');
+            challenge = {...data,attempts:attempts-1};
+        }
 
         if (!challenge) {
             throw new Error('Two-factor challenge expired or already used');
@@ -1252,6 +1272,8 @@ export class AuthService {
 
         if (!totpValid && !backupValid) {
             challenge.attempts++;
+            if (lease) await clusterBroker.loginChallenge(challengeId,
+                challenge.attempts>=challenge.maxAttempts ? 'consume':'release',lease);
             if (challenge.attempts >= challenge.maxAttempts) {
                 this.challenges.delete(challengeId);
                 throw new Error('Too many invalid attempts. Please sign in again.');
@@ -1260,7 +1282,9 @@ export class AuthService {
         }
 
         // Another request may have completed while the factor was being checked.
-        if (!this.challenges.delete(challengeId) || challenge.expiresAt <= Date.now()) {
+        const consumed = lease ? await clusterBroker.loginChallenge(challengeId,'consume',lease)
+            : this.challenges.delete(challengeId);
+        if (!consumed || challenge.expiresAt <= Date.now()) {
             throw new Error('Two-factor challenge expired or already used');
         }
 

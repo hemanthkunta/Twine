@@ -1,0 +1,21 @@
+# Local large rooms and gateway coordination
+
+This branch contains untested development code. No public SFU or cloud account is used.
+
+## Local browser pilot
+
+Install the project dependencies and place a self-hosted LiveKit server executable named `livekit-server` on PATH. From the repository root run `npm run dev:large-room`. The launcher supplies an ephemeral key pair through the environment, an isolated temporary SQLite path, local upload storage and loopback ports 3000, 4000 and 7880–7882. Use synthetic accounts only. Temporary database files and uploads remain in the OS temporary folder after exit.
+
+Open http://127.0.0.1:3000 in separate browser profiles, join the same group, choose the group video button and select the same room type. The regular room connects up to eight peers. The opt-in server room requests a limit of 32 participants and one participant identity per account. This is a configured ceiling, not a measured capacity. Audio and camera start off. The SFU can read the media. Do not use private content.
+
+All participants must be on the same computer for the loopback pilot. Native clients still use the peer room. A group containing a blocked pair or over 5,000 members cannot use the server room. Changing membership invalidates the current room generation for everyone. The API requests cleanup on removal and blocking, and checks every five seconds. If the media server control API is unreachable, eviction can be delayed. Stop the local server to end all media. Access tokens last 30 seconds for admission. The server must disable automatic room creation.
+
+## Multiple gateways
+
+For separate development gateways use a shared PostgreSQL database, Redis instance and identical unique `GATEWAY_CLUSTER_NAMESPACE`. Use a dedicated LiveKit instance and identical `TWINE_SFU_KEY` and `TWINE_SFU_SECRET` (at least 32 characters for the secret). Set `TWINE_LOOPBACK_ONLY=1`, `TWINE_LOCAL_SFU=1` and the frontend development flag `VITE_TWINE_LOCAL_SFU=1`. Never prefix credentials with VITE. The starter command is for a single gateway.
+
+Clustered QR approval uses a shared 90-second window and a 500-request limit. Password, OTP and QR login second-factor challenges use Redis with five attempts, a five-minute expiry and a 30-second verification lease. A crashed verifier can consume an attempt. Keep Redis private and trusted. Pending challenges cannot be moved between local and clustered modes. Switch all gateways together and restart pending logins.
+
+Call invitations consult shared presence. Both push paths check remote presence before notifying offline users. Redis presence is lease-based, so stale presence and temporary missed alerts remain possible during outages. This does not replicate media storage or the existing peer room.
+
+Stop the local launcher to return to ordinary development. Leave the SFU flags unset. No production rollout or load validation has been performed.

@@ -4,6 +4,7 @@ import { gatewayStore } from '../db/gatewayStore.js';
 import { getLogger } from './logger.service.js';
 import webPush from 'web-push';
 import { PresenceService } from './presence.service.js';
+import { clusterBroker } from './cluster.service.js';
 
 const logger = getLogger();
 
@@ -36,12 +37,18 @@ export class PushNotificationService {
                 'SELECT user_id FROM chat_members WHERE chat_id=$1 AND user_id<>$2 AND is_muted=0',[chatId,senderId])).rows
                 : db.prepare('SELECT user_id FROM chat_members WHERE chat_id = ? AND user_id != ? AND is_muted = 0')
                 .all(chatId, senderId) as { user_id: string }[];
-            await Promise.all(members.filter(m => !PresenceService.isUserOnline(m.user_id)).map(m =>
-                Promise.all([
-                    this.sendPush(m.user_id, 'Twine', 'You have a new message', { chatId, messageId }),
-                    this.notifyMobile(m.user_id),
-                ])
-            ));
+            for (let i=0;i<members.length;i+=100) {
+                const ids = members.slice(i,i+100).map(m=>String(m.user_id));
+                const online = await clusterBroker.onlineAmong(ids).catch(()=>new Set<string>());
+                await Promise.all(ids.filter(id=>!online.has(id) && !PresenceService.isUserOnline(id)).map(id =>
+                    Promise.allSettled([
+                        this.sendPush(id, 'Twine', 'You have a new message', { chatId, messageId }),
+                        this.notifyMobile(id),
+                    ]).then(results=>{
+                        if (results.some(r=>r.status==='rejected')) logger.warn('Offline notification provider failed');
+                    })
+                ));
+            }
         } catch (error) {
             logger.error({ error }, 'Offline push dispatch failed');
         }

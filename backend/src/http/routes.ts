@@ -10,6 +10,8 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { privateMediaUrl } from '../services/mediaCdn.js';
 import { refreshRoom } from '../ws/groupRoom.js';
+import { joinLargeRoom, reconcileLargeRooms } from '../services/largeRoom.js';
+import { clusterBroker } from '../services/cluster.service.js';
 import path from 'node:path';
 import { AuthService } from '../services/auth.service.js';
 import { ChatService, InvalidChatCursorError } from '../services/chat.service.js';
@@ -187,21 +189,37 @@ export async function authMiddleware(req: Request, res: Response, next: NextFunc
 // 1. Auth Endpoints (Protected with Auth Rate Limiter)
 // The QR contains only the public request ID. The requesting browser keeps
 // the polling secret in memory. Approval also requires the separate number
-// shown on that browser. A restart cancels pending requests.
+// shown on that browser. Clustered gateways never fall back to a local
+// approval if the shared store is unavailable.
 const deviceLinks = new Map<string, {
     hash: string; number: string; expires: number; session?: string; user?: string;
 }>();
-router.post('/auth/device-link/start', authRateLimiter, (_req, res) => {
+router.post('/auth/device-link/start', authRateLimiter, async (_req, res) => {
     for (const [id, row] of deviceLinks) if (row.expires <= Date.now()) deviceLinks.delete(id);
     if (deviceLinks.size >= 500) return res.status(429).json({ error: 'Try again later' });
     const id = randomBytes(24).toString('hex');
     const secret = randomBytes(32).toString('hex');
     const number = String(randomInt(100000, 1000000));
-    deviceLinks.set(id, { hash: createHash('sha256').update(secret).digest('hex'), number, expires: Date.now() + 90000 });
+    const hash = createHash('sha256').update(secret).digest('hex');
+    if (process.env.GATEWAY_CLUSTER_NAMESPACE) {
+        const status = await clusterBroker.deviceLink('start',id,hash,number).catch(()=>null);
+        if (!status) return res.status(503).json({error:'Pairing temporarily unavailable'});
+        if (status !== 'started') return res.status(429).json({error:'Try again later'});
+    } else deviceLinks.set(id, { hash, number, expires: Date.now() + 90000 });
     res.set('Cache-Control', 'no-store').json({ id, secret, number });
 });
-router.post('/auth/device-link/approve', authMiddleware, authRateLimiter, (req, res) => {
+router.post('/auth/device-link/approve', authMiddleware, authRateLimiter, async (req, res) => {
     const { id, number } = req.body ?? {};
+    if (process.env.GATEWAY_CLUSTER_NAMESPACE) {
+        const actor = (req as any).user;
+        if (typeof id !== 'string' || !actor.session_id) return res.status(410).json({error:'Request unavailable'});
+        const status = await clusterBroker.deviceLink('approve',id,
+            typeof number === 'string' && number.length===6 ? number : '',actor.id,actor.session_id).catch(()=>null);
+        if (!status) return res.status(503).json({error:'Pairing temporarily unavailable'});
+        if (status === 'wrong') return res.status(400).json({error:'Number did not match. Start over.'});
+        if (status !== 'approved') return res.status(410).json({error:'Request unavailable'});
+        return res.json({approved:true});
+    }
     const row = deviceLinks.get(id);
     if (!row || row.user || row.expires <= Date.now()) return res.status(410).json({ error: 'Request unavailable' });
     if (row.number !== number) {
@@ -212,26 +230,40 @@ router.post('/auth/device-link/approve', authMiddleware, authRateLimiter, (req, 
     row.session = (req as any).user.session_id;
     res.json({ approved: true });
 });
-router.post('/auth/device-link/poll', authRateLimiter, async (req, res) => {
+router.post('/auth/device-link/poll', authRateLimiter, async (req, res, next) => {
     res.set('Cache-Control', 'no-store');
     const { id, secret } = req.body ?? {};
-    const row = deviceLinks.get(id);
-    if (!row || row.expires <= Date.now() || typeof secret !== 'string' || secret.length !== 64 ||
-        createHash('sha256').update(secret).digest('hex') !== row.hash) {
-        return res.status(410).json({ error: 'Request expired. Generate another code.' });
+    const expired = () => res.status(410).json({error:'Request expired. Generate another code.'});
+    if (typeof id !== 'string' || typeof secret !== 'string' || secret.length !== 64) return expired();
+    const hash = createHash('sha256').update(secret).digest('hex');
+    let row:{user:string;session:string};
+    if (process.env.GATEWAY_CLUSTER_NAMESPACE) {
+        const value = await clusterBroker.deviceLink('poll',id,hash).catch(()=>null);
+        if (!value) return res.status(503).json({error:'Pairing temporarily unavailable'});
+        if (value === 'gone') return expired();
+        if (value === 'pending') return res.json({pending:true});
+        try { row = JSON.parse(value); } catch { return expired(); }
+        if (!row || typeof row.user !== 'string' || typeof row.session !== 'string') return expired();
+    } else {
+        const local = deviceLinks.get(id);
+        if (!local || local.expires <= Date.now() || hash !== local.hash) return expired();
+        if (!local.user || !local.session) return res.json({ pending: true });
+        deviceLinks.delete(id);
+        row = {user:local.user,session:local.session};
     }
-    if (!row.user || !row.session) return res.json({ pending: true });
-    deviceLinks.delete(id);
-    const user = await AuthService.profile(row.user);
-    const valid = gatewayStore ? await gatewayStore.validateSession(row.session,row.user)
-        : AuthService.isSessionValid(row.session,row.user);
-    if (!user || !valid) return res.status(410).json({ error: 'Approval expired' });
-    const deviceName = 'QR linked browser';
-    if (user.is_2fa_enabled) {
-        return res.json(AuthService.createTwoFactorChallenge(user.id, 'otp', { deviceName, deviceType: 'web', ipAddress: req.ip }));
-    }
-    const session = await AuthService.issueSession(user, deviceName, 'web', req.ip);
-    res.json({ user, ...session, token: AuthService.generateToken(user, session.sessionId) });
+    try {
+        const user = await AuthService.profile(row.user);
+        const valid = gatewayStore ? await gatewayStore.validateSession(row.session,row.user)
+            : AuthService.isSessionValid(row.session,row.user);
+        if (!user || !valid) return res.status(410).json({ error: 'Approval expired' });
+        const deviceName = 'QR linked browser';
+        if (user.is_2fa_enabled) {
+            return res.json(await AuthService.publishChallenge(AuthService.createTwoFactorChallenge(
+                user.id, 'otp', { deviceName, deviceType: 'web', ipAddress: req.ip })));
+        }
+        const session = await AuthService.issueSession(user, deviceName, 'web', req.ip);
+        res.json({ user, ...session, token: AuthService.generateToken(user, session.sessionId) });
+    } catch (error) { next(error); }
 });
 
 router.post('/auth/register', authRateLimiter, async (req: Request, res: Response) => {
@@ -268,7 +300,7 @@ router.post('/auth/login', authRateLimiter, async (req: Request, res: Response) 
 
         // Accounts with 2FA enabled get a challenge instead of a session.
         if (result.kind === 'challenge') {
-            res.json(result.challenge);
+            res.json(await AuthService.publishChallenge(result.challenge));
             return;
         }
 
@@ -362,7 +394,7 @@ router.post('/auth/verify-otp', authRateLimiter, async (req: Request, res: Respo
 
         // Accounts with 2FA enabled get a challenge instead of a session.
         if (result.kind === 'challenge') {
-            res.json(result.challenge);
+            res.json(await AuthService.publishChallenge(result.challenge));
             return;
         }
 
@@ -807,12 +839,24 @@ const broadcastChatRemoved = (
     reason: 'removed' | 'left' | 'banned'
 ): void => {
     if (userIds.length === 0) return;
+    void reconcileLargeRooms();
     PresenceService.broadcastToUsers(userIds, {
         type: 'chat:removed',
         payload: { chat_id: chatId, reason },
         timestamp: Date.now(),
     });
 };
+
+router.post('/chats/:id/large-room', authMiddleware, async (req, res) => {
+    res.set('Cache-Control','no-store');
+    try {
+        const grant = await joinLargeRoom(req.params.id,(req as any).user.id);
+        if (!grant) return res.status(403).json({error:'Large room unavailable'});
+        res.json(grant);
+    } catch {
+        res.status(503).json({error:'Local media server unavailable'});
+    }
+});
 
 // A link is single-use and expires after 24 hours. Only an administrator can
 // turn a pending request into membership, using the ordinary ban checks.
@@ -2023,6 +2067,7 @@ router.post('/users/:id/block', authMiddleware, async (req: Request, res: Respon
     try {
         const success = gatewayStore ? await gatewayStore.setBlock(userId,targetUserId,true)
             : BlockService.blockUser(userId, targetUserId);
+        if (success) void reconcileLargeRooms();
         res.json({ success, blocked_user_id: targetUserId });
     } catch (error) { next(error); }
 });

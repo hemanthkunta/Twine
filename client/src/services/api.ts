@@ -846,6 +846,10 @@ export class ApiService {
             update ? { method: 'PUT', body: JSON.stringify(update) } : {});
     }
 
+    static joinLargeRoom(chatId: string) {
+        return this.request<{url:string;token:string}>(`/chats/${encodeURIComponent(chatId)}/large-room`, {method:'POST'});
+    }
+
     static createInvite(chatId: string, lifetime = 86400) {
         return this.request<{ code: string; digest?:string }>(`/chats/${encodeURIComponent(chatId)}/invites`, { method: 'POST', body: JSON.stringify({ lifetime }) });
     }
