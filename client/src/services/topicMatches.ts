@@ -42,6 +42,41 @@ function words(text:string) {
   return new Set((text.match(/[\p{L}\p{M}\p{N}]+/gu) ?? [])
     .filter(word => !ignored.has(word)).map(word => lookup.get(word) ?? word));
 }
+// Restrict both relevance seeds and expanded matches to the same local
+// calendar window. The literal-search mode never interprets these phrases.
+export function datedMatches<T extends {content_text?:string|null;created_at:string}>(
+  rows:T[], query:string, expand:boolean, now=new Date()
+):T[] {
+  const match = /(?:^|\s)(?:(?:from|during|in)\s+)?(last month|this month|last week|this week|yesterday|today|पिछले महीने|इस महीने|గత నెల|ఈ నెల)[?.!।]*$/iu.exec(query.trim());
+  const search = expand ? contextMatches : topicMatches;
+  if (!match) return search(rows,query);
+  const period = match[1].toLowerCase();
+  const year=now.getFullYear(), month=now.getMonth(), day=now.getDate();
+  const start=new Date(year,month,day);
+  const end=new Date(year,month,day);
+  if (period === 'today' || period === 'yesterday') {
+    start.setDate(day-(period==='yesterday'?1:0));
+    end.setDate(day+(period==='today'?1:0));
+  } else if (period.endsWith('week')) {
+    const monday=day-(now.getDay()+6)%7-(period==='last week'?7:0);
+    start.setDate(monday);
+    end.setDate(monday+7);
+  } else {
+    const offset=['last month','पिछले महीने','గత నెల'].includes(period) ? -1 : 0;
+    start.setMonth(month+offset,1);
+    end.setMonth(month+offset+1,1);
+  }
+  const windowRows=rows.filter(row=>{
+    const raw=row.created_at;
+    const time=Date.parse(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:\.\d+)?$/.test(raw)
+      ? raw.replace(' ','T')+'Z' : raw);
+    return time>=start.getTime() && time<end.getTime();
+  });
+  const rest=query.trim().slice(0,match.index).trim()
+    .replace(/^(?:find|show)(?: me)? (?:the |that )?(?:messages? about )?/i,'');
+  return rest ? search(windowRows,rest) : windowRows;
+}
+
 export function topicMatches<T extends {content_text?: string | null}>(rows:T[], query:string): T[] {
   const needle = query.trim().normalize().toLowerCase();
   if (!needle) return [];

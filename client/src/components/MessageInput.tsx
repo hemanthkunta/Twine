@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import {SketchEditor, decodeSketch} from './Sketch';
+import {SplitExpense} from './SplitExpense';
 import {
     Send,
     Smile,
@@ -120,6 +121,8 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     }
     const [showEmojiPicker, setShowEmojiPicker] = useState(false);
     const [showAttachMenu, setShowAttachMenu] = useState(false);
+    const [expense,setExpense] = useState(false);
+    useEffect(()=>setExpense(false),[chatId,draftUser,editingMessage?.id]);
     const [sketch,setSketch] = useState(false);
     useEffect(()=>setSketch(false), [chatId,draftUser,replyToMessage?.id,editingMessage?.id]);
     const [showSchedulePicker, setShowSchedulePicker] = useState(false);
@@ -608,8 +611,20 @@ export const MessageInput: React.FC<MessageInputProps> = ({
                 {sketch && !editingMessage && <SketchEditor key={JSON.stringify([draftUser,chatId,replyToMessage?.id])}
                     base={replyToMessage?.expires_at ? undefined : replyToMessage?.content_text}
                     send={async body=>onSendMessage(body,replyToMessage?.id)} close={()=>setSketch(false)} />}
+                {expense && !editingMessage && <SplitExpense key={JSON.stringify([chatId,draftUser])}
+                    close={()=>setExpense(false)} insert={value=>{
+                        if (text.length+value.length+(text ? 1 : 0)>10000) {
+                            window.alert('Shorten the draft before adding this split.');
+                            return;
+                        }
+                        setText(previous=>previous ? previous+'\n'+value : value);
+                        setExpense(false);
+                        inputRef.current?.focus();
+                    }}/>}
                 {showAttachMenu && (
-                    <div className="absolute bottom-16 left-10 z-20 p-2 bg-[#1e2a38] border border-[rgba(255,255,255,0.1)] rounded-2xl shadow-2xl space-y-1 w-48">
+                    <div className="absolute bottom-16 left-10 z-20 p-2 bg-[#1e2a38] border border-[rgba(255,255,255,0.1)] rounded-2xl shadow-2xl space-y-1 w-48 max-h-[55dvh] overflow-y-auto">
+                        {!editingMessage && <button type="button" className="w-full p-2 text-xs text-left hover:bg-white/10 rounded-xl"
+                            onClick={()=>{setShowAttachMenu(false);setExpense(true);}}>Split an expense</button>}
                         {!editingMessage && <button type="button" className="w-full p-2 text-xs text-left hover:bg-white/10 rounded-xl"
                             onClick={()=>{setShowAttachMenu(false);setSketch(true);}}>Sketch</button>}
                         <button

@@ -14,7 +14,7 @@ import { SearchService, SEARCH_MAX_RESULTS } from '../services/search.service';
 import AIService from '../services/ai.service';
 import { searchableHistory } from '../services/deviceSearch';
 import { maskedHistory } from '../services/maskedHistory';
-import { contextMatches, topicMatches } from '../services/topicMatches';
+import { datedMatches } from '../services/topicMatches';
 import { messageHasExpired, parseServerTimestamp } from '../services/messageExpiry';
 import type { Message } from '../types';
 
@@ -165,7 +165,7 @@ export default function SearchScreen({ scopeChatId, onSelectResult, deviceSearch
           if (id !== requestId.current) return;
           const term = trimmed.normalize().toLowerCase();
           const readable = messages.filter(message => !messageHasExpired(message));
-          const matches = related ? (context ? contextMatches : topicMatches)(readable, term) :
+          const matches = related ? datedMatches(readable,term,context) :
             readable.filter(message => message.content_text?.normalize().toLowerCase().includes(term));
           setResults(matches.map(message => ({message})));
         } else if (mode === 'semantic') {
@@ -308,6 +308,7 @@ export default function SearchScreen({ scopeChatId, onSelectResult, deviceSearch
       {local && <View style={{flexDirection:'row',flexWrap:'wrap'}}>
         <TouchableOpacity accessibilityRole="checkbox" accessibilityState={{checked:related}} onPress={() => setRelated(value => !value)}>
           <Text style={{color:'#79d4ff',padding:12}}>{related ? '✓ ' : ''}Include related words and common phrases</Text>
+          {related && <Text style={{color:'#a8bed2',paddingHorizontal:12}}>Try “invoice from last month” or “meeting this week”. Weeks start Monday in your local time.</Text>}
         </TouchableOpacity>
         {related && <TouchableOpacity accessibilityRole="checkbox" accessibilityState={{checked:context}} onPress={() => setContext(value => !value)}>
           <Text style={{color:'#79d4ff',padding:12}}>{context ? '✓ ' : ''}Suggest similar messages from repeated context</Text>

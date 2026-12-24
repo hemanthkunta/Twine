@@ -4,7 +4,7 @@ import { Search, X, MessageSquare, Sparkles, Zap, BrainCircuit, Check } from 'lu
 import { Message } from '../types/index';
 import { ApiService } from '../services/api';
 import { localHistory, downloadHistory } from '../services/localHistory';
-import { contextMatches, topicMatches } from '../services/topicMatches';
+import { datedMatches } from '../services/topicMatches';
 
 interface GlobalSearchModalProps {
     onClose: () => void;
@@ -41,7 +41,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
         if (mode === 'device') {
             setLoading(false);
             setResults(query.trim() && scopeChatId
-                ? (related ? (context ? contextMatches : topicMatches)(localHistory(loadedMessages ?? [], scopeChatId),query)
+                ? (related ? datedMatches(localHistory(loadedMessages ?? [], scopeChatId),query,context)
                     : localHistory(loadedMessages ?? [], scopeChatId, query)).map(message => ({ message }))
                 : []);
             return;
@@ -173,6 +173,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
                             <input type="checkbox" checked={related} onChange={e => setRelated(e.target.checked)} />
                             Include related words and common phrases
                         </label>
+                        {related && <p className="my-1 text-slate-300">Try “invoice from last month” or “meeting this week”. Weeks start Monday in your local time.</p>}
                         {related && <label className="ml-2 inline-flex items-center gap-1 text-sky-200">
                             <input type="checkbox" checked={context} onChange={e=>setContext(e.target.checked)} />
                             Suggest similar messages from repeated context
