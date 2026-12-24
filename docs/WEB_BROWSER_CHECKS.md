@@ -15,6 +15,21 @@ The browser projects use ports 3101–3103 and API ports 4277–4279 respectivel
 Set `TWINE_WEB_DIST` to test another build directory relative to the repository root.
 Set `TWINE_WEB_GREP` only for focused reruns. Unset it before a full run.
 
+### PostgreSQL results across revisions
+
+| Browser | Full run with retries off | Follow-up |
+| --- | --- | --- |
+| Chromium on Windows, PostgreSQL 17.12 | 80 passed, 4 failed, 4 did not run | The affected presence, moderation and call cases passed in a focused run. Encrypted forwarding passed separately after explicitly opening the source conversation and waiting for the sockets. |
+| Firefox on Windows, PostgreSQL 17.12 | 86 passed, 2 failed | Both camera toggle and mute timed out before connection. Both passed together on rerun. |
+| WebKit on Linux, PostgreSQL 18.6 | 87 passed, 1 failed | Login timed out before the offline presence assertion. That test passed on its own. All ten call cases passed in the full run. |
+
+Chromium started before the final forwarding and moderation changes. Firefox
+ran with those fixes, and WebKit also had the updated forwarding test.
+Run serially on constrained hosts. Simultaneous runs on this laptop caused
+database timeouts. For WSL, staging the compiled backend and dependencies
+in the Linux filesystem allowed startup within the existing health deadline.
+No run here proves external TURN connectivity, mobile hardware or a production cutover.
+
 Local production builds, isolated databases and synthetic accounts on Windows.
 The full runs preceded the fixes. Reruns below cover affected cases only.
 
