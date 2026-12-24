@@ -16,20 +16,40 @@ interface FederationStatus {
   lastSyncTime: string | null;
   supportedProtocols: string[];
   note?: string;
+  recent?: {time:number;outcome:string}[];
 }
 
 /**
  * The state of the Matrix/XMPP bridge, as the server reports it.
  *
- * The server has no bridge: no homeserver is configured and no event has
- * been relayed. This dialog shows the server's answer rather than a
- * hardcoded "CONNECTED" badge, so an unconfigured bridge reads as
- * unconfigured.
+ * The local announcement form is visible only to the configured operator.
  */
 export const FederationBridgeModal: React.FC<FederationBridgeModalProps> = ({ onClose }) => {
   const [status, setStatus] = useState<FederationStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [body,setBody]=useState('');
+  const [busy,setBusy]=useState(false);
+  const [notice,setNotice]=useState('');
+  const request=React.useRef<{body:string;id:string} | null>(null);
+
+  async function publish() {
+    const room=status?.roomAlias;
+    if (!room || !body.trim() || busy || !window.confirm('Publish this text to '+room+' as the Matrix bridge account?')) return;
+    setBusy(true);
+    try {
+      if(request.current?.body!==body) request.current={body,id:crypto.randomUUID()};
+      await ApiService.publishAnnouncement(body,request.current.id,room);
+      request.current=null;
+      setBody('');
+      setNotice('Published to Matrix.');
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : 'Delivery unconfirmed. Check the room before editing.');
+    } finally {
+      setBusy(false);
+      void ApiService.getFederationStatus().then(setStatus).catch(()=>{});
+    }
+  }
 
   useEffect(() => {
     ApiService.getFederationStatus()
@@ -88,7 +108,7 @@ export const FederationBridgeModal: React.FC<FederationBridgeModalProps> = ({ on
                         : 'bg-amber-500/15 border-amber-500/30 text-amber-300'
                     }`}
                   >
-                    {connected ? 'CONNECTED' : 'NOT CONFIGURED'}
+                    {connected ? 'CONNECTED' : status?.enabled ? 'UNAVAILABLE' : 'NOT CONFIGURED'}
                   </span>
                 </div>
 
@@ -136,7 +156,20 @@ export const FederationBridgeModal: React.FC<FederationBridgeModalProps> = ({ on
                 ) : null}
               </div>
 
-              {!connected && (
+              {status?.enabled && status.recent && <section className="space-y-2 text-sm text-white">
+                <label>Matrix announcement
+                  <textarea className="block w-full p-3 rounded-lg bg-slate-900" rows={4}
+                    placeholder="Write a public announcement" value={body} maxLength={2000}
+                    disabled={busy} onChange={event=>setBody(event.target.value)}/>
+                </label>
+                <button type="button" disabled={busy || !connected || !body.trim()} onClick={publish}
+                  className="bg-blue-700 px-4 py-2 rounded-xl disabled:opacity-50">{busy?'Publishing…':'Publish to Matrix'}</button>
+                <p role="status">{notice}</p>
+                <details><summary>Recent attempts · last 24 hours on this gateway</summary>
+                  {status.recent.map((e,i)=><p key={i}>{new Date(e.time).toLocaleString()} · {e.outcome}</p>)}
+                </details>
+              </section>}
+              {!status?.enabled && (
                 <div className="p-3 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-200 flex items-start space-x-2">
                   <AlertTriangle className="w-4 h-4 text-amber-400 flex-shrink-0 mt-0.5" />
                   <span>

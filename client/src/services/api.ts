@@ -1458,6 +1458,12 @@ export class ApiService {
         return this.request('/federation/status');
     }
 
+    static publishAnnouncement(body:string, id:string, confirmRoom:string) {
+        return this.request<{sent:boolean}>('/federation/announcement',{
+            method:'POST',body:JSON.stringify({body,id,confirmRoom})
+        });
+    }
+
     static async getPushConfig(): Promise<{ publicKey: string | null }> {
         return this.request('/push/config');
     }

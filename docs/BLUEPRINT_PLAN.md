@@ -1,5 +1,18 @@
 # Twine blueprint completion plan
 
+## Local implementation awaiting validation
+
+No tests or builds were run for the following changes. Keep deployment deferred.
+
+- [Local large rooms](LOCAL_LARGE_ROOMS.md) use a shared LiveKit server with a 32-participant configuration. The gateway changes include Redis QR approvals and second-factor challenges, cross-gateway call availability and remote presence checks for push. Native group calls remain peer-to-peer.
+- During a direct call between compatible web clients, **Send file directly** offers a filename and size over a reliable WebRTC channel. A receiver must accept before payload transfer. Each 256 KiB window waits for the receiver to request the next one. The limit is 2 GiB with streaming file saves or 32 MiB with an in-memory download. Saved names end in .download. Leave the call to close the channel. No server copy or resume is provided. TURN can still relay encrypted packets. This feature inherits the call's peer authentication and network limits.
+- **Split an expense** opens a bundled calculator inside a sandboxed frame. Only numeric fields from the active frame may produce a draft proposal. Review and insert it explicitly. It does not have an API for reading history or sending messages. This is one bundled extension, not a marketplace for arbitrary third-party code.
+- In device search on web and mobile, enable related words and try “invoice from last month”. Search uses available local history and calendar intervals in device time. It does not fetch a language model.
+- The Matrix pilot is restricted to development on a loopback-only server. Use a dedicated local homeserver on 127.0.0.1 port 8008 with outbound federation disabled, a synthetic operator and an unencrypted room. Set TWINE_LOOPBACK_ONLY=1, TWINE_LOCAL_MATRIX=1, TWINE_MATRIX_OPERATOR to the Twine user ID, TWINE_MATRIX_ROOM to the Matrix room ID and TWINE_MATRIX_TOKEN via server-only secret configuration. Never commit the token. Only that user sees the web announcement composer. Room members and the homeserver can read announcements. There is no forwarding of existing chat messages.
+- Matrix publishing checks common sensitive patterns and records outcome and time in memory for up to 24 hours. Retries of the unchanged announcement within the open form reuse the Matrix transaction. A changed draft or reopened form creates a new transaction. The local policy can miss sensitive content or block harmless text. This is not enterprise auditing, a retention guarantee for the destination, or two-way federation.
+
+To disable the local services, stop the launcher and remove the opt-in environment variables. Revoke the dedicated Matrix token separately. Changes on the destination are outside Twine's control.
+
 ## Local PostgreSQL release checks
 
 - Run `npm --prefix tools/postgres-rehearsal run test:browser` with a built web client. The Chromium rehearsal now seeds PostgreSQL directly and fails on SQLite access. Earlier browser results alone could not establish which database served the browser.

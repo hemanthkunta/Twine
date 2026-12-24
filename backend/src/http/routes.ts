@@ -22,7 +22,7 @@ import { getMediaStorage } from '../services/media-storage.service.js';
 import { AIService } from '../services/ai.service.js';
 import { PresenceService } from '../services/presence.service.js';
 import { ChannelAnalyticsService } from '../services/analytics.service.js';
-import { FederationBridgeService } from '../services/federation.service.js';
+import { matrixStatus, publishMatrix } from '../services/localMatrix.js';
 import { PushNotificationService } from '../services/push.service.js';
 import { BlockService } from '../services/block.service.js';
 import {
@@ -1955,9 +1955,20 @@ router.get('/channels/:chatId/analytics', authMiddleware, asyncRoute(async (req:
     res.json(await ChannelAnalyticsService.getChannelAnalytics(chatId,chat?.title ?? 'Channel',userId));
 }));
 
-router.get('/federation/status', authMiddleware, (_req: Request, res: Response) => {
-    const status = FederationBridgeService.getBridgeStatus();
-    res.json(status);
+router.get('/federation/status', authMiddleware, async (req, res, next) => {
+    try { res.set('Cache-Control','no-store').json(await matrixStatus((req as any).user.id)); }
+    catch(error) { next(error); }
+});
+
+router.post('/federation/announcement',authMiddleware,authRateLimiter,async(req,res,next)=>{
+    try {
+        const status=await publishMatrix((req as any).user.id,req.body);
+        res.set('Cache-Control','no-store');
+        if(status===200) return res.json({sent:true});
+        res.status(status).json({error:status===422?'Remove sensitive details before publishing.':
+            status===429?'Publishing limit reached. Try again later.':
+            status===403?'Room access unavailable.':'Delivery unconfirmed. Retry without editing to reuse this request.'});
+    } catch(error) {next(error);}
 });
 
 // 11. Push Notifications

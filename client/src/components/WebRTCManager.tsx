@@ -1,4 +1,5 @@
 import { attachTracks } from '../services/attachTracks';
+import { PeerFile } from './PeerFile';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
     Mic,
@@ -166,6 +167,7 @@ export const WebRTCManager: React.FC<WebRTCManagerProps> = ({
     isVideoActiveRef.current = isVideoActive;
 
     const pcRef = useRef<RTCPeerConnection | null>(null);
+    const [fileChannel,setFileChannel] = useState<RTCDataChannel|null>(null);
     const localStreamRef = useRef<MediaStream | null>(null);
     const screenStreamRef = useRef<MediaStream | null>(null);
     const remoteStreamRef = useRef<MediaStream | null>(null);
@@ -496,6 +498,22 @@ export const WebRTCManager: React.FC<WebRTCManagerProps> = ({
     ): RTCPeerConnection => {
         const pc = new RTCPeerConnection(iceConfig);
         pcRef.current = pc;
+        if (isIncoming) {
+            let accepted=false;
+            pc.ondatachannel=({channel})=>{
+                if (pcRef.current!==pc || accepted || channel.label!=='twine-file-v1' ||
+                    !channel.ordered || channel.maxRetransmits!=null || channel.maxPacketLifeTime!=null) {
+                    channel.close();
+                    return;
+                }
+                accepted=true;
+                setFileChannel(channel);
+            };
+        } else if (typeof pc.createDataChannel==='function') {
+            // Older peers can continue the media call without file support.
+            try { setFileChannel(pc.createDataChannel('twine-file-v1',{ordered:true})); }
+            catch { setFileChannel(null); }
+        }
         localStreamRef.current = stream;
         if (typeof window !== 'undefined') {
             (window as any).__twine_active_pc = pc;
@@ -1100,6 +1118,7 @@ export const WebRTCManager: React.FC<WebRTCManagerProps> = ({
      * Stops all active camera/mic tracks on senders and local streams, clears polling intervals, and closes PC
      */
     const cleanup = () => {
+        setFileChannel(null);
         callGenerationRef.current += 1;
         disarmConnectionWatchdog();
         if (statsIntervalRef.current) {
@@ -1895,6 +1914,7 @@ export const WebRTCManager: React.FC<WebRTCManagerProps> = ({
                         )}
                     </div>
 
+                    {fileChannel && <PeerFile channel={fileChannel}/>}
                     {/* Controls Bar (Mobile touch-friendly >= 48px touch targets, bottom safe-area) */}
                     <div className="p-3.5 sm:p-4 bg-[#17212b]/85 backdrop-blur-md border-t border-white/10 flex items-center justify-center space-x-3 sm:space-x-5 flex-shrink-0 pb-[max(0.85rem,env(safe-area-inset-bottom))]">
                         {/* Microphone Toggle */}
