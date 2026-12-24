@@ -1,7 +1,21 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { join } from 'node:path'
-import { checkRecovery, localEnvironment } from './local-recovery-check.mjs'
+import { checkRecovery, localEnvironment, recoveryStatus } from './local-recovery-check.mjs'
+
+test('saved recovery reports require fresh independent evidence for all four drills', () => {
+  const report = checkRecovery(() => ({ status: 0 }), {})
+  const now = Date.parse(report.finishedAt)
+  assert.equal(recoveryStatus(report, now), 'healthy')
+  assert.equal(recoveryStatus(report, now + 86400001), 'stale')
+  assert.equal(recoveryStatus(report, now - 1), 'invalid-time')
+  assert.equal(recoveryStatus({ ...report, scope: 'production' }, now), 'wrong-scope')
+  const results = [...report.results]
+  results[0] = results[1]
+  assert.equal(recoveryStatus({ ...report, results }, now), 'incomplete')
+  report.results[0].status = 1
+  assert.equal(recoveryStatus(report, now), 'failed')
+})
 
 test('Windows uses the installed tool only if present and honors an explicit override',()=>{
   const env = {LOCALAPPDATA:'apps'}

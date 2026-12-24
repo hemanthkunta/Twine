@@ -98,6 +98,23 @@ describe('mobile new chat sheet', () => {
     return screen;
   }
 
+  it('keeps selected members when a search fails and is retried', async () => {
+    const screen = await openSheet('group');
+    await fireEvent.press(screen.getByTestId(`new-chat-member-${BOB}`));
+    const search = jest.spyOn(api, 'searchUsers')
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({ users: [BOB_USER] });
+    try {
+      await fireEvent.changeText(screen.getByLabelText('Search members'), 'bob');
+      await fireEvent.press(await screen.findByText('Retry search'));
+      await screen.findByTestId(`new-chat-member-${BOB}`);
+      expect(search.mock.calls).toEqual([['bob'], ['bob']]);
+      expect(screen.getByText('1 selected')).toBeTruthy();
+    } finally {
+      search.mockRestore();
+    }
+  }, 30000); // Includes the first native list render in a cold Jest worker.
+
   it('offers a channel next to the group', async () => {
     const screen = await render(
       React.createElement(NewChatModal, { visible: true, onClose, onOpenChat }),

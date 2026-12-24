@@ -2,7 +2,32 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { NewChatModal } from '../src/components/NewChatModal';
+import { CreateGroupModal } from '../src/components/CreateGroupModal';
 import { ApiService } from '../src/services/api';
+
+it('retries the group directory without submitting the creation form', async () => {
+  vi.useFakeTimers();
+  const search = vi.spyOn(ApiService, 'searchUsers')
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce({ users: [] });
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<CreateGroupModal onClose={vi.fn()} onCreated={vi.fn()} />));
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+    const retry = host.querySelector<HTMLButtonElement>('[role="alert"] button')!;
+    expect(retry.type).toBe('button');
+    await act(async () => retry.click());
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+    expect(search).toHaveBeenCalledTimes(2);
+    expect(host.textContent).toContain('No matching members');
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    search.mockRestore();
+    vi.useRealTimers();
+  }
+});
 
 it('distinguishes an unavailable directory from a successful empty search and retries the same query', async () => {
   vi.useFakeTimers();

@@ -18,11 +18,22 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({ onClose, onC
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const [query, setQuery] = useState('');
+  const [attempt, setAttempt] = useState(0);
+  const [directory, setDirectory] = useState<'loading' | 'ready' | 'failed'>('loading');
+
   useEffect(() => {
-    ApiService.searchUsers('')
-      .then((res) => setAvailableUsers(res.users))
-      .catch((err) => console.error(err));
-  }, []);
+    let active = true;
+    setDirectory('loading');
+    const timer = setTimeout(() => {
+      ApiService.searchUsers(query.trim()).then(({ users }) => {
+        if (!active) return;
+        setAvailableUsers(users);
+        setDirectory('ready');
+      }).catch(() => { if (active) setDirectory('failed'); });
+    }, query ? 200 : 0);
+    return () => { active = false; clearTimeout(timer); };
+  }, [query, attempt]);
 
   const toggleUser = (userId: string) => {
     setSelectedUserIds((prev) => {
@@ -147,9 +158,20 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({ onClose, onC
           <div>
             <label className="block text-xs font-medium text-[#7f91a4] mb-2">
               Add Members ({selectedUserIds.size} selected)
+              <input type="search" aria-label="Search members" placeholder="Search by name or username"
+                value={query} onChange={e => setQuery(e.target.value)}
+                onKeyDown={e => { if (e.key === 'Enter') e.preventDefault(); }}
+                className="mt-2 w-full p-2 bg-[#0f1822] rounded-xl text-white" />
             </label>
             <div className="max-h-40 overflow-y-auto space-y-1 p-2 bg-[#0f1822] rounded-xl border border-[rgba(255,255,255,0.06)] divide-y divide-[rgba(255,255,255,0.03)]">
-              {availableUsers.map((user) => {
+              <div className="text-sm text-slate-200">
+                {directory === 'loading' && <p role="status">Searching...</p>}
+                {directory === 'failed' && <div role="alert">Could not load members.
+                  <button type="button" className="p-2 underline" onClick={() => setAttempt(n => n + 1)}>Retry search</button>
+                </div>}
+                {directory === 'ready' && !availableUsers.length && <p role="status">No matching members</p>}
+              </div>
+              {directory === 'ready' && availableUsers.map((user) => {
                 const isSelected = selectedUserIds.has(user.id);
                 return (
                   <button

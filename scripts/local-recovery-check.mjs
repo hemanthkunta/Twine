@@ -13,6 +13,22 @@ const drills = [
   ['postgres-failover', pg, 'native.mjs', '--failover'],
 ]
 
+// Validate saved reports independently of the process that ran the drills.
+export function recoveryStatus(report, now = Date.now(), maxAgeMs = 24 * 3600000) {
+  if (report?.scope !== 'local-synthetic') return 'wrong-scope'
+  const start = Date.parse(report.startedAt)
+  const end = Date.parse(report.finishedAt)
+  if (![start, end, now, maxAgeMs].every(Number.isFinite) || maxAgeMs <= 0 ||
+      start > end || end > now) return 'invalid-time'
+  if (now - end > maxAgeMs) return 'stale'
+  if (!Array.isArray(report.results) || report.results.length !== drills.length ||
+      !drills.every(([name]) => report.results.some(row => row?.name === name))) return 'incomplete'
+  if (report.ok !== true || !report.results.every(row =>
+    row.ok === true && row.status === 0 && !row.failure &&
+    Number.isFinite(row.durationMs) && row.durationMs >= 0)) return 'failed'
+  return 'healthy'
+}
+
 // Keep host tools available without passing application or database configuration.
 export function localEnvironment(source, platform = process.platform, exists = existsSync) {
   const env = {}

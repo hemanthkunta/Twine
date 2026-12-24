@@ -1,4 +1,4 @@
-﻿import React, { useCallback, useEffect, useState } from 'react';
+﻿import React, { useEffect, useState } from 'react';
 import InviteControls from './InviteControls';
 import {
   ActivityIndicator,
@@ -60,32 +60,31 @@ export default function NewChatModal({
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const loadUsers = useCallback(async () => {
-    try {
-      setLoading(true);
-      setError(null);
-      const res = await api.searchUsers(query.trim());
-      setUsers(res.users || []);
-    } catch (e: any) {
-      setError(e.message || 'Failed to search users');
-      setUsers([]);
-    } finally {
-      setLoading(false);
-    }
-  }, [query]);
+  const [searchFailed, setSearchFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    if (visible) {
-      loadUsers();
-    } else {
+    if (!visible) {
       setQuery('');
       setUsers([]);
       setSelected(new Set());
       setChatTitle('');
       setError(null);
       setMode('direct');
+      return;
     }
-  }, [visible, loadUsers]);
+    let active = true;
+    setLoading(true);
+    setSearchFailed(false);
+    const timer = setTimeout(() => {
+      api.searchUsers(query.trim()).then(res => {
+        if (active) setUsers(res.users || []);
+      }).catch(() => {
+        if (active) setSearchFailed(true);
+      }).finally(() => { if (active) setLoading(false); });
+    }, query ? 200 : 0);
+    return () => { active = false; clearTimeout(timer); };
+  }, [visible, query, attempt]);
 
   const toggleSelected = (userId: string) => {
     setSelected((prev) => {
@@ -151,14 +150,17 @@ export default function NewChatModal({
     }
   };
 
-  const filtered = users.filter((u) => {
-    if (!query.trim()) return true;
-    const q = query.toLowerCase();
-    return (
-      u.username?.toLowerCase().includes(q) ||
-      u.display_name?.toLowerCase().includes(q)
-    );
-  });
+  const directoryStatus = loading ? (
+    <ActivityIndicator color="#4FC3F7" style={styles.loader} />
+  ) : searchFailed ? (
+    <View style={styles.errorBox}>
+      <Text accessibilityRole="alert" style={styles.errorText}>Could not search for people.</Text>
+      <TouchableOpacity accessibilityRole="button" onPress={() => setAttempt(n => n + 1)}>
+        <Text style={{ color: '#4FC3F7', padding: 12 }}>Retry search</Text>
+      </TouchableOpacity>
+    </View>
+  ) : null;
+
 
   /** A channel is broadcast-only — the tabs say so before the chat exists. */
   const isChannel = mode === 'channel';
@@ -213,11 +215,9 @@ export default function NewChatModal({
               autoCapitalize="none"
             />
 
-            {loading ? (
-              <ActivityIndicator color="#4FC3F7" style={styles.loader} />
-            ) : (
+            {directoryStatus ?? (
               <FlatList
-                data={filtered}
+                data={users}
                 keyExtractor={(item) => item.id}
                 renderItem={({ item }) => (
                   <TouchableOpacity
@@ -263,11 +263,15 @@ export default function NewChatModal({
                 A channel is broadcast-only: admins post, everyone reads.
               </Text>
             )}
+            <TextInput accessibilityLabel="Search members" style={styles.searchInput}
+              value={query} onChangeText={setQuery} placeholder="Search by name or @username"
+              placeholderTextColor="#5E7A8E" autoCapitalize="none" />
             <Text style={styles.selectedCount}>
               {selected.size} selected
             </Text>
             <FlatList
-              data={users}
+              data={directoryStatus ? [] : users}
+              ListEmptyComponent={directoryStatus ?? <Text style={styles.emptyTitle}>No matching members</Text>}
               keyExtractor={(item) => item.id}
               renderItem={({ item }) => {
                 const isSelected = selected.has(item.id);
