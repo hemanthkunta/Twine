@@ -12,23 +12,26 @@ interface NewChatModalProps {
 export const NewChatModal: React.FC<NewChatModalProps> = ({ onClose, onSelectUser }) => {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<UserSummary[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [invite, setInvite] = useState('');
   const [joining, setJoining] = useState(false);
   const [notice, setNotice] = useState('');
 
   useEffect(() => {
     setLoading(true);
+    setFailed(false);
     let active = true;
     const timer = setTimeout(() => {
       ApiService.searchUsers(query)
         .then((res) => { if (active) setResults(res.users); })
-        .catch(() => { if (active) setResults([]); })
+        .catch(() => { if (active) setFailed(true); })
         .finally(() => { if (active) setLoading(false); });
     }, 200);
 
     return () => { active = false; clearTimeout(timer); };
-  }, [query]);
+  }, [query, attempt]);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm">
@@ -98,7 +101,13 @@ export const NewChatModal: React.FC<NewChatModalProps> = ({ onClose, onSelectUse
         {/* User list */}
         <div className="max-h-80 overflow-y-auto p-2 divide-y divide-[rgba(255,255,255,0.03)]">
           {loading ? (
-            <div className="py-8 text-center text-xs text-[#7f91a4]">Searching users...</div>
+            <div role="status" className="py-8 text-center text-xs text-[#adc2d5]">Searching users...</div>
+          ) : failed ? (
+            <div role="alert" className="py-6 text-center text-sm text-red-300">
+              Could not search for people.
+              <button type="button" className="p-3 text-sky-300 underline"
+                onClick={() => setAttempt(value => value + 1)}>Retry search</button>
+            </div>
           ) : results.length === 0 ? (
             <div className="py-8 text-center text-xs text-[#7f91a4]">
               No matching users found. Try searching another name or @username.

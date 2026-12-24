@@ -300,6 +300,7 @@ describe('mobile AI components', () => {
     jest.restoreAllMocks();
   });
 
+  // The first assistant bar render includes lazy native component loading in Jest.
   it('shows exactly the quick replies the server sent', async () => {
     const onSelectReply = jest.fn();
     const onOpenSummary = jest.fn();
@@ -321,7 +322,7 @@ describe('mobile AI components', () => {
 
     await fireEvent.press(screen.getByTestId('ai-open-summary'));
     expect(onOpenSummary).toHaveBeenCalled();
-  });
+  }, 15000);
 
   it('says there is nothing to suggest instead of inventing a reply', async () => {
     const screen = await render(
